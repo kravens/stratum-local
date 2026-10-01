@@ -1,0 +1,51 @@
+import subprocess
+import time
+import socket
+import signal
+from framework.constants import STRATUM_LOCALD_BIN, TCP_PORT, log_info, log_pass, log_fail
+
+class StratumWsdDaemon:
+    def __init__(self, ipc_sock: str, tcp_port: int = TCP_PORT, bin_path: str = STRATUM_LOCALD_BIN):
+        self.ipc_sock = ipc_sock
+        self.tcp_port = tcp_port
+        self.bin_path = bin_path
+        self.proc = None
+
+    def start(self):
+        cmd = [
+            self.bin_path,
+            f"--ipc-sock={self.ipc_sock}",
+            f"--port={self.tcp_port}"
+        ]
+        log_info(f"Launching stratum-locald: {' '.join(cmd)}")
+        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+        log_info(f"Waiting for stratum-locald Direct Framed TCP endpoint on port {self.tcp_port}...")
+        for _ in range(40):
+            if self.proc.poll() is not None:
+                stdout, stderr = self.proc.communicate()
+                raise RuntimeError(f"stratum-locald exited prematurely (code {self.proc.returncode}):\n{stderr}\n{stdout}")
+            try:
+                with socket.create_connection(("127.0.0.1", self.tcp_port), timeout=0.5):
+                    log_pass(f"stratum-locald is listening on Direct Framed TCP port {self.tcp_port}!")
+                    return
+            except (ConnectionRefusedError, OSError):
+                time.sleep(0.2)
+
+        raise RuntimeError(f"stratum-locald failed to listen on port {self.tcp_port} within 8 seconds")
+
+    def stop(self):
+        if self.proc:
+            log_info("Stopping stratum-wsd...")
+            self.proc.send_signal(signal.SIGINT)
+            try:
+                stdout, stderr = self.proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                stdout, stderr = self.proc.communicate()
+            if stdout:
+                log_info(f"stratum-wsd stdout:\n{stdout}")
+            if stderr:
+                log_info(f"stratum-wsd stderr:\n{stderr}")
+            self.proc = None
+            log_pass("stratum-wsd stopped.")

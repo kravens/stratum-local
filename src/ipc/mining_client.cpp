@@ -3,6 +3,7 @@
 #include <kj/debug.h>
 #include <sys/stat.h>
 #include <cstring>
+#include <iostream>
 
 namespace stratum_ws {
 
@@ -193,15 +194,19 @@ std::optional<MiningJobData> MiningClient::waitNext(double timeout_seconds) {
         fillContext(req.initContext());
 
         auto opts = req.initOptions();
-        opts.setTimeout(timeout_seconds);
+        opts.setTimeout(timeout_seconds * 1000.0);
 
         auto resp = req.send().wait(ws);
+        if (!resp.hasResult()) {
+            return std::nullopt;
+        }
         m_current_template = resp.getResult();
         m_has_template.store(true);
 
         uint64_t job_id = m_next_job_id.fetch_add(1);
         return extractJobData(m_current_template, job_id);
-    } catch (const kj::Exception&) {
+    } catch (const kj::Exception& e) {
+        std::cerr << "[IPC ERROR] waitNext: " << e.getDescription().cStr() << std::endl;
         disconnect();
         return std::nullopt;
     }

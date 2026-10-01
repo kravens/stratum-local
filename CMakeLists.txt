@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(stratum-ws VERSION 0.1.0 LANGUAGES CXX)
+project(stratum-local VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -112,6 +112,7 @@ endif()
 # ------------------------------------------------------------------------------
 add_library(stratum_common STATIC
     src/common.cpp
+    src/net/tcp_server.cpp
     src/net/ws_server.cpp
     src/ipc/mining_client.cpp
 )
@@ -128,7 +129,37 @@ target_link_libraries(stratum_common PUBLIC
 )
 
 # ------------------------------------------------------------------------------
-# 3. Testing (CTest)
+# 3. Main Server Daemons (stratum-locald & stratum-wsd alias)
+# ------------------------------------------------------------------------------
+add_executable(stratum-locald
+    src/main.cpp
+)
+
+target_link_libraries(stratum-locald PRIVATE
+    stratum_common
+    stratum_proto
+)
+
+add_executable(stratum-wsd
+    src/main.cpp
+)
+
+target_link_libraries(stratum-wsd PRIVATE
+    stratum_common
+    stratum_proto
+)
+
+add_executable(stratum_miner_sim
+    tools/stratum_miner_sim.cpp
+)
+
+target_link_libraries(stratum_miner_sim PRIVATE
+    stratum_common
+    stratum_proto
+)
+
+# ------------------------------------------------------------------------------
+# 4. Testing (CTest)
 # ------------------------------------------------------------------------------
 enable_testing()
 

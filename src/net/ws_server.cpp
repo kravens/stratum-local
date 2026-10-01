@@ -3,6 +3,7 @@
 #include <capnp/serialize.h>
 #include <kj/debug.h>
 #include <sstream>
+#include <iostream>
 
 namespace stratum_ws {
 
@@ -21,6 +22,7 @@ kj::Promise<void> StratumWsServer::request(
     Response& response) {
 
     // 1. Handle WebSocket Upgrade Handshake
+    std::cout << "[WS_SERVER] HTTP Request: " << url.cStr() << " isWebSocket=" << headers.isWebSocket() << std::endl;
     if (headers.isWebSocket()) {
         auto subprotocol = headers.get(m_hdr_sec_websocket_protocol);
         bool protocol_matched = false;
@@ -35,6 +37,7 @@ kj::Promise<void> StratumWsServer::request(
 
         if (!protocol_matched) {
             // Reject WebSocket if required subprotocol is not proposed
+            std::cout << "[WS_SERVER] Subprotocol mismatch!" << std::endl;
             return response.sendError(400, "Bad Request: Sec-WebSocket-Protocol stratum-ws.capnp.v1 required", *m_header_table);
         }
 
@@ -42,6 +45,7 @@ kj::Promise<void> StratumWsServer::request(
         kj::HttpHeaders resp_headers(*m_header_table);
         resp_headers.set(m_hdr_sec_websocket_protocol, "stratum-ws.capnp.v1");
         auto ws = response.acceptWebSocket(resp_headers);
+        std::cout << "[WS_SERVER] WebSocket upgrade accepted!" << std::endl;
         return acceptSession(kj::mv(ws));
     }
 
@@ -83,17 +87,24 @@ kj::Promise<void> StratumWsServer::acceptSession(kj::Own<kj::WebSocket> ws) {
     session->target[30] = 0x01; // initial share target
 
     uint32_t sid = session->session_id;
-    m_sessions[sid] = session;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_sessions[sid] = session;
+    }
 
     return handleConnection(kj::mv(ws), sid);
 }
 
 kj::Promise<void> StratumWsServer::handleConnection(kj::Own<kj::WebSocket> ws, uint32_t session_id) {
-    auto it = m_sessions.find(session_id);
-    if (it == m_sessions.end()) {
-        return kj::READY_NOW;
+    std::shared_ptr<ClientSession> session;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto it = m_sessions.find(session_id);
+        if (it == m_sessions.end()) {
+            return kj::READY_NOW;
+        }
+        session = it->second;
     }
-    auto session = it->second;
     session->ws = ws.get();
 
     struct ConnectionState {
@@ -122,8 +133,10 @@ kj::Promise<void> StratumWsServer::handleConnection(kj::Own<kj::WebSocket> ws, u
     auto state = kj::heap<ConnectionState>(ConnectionState{kj::mv(ws), session_id, session, this});
     auto promise = state->loop();
     return promise.then([this, session_id]() {
+        std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(session_id);
     }).catch_([this, session_id](kj::Exception&&) {
+        std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(session_id);
     }).attach(kj::mv(state));
 }
@@ -166,33 +179,36 @@ kj::Promise<void> StratumWsServer::handleRegister(
     session->user_identity = req.getUserIdentity().cStr();
     session->nominal_hash_rate = req.getNominalHashRate();
     session->vendor = req.getVendor().cStr();
-    session->delegate_payouts = req.getDelegatePayouts();
-    session->delegate_scriptsig = req.getDelegateScriptSig();
-    session->delegate_voting = req.getDelegateVoting();
 
-    // Construct RegisterResponse
+    // Construct RegisterResponse conforming to bip-stratum-local
     capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
     auto resp = root.initRegisterResponse();
 
+    resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
+    resp.setReason("Stratum Local WebSocket Server v0.1.0");
     resp.setSessionId(session->session_id);
     resp.setExtranoncePrefix(capnp::Data::Reader(session->extranonce_prefix.data(), session->extranonce_prefix.size()));
     resp.setInitialTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
     resp.setMaxScriptSigLen(100);
 
-    // Apply negotiated sovereignty profile
-    resp.setPayoutsPolicy(session->delegate_payouts
-        ? stratum::capnp::DelegationPolicy::SERVER_MANAGED
-        : stratum::capnp::DelegationPolicy::CLIENT_MANAGED);
-    resp.setScriptSigPolicy(session->delegate_scriptsig
-        ? stratum::capnp::DelegationPolicy::SERVER_MANAGED
-        : stratum::capnp::DelegationPolicy::CLIENT_MANAGED);
-    resp.setVotingPolicy(session->delegate_voting
-        ? stratum::capnp::DelegationPolicy::SERVER_MANAGED
-        : stratum::capnp::DelegationPolicy::CLIENT_MANAGED);
-
     auto flat = capnp::messageToFlatArray(msg);
-    return ws.send(flat.asBytes()).attach(kj::mv(flat));
+    auto send_resp = ws.send(flat.asBytes()).attach(kj::mv(flat));
+
+    // Deliver cached candidate template immediately upon registration
+    std::vector<uint8_t> current_job;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        current_job = m_current_job;
+    }
+    if (!current_job.empty()) {
+        return send_resp.then([&ws, job = std::move(current_job)]() mutable {
+            kj::ArrayPtr<const kj::byte> slice(reinterpret_cast<const kj::byte*>(job.data()), job.size());
+            return ws.send(slice).attach(kj::mv(job));
+        });
+    }
+
+    return send_resp;
 }
 
 kj::Promise<void> StratumWsServer::handleSubmitShare(
@@ -200,7 +216,12 @@ kj::Promise<void> StratumWsServer::handleSubmitShare(
     std::shared_ptr<ClientSession> session,
     const stratum::capnp::SubmitShare::Reader& share) {
 
-    (void)session;
+    bool accepted = true;
+    bool block_found = false;
+    if (m_share_callback) {
+        accepted = m_share_callback(share, session);
+        block_found = accepted;
+    }
 
     // Reconstruct response
     capnp::MallocMessageBuilder msg;
@@ -209,15 +230,54 @@ kj::Promise<void> StratumWsServer::handleSubmitShare(
 
     resp.setShareId(share.getShareId());
     resp.setJobId(share.getJobId());
-    resp.setStatus(stratum::capnp::ShareStatus::ACCEPTED);
-    resp.setReason("valid-share");
-    resp.setBlockFound(false);
+    resp.setStatus(accepted ? stratum::capnp::ShareStatus::ACCEPTED : stratum::capnp::ShareStatus::LOW_DIFFICULTY);
+    resp.setReason(accepted ? "valid-share" : "low-difficulty");
+    resp.setBlockFound(block_found);
 
     auto flat = capnp::messageToFlatArray(msg);
     return ws.send(flat.asBytes()).attach(kj::mv(flat));
 }
 
+void StratumWsServer::setCurrentJob(std::vector<uint8_t> job_bytes) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_current_job = std::move(job_bytes);
+}
+
+std::vector<uint8_t> StratumWsServer::getCurrentJob() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_current_job;
+}
+
+void StratumWsServer::queueBroadcast(std::vector<uint8_t> job_bytes) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_current_job = job_bytes;
+    m_pending_broadcasts.push_back(std::move(job_bytes));
+}
+
+void StratumWsServer::processPendingBroadcasts() {
+    std::vector<std::vector<uint8_t>> pending;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_pending_broadcasts.empty()) return;
+        pending = std::move(m_pending_broadcasts);
+        m_pending_broadcasts.clear();
+    }
+    for (const auto& job : pending) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (auto& [sid, session] : m_sessions) {
+            (void)sid;
+            if (session->ws != nullptr) {
+                kj::ArrayPtr<const kj::byte> slice(reinterpret_cast<const kj::byte*>(job.data()), job.size());
+                session->ws->send(slice).detach([](kj::Exception&&) {});
+            }
+        }
+    }
+}
+
 kj::Promise<void> StratumWsServer::broadcastMiningJob(const std::vector<uint8_t>& serialized_capnp_job) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_current_job = serialized_capnp_job;
+
     kj::Vector<kj::Promise<void>> sends;
     for (auto& [sid, session] : m_sessions) {
         (void)sid;
@@ -230,14 +290,16 @@ kj::Promise<void> StratumWsServer::broadcastMiningJob(const std::vector<uint8_t>
 }
 
 size_t StratumWsServer::activeClientCount() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
     return m_sessions.size();
 }
 
 std::string StratumWsServer::generatePrometheusMetrics() const {
+    size_t count = activeClientCount();
     std::ostringstream oss;
     oss << "# HELP stratum_ws_connected_clients Number of active connected WebSocket miners\n"
         << "# TYPE stratum_ws_connected_clients gauge\n"
-        << "stratum_ws_connected_clients " << m_sessions.size() << "\n";
+        << "stratum_ws_connected_clients " << count << "\n";
     return oss.str();
 }
 

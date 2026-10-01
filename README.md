@@ -1,31 +1,37 @@
-# Stratum-WS (`stratum-wsd`)
+# Stratum Local (`stratum-locald`)
 
-> **Binary WebSocket Mining Protocol with Cap'n Proto Serialization & Consensus Pre-Validation**
+> **Binary Mining Protocol for Local Networks with Cap'n Proto Serialization & Consensus Pre-Validation**
 
-`stratum-ws` is the reference implementation and tooling repository for the **Stratum-WS** mining protocol specified in [BIP: Stratum-WS (`bip-stratum-ws.md`)](file:///home/mutatrum/workspace-mut/bips/bip-stratum-ws.md).
+`stratum-local` is the reference implementation and companion daemon repository for the **Stratum Local** mining protocol specified in [BIP: Stratum Local (`bip-stratum-local.md`)](file:///home/mutatrum/workspace-mut/bips/bip-stratum-local.md).
 
-It bridges Bitcoin Core v32+ multiprocess Cap'n Proto IPC (`interfaces::Mining` via `mining.capnp`) to autonomous local miners (such as the Bitaxe, ESP32 microcontrollers, and ASIC control boards) over a single binary WebSocket port.
+It bridges Bitcoin Core v32+ (and v31.1) multiprocess Cap'n Proto IPC (`interfaces::Mining` via `mining.capnp`) to autonomous local miners (such as the Bitaxe, ESP32 microcontrollers, and ASIC control boards) using a lightweight binary protocol.
 
 ---
 
 ## Key Features
 
-* **Single-Port WebSocket Transport (RFC 6455):** Uses port `8336` (`ws://`) or `8337` (`wss://`) with subprotocol `stratum-ws.capnp.v1`. No multi-port routing or complex firewall setups.
+* **Default Transport: Direct Framed TCP (`stratum+tcp://`):** Uses port `8336` (cleartext LAN) or `8337` (`stratum+tcp+tls://`) with a simple 4-byte big-endian length prefix and unpacked Cap'n Proto messages. No HTTP upgrade handshake or WebSocket frame masking required.
+* **Optional Multicast Job Distribution (`stratum+mcast://`):** UDP multicast job distribution fits an entire candidate block template into a single ~800–850 byte datagram for $\mathcal{O}(1)$ distribution across dense mining farms.
+* **Optional WebSocket Transport (Appendix A):** Binary WebSocket binding (`stratum+ws://`, `stratum+wss://`) with subprotocol `stratum-local.capnp.v1` for browser dashboards and HTTP proxy environments.
 * **Cap'n Proto Zero-Copy Serialization:** Embedded-friendly binary schema that eliminates JSON heap fragmentation, ASCII string parsing, and hexadecimal decoding on microcontrollers.
-* **Negotiated Sovereignty Profile:** Open candidate block templates by default, with optional delegation for payouts, graffiti, or soft fork voting. Solves the "20-Miner Farm" problem with zero-configuration cold storage injection.
+* **Open & Delegated Templates:** Autonomous miners can specify custom payout addresses and soft-fork versionbits, while fleet managers can configure centralized cold-storage payouts with `unallocatedRewardSats = 0`.
 * **Consensus Pre-Validation:** Leverages Bitcoin Core's `Mining.checkBlock(checkPow = false)` IPC interface to validate custom coinbase constructions, BIP 34 height commitments, and BIP 141 SegWit commitments on lower-difficulty shares before a block is solved.
 * **Non-Custodial Fee & Output Injection:** Intermediary proxies and pools can inject mandatory fee payouts with $\mathcal{O}(1)$ computational complexity (0 SHA-256 hashes, 0 Merkle recalculations).
 * **Stateless Rolling Counter (LEB128):** Disjoint extranonce search spaces across all fleet devices without static wire range reservation.
-* **Single MTU Efficiency:** All candidate mining jobs fit within ~804–844 bytes ($\le 58\%$ of standard 1,448-byte TCP MSS), preventing network fragmentation and Wi-Fi packet assembly jitter.
+* **Single MTU Efficiency:** All candidate mining jobs fit within ~800–850 bytes ($\le 58\%$ of standard 1,448-byte TCP MSS), preventing network fragmentation and Wi-Fi packet assembly jitter.
 
 ---
 
 ## Repository Structure
 
-* [`proto/stratum.capnp`](file:///home/mutatrum/workspace-mut/stratum-ws/proto/stratum.capnp): Canonical Cap'n Proto wire protocol definition.
-* [`IMPLEMENTATION_PLAN.md`](file:///home/mutatrum/workspace-mut/stratum-ws/IMPLEMENTATION_PLAN.md): Detailed 6-phase engineering implementation plan, subsystem specifications, and test matrix for `stratum-wsd`.
-* `src/`: C++20 reference companion daemon (`stratum-wsd`) source code *(in development)*.
-* `tests/`: Unit tests, Python regtest integration suite, and fuzz targets.
+* [`proto/stratum.capnp`](proto/stratum.capnp): Canonical Cap'n Proto wire protocol definition conforming to `bip-stratum-local`.
+* `include/stratum-local/`: Public C++ headers (`tcp_server.h`, `mining_client.h`, `common.h`).
+* `src/net/`: Direct Framed TCP server (`tcp_server.cpp`) and WebSocket server (`ws_server.cpp`).
+* `src/ipc/`: Bitcoin Core IPC bridge (`mining_client.cpp`).
+* `src/main.cpp`: Main companion daemon executable (`stratum-locald`).
+* `tools/stratum_miner_sim.cpp`: Simulated hardware miner client for testing and verification.
+* `tests/unit/`: Unit test suite (Cap'n Proto wire serialization, TCP server, WebSocket server, IPC bridge, varints).
+* `tests/regtest/`: Python regtest integration suite with Bitcoin Core multiprocess node.
 
 ---
 
@@ -37,12 +43,7 @@ It bridges Bitcoin Core v32+ multiprocess Cap'n Proto IPC (`interfaces::Mining` 
 * Cap'n Proto compiler and C++ runtime (`capnproto`, `libcapnp-dev`)
 * OpenSSL (`libssl-dev`)
 
-### Compiling the Schema
-```bash
-capnp compile -I/usr/include -oc++ proto/stratum.capnp
-```
-
-### Building the Daemon
+### Compiling & Testing
 ```bash
 mkdir -p build && cd build
 cmake .. -DCMAKE_BUILD_TYPE=Release
@@ -50,12 +51,16 @@ cmake --build . -j$(nproc)
 ctest --output-on-failure
 ```
 
+### Running Regtest Integration Test
+```bash
+python3 tests/regtest/01_solo_mining_regtest.py
+```
+
 ---
 
 ## Documentation & Specification
 
-* **Protocol Specification:** [bip-stratum-ws.md](file:///home/mutatrum/workspace-mut/bips/bip-stratum-ws.md)
-* **Implementation Roadmap:** [IMPLEMENTATION_PLAN.md](file:///home/mutatrum/workspace-mut/stratum-ws/IMPLEMENTATION_PLAN.md)
+* **Protocol Specification:** [bip-stratum-local.md](file:///home/mutatrum/workspace-mut/bips/bip-stratum-local.md)
 * **Upstream Bitcoin Core IPC:** [interfaces::Mining](file:///home/mutatrum/workspace-mut/bitcoin/src/ipc/capnp/mining.capnp)
 
 ---

@@ -81,3 +81,8 @@ private:
 };
 
 } // namespace stratum_ws
+
+namespace stratum_local {
+    using stratum_ws::MiningClient;
+    using stratum_ws::MiningJobData;
+}

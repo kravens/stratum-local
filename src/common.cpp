@@ -5,7 +5,7 @@
 #include <sstream>
 #include <algorithm>
 
-namespace stratum_ws {
+namespace stratum_local {
 
 // ==============================================================================
 // 1. LEB128 (7-Bit Continuation Varint)
@@ -131,4 +131,4 @@ std::vector<uint8_t> from_hex(std::string_view hex) {
     return bytes;
 }
 
-} // namespace stratum_ws
+} // namespace stratum_local

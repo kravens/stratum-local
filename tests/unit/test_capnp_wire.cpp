@@ -91,9 +91,6 @@ void test_register_and_share_cycle() {
         req.setUserIdentity("axe-worker-01");
         req.setNominalHashRate(500e9f); // 500 GH/s
         req.setVendor("Bitaxe Ultra");
-        req.setDelegatePayouts(true);
-        req.setDelegateScriptSig(false);
-        req.setDelegateVoting(true);
 
         auto words = capnp::messageToFlatArray(msg);
         ::capnp::FlatArrayMessageReader reader(words);
@@ -101,8 +98,7 @@ void test_register_and_share_cycle() {
         assert(read_root.isRegisterRequest());
         auto r = read_root.getRegisterRequest();
         assert(r.getUserIdentity() == "axe-worker-01");
-        assert(r.getDelegatePayouts() == true);
-        assert(r.getDelegateScriptSig() == false);
+        assert(r.getVendor() == "Bitaxe Ultra");
     }
 
     // 2. RegisterResponse
@@ -110,6 +106,8 @@ void test_register_and_share_cycle() {
         ::capnp::MallocMessageBuilder msg;
         auto root = msg.initRoot<stratum::capnp::StratumMessage>();
         auto resp = root.initRegisterResponse();
+        resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
+        resp.setReason("Stratum Local Server v0.1.0");
         resp.setSessionId(42);
         
         // 1-byte assigned prefix (LEB128 for first worker: 0x01)
@@ -120,17 +118,14 @@ void test_register_and_share_cycle() {
         target[30] = 0x01;
         resp.setInitialTarget(::capnp::Data::Reader(target.data(), target.size()));
         resp.setMaxScriptSigLen(100);
-        resp.setPayoutsPolicy(stratum::capnp::DelegationPolicy::SERVER_MANAGED);
-        resp.setScriptSigPolicy(stratum::capnp::DelegationPolicy::CLIENT_MANAGED);
-        resp.setVotingPolicy(stratum::capnp::DelegationPolicy::SERVER_MANAGED);
 
         auto words = capnp::messageToFlatArray(msg);
         ::capnp::FlatArrayMessageReader reader(words);
         auto read_root = reader.getRoot<stratum::capnp::StratumMessage>();
         assert(read_root.isRegisterResponse());
         auto r = read_root.getRegisterResponse();
+        assert(r.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
         assert(r.getSessionId() == 42);
-        assert(r.getPayoutsPolicy() == stratum::capnp::DelegationPolicy::SERVER_MANAGED);
         assert(r.getExtranoncePrefix().size() == 1);
     }
 

@@ -22,10 +22,6 @@ struct ClientSession {
     std::vector<uint8_t> extranonce_prefix;
     std::array<uint8_t, 32> target{};
 
-    bool delegate_payouts{true};
-    bool delegate_scriptsig{true};
-    bool delegate_voting{true};
-
     kj::WebSocket* ws{nullptr};
 };
 
@@ -51,11 +47,26 @@ public:
     // Broadcast a new mining job to all connected active clients
     kj::Promise<void> broadcastMiningJob(const std::vector<uint8_t>& serialized_capnp_job);
 
+    // Thread-safe broadcast queuing and processing on the event loop thread
+    void queueBroadcast(std::vector<uint8_t> job_bytes);
+    void processPendingBroadcasts();
+
+    // Cache latest block template for instant delivery to new registrants
+    void setCurrentJob(std::vector<uint8_t> job_bytes);
+    std::vector<uint8_t> getCurrentJob() const;
+
+    // Optional share submission callback
+    using ShareCallback = std::function<bool(const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<ClientSession> session)>;
+    void setShareCallback(ShareCallback cb) { m_share_callback = std::move(cb); }
+
     // Number of active connected WebSocket miners
     size_t activeClientCount() const;
 
     // Metrics for Prometheus (/metrics)
     std::string generatePrometheusMetrics() const;
+
+    // Header table for HttpServer binding
+    const kj::HttpHeaderTable& getHeaderTable() const { return *m_header_table; }
 
 private:
     uint16_t m_port;
@@ -65,8 +76,12 @@ private:
 
     std::atomic<uint64_t> m_next_client_id{1};
 
-    // Client session registry
+    // Client session registry & current job
+    mutable std::mutex m_mutex;
     std::unordered_map<uint32_t, std::shared_ptr<ClientSession>> m_sessions;
+    std::vector<uint8_t> m_current_job;
+    std::vector<std::vector<uint8_t>> m_pending_broadcasts;
+    ShareCallback m_share_callback;
 
     // Handle an individual established WebSocket connection
     kj::Promise<void> handleConnection(kj::Own<kj::WebSocket> ws, uint32_t session_id);

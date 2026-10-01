@@ -1,0 +1,91 @@
+#pragma once
+
+#include "stratum-local/common.h"
+#include "proto/stratum.capnp.h"
+
+#include <kj/async-io.h>
+#include <capnp/message.h>
+#include <capnp/serialize.h>
+
+#include <unordered_map>
+#include <memory>
+#include <atomic>
+#include <mutex>
+#include <functional>
+#include <vector>
+#include <array>
+#include <string>
+
+namespace stratum_local {
+
+// 4-byte big-endian framing constants (BIP Section 9.1 & 11)
+constexpr size_t MAX_FRAME_SIZE = 64 * 1024; // 64 KiB DoS bound
+
+struct ClientSession {
+    uint32_t session_id{0};
+    std::string user_identity;
+    float nominal_hash_rate{0.0f};
+    std::string vendor;
+    std::vector<uint8_t> extranonce_prefix;
+    std::array<uint8_t, 32> target{};
+    kj::AsyncIoStream* stream{nullptr};
+};
+
+class StratumTcpServer {
+public:
+    explicit StratumTcpServer(uint16_t port = 8336);
+    ~StratumTcpServer();
+
+    // Accept and register a new TCP stream
+    kj::Promise<void> acceptSession(kj::Own<kj::AsyncIoStream> stream);
+
+    // Handle an accepted raw TCP connection loop
+    kj::Promise<void> handleConnection(kj::Own<kj::AsyncIoStream> stream, uint32_t session_id);
+
+    // Cache latest block template for instant delivery to new registrants
+    void setCurrentJob(std::vector<uint8_t> job_bytes);
+    std::vector<uint8_t> getCurrentJob() const;
+
+    // Thread-safe broadcast queuing and processing on the event loop thread
+    void queueBroadcast(std::vector<uint8_t> serialized_job);
+    void processPendingBroadcasts();
+
+    // Share submission callback
+    using ShareCallback = std::function<bool(const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<ClientSession> session)>;
+    void setShareCallback(ShareCallback cb) { m_share_callback = std::move(cb); }
+
+    size_t activeClientCount() const;
+    std::string generatePrometheusMetrics() const;
+
+    // Send a length-prefixed frame to a stream
+    static kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, const void* data, size_t size);
+    static kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, capnp::MessageBuilder& msg);
+
+private:
+    uint16_t m_port;
+    std::atomic<uint64_t> m_next_client_id{1};
+
+    mutable std::mutex m_mutex;
+    std::unordered_map<uint32_t, std::shared_ptr<ClientSession>> m_sessions;
+    std::vector<uint8_t> m_current_job;
+    std::vector<std::vector<uint8_t>> m_pending_broadcasts;
+    ShareCallback m_share_callback;
+
+    // Message dispatch
+    kj::Promise<void> dispatchMessage(
+        kj::AsyncIoStream& stream,
+        std::shared_ptr<ClientSession> session,
+        kj::ArrayPtr<const capnp::word> words);
+
+    kj::Promise<void> handleRegister(
+        kj::AsyncIoStream& stream,
+        std::shared_ptr<ClientSession> session,
+        const stratum::capnp::RegisterRequest::Reader& req);
+
+    kj::Promise<void> handleSubmitShare(
+        kj::AsyncIoStream& stream,
+        std::shared_ptr<ClientSession> session,
+        const stratum::capnp::SubmitShare::Reader& share);
+};
+
+} // namespace stratum_local

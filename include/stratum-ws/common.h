@@ -9,7 +9,7 @@
 #include <string_view>
 #include <optional>
 
-namespace stratum_ws {
+namespace stratum_local {
 
 // ==============================================================================
 // 1. LEB128 (7-Bit Continuation Varint) Encoding & Decoding
@@ -75,4 +75,8 @@ bool check_target(const std::array<uint8_t, 32> &hash,
 std::string to_hex(std::span<const uint8_t> bytes);
 std::vector<uint8_t> from_hex(std::string_view hex);
 
-} // namespace stratum_ws
+} // namespace stratum_local
+
+namespace stratum_ws {
+    using namespace stratum_local;
+}

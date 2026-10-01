@@ -19,3 +19,9 @@ add_test(NAME test_ws_server COMMAND test_ws_server)
 add_executable(test_mining_client unit/test_mining_client.cpp)
 target_link_libraries(test_mining_client PRIVATE stratum_common stratum_proto)
 add_test(NAME test_mining_client COMMAND test_mining_client)
+
+# 5. Direct Framed TCP Server Lifecycle Tests
+add_executable(test_tcp_server unit/test_tcp_server.cpp)
+target_link_libraries(test_tcp_server PRIVATE stratum_common stratum_proto)
+add_test(NAME test_tcp_server COMMAND test_tcp_server)
+

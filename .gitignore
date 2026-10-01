@@ -23,6 +23,12 @@ CTestTestfile.cmake
 *.swp
 *~
 
-# Test logs
+# Python artifacts
+__pycache__/
+*.pyc
+
+# Test logs & runtime data
 Testing/
 *.log
+tests/regtest/data/
+

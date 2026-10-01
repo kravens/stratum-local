@@ -44,9 +44,6 @@ void test_websocket_session_lifecycle() {
         reg_req.setUserIdentity("axe-worker-01");
         reg_req.setNominalHashRate(500e9f); // 500 GH/s
         reg_req.setVendor("Bitaxe Ultra");
-        reg_req.setDelegatePayouts(true);
-        reg_req.setDelegateScriptSig(true);
-        reg_req.setDelegateVoting(true);
 
         auto flat_reg = capnp::messageToFlatArray(reg_msg);
         client_ws->send(flat_reg.asBytes()).wait(waitScope);
@@ -62,8 +59,8 @@ void test_websocket_session_lifecycle() {
         auto stratum_msg = reader.getRoot<stratum::capnp::StratumMessage>();
         assert(stratum_msg.isRegisterResponse());
         auto reg_resp = stratum_msg.getRegisterResponse();
+        assert(reg_resp.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
         assert(reg_resp.getSessionId() == 1);
-        assert(reg_resp.getPayoutsPolicy() == stratum::capnp::DelegationPolicy::SERVER_MANAGED);
         assert(reg_resp.getExtranoncePrefix().size() > 0);
         std::cout << "  [PASS] RegisterRequest / RegisterResponse roundtrip." << std::endl;
     }
