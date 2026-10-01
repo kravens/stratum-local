@@ -1,0 +1,144 @@
+# Copyright (c) 2026 The Stratum Local Authors
+# Distributed under the MIT software license, see the accompanying
+# file COPYING or http://www.opensource.org/licenses/mit-license.php.
+
+@0xbf812c39e2a4a701;
+
+using Cxx = import "/capnp/c++.capnp";
+$Cxx.namespace("stratum::capnp");
+
+# ==============================================================================
+# Top-Level Envelope (Single-Port Message Framing)
+# ==============================================================================
+
+struct StratumMessage {
+    union {
+        registerRequest  @0 :RegisterRequest;
+        registerResponse @1 :RegisterResponse;
+        miningJob        @2 :MiningJob;
+        submitShare      @3 :SubmitShare;
+        shareResponse    @4 :ShareResponse;
+        setTarget        @5 :SetTarget;
+    }
+}
+
+# ==============================================================================
+# 1. Registration (Worker Handshake & Extranonce Prefix Negotiation)
+# ==============================================================================
+
+struct RegisterRequest {
+    userIdentity      @0 :Text;     # Application-defined worker or account identifier (e.g. "axe01")
+                                    # (SV2: user_identity)
+    nominalHashRate   @1 :Float32;  # Estimated device hashrate in Hashes/sec (for initial vardiff)
+                                    # (SV2: nominal_hash_rate)
+    vendor            @2 :Text;     # Hardware model identifier (e.g. "Bitaxe Ultra", "BM1366")
+                                    # (SV2: vendor)
+}
+
+struct RegisterResponse {
+    status            @0 :RegisterStatus;
+    reason            @1 :Text;     # Server banner on success or error explanation on failure
+    sessionId         @2 :UInt32;   # Monotonic connection session identifier (valid if status == accepted)
+    extranoncePrefix  @3 :Data;     # Unique session extranonce prefix assigned to device (valid if status == accepted)
+                                    # (Opaque binary; guarantees zero work collision across fleet)
+                                    # (SV1: extranonce1, SV2: extranonce_prefix)
+    initialTarget     @4 :Data;     # 32-byte initial difficulty target (LE) (valid if status == accepted)
+                                    # (SV2: target)
+    maxScriptSigLen   @5 :UInt8 = 100; # Total scriptSig budget ceiling (BIP 34 standardness)
+}
+
+enum RegisterStatus {
+    accepted          @0;           # Registration accepted; session active
+    rejected          @1;           # Generic registration rejection
+    unauthorized      @2;           # Invalid worker credentials or unrecognized user
+    capacityExceeded  @3;           # Prefix space or maximum worker capacity exhausted
+    otherError        @4;
+}
+
+# ==============================================================================
+# 2. Work Distribution (The Decomposed Open Template)
+# ==============================================================================
+
+struct MiningJob {
+    jobId                 @0 :UInt64;   # Monotonic job sequence ID (SV1: job_id, SV2: job_id)
+    cleanJobs             @1 :Bool;     # True = New chain tip, drop work queue immediately!
+                                        # False = Minor fee update, finish current nonce slice
+                                        # (SV1: clean_jobs)
+    versionRollingMask    @2 :UInt32;   # Allowed rollable version bits (BIP 320 Overt AsicBoost + voting)
+                                        # (SV2: version_rolling_allowed_bits)
+
+    # --- Header Consensus Fields ---
+    version               @3 :UInt32;   # Base block version (little-endian) (SV1/SV2: version)
+    prevHash              @4 :Data;     # 32-byte previous block hash (SV1: prevhash, SV2: prev_hash)
+    nbits                 @5 :UInt32;   # Network difficulty target in compact format (SV1/SV2: nbits)
+    minNtime              @6 :UInt32;   # Minimum allowable block timestamp (unix seconds) (SV2: min_ntime)
+    height                @7 :UInt32;   # Block height being mined
+
+    # --- Merkle Path ---
+    merklePath            @8 :List(Data);
+                                        # Array of 32-byte intermediate transaction hashes
+                                        # (Ordered from deepest leaf to Merkle root)
+                                        # (SV1: merkle_branch, SV2: merkle_path)
+
+    # --- Decomposed Consensus Coinbase Constraints ---
+    unallocatedRewardSats @9 :UInt64;   # Remaining unallocated satoshis available for miner's payoutOutputs
+                                        # (Total block subsidy + fees minus sum of values in requiredOutputs)
+                                        # If 0: server manages payouts; miner submits empty payoutOutputs
+                                        # If > 0: miner specifies payoutOutputs up to this budget
+    scriptSigPrefix       @10 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
+    witnessReserved       @11 :Data;    # Mandatory BIP 141 32-byte witness commitment reserved value
+    requiredOutputs       @12 :List(Data);
+                                        # Mandatory consensus outputs serialized verbatim
+                                        # (Contains SegWit commitment: OP_RETURN 0xaa21a9ed..., pool fees, server payouts)
+}
+
+# ==============================================================================
+# 3. Share Submission (Proof-of-Work Verification)
+# ==============================================================================
+
+struct SubmitShare {
+    shareId           @0 :UInt32;   # Client sequence ID for ACK correlation (SV1: id, SV2: sequence_number)
+    jobId             @1 :UInt64;   # References MiningJob.jobId this solve was built upon (SV1/SV2: job_id)
+    
+    # --- Solved Block Header Fields ---
+    nonce             @2 :UInt32;   # Winning 32-bit nonce discovered by ASIC (SV1/SV2: nonce)
+    ntime             @3 :UInt32;   # Block timestamp used (within minNtime and skew window) (SV1/SV2: ntime)
+    version           @4 :UInt32;   # Rolled version bits used (SV1: version_bits, SV2: version)
+
+    # --- Miner's Coinbase Solution ---
+    extranonce        @5 :Data;     # Miner's rolled extranonce bytes + optional local graffiti (SV1: extranonce2, SV2: extranonce)
+    payoutOutputs     @6 :List(Data);
+                                    # Serialized Bitcoin TxOuts paying the miner
+                                    # (Sum of values must be <= unallocatedRewardSats; empty if unallocatedRewardSats == 0)
+}
+
+# ==============================================================================
+# 4. Share Feedback & Telemetry
+# ==============================================================================
+
+struct ShareResponse {
+    shareId           @0 :UInt32;   # Echoes SubmitShare.shareId (SV1: id, SV2: sequence_number)
+    jobId             @1 :UInt64;   # Echoes SubmitShare.jobId
+    status            @2 :ShareStatus;
+    reason            @3 :Text;     # Human-readable diagnostic description (e.g. "stale-prevhash")
+    blockFound        @4 :Bool;     # True if share met network nBits and was relayed as a block!
+}
+
+enum ShareStatus {
+    accepted          @0;           # Valid share accepted for accounting
+    staleShare        @1;           # Job replaced by new clean template (SV1: 21, SV2: stale-share)
+    duplicateShare    @2;           # Nonce already submitted (SV1: 22, SV2: duplicate-share)
+    lowDifficulty     @3;           # Share does not meet worker share target (SV1: 23, SV2: difficulty-too-low)
+    invalidCoinbase   @4;           # Coinbase violates reward, scriptSig, or consensus rules
+    invalidVersion    @5;           # Version roll exceeds versionRollingMask (SV2: invalid-version)
+    invalidTime       @6;           # Header ntime violates minNtime or exceeds timestamp forward skew
+    otherError        @7;
+}
+
+# ==============================================================================
+# 5. Difficulty Management (Vardiff)
+# ==============================================================================
+
+struct SetTarget {
+    target            @0 :Data;     # Exact 32-byte difficulty boundary (LE) (SV2: SetTarget.max_target)
+}
