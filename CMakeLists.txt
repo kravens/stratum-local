@@ -61,9 +61,46 @@ add_custom_command(
     VERBATIM
 )
 
-add_library(stratum_proto STATIC ${CAPNP_SRCS})
+set(BITCOIN_IPC_SCHEMAS
+    ${CAPNP_SCHEMA_DIR}/mp/proxy.capnp
+    ${CAPNP_SCHEMA_DIR}/bitcoin/common.capnp
+    ${CAPNP_SCHEMA_DIR}/bitcoin/echo.capnp
+    ${CAPNP_SCHEMA_DIR}/bitcoin/init.capnp
+    ${CAPNP_SCHEMA_DIR}/bitcoin/mining.capnp
+)
+
+set(BITCOIN_IPC_GEN_SRCS
+    ${CAPNP_GEN_DIR}/mp/proxy.capnp.c++
+    ${CAPNP_GEN_DIR}/mp/proxy.capnp.h
+    ${CAPNP_GEN_DIR}/bitcoin/common.capnp.c++
+    ${CAPNP_GEN_DIR}/bitcoin/common.capnp.h
+    ${CAPNP_GEN_DIR}/bitcoin/echo.capnp.c++
+    ${CAPNP_GEN_DIR}/bitcoin/echo.capnp.h
+    ${CAPNP_GEN_DIR}/bitcoin/init.capnp.c++
+    ${CAPNP_GEN_DIR}/bitcoin/init.capnp.h
+    ${CAPNP_GEN_DIR}/bitcoin/mining.capnp.c++
+    ${CAPNP_GEN_DIR}/bitcoin/mining.capnp.h
+)
+
+add_custom_command(
+    OUTPUT ${BITCOIN_IPC_GEN_SRCS}
+    COMMAND ${CAPNP_EXECUTABLE} compile
+            -I/usr/include
+            -I${CAPNP_SCHEMA_DIR}
+            --src-prefix=${CAPNP_SCHEMA_DIR}
+            -oc++:${CMAKE_CURRENT_BINARY_DIR}/proto
+            ${BITCOIN_IPC_SCHEMAS}
+    DEPENDS ${BITCOIN_IPC_SCHEMAS}
+    COMMENT "Compiling Bitcoin Core IPC Cap'n Proto schemas"
+    VERBATIM
+)
+
+add_library(stratum_proto STATIC ${CAPNP_SRCS} ${BITCOIN_IPC_GEN_SRCS})
 target_link_libraries(stratum_proto PUBLIC PkgConfig::CAPNP)
-target_include_directories(stratum_proto PUBLIC ${CMAKE_CURRENT_BINARY_DIR})
+target_include_directories(stratum_proto PUBLIC
+    ${CMAKE_CURRENT_BINARY_DIR}
+    ${CMAKE_CURRENT_BINARY_DIR}/proto
+)
 
 # Suppress conversion/pedantic warnings inside Cap'n Proto generated code
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -76,6 +113,7 @@ endif()
 add_library(stratum_common STATIC
     src/common.cpp
     src/net/ws_server.cpp
+    src/ipc/mining_client.cpp
 )
 
 target_include_directories(stratum_common PUBLIC
