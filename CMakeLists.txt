@@ -75,6 +75,7 @@ endif()
 # ------------------------------------------------------------------------------
 add_library(stratum_common STATIC
     src/common.cpp
+    src/net/ws_server.cpp
 )
 
 target_include_directories(stratum_common PUBLIC

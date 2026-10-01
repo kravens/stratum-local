@@ -9,3 +9,8 @@ add_test(NAME test_varint COMMAND test_varint)
 add_executable(test_capnp_wire unit/test_capnp_wire.cpp)
 target_link_libraries(test_capnp_wire PRIVATE stratum_common stratum_proto)
 add_test(NAME test_capnp_wire COMMAND test_capnp_wire)
+
+# 3. WebSocket Server Lifecycle & Dispatch Tests
+add_executable(test_ws_server unit/test_ws_server.cpp)
+target_link_libraries(test_ws_server PRIVATE stratum_common stratum_proto)
+add_test(NAME test_ws_server COMMAND test_ws_server)
