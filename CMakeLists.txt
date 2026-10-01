@@ -1,0 +1,96 @@
+cmake_minimum_required(VERSION 3.20)
+project(stratum-ws VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Export compile commands for IDE tooling
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# Strict warning flags
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(
+        -Wall
+        -Wextra
+        -Wpedantic
+        -Wconversion
+        -Wsign-conversion
+        -Wnon-virtual-dtor
+        -Wold-style-cast
+    )
+endif()
+
+# Dependencies
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(CAPNP REQUIRED IMPORTED_TARGET capnp capnp-rpc kj kj-async kj-http)
+find_package(OpenSSL REQUIRED)
+find_package(Threads REQUIRED)
+
+# Include directories
+include_directories(
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_BINARY_DIR}
+)
+
+# ------------------------------------------------------------------------------
+# 1. Cap'n Proto Wire Schema Compilation
+# ------------------------------------------------------------------------------
+find_program(CAPNP_EXECUTABLE capnp REQUIRED)
+find_program(CAPNPC_CXX_EXECUTABLE capnpc-c++ REQUIRED)
+
+set(CAPNP_SCHEMA_DIR ${CMAKE_CURRENT_SOURCE_DIR}/proto)
+set(CAPNP_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/proto)
+file(MAKE_DIRECTORY ${CAPNP_GEN_DIR})
+
+set(CAPNP_SRCS
+    ${CAPNP_GEN_DIR}/stratum.capnp.c++
+    ${CAPNP_GEN_DIR}/stratum.capnp.h
+)
+
+add_custom_command(
+    OUTPUT ${CAPNP_SRCS}
+    COMMAND ${CAPNP_EXECUTABLE} compile
+            -I/usr/include
+            -I${CAPNP_SCHEMA_DIR}
+            --src-prefix=${CAPNP_SCHEMA_DIR}
+            -oc++:${CMAKE_CURRENT_BINARY_DIR}/proto
+            ${CAPNP_SCHEMA_DIR}/stratum.capnp
+    DEPENDS ${CAPNP_SCHEMA_DIR}/stratum.capnp
+    COMMENT "Compiling Cap'n Proto schema: stratum.capnp"
+    VERBATIM
+)
+
+add_library(stratum_proto STATIC ${CAPNP_SRCS})
+target_link_libraries(stratum_proto PUBLIC PkgConfig::CAPNP)
+target_include_directories(stratum_proto PUBLIC ${CMAKE_CURRENT_BINARY_DIR})
+
+# Suppress conversion/pedantic warnings inside Cap'n Proto generated code
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(stratum_proto PRIVATE -Wno-conversion -Wno-sign-conversion -Wno-old-style-cast)
+endif()
+
+# ------------------------------------------------------------------------------
+# 2. Core Domain Library (stratum_common)
+# ------------------------------------------------------------------------------
+add_library(stratum_common STATIC
+    src/common.cpp
+)
+
+target_include_directories(stratum_common PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_BINARY_DIR}
+)
+
+target_link_libraries(stratum_common PUBLIC
+    stratum_proto
+    OpenSSL::Crypto
+    PkgConfig::CAPNP
+)
+
+# ------------------------------------------------------------------------------
+# 3. Testing (CTest)
+# ------------------------------------------------------------------------------
+enable_testing()
+
+add_subdirectory(tests)

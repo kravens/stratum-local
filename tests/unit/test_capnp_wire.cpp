@@ -1,0 +1,170 @@
+#include "proto/stratum.capnp.h"
+#include "stratum-ws/common.h"
+
+#include <capnp/message.h>
+#include <capnp/serialize.h>
+#include <cassert>
+#include <iostream>
+#include <vector>
+
+void test_mining_job_wire_size_and_mtu() {
+    std::cout << "[RUN] test_mining_job_wire_size_and_mtu..." << std::endl;
+
+    ::capnp::MallocMessageBuilder message;
+    auto root = message.initRoot<stratum::capnp::StratumMessage>();
+    auto job = root.initMiningJob();
+
+    job.setJobId(1042);
+    job.setCleanJobs(true);
+    job.setVersionRollingMask(0x1fffe000); // BIP 320 standard
+    job.setVersion(0x20000000);
+    
+    // 32-byte prevHash
+    std::array<uint8_t, 32> prev_hash = {0xaa, 0xbb, 0xcc};
+    job.setPrevHash(::capnp::Data::Reader(prev_hash.data(), prev_hash.size()));
+    
+    job.setNbits(0x17058a97);
+    job.setMinNtime(1700000000);
+    job.setHeight(840000);
+
+    // 14 Merkle branches (supporting 16,384 transactions)
+    auto merkle_path = job.initMerklePath(14);
+    for (size_t i = 0; i < 14; ++i) {
+        std::array<uint8_t, 32> branch_hash = {static_cast<uint8_t>(i + 1)};
+        merkle_path.set(static_cast<uint32_t>(i), ::capnp::Data::Reader(branch_hash.data(), branch_hash.size()));
+    }
+
+    job.setUnallocatedRewardSats(312500000ULL + 50000000ULL); // Subsidy + mempool fees
+
+    // BIP 34 height prefix
+    auto bip34 = stratum_ws::encode_bip34_height(840000);
+    job.setScriptSigPrefix(::capnp::Data::Reader(bip34.data(), bip34.size()));
+
+    // BIP 141 witness reserved
+    std::array<uint8_t, 32> witness_reserved = {0};
+    job.setWitnessReserved(::capnp::Data::Reader(witness_reserved.data(), witness_reserved.size()));
+
+    // Mandatory SegWit commitment output in requiredOutputs (38 bytes)
+    auto req_outs = job.initRequiredOutputs(1);
+    std::vector<uint8_t> segwit_out = {
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // 0 satoshis
+        0x26,                                           // scriptLen 38
+        0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed              // OP_RETURN 0xaa21a9ed...
+    };
+    segwit_out.resize(38, 0x11);
+    req_outs.set(0, ::capnp::Data::Reader(segwit_out.data(), segwit_out.size()));
+
+    // Serialize to flat array (simulating binary WebSocket frame)
+    kj::Array<capnp::word> words = capnp::messageToFlatArray(message);
+    size_t byte_size = words.asBytes().size();
+
+    std::cout << "  -> Serialized MiningJob wire size: " << byte_size << " bytes." << std::endl;
+
+    // Must be well within standard Ethernet TCP MSS (1,448 bytes)
+    assert(byte_size <= 1448);
+    // Typical expected size with 14 branches is ~800-850 bytes
+    assert(byte_size >= 750 && byte_size <= 900);
+
+    // Verify roundtrip deserialization
+    ::capnp::FlatArrayMessageReader reader(words);
+    auto read_root = reader.getRoot<stratum::capnp::StratumMessage>();
+    assert(read_root.isMiningJob());
+    auto read_job = read_root.getMiningJob();
+    assert(read_job.getJobId() == 1042);
+    assert(read_job.getCleanJobs() == true);
+    assert(read_job.getHeight() == 840000);
+    assert(read_job.getMerklePath().size() == 14);
+    assert(read_job.getRequiredOutputs().size() == 1);
+
+    std::cout << "  -> Single-packet MTU proof verified: " 
+              << (static_cast<double>(byte_size) * 100.0 / 1448.0) << "% of 1,448B MSS!" << std::endl;
+}
+
+void test_register_and_share_cycle() {
+    std::cout << "[RUN] test_register_and_share_cycle..." << std::endl;
+
+    // 1. RegisterRequest
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+        auto req = root.initRegisterRequest();
+        req.setUserIdentity("axe-worker-01");
+        req.setNominalHashRate(500e9f); // 500 GH/s
+        req.setVendor("Bitaxe Ultra");
+        req.setDelegatePayouts(true);
+        req.setDelegateScriptSig(false);
+        req.setDelegateVoting(true);
+
+        auto words = capnp::messageToFlatArray(msg);
+        ::capnp::FlatArrayMessageReader reader(words);
+        auto read_root = reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(read_root.isRegisterRequest());
+        auto r = read_root.getRegisterRequest();
+        assert(r.getUserIdentity() == "axe-worker-01");
+        assert(r.getDelegatePayouts() == true);
+        assert(r.getDelegateScriptSig() == false);
+    }
+
+    // 2. RegisterResponse
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+        auto resp = root.initRegisterResponse();
+        resp.setSessionId(42);
+        
+        // 1-byte assigned prefix (LEB128 for first worker: 0x01)
+        uint8_t prefix[1] = {0x01};
+        resp.setExtranoncePrefix(::capnp::Data::Reader(prefix, 1));
+        
+        std::array<uint8_t, 32> target = {0};
+        target[30] = 0x01;
+        resp.setInitialTarget(::capnp::Data::Reader(target.data(), target.size()));
+        resp.setMaxScriptSigLen(100);
+        resp.setPayoutsPolicy(stratum::capnp::DelegationPolicy::SERVER_MANAGED);
+        resp.setScriptSigPolicy(stratum::capnp::DelegationPolicy::CLIENT_MANAGED);
+        resp.setVotingPolicy(stratum::capnp::DelegationPolicy::SERVER_MANAGED);
+
+        auto words = capnp::messageToFlatArray(msg);
+        ::capnp::FlatArrayMessageReader reader(words);
+        auto read_root = reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(read_root.isRegisterResponse());
+        auto r = read_root.getRegisterResponse();
+        assert(r.getSessionId() == 42);
+        assert(r.getPayoutsPolicy() == stratum::capnp::DelegationPolicy::SERVER_MANAGED);
+        assert(r.getExtranoncePrefix().size() == 1);
+    }
+
+    // 3. SubmitShare & ShareResponse
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+        auto share = root.initSubmitShare();
+        share.setShareId(7);
+        share.setJobId(1042);
+        share.setNonce(0x12345678);
+        share.setNtime(1700000010);
+        share.setVersion(0x20000000);
+
+        uint8_t enonce[4] = {0x01, 0x02, 0x03, 0x04};
+        share.setExtranonce(::capnp::Data::Reader(enonce, 4));
+
+        auto words = capnp::messageToFlatArray(msg);
+        ::capnp::FlatArrayMessageReader reader(words);
+        auto read_root = reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(read_root.isSubmitShare());
+        auto s = read_root.getSubmitShare();
+        assert(s.getShareId() == 7);
+        assert(s.getNonce() == 0x12345678);
+        assert(s.getExtranonce().size() == 4);
+    }
+
+    std::cout << "  -> Registration and Share cycle roundtrip serialization passed!" << std::endl;
+}
+
+int main() {
+    test_mining_job_wire_size_and_mtu();
+    test_register_and_share_cycle();
+
+    std::cout << "[SUCCESS] test_capnp_wire completed successfully." << std::endl;
+    return 0;
+}
