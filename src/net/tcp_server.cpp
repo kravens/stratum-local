@@ -53,8 +53,7 @@ kj::Promise<void> StratumTcpServer::acceptSession(kj::Own<kj::AsyncIoStream> str
     size_t prefix_len = encode_varint7(client_num, prefix_buf);
     session->extranonce_prefix.assign(prefix_buf, prefix_buf + prefix_len);
 
-    std::fill(session->target.begin(), session->target.end(), 0x00);
-    session->target[30] = 0x01; // Initial difficulty target
+    session->target = target_from_nbits(0x207fffff); // Default target
 
     uint32_t sid = session->session_id;
     {
@@ -183,11 +182,9 @@ kj::Promise<void> StratumTcpServer::handleSubmitShare(
     std::shared_ptr<ClientSession> session,
     const stratum::capnp::SubmitShare::Reader& share) {
 
-    bool accepted = true;
-    bool block_found = false;
+    ShareResult result{stratum::capnp::ShareStatus::ACCEPTED, "valid-share", false};
     if (m_share_callback) {
-        accepted = m_share_callback(share, session);
-        block_found = accepted;
+        result = m_share_callback(share, session);
     }
 
     capnp::MallocMessageBuilder msg;
@@ -196,9 +193,9 @@ kj::Promise<void> StratumTcpServer::handleSubmitShare(
 
     resp.setShareId(share.getShareId());
     resp.setJobId(share.getJobId());
-    resp.setStatus(accepted ? stratum::capnp::ShareStatus::ACCEPTED : stratum::capnp::ShareStatus::LOW_DIFFICULTY);
-    resp.setReason(accepted ? "valid-share" : "low-difficulty");
-    resp.setBlockFound(block_found);
+    resp.setStatus(result.status);
+    resp.setReason(result.reason);
+    resp.setBlockFound(result.block_found);
 
     return writeFrame(stream, msg);
 }

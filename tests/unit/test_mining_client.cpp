@@ -190,8 +190,8 @@ void test_mining_client_ipc_flow() {
 
     // Verify checkBlock (consensus pre-validation)
     std::vector<uint8_t> dummy_block(100, 0x42);
-    bool check_res = client.checkBlock(dummy_block, false);
-    assert(check_res);
+    auto check_res = client.checkBlock(dummy_block, false);
+    assert(check_res.valid);
     std::cout << "  [PASS] checkBlock(checkPow = false) verified candidate block." << std::endl;
 
     // Verify submitSolution (auto-relay)

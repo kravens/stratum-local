@@ -55,6 +55,78 @@ std::array<uint8_t, 32> sha256d_pair(const std::array<uint8_t, 32> &left,
 // ==============================================================================
 
 /**
+ * Encodes a 64-bit integer into Bitcoin CompactSize format.
+ */
+void write_compact_size(uint64_t val, std::vector<uint8_t>& out);
+
+/**
+ * Decodes a Bitcoin CompactSize from a byte span.
+ */
+bool read_compact_size(std::span<const uint8_t> in, uint64_t& val, size_t& consumed);
+
+/**
+ * Converts compact nbits to 32-byte difficulty target (LE).
+ */
+std::array<uint8_t, 32> target_from_nbits(uint32_t nbits);
+
+/**
+ * Computes Merkle root by folding coinbase txid through intermediate Merkle branches.
+ */
+std::array<uint8_t, 32> fold_merkle_root(
+    const std::array<uint8_t, 32>& cb_txid,
+    const std::vector<std::array<uint8_t, 32>>& merkle_path);
+
+/**
+ * Serializes candidate legacy coinbase transaction (BIP Section 3.1).
+ */
+std::vector<uint8_t> assemble_legacy_coinbase(
+    std::span<const uint8_t> script_sig_prefix,
+    std::span<const uint8_t> extranonce_prefix,
+    std::span<const uint8_t> extranonce,
+    const std::vector<std::vector<uint8_t>>& payout_outputs,
+    const std::vector<std::vector<uint8_t>>& required_outputs);
+
+/**
+ * Serializes extended BIP 141 witness coinbase transaction (BIP Section 3.2).
+ */
+std::vector<uint8_t> assemble_extended_coinbase(
+    std::span<const uint8_t> script_sig_prefix,
+    std::span<const uint8_t> extranonce_prefix,
+    std::span<const uint8_t> extranonce,
+    const std::vector<std::vector<uint8_t>>& payout_outputs,
+    const std::vector<std::vector<uint8_t>>& required_outputs,
+    std::span<const uint8_t> witness_reserved);
+
+/**
+ * Assembles 80-byte candidate block header (BIP Section 3.4).
+ */
+std::array<uint8_t, 80> assemble_block_header(
+    uint32_t version,
+    const std::array<uint8_t, 32>& prev_hash,
+    const std::array<uint8_t, 32>& merkle_root,
+    uint32_t ntime,
+    uint32_t nbits,
+    uint32_t nonce);
+
+/**
+ * Assembles candidate serialized CBlock for consensus pre-validation.
+ */
+std::vector<uint8_t> assemble_raw_block(
+    const std::array<uint8_t, 80>& header,
+    uint64_t total_tx_count,
+    const std::vector<uint8_t>& extended_coinbase,
+    std::span<const uint8_t> raw_template_block,
+    size_t vtx1_offset);
+
+/**
+ * Computes validation caching key: SHA256(jobId || sessionId || payoutOutputs) (BIP Section 5.1).
+ */
+std::array<uint8_t, 32> compute_validation_key(
+    uint64_t job_id,
+    uint32_t session_id,
+    const std::vector<std::vector<uint8_t>>& payout_outputs);
+
+/**
  * Serializes a block height according to BIP 34 standard script format:
  * [op_push length] [little-endian height bytes]
  * (e.g. height 1 -> 0x01 0x01; height 500000 -> 0x03 0x20 0xa1 0x07)
@@ -80,3 +152,4 @@ std::vector<uint8_t> from_hex(std::string_view hex);
 namespace stratum_ws {
     using namespace stratum_local;
 }
+

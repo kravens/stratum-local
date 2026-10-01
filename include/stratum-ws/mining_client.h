@@ -30,6 +30,17 @@ struct MiningJobData {
     std::vector<uint8_t> witness_reserved;
     std::vector<std::vector<uint8_t>> required_outputs;
     std::vector<std::array<uint8_t, 32>> merkle_path;
+
+    // Consensus pre-validation template block data
+    std::vector<uint8_t> raw_template_block;
+    size_t vtx1_offset{0};
+    uint64_t total_tx_count{1};
+};
+
+struct CheckBlockResult {
+    bool valid{false};
+    std::string reason;
+    std::string debug;
 };
 
 class MiningClient {
@@ -51,8 +62,9 @@ public:
     void interruptWait();
 
     // Solution verification and submission
-    bool checkBlock(const std::vector<uint8_t>& raw_block, bool check_pow = false);
+    CheckBlockResult checkBlock(const std::vector<uint8_t>& raw_block, bool check_pow = false);
     bool submitSolution(uint32_t version, uint32_t timestamp, uint32_t nonce, const std::vector<uint8_t>& coinbase_tx);
+
 
 private:
     std::string m_socket_path;
@@ -85,4 +97,5 @@ private:
 namespace stratum_local {
     using stratum_ws::MiningClient;
     using stratum_ws::MiningJobData;
+    using stratum_ws::CheckBlockResult;
 }

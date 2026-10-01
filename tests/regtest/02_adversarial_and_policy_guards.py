@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""
+Test 02: Adversarial Security & Policy Guards (Stratum Local)
+============================================================
+Tests protocol defenses, consensus pre-validation, and policy boundaries:
+  1. Concurrent Miners & Non-Overlapping Extranonce Prefix Allocation.
+  2. ScriptSig Length Ceiling Guard (> 100 bytes -> INVALID_COINBASE).
+  3. BIP 320 Version Mask Violation Guard (Disallowed bits -> INVALID_VERSION).
+  4. nTime Rollback & Future Drift Guards (INVALID_TIME).
+  5. Script {0} Prohibition Guard (Empty scriptPubKey -> INVALID_COINBASE).
+  6. Reward Overclaim Guard (payoutOutputs > unallocatedRewardSats -> INVALID_COINBASE).
+  7. Baseline PoW Difficulty Guard (hash > target -> LOW_DIFFICULTY).
+  8. Stale Job Invalidation (Expired/unknown jobId -> STALE_SHARE).
+  9. BIP 320 Overt AsicBoost Valid Solution Relay (On-chain block verification).
+ 10. Autonomous Miner Custom Payout Output Verification (Subsidy mined on-chain).
+"""
+
+import sys
+import os
+import time
+import struct
+
+# Ensure framework is in path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from framework.constants import (
+    RPC_PORT, TCP_PORT, RPC_USER, RPC_PASS,
+    log_step, log_pass, log_fail, log_info,
+    GREEN, BOLD, RESET
+)
+from framework.btc_node import RegtestNode
+from framework.stratum_wsd_proc import StratumWsdProcess
+from framework.tcp_client import (
+    StratumLocalTcpClient, dsha256, fold_merkle_root,
+    target_from_nbits, write_compact_size, assemble_legacy_coinbase
+)
+
+# Stratum Local ShareStatus Enums (bip-stratum-local/stratum.capnp)
+SHARE_STATUS_ACCEPTED = 0
+SHARE_STATUS_STALE_SHARE = 1
+SHARE_STATUS_DUPLICATE_SHARE = 2
+SHARE_STATUS_LOW_DIFFICULTY = 3
+SHARE_STATUS_INVALID_COINBASE = 4
+SHARE_STATUS_INVALID_VERSION = 5
+SHARE_STATUS_INVALID_TIME = 6
+SHARE_STATUS_OTHER_ERROR = 7
+
+def run_test():
+    node = RegtestNode()
+    daemon = None
+    miner_a = None
+    miner_b = None
+
+    try:
+        # Step 1: Start Bitcoin Core and stratum-locald
+        log_step(1, "Starting Bitcoin Core with Multiprocess IPC")
+        ipc_sock = os.path.join(node.data_dir, "mining.sock")
+        node.start(clean_data=True, ipc_sock=ipc_sock)
+        node.init_chain(num_blocks=101)
+        log_pass("Bitcoin Core online at mature block height 101")
+
+        log_step(2, "Launching stratum-locald Companion Daemon")
+        daemon = StratumWsdProcess(ipc_sock=ipc_sock, tcp_port=TCP_PORT)
+        daemon.start()
+        log_pass(f"stratum-locald listening on Direct Framed TCP port {TCP_PORT}")
+
+        # Step 2: Concurrent Miners & Prefix Allocation
+        log_step(3, "Registering Concurrent Miners (Prefix Allocation)")
+        miner_a = StratumLocalTcpClient(port=TCP_PORT)
+        miner_a.connect()
+        ack_a = miner_a.register(user_identity="worker_A", vendor="Bitaxe Ultra")
+        assert ack_a["status"] == 0
+        assert len(ack_a["extranoncePrefix"]) > 0
+
+        miner_b = StratumLocalTcpClient(port=TCP_PORT)
+        miner_b.connect()
+        ack_b = miner_b.register(user_identity="worker_B", vendor="Bitaxe Supra")
+        assert ack_b["status"] == 0
+        assert len(ack_b["extranoncePrefix"]) > 0
+
+        assert ack_a["sessionId"] != ack_b["sessionId"], "Session IDs must be unique!"
+        assert ack_a["extranoncePrefix"] != ack_b["extranoncePrefix"], "Extranonce prefixes must not collide!"
+        log_pass(f"Assigned non-overlapping prefixes: Worker A={ack_a['extranoncePrefix'].hex()}, Worker B={ack_b['extranoncePrefix'].hex()}")
+
+        job1 = miner_a.recv_job()
+        miner_b.recv_job() # drain initial job on miner B
+        log_pass(f"Received initial candidate template: jobId={job1['jobId']}, height={job1['height']}")
+
+        # Step 3: Adversarial Test 1 - ScriptSig Length Ceiling (> 100 bytes)
+        log_step(4, "Adversarial Test 1: ScriptSig Length Ceiling (> 100 bytes)")
+        oversized_extranonce = b"\xaa" * 105
+        ack_ss = miner_a.submit_share(
+            share_id=1,
+            job_id=job1["jobId"],
+            nonce=0x1234,
+            ntime=job1["minNtime"],
+            version=job1["version"],
+            extranonce=oversized_extranonce
+        )
+        assert ack_ss["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE (4), got {ack_ss['status']}"
+        log_pass("Verified policy guard: Oversized scriptSig rejected with INVALID_COINBASE!")
+
+        # Step 4: Adversarial Test 2 - BIP 320 Version Mask Violation
+        log_step(5, "Adversarial Test 2: BIP 320 Version Mask Violation Guard")
+        illegal_version = job1["version"] ^ 0x20000000  # altering bits outside 0x1fffe000 mask
+        ack_ver = miner_a.submit_share(
+            share_id=2,
+            job_id=job1["jobId"],
+            nonce=0x1234,
+            ntime=job1["minNtime"],
+            version=illegal_version,
+            extranonce=b"\x01\x02\x03\x04"
+        )
+        assert ack_ver["status"] == SHARE_STATUS_INVALID_VERSION, f"Expected INVALID_VERSION (5), got {ack_ver['status']}"
+        log_pass("Verified policy guard: Version roll exceeding mask rejected with INVALID_VERSION!")
+
+        # Step 5: Adversarial Test 3 - nTime Bounds Guards (Past & Future)
+        log_step(6, "Adversarial Test 3: nTime Bounds Guards (Past & Future Drift)")
+        old_time = job1["minNtime"] - 100
+        ack_old = miner_a.submit_share(
+            share_id=3,
+            job_id=job1["jobId"],
+            nonce=0x1234,
+            ntime=old_time,
+            version=job1["version"],
+            extranonce=b"\x01\x02\x03\x04"
+        )
+        assert ack_old["status"] == SHARE_STATUS_INVALID_TIME, f"Expected INVALID_TIME (6), got {ack_old['status']}"
+        log_pass("Verified policy guard: Timestamp older than minNtime rejected with INVALID_TIME!")
+
+        future_time = int(time.time()) + 8000  # > 7200s forward drift
+        ack_future = miner_a.submit_share(
+            share_id=4,
+            job_id=job1["jobId"],
+            nonce=0x1234,
+            ntime=future_time,
+            version=job1["version"],
+            extranonce=b"\x01\x02\x03\x04"
+        )
+        assert ack_future["status"] == SHARE_STATUS_INVALID_TIME, f"Expected INVALID_TIME (6), got {ack_future['status']}"
+        log_pass("Verified policy guard: Timestamp exceeding 7200s future skew rejected with INVALID_TIME!")
+
+        # Step 6: Adversarial Test 4 - Script {0} Prohibition Guard
+        log_step(7, "Adversarial Test 4: Script {0} Prohibition Guard (Empty scriptPubKey)")
+        empty_spk_out = bytearray()
+        empty_spk_out += struct.pack("<Q", 100000000) # 1 BTC
+        empty_spk_out += write_compact_size(0)         # 0-length scriptPubKey!
+        ack_s0 = miner_a.submit_share(
+            share_id=5,
+            job_id=job1["jobId"],
+            nonce=0x1234,
+            ntime=job1["minNtime"],
+            version=job1["version"],
+            extranonce=b"\x01\x02\x03\x04",
+            payout_outputs=[bytes(empty_spk_out)]
+        )
+        assert ack_s0["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE (4), got {ack_s0['status']}"
+        log_pass("Verified policy guard: Empty scriptPubKey rejected with INVALID_COINBASE!")
+
+        # Step 7: Adversarial Test 5 - Reward Overclaim Guard
+        log_step(8, "Adversarial Test 5: Reward Overclaim Guard")
+        overclaim_val = job1["unallocatedRewardSats"] + 5000000000 # claiming extra 50 BTC!
+        overclaim_spk = b"\x00\x14" + (b"\x11" * 20)
+        overclaim_out = bytearray()
+        overclaim_out += struct.pack("<Q", overclaim_val)
+        overclaim_out += write_compact_size(len(overclaim_spk))
+        overclaim_out += overclaim_spk
+        ack_over = miner_a.submit_share(
+            share_id=6,
+            job_id=job1["jobId"],
+            nonce=0x1234,
+            ntime=job1["minNtime"],
+            version=job1["version"],
+            extranonce=b"\x01\x02\x03\x04",
+            payout_outputs=[bytes(overclaim_out)]
+        )
+        assert ack_over["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE (4), got {ack_over['status']}"
+        log_pass("Verified policy guard: Payout exceeding unallocatedRewardSats rejected with INVALID_COINBASE!")
+
+        # Step 8: Adversarial Test 6 - Baseline Low Difficulty Guard
+        log_step(9, "Adversarial Test 6: Baseline Low Difficulty Guard")
+        ack_diff = miner_a.submit_share(
+            share_id=7,
+            job_id=job1["jobId"],
+            nonce=0x99999999,
+            ntime=job1["minNtime"],
+            version=job1["version"],
+            extranonce=b"\x01\x02\x03\x04"
+        )
+        assert ack_diff["status"] == SHARE_STATUS_LOW_DIFFICULTY, f"Expected LOW_DIFFICULTY (3), got {ack_diff['status']}"
+        log_pass("Verified policy guard: Sub-target share rejected with LOW_DIFFICULTY!")
+
+        # Step 9: Adversarial Test 7 - Stale Job Invalidation
+        log_step(10, "Adversarial Test 7: Stale Job Invalidation Guard")
+        ack_stale = miner_a.submit_share(
+            share_id=8,
+            job_id=999999, # non-existent / expired job ID
+            nonce=0x1234,
+            ntime=job1["minNtime"],
+            version=job1["version"],
+            extranonce=b"\x01\x02\x03\x04"
+        )
+        assert ack_stale["status"] == SHARE_STATUS_STALE_SHARE, f"Expected STALE_SHARE (1), got {ack_stale['status']}"
+        log_pass("Verified policy guard: Submission against expired/unknown job rejected with STALE_SHARE!")
+
+        # Step 10: Positive Test - Legitimate BIP 320 Version Roll & Mining Block On-Chain
+        log_step(11, "Positive Test 1: BIP 320 Overt AsicBoost Version Roll Accepted On-Chain")
+        legal_roll_version = job1["version"] ^ (job1["versionRollingMask"] & 0x00002000)
+        assert legal_roll_version != job1["version"], "Must alter version within permitted mask"
+
+        log_info("Solving candidate block with rolled version bits for global network target...")
+        nonce, h_hash, _ = miner_a.solve_job(
+            job1,
+            extranonce=b"\xaa\xbb\xcc\xdd",
+            version=legal_roll_version,
+            use_network_target=True
+        )
+        log_info(f"Found winning nonce: 0x{nonce:08x} (hash: {h_hash[::-1].hex()})")
+
+        ack_win = miner_a.submit_share(
+            share_id=9,
+            job_id=job1["jobId"],
+            nonce=nonce,
+            ntime=job1["minNtime"],
+            version=legal_roll_version,
+            extranonce=b"\xaa\xbb\xcc\xdd"
+        )
+        assert ack_win["status"] == SHARE_STATUS_ACCEPTED, f"Expected ACCEPTED (0), got {ack_win['status']}"
+        assert ack_win["blockFound"] is True, f"Expected blockFound=True, got {ack_win['blockFound']}"
+        log_pass("Companion daemon accepted winning share and relayed solution to Bitcoin Core!")
+
+        time.sleep(0.5)
+        new_height = node.get_height()
+        assert new_height == 102, f"Expected blockchain height 102, got {new_height}"
+        tip_hash = node.get_tip()
+        block_info = node.rpc("getblock", [tip_hash, 1])
+        assert block_info["version"] == legal_roll_version, f"Expected header version 0x{legal_roll_version:08x}, got 0x{block_info['version']:08x}"
+        log_pass(f"Verified block connected on-chain at height 102 with rolled version 0x{block_info['version']:08x}!")
+
+        # Receive new template after block 102
+        job2 = miner_a.recv_job()
+        assert job2["jobId"] > job1["jobId"]
+        assert job2["height"] == 103
+        log_pass(f"Received clean template for new tip: jobId={job2['jobId']}, height={job2['height']}")
+
+        # Step 11: Positive Test 2 - Autonomous Custom Payout Output Verified On-Chain
+        log_step(12, "Positive Test 2: Autonomous Miner Custom Payout Output Verification")
+        # Construct custom P2WPKH output for miner's own address
+        miner_addr = node.rpc("getnewaddress")
+        miner_addr_info = node.rpc("getaddressinfo", [miner_addr])
+        witness_prog = bytes.fromhex(miner_addr_info["witness_program"])
+        p2wpkh_spk = b"\x00\x14" + witness_prog
+
+        custom_payout = bytearray()
+        custom_payout += struct.pack("<Q", job2["unallocatedRewardSats"])
+        custom_payout += write_compact_size(len(p2wpkh_spk))
+        custom_payout += p2wpkh_spk
+        payout_outputs = [bytes(custom_payout)]
+
+        log_info(f"Solving candidate block with custom payout to {miner_addr} ({job2['unallocatedRewardSats']} sats)...")
+        auto_nonce, auto_hash, _ = miner_a.solve_job(
+            job2,
+            extranonce=b"\x01\x02\x03\x04",
+            payout_outputs=payout_outputs,
+            use_network_target=True
+        )
+        log_info(f"Found winning nonce: 0x{auto_nonce:08x} (hash: {auto_hash[::-1].hex()})")
+
+        ack_auto = miner_a.submit_share(
+            share_id=10,
+            job_id=job2["jobId"],
+            nonce=auto_nonce,
+            ntime=job2["minNtime"],
+            version=job2["version"],
+            extranonce=b"\x01\x02\x03\x04",
+            payout_outputs=payout_outputs
+        )
+        assert ack_auto["status"] == SHARE_STATUS_ACCEPTED, f"Expected ACCEPTED (0), got {ack_auto['status']}"
+        assert ack_auto["blockFound"] is True, f"Expected blockFound=True, got {ack_auto['blockFound']}"
+        log_pass("Companion daemon pre-validated custom coinbase via checkBlock and relayed winning solution!")
+
+        time.sleep(0.5)
+        height_103 = node.get_height()
+        assert height_103 == 103, f"Expected blockchain height 103, got {height_103}"
+        tip_103 = node.get_tip()
+        block_103 = node.rpc("getblock", [tip_103, 2])
+        coinbase_tx = block_103["tx"][0]
+        # Verify custom payout address received the block reward
+        received_reward = False
+        for vout in coinbase_tx["vout"]:
+            if vout.get("scriptPubKey", {}).get("address") == miner_addr:
+                received_reward = True
+                assert int(vout["value"] * 100000000) == job2["unallocatedRewardSats"]
+                break
+        assert received_reward is True, f"Miner address {miner_addr} not found in coinbase outputs!"
+        log_pass(f"Verified on-chain: Miner address {miner_addr} received full block reward ({job2['unallocatedRewardSats']} sats)!")
+
+        print(f"\n{GREEN}{BOLD}==========================================================================")
+        print("🎉 SCENARIO 2 (ADVERSARIAL SECURITY & POLICY GUARDS) PASSED 100%! 🎉")
+        print(f"=========================================================================={RESET}\n")
+
+    except Exception as e:
+        log_fail(f"Adversarial test failed: {e}")
+        import traceback
+        traceback.print_exc()
+        if daemon:
+            daemon.print_log_tail()
+        sys.exit(1)
+    finally:
+        log_step(13, "Teardown & Cleanup")
+        if miner_a:
+            miner_a.close()
+        if miner_b:
+            miner_b.close()
+        if daemon:
+            daemon.stop()
+        node.stop()
+
+if __name__ == "__main__":
+    run_test()

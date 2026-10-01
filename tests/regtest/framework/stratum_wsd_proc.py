@@ -49,3 +49,17 @@ class StratumWsdDaemon:
                 log_info(f"stratum-wsd stderr:\n{stderr}")
             self.proc = None
             log_pass("stratum-wsd stopped.")
+
+    def print_log_tail(self):
+        if self.proc:
+            try:
+                stdout, stderr = self.proc.communicate(timeout=1)
+                if stdout:
+                    print(f"stdout:\n{stdout}")
+                if stderr:
+                    print(f"stderr:\n{stderr}")
+            except Exception:
+                pass
+
+StratumWsdProcess = StratumWsdDaemon
+

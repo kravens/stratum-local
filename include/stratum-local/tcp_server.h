@@ -51,7 +51,13 @@ public:
     void processPendingBroadcasts();
 
     // Share submission callback
-    using ShareCallback = std::function<bool(const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<ClientSession> session)>;
+    struct ShareResult {
+        stratum::capnp::ShareStatus status{stratum::capnp::ShareStatus::ACCEPTED};
+        std::string reason{"valid-share"};
+        bool block_found{false};
+    };
+
+    using ShareCallback = std::function<ShareResult(const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<ClientSession> session)>;
     void setShareCallback(ShareCallback cb) { m_share_callback = std::move(cb); }
 
     size_t activeClientCount() const;

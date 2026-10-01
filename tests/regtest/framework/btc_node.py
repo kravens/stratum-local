@@ -117,6 +117,17 @@ port={self.p2p_port}
     def get_block_count(self) -> int:
         return self.rpc("getblockcount")
 
+    def get_height(self) -> int:
+        return self.rpc("getblockcount")
+
+    def get_tip(self) -> str:
+        return self.rpc("getbestblockhash")
+
+    def generate_blocks(self, num_blocks: int = 1) -> list:
+        if not self.payout_address:
+            self.payout_address = self.rpc("getnewaddress", ["payout", "bech32"])
+        return self.rpc("generatetoaddress", [num_blocks, self.payout_address])
+
     def stop(self):
         if self.proc:
             log_info("Stopping bitcoind...")

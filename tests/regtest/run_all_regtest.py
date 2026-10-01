@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+"""
+Master runner for all Stratum Local regtest integration tests.
+"""
+
+import sys
+import subprocess
+import os
+
+REGTEST_DIR = os.path.dirname(os.path.abspath(__file__))
+
+TESTS = [
+    "01_solo_mining_regtest.py",
+    "02_adversarial_and_policy_guards.py",
+]
+
+def main():
+    print("======================================================================")
+    print(" Running Stratum Local Regtest Integration Test Suite                 ")
+    print("======================================================================\n")
+
+    for test in TESTS:
+        path = os.path.join(REGTEST_DIR, test)
+        print(f"\n>>> Running: {test} <<<\n")
+        res = subprocess.run([sys.executable, path])
+        if res.returncode != 0:
+            print(f"\n[FAILED] {test} failed with exit code {res.returncode}")
+            sys.exit(res.returncode)
+
+    print("\n======================================================================")
+    print(" 🎉 ALL STRATUM LOCAL REGTEST INTEGRATION TESTS PASSED 100%! 🎉       ")
+    print("======================================================================\n")
+
+if __name__ == "__main__":
+    main()

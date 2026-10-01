@@ -25,3 +25,9 @@ add_executable(test_tcp_server unit/test_tcp_server.cpp)
 target_link_libraries(test_tcp_server PRIVATE stratum_common stratum_proto)
 add_test(NAME test_tcp_server COMMAND test_tcp_server)
 
+# 6. Coinbase & Consensus Unit Tests
+add_executable(test_coinbase unit/test_coinbase.cpp)
+target_link_libraries(test_coinbase PRIVATE stratum_common stratum_proto)
+add_test(NAME test_coinbase COMMAND test_coinbase)
+
+

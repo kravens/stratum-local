@@ -15,6 +15,8 @@
 #include <vector>
 #include <future>
 #include <mutex>
+#include <map>
+#include <unordered_set>
 
 namespace {
 
@@ -23,6 +25,11 @@ std::atomic<bool> g_running{true};
 void handle_signal(int) {
     g_running.store(false);
 }
+
+struct ValidationTask {
+    std::vector<uint8_t> block;
+    std::shared_ptr<std::promise<stratum_local::CheckBlockResult>> promise;
+};
 
 struct SubmissionTask {
     uint32_t version{0};
@@ -112,31 +119,189 @@ int main(int argc, char* argv[]) {
     stratum_local::MiningClient miningClient(socket_path);
 
     std::mutex sub_mutex;
+    std::vector<ValidationTask> pending_validations;
     std::vector<SubmissionTask> pending_submissions;
 
-    // Install share submission routing
-    tcpServer.setShareCallback([&](const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<stratum_local::ClientSession> session) -> bool {
-        (void)session;
-        std::cout << "[SHARE] Ingested share from session " << (session ? session->session_id : 0)
-                  << ": job_id=" << share.getJobId()
-                  << " nonce=0x" << std::hex << share.getNonce() << std::dec << std::endl;
+    std::mutex jobs_mutex;
+    std::map<uint64_t, stratum_local::MiningJobData> active_jobs;
 
-        // Route solution to Bitcoin Core via IPC worker thread
-        std::vector<uint8_t> coinbase(60, 0x00);
-        auto p = std::make_shared<std::promise<bool>>();
-        auto future = p->get_future();
-        {
-            std::lock_guard<std::mutex> lock(sub_mutex);
-            pending_submissions.push_back({share.getVersion(), share.getNtime(), share.getNonce(), coinbase, p});
+    std::mutex val_mutex;
+    std::unordered_set<std::string> validated_keys;
+
+    // Install share submission routing conforming to BIP Sections 3 & 5
+    tcpServer.setShareCallback([&](const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<stratum_local::ClientSession> session) -> stratum_local::StratumTcpServer::ShareResult {
+        if (!session) {
+            return {stratum::capnp::ShareStatus::OTHER_ERROR, "invalid-session", false};
         }
-        if (future.wait_for(std::chrono::seconds(2)) == std::future_status::ready) {
-            bool relayed = future.get();
-            if (relayed) {
-                std::cout << "🏆 [WINNING BLOCK] Solution accepted by Bitcoin Core and relayed to P2P network!" << std::endl;
-                return true;
+
+        uint64_t job_id = share.getJobId();
+        stratum_local::MiningJobData job;
+        {
+            std::lock_guard<std::mutex> lock(jobs_mutex);
+            auto it = active_jobs.find(job_id);
+            if (it == active_jobs.end()) {
+                return {stratum::capnp::ShareStatus::STALE_SHARE, "stale-job", false};
+            }
+            job = it->second;
+        }
+
+        // 1. ScriptSig Length Ceiling Check (BIP Section 1 & Section 7.1)
+        auto miner_extranonce = share.getExtranonce();
+        size_t script_sig_len = job.script_sig_prefix.size() + session->extranonce_prefix.size() + miner_extranonce.size();
+        if (script_sig_len > 100) {
+            return {stratum::capnp::ShareStatus::INVALID_COINBASE, "scriptsig-too-long", false};
+        }
+
+        // 2. BIP 320 Version Mask Check
+        uint32_t version_mask = 0x1fffe000;
+        if (((share.getVersion() ^ job.version) & ~version_mask) != 0) {
+            return {stratum::capnp::ShareStatus::INVALID_VERSION, "invalid-version-mask", false};
+        }
+
+        // 3. nTime Bounds Check
+        uint32_t now = static_cast<uint32_t>(time(nullptr));
+        if (share.getNtime() < job.min_ntime) {
+            return {stratum::capnp::ShareStatus::INVALID_TIME, "time-too-old", false};
+        }
+        if (share.getNtime() > now + 7200) {
+            return {stratum::capnp::ShareStatus::INVALID_TIME, "time-too-new", false};
+        }
+
+        // 4. Extract and Validate Payout Outputs (Defensive Node Shielding)
+        std::vector<std::vector<uint8_t>> payout_outputs;
+        uint64_t payout_total_sats = 0;
+        for (auto out_reader : share.getPayoutOutputs()) {
+            std::vector<uint8_t> out_bytes(out_reader.begin(), out_reader.end());
+            if (out_bytes.size() < 9) {
+                return {stratum::capnp::ShareStatus::INVALID_COINBASE, "malformed-payout-output", false};
+            }
+            // Extract nValue (8 bytes LE)
+            uint64_t n_val = 0;
+            for (size_t i = 0; i < 8; ++i) {
+                n_val |= static_cast<uint64_t>(out_bytes[i]) << (8 * i);
+            }
+            payout_total_sats += n_val;
+
+            // ScriptPubKey length & Script {0} prohibition
+            uint64_t spk_len = 0;
+            size_t cs_len = 0;
+            if (!stratum_local::read_compact_size(std::span<const uint8_t>(out_bytes.data() + 8, out_bytes.size() - 8), spk_len, cs_len)) {
+                return {stratum::capnp::ShareStatus::INVALID_COINBASE, "malformed-payout-script", false};
+            }
+            if (spk_len == 0) {
+                return {stratum::capnp::ShareStatus::INVALID_COINBASE, "script0-prohibited", false};
+            }
+            if (8 + cs_len + spk_len != out_bytes.size()) {
+                return {stratum::capnp::ShareStatus::INVALID_COINBASE, "payout-output-size-mismatch", false};
+            }
+            payout_outputs.push_back(std::move(out_bytes));
+        }
+
+        // Reward bounds check
+        uint64_t unallocated_reward = static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0);
+        if (payout_total_sats > unallocated_reward) {
+            return {stratum::capnp::ShareStatus::INVALID_COINBASE, "reward-overclaim", false};
+        }
+
+        // 5. Construct Candidate Legacy Coinbase and compute Merkle Root
+        std::vector<uint8_t> extranonce_vec(miner_extranonce.begin(), miner_extranonce.end());
+        auto legacy_cb = stratum_local::assemble_legacy_coinbase(
+            job.script_sig_prefix,
+            session->extranonce_prefix,
+            extranonce_vec,
+            payout_outputs,
+            job.required_outputs
+        );
+
+        auto cb_txid = stratum_local::sha256d(legacy_cb);
+        auto merkle_root = stratum_local::fold_merkle_root(cb_txid, job.merkle_path);
+
+        // 6. Assemble 80-byte header and compute hash
+        auto header = stratum_local::assemble_block_header(
+            share.getVersion(),
+            job.prev_hash,
+            merkle_root,
+            share.getNtime(),
+            job.nbits,
+            share.getNonce()
+        );
+
+        auto header_hash = stratum_local::sha256d(header);
+
+        // 7. Verify Proof-of-Work against Worker Target or Global Network Target
+        auto net_target = stratum_local::target_from_nbits(job.nbits);
+        bool meets_worker = stratum_local::check_target(header_hash, session->target);
+        bool meets_network = stratum_local::check_target(header_hash, net_target);
+        if (!meets_worker && !meets_network) {
+            return {stratum::capnp::ShareStatus::LOW_DIFFICULTY, "low-difficulty", false};
+        }
+
+        // 8. Assemble Extended Witness Coinbase for node verification / solution relay
+        auto extended_cb = stratum_local::assemble_extended_coinbase(
+            job.script_sig_prefix,
+            session->extranonce_prefix,
+            extranonce_vec,
+            payout_outputs,
+            job.required_outputs,
+            job.witness_reserved
+        );
+
+        // 9. Consensus Pre-Validation Caching (BIP Section 5)
+        auto val_key = stratum_local::compute_validation_key(job.job_id, session->session_id, payout_outputs);
+        std::string val_key_hex = stratum_local::to_hex(val_key);
+
+        bool needs_validation = false;
+        {
+            std::lock_guard<std::mutex> lock(val_mutex);
+            if (validated_keys.find(val_key_hex) == validated_keys.end()) {
+                needs_validation = true;
             }
         }
-        return true;
+
+        if (needs_validation) {
+            auto candidate_raw_block = stratum_local::assemble_raw_block(
+                header,
+                job.total_tx_count,
+                extended_cb,
+                job.raw_template_block,
+                job.vtx1_offset
+            );
+
+            auto p = std::make_shared<std::promise<stratum_local::CheckBlockResult>>();
+            auto future = p->get_future();
+            {
+                std::lock_guard<std::mutex> lock(sub_mutex);
+                pending_validations.push_back({std::move(candidate_raw_block), p});
+            }
+            if (future.wait_for(std::chrono::seconds(2)) == std::future_status::ready) {
+                auto check_res = future.get();
+                if (!check_res.valid) {
+                    std::cout << "[PRE-VALIDATION REJECT] " << check_res.reason << " (" << check_res.debug << ")" << std::endl;
+                    return {stratum::capnp::ShareStatus::INVALID_COINBASE, "consensus-invalid: " + check_res.reason, false};
+                }
+                std::lock_guard<std::mutex> lock(val_mutex);
+                validated_keys.insert(val_key_hex);
+            }
+        }
+
+        // 10. Check if Share Meets Global Network Target
+        if (meets_network) {
+            auto p = std::make_shared<std::promise<bool>>();
+            auto future = p->get_future();
+            {
+                std::lock_guard<std::mutex> lock(sub_mutex);
+                pending_submissions.push_back({share.getVersion(), share.getNtime(), share.getNonce(), extended_cb, p});
+            }
+            if (future.wait_for(std::chrono::seconds(2)) == std::future_status::ready) {
+                bool relayed = future.get();
+                if (relayed) {
+                    std::cout << "🏆 [WINNING BLOCK] Solution accepted by Bitcoin Core and relayed to P2P network!" << std::endl;
+                    return {stratum::capnp::ShareStatus::ACCEPTED, "block-accepted", true};
+                }
+            }
+        }
+
+        return {stratum::capnp::ShareStatus::ACCEPTED, "valid-share", false};
     });
 
     auto addr = network.parseAddress("0.0.0.0", tcp_port).wait(waitScope);
@@ -161,7 +326,23 @@ int main(int argc, char* argv[]) {
     // Companion IPC management thread
     std::thread ipcThread([&]() {
         while (g_running.load()) {
-            // Process any pending share submissions
+            // 1. Process any pending block pre-validations
+            {
+                std::vector<ValidationTask> vals;
+                {
+                    std::lock_guard<std::mutex> lock(sub_mutex);
+                    if (!pending_validations.empty()) {
+                        vals = std::move(pending_validations);
+                        pending_validations.clear();
+                    }
+                }
+                for (auto& v : vals) {
+                    auto res = miningClient.checkBlock(v.block, /*check_pow=*/false);
+                    v.promise->set_value(res);
+                }
+            }
+
+            // 2. Process any pending winning block submissions
             {
                 std::vector<SubmissionTask> subs;
                 {
@@ -182,6 +363,13 @@ int main(int argc, char* argv[]) {
                     std::cout << "[IPC] Connected to Bitcoin Core!" << std::endl;
                     auto job_opt = miningClient.createNewBlock();
                     if (job_opt) {
+                        {
+                            std::lock_guard<std::mutex> lock(jobs_mutex);
+                            active_jobs[job_opt->job_id] = *job_opt;
+                            if (active_jobs.size() > 20) {
+                                active_jobs.erase(active_jobs.begin());
+                            }
+                        }
                         auto job_bytes = serialize_job(*job_opt);
                         std::cout << "[IPC] Initial block template: height=" << job_opt->height
                                   << " reward=" << job_opt->block_reward_remaining << " sats ("
@@ -197,6 +385,19 @@ int main(int argc, char* argv[]) {
             // Stream new templates as blockchain tip advances
             auto next_job = miningClient.waitNext(0.2); // 200ms
             if (next_job) {
+                {
+                    std::lock_guard<std::mutex> lock(jobs_mutex);
+                    active_jobs[next_job->job_id] = *next_job;
+                    if (next_job->clean_jobs) {
+                        for (auto it = active_jobs.begin(); it != active_jobs.end();) {
+                            if (it->first < next_job->job_id) {
+                                it = active_jobs.erase(it);
+                            } else {
+                                ++it;
+                            }
+                        }
+                    }
+                }
                 auto job_bytes = serialize_job(*next_job);
                 std::cout << "[IPC] Tip update received: height=" << next_job->height << std::endl;
                 tcpServer.queueBroadcast(job_bytes);
