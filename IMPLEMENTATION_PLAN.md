@@ -88,9 +88,16 @@
 ### 4.1 Subsystem 1: Upstream IPC Client (`src/ipc/mining_client.cpp`)
 * **Interface:** Connects to `unix:/run/bitcoind/mining.sock` (or path configured in `stratum-ws.conf`).
 * **Bootstrap:** Bootstraps `interfaces::Mining` via `capnp::TwoPartyClient`.
-* **Streaming:** Calls `Mining.waitNext()` to receive continuous, push-based block template updates whenever the blockchain tip advances or high-fee mempool transactions arrive.
-* **Pre-Validation Hook:** Provides `checkCandidateBlock(const CBlock& block)` which invokes `Mining.checkBlock(block, BlockCheckOptions{checkPow: false})`.
-* **Block Relay Hook:** Provides `submitWinningBlock(const CBlock& block)` which invokes `Mining.submitSolution(block)`.
+* **Streaming (`waitNext`):** 
+  - Maintains an asynchronous `BlockTemplate.waitNext(BlockWaitOptions)` stream.
+  - Automatically receives push-based block template updates when the blockchain tip advances or high-fee mempool transactions arrive (`m_tip_block_cv`).
+  - Piggybacks on Core's auto-republish engine: zero polling loops or mempool diffing required.
+* **Template Cancellation (`interruptWait`):**
+  - When switching to a newly arrived template, invokes `template.interruptWait()` on the stale template to cleanly cancel in-flight wait tasks without blocking Core's I/O thread.
+* **Pre-Validation Hook:** Invokes `Mining.checkBlock(block, BlockCheckOptions{checkPow: false})` to verify candidate coinbase constructions on lower-difficulty shares.
+* **Autonomous Solution Relay (`submitSolution`):**
+  - Passes solved `(version, timestamp, nonce, coinbase)` directly to `BlockTemplate.submitSolution()`.
+  - Bitcoin Core attaches the coinbase and automatically triggers `chainman().ProcessNewBlock()`, relaying the winning block across the global Bitcoin P2P network. `stratum-wsd` requires zero raw P2P broadcast code.
 
 ### 4.2 Subsystem 2: Template Manager & Coinbase Engine (`src/core/template_mgr.cpp`)
 * **Job Decomposition:** Converts incoming `mining.capnp` block templates into `MiningJob` Cap'n Proto structs:
@@ -124,6 +131,10 @@
 * **Share Ingestion:** Deserializes `SubmitShare` from binary WebSocket frame.
 * **Deterministic Coinbase Assembly:**
   $$\text{coinbaseTx.vouts} = \text{SubmitShare.payoutOutputs} \,||\, \text{MiningJob.requiredOutputs}$$
+* **Defensive Node Shielding (Core Dev Tech 2025 Fix):**
+  - Performs local structural validation of the reconstructed coinbase before calling `submitSolution()`.
+  - Verifies that `payoutOutputs` and `requiredOutputs` parse cleanly as standard `TxOut`s and satoshis sum to $\le \text{unallocatedRewardSats}$.
+  - Prevents passing malformed byte streams across IPC that could trigger unhandled deserialization exceptions or crashes in Bitcoin Core's internal serialization layers.
 * **Merkle Root Verification:**
   - Calculates $\text{hash}_0 = \text{SHA256d}(\text{coinbaseTx})$.
   - Folds $\text{hash}_0$ through `merklePath` to derive `merkleRoot`.
@@ -136,7 +147,7 @@
   - If valid: marks session pre-validated and accepts share.
   - If invalid: rejects share with `ShareStatus.invalidCoinbase` and diagnostic reason.
 * **Winning Block Relay:**
-  - If $\text{hash} \le \text{nbits}$: Immediately calls `MiningIpcClient::submitWinningBlock()` and logs block hit!
+  - If $\text{hash} \le \text{nbits}$: Immediately calls `MiningIpcClient::submitWinningBlock()` (`submitSolution`), triggering automatic node broadcast across the Bitcoin P2P network!
 
 ### 4.6 Subsystem 6: Dynamic Vardiff Engine (`src/mining/vardiff.cpp`)
 * **Target Management:** Adjusts worker difficulty target dynamically to achieve target share interval (nominal 10 seconds).
