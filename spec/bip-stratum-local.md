@@ -20,20 +20,17 @@ This BIP is dual-licensed under the Open Source Initiative BSD 2-Clause License 
 
 ## Abstract
 
-This specification defines **Stratum Local**, a transport-agnostic binary mining protocol designed for local network miners, microcontrollers, mining fleets, and companion daemons interfacing with Bitcoin Core's Mining IPC. While optimized for on-premise local networks and companion daemons, the protocol natively supports secure traversal across public networks via TLS-encapsulated TCP (`stratum+tcps://`) and Binary WebSockets (`stratum+wss://`).
+This specification defines **Stratum Local**, a transport-agnostic binary mining protocol for local network miners, microcontrollers, and companion daemons interfacing with Bitcoin Core's Mining IPC.
 
-Stratum Local decouples application-layer message serialization from transport framing:
-* **Normative Message Layer:** All messages are serialized using unpacked Cap'n Proto binary serialization (`stratum.capnp`). The message schema is frozen and independent of Bitcoin Core's internal node IPC definitions.
-* **Transport Bindings ([Appendix A](#appendix-a-transport-bindings--network-framing)):**
-  - **Default Transport:** Direct Framed TCP (`stratum+tcp://`) on port `8336` using a 4-byte big-endian length prefix and unpacked serialization for zero-copy embedded parsing.
-  - **Optional Multicast Distribution:** UDP Multicast (`stratum+mcast://`) for $O(1)$ instant job broadcast across dense mining farms.
-  - **Optional Web Transport:** Binary WebSockets (`stratum+ws://`, `stratum+wss://`) for browser dashboards and HTTP proxy environments.
+Stratum Local separates message serialization from transport framing:
+* **Message Layer:** All messages use unpacked Cap'n Proto binary serialization (`stratum.capnp`), decoupled from Bitcoin Core's internal node IPC.
+* **Transport Bindings ([Appendix A](#appendix-a-transport-bindings--network-framing)):** Direct Framed TCP (`stratum+tcp://`) on port `8336` is the default. UDP Multicast (`stratum+mcast://`) provides one-way template distribution via a single transmission to many receivers on local farm subnets. Binary WebSockets (`stratum+ws://`, `stratum+wss://`) are optionally supported for browser environments.
 
-Stratum Local provides:
-1. **Autonomous and Delegated Block Templates:** Miners can construct custom payout outputs, inject non-custodial pool fees, and roll soft fork signaling bits, or delegate payout construction to the companion daemon for zero-configuration fleet management.
-2. **Constrained Device Efficiency:** Constrained microcontrollers can operate with zero dynamic heap allocations, parsing fixed-offset binary fields and assembling coinbases via simple byte concatenation ([Appendix B](#appendix-b-minimal-embedded-profile--buffer-sizing)).
-3. **Consensus Pre-Validation:** Intermediary daemons validate custom coinbase constructions on initial shares using Bitcoin Core's non-PoW block validation interface (`checkBlock`), caching results to shield the node from IPC overhead.
-4. **Collision-Free Fleet Partitioning:** Hierarchical extranonce prefix delegation (`extranoncePrefix`) guarantees disjoint proof-of-work search spaces across local fleets without stateful range reservation.
+Stratum Local specifies:
+1. **Autonomous and Delegated Templates:** Work distribution supports custom miner payout outputs and soft-fork version signaling, or delegated payouts so devices need no wallet configuration.
+2. **Deterministic Partitioning:** Disjoint extranonce prefixes assigned during session registration prevent proof-of-work search collisions across workers.
+3. **Consensus Pre-Validation:** Intermediary daemons validate candidate coinbases on initial shares via Bitcoin Core's non-PoW validation interface (`checkBlock`), caching results to avoid repeated validation IPC calls.
+4. **Constrained Device Profile:** Fixed-offset binary fields and byte-concatenated coinbases allow operation on constrained microcontrollers without dynamic memory allocation ([Appendix B](#appendix-b-minimal-embedded-profile--buffer-sizing)).
 
 ---
 
@@ -48,9 +45,10 @@ Stratum Local provides:
 
 Modern Bitcoin Core releases expose local multiprocess IPC interfaces (`interfaces::Mining` via `mining.capnp`) over UNIX domain sockets rather than hosting network mining servers in-tree. A dedicated network protocol is required to:
 1. Connect local and embedded mining hardware to upstream companion daemons over standard transports.
-2. Provide zero-copy binary serialization suitable for microcontrollers.
-3. Insulate hardware firmware from internal node IPC schema changes.
-4. Support both autonomous open templates and zero-configuration fleet management within a single unified message format.
+2. Provide stable binary serialization independent of internal node IPC schema changes.
+3. Support both autonomous open templates and delegated payouts within a single unified message format.
+
+Stratum Local is designed primarily for local area networks and companion daemons, but MAY be used over TLS (`stratum+tcps://`, `stratum+wss://`) on public networks.
 
 ### Non-Goals
 
@@ -221,7 +219,7 @@ To prevent inter-platform inconsistencies and byte-swapping errors, all numerica
   - `extranoncePrefix`: When `RegisterResponse.status == accepted`, MUST NOT be null or empty.
 * **`RegisterResponse` on Rejection:** When `RegisterResponse.status != accepted`, the server MUST omit or set `sessionId` to `0`, and set `extranoncePrefix` and `initialTarget` to null/empty. Clients MUST NOT read or assume validity of session fields if `status != accepted`.
 * **Maximum Message and Job Size Bounds:** 
-  - Servers MUST NOT emit a `MiningJob` whose serialized `StratumMessage` envelope exceeds **16 KiB** (16,384 bytes). Standard production jobs are ~800 to 850 bytes. This bound guarantees that constrained clients can statically dimension receive buffers and safely reject malformed or adversarial templates.
+  - Servers MUST NOT emit a `MiningJob` whose serialized `StratumMessage` envelope exceeds **16 KiB** (16,384 bytes). This bound ensures constrained clients can statically allocate receive buffers and reject oversized messages.
   - General application message frames MUST NOT exceed the 64 KiB framing limit defined in [Security Considerations](#security-considerations).
 
 ---
@@ -309,7 +307,7 @@ For constrained hardware implementations (such as embedded microcontrollers and 
 ### 3. Coinbase Transaction & Block Assembly
 
 #### 3.1 Candidate Legacy Coinbase (Miner Hashing & Merkle Root Derivation)
-To compute the coinbase transaction ID ($	ext{hash}_0 = 	ext{txid}$) committed to Leaf 0 of the block Merkle tree, the candidate legacy coinbase transaction is constructed as follows:
+To compute the coinbase transaction ID ($\text{hash}_0 = \text{txid}$) committed to Leaf 0 of the block Merkle tree, the candidate legacy coinbase transaction is constructed as follows:
 
 ```
 [4 bytes: nVersion = 2]
@@ -405,12 +403,7 @@ To prevent full node validation bottlenecks, companion daemons MUST enforce cach
    In delegated fleet mode (`unallocatedRewardSats == 0`), `payoutOutputs` is empty, collapsing the key to $\text{ValidationKey} = \text{SHA256}(\text{jobId} \,||\, \text{sessionId})$. Furthermore, since all workers under delegated fleet operation share identical server-defined outputs, the companion daemon MAY cache pre-validation across the entire fleet keyed simply by $\text{SHA256}(\text{jobId})$.
 
 2. **First-Share Validation:**
-   Upon receiving the first share for a given `ValidationKey`, the daemon reconstructs the candidate block and submits it to Bitcoin Core for consensus validation with PoW checking disabled (`checkPow = false`).
-   Core verifies:
-   * BIP 34 block height encoding in `scriptSig`.
-   * BIP 141 SegWit witness commitment.
-   * Total output subsidy ($\sum \text{outputs} \le \text{subsidy} + \text{fees}$).
-   * Script validity and transaction structure.
+   Upon receiving the first share for a given `ValidationKey`, the daemon reconstructs the candidate block and submits it to Bitcoin Core for consensus validation with PoW checking disabled (`checkPow = false`). Core verifies transaction structure, BIP 34 height encoding, BIP 141 commitments, and subsidy bounds (see Bitcoin Core block validation rules).
 
    If valid, `ValidationKey` is marked validated. If invalid, the share is rejected with `ShareStatus.invalidCoinbase`.
 
@@ -421,8 +414,8 @@ To prevent full node validation bottlenecks, companion daemons MUST enforce cach
    * **Version Roll Check:** $(\text{version} \oplus \text{job.version}) \ \& \ \sim\text{versionRollingMask} == 0$ (rejection: `invalidVersion`)
    * **Timestamp Check:** $\text{job.minNtime} \le \text{ntime} \le (\text{systemTime} + 7200)$ (rejection: `invalidTime`)
 
-4. **Defensive Node Shielding:**
-   Before transmitting candidate blocks across IPC to Bitcoin Core via `checkBlock`, the companion daemon MUST perform local structural validation (verifying CompactSize lengths, confirming $\sum \text{payoutOutputs} \le \text{unallocatedRewardSats}$, and asserting that total scriptSig length does not exceed `maxScriptSigLen`). This prevents malformed client submissions from triggering unhandled deserialization exceptions in Bitcoin Core.
+4. **Local Structural Checks Before IPC:**
+   Before transmitting candidate blocks across IPC via `checkBlock`, the companion daemon MUST perform local structural validation (verifying CompactSize lengths, confirming $\sum \text{payoutOutputs} \le \text{unallocatedRewardSats}$, and asserting that total scriptSig length does not exceed `maxScriptSigLen`). Client submissions that fail local structural checks MUST be rejected immediately without invoking node IPC.
 
 5. **Verification Pipeline and IPC Resilience:**
    Share processing MUST follow a strict ordered pipeline:
@@ -474,7 +467,7 @@ Stratum Local accommodates both autonomous solo miners and centralized fleets wi
 4. Total `scriptSig` length MUST NOT exceed `maxScriptSigLen` (default 100 bytes).
 
 #### 7.2 Prefix Allocation Strategies
-The authoritative protocol requirement is that the server MUST allocate distinct, disjoint `extranoncePrefix` byte sequences across all concurrent active sessions sharing a template stream to guarantee completely collision-free proof-of-work search spaces across fleets.
+The server MUST allocate distinct, disjoint `extranoncePrefix` byte sequences across all concurrent active sessions sharing a template stream to ensure disjoint proof-of-work search spaces across workers.
 
 The specific scheme used by the server to generate unique prefixes is an internal implementation detail, provided the resulting prefix fits within the available scriptSig budget (`maxScriptSigLen`). For example, servers MAY allocate unique prefixes using a monotonic atomic counter encoded with 7-bit continuation varints (LEB128):
 * Values `0 .. 127`: Encoded in 1 byte.
@@ -524,32 +517,19 @@ Full framing profiles and network bindings—including Direct Framed TCP, UDP Mu
 
 ## Rationale
 
-### 1. Why Direct Framed TCP as the Default Transport?
-* **Minimal Embedded Footprint:** Direct TCP eliminates HTTP upgrade handshakes, base64 header encoding, and WebSocket frame masking. Resource-constrained microcontrollers read length-prefixed binary frames directly into statically allocated memory buffers.
-* **Low Latency:** Eliminates handshake overhead, allowing microcontrollers to connect, register, and receive mining jobs with minimal network round trips.
+### 1. Direct Framed TCP with Unpacked Serialization
+Direct Framed TCP (`stratum+tcp://`) eliminates the framing complexity of WebSocket masks and HTTP upgrade handshakes. Using unpacked Cap'n Proto serialization aligns binary structures to 64-bit word boundaries in memory, allowing receivers to read message fields directly from a static receive buffer without an unpacking pass or memory reallocation.
 
-### 2. Why Cap'n Proto?
-* **Zero-Copy Performance:** In-memory representation matches the wire format. Microcontrollers read fields directly via pointer offsets without object serialization.
-* **Schema Evolution:** Numbered fields provide forward and backward compatibility.
-* **Core Alignment:** Bitcoin Core's `interfaces::Mining` interface uses Cap'n Proto over UNIX domain sockets.
+### 2. Cap'n Proto Encoding and Node Decoupling
+Cap'n Proto provides schema evolution with backward and forward compatibility while aligning with Bitcoin Core's `interfaces::Mining` IPC. Stratum Local explicitly defines its own schema (`stratum.capnp`) rather than exposing Bitcoin Core's internal `mining.capnp` directly:
+* **Interface Stability:** Decouples mining hardware firmware from internal node IPC revisions across Bitcoin Core releases.
+* **Payload Footprint:** Internal node IPC transfers full mempool transaction vectors; Stratum Local distributes only candidate block headers and intermediate Merkle branch paths.
 
-### 3. Decoupling from Bitcoin Core's `mining.capnp`
-Directly exposing Bitcoin Core's internal `mining.capnp` over the network was evaluated and rejected:
-1. **Internal Node Churn:** Core's internal IPC interfaces evolve across releases. Decoupling ensures mining hardware firmware remains stable across node upgrades.
-2. **Memory Constraints:** `mining.capnp` transfers full mempool transaction vectors, which exceed microcontroller RAM capacity.
-3. **Bridge Architecture:** The companion daemon (`stratum-locald`) translates between `interfaces::Mining` IPC and the lightweight `stratum.capnp` wire protocol.
+### 3. UDP Multicast for Local Farms
+Transmitting template updates sequentially over thousands of unicast TCP connections introduces distribution delay during chain tip updates. Broadcasting `MiningJob` datagrams over local UDP multicast delivers new templates to many receivers simultaneously in a single network transmission, reducing template propagation skew on dense farm subnets.
 
-### 4. Single-Packet Frame Efficiency
-A typical `MiningJob` with 12 to 14 Merkle branches, a SegWit commitment, and headers serializes to ~800 to 850 bytes, fitting comfortably within a standard 1,448-byte TCP MSS without IP fragmentation.
-
-### 5. Unpacked Serialization as Default
-Unpacked serialization aligns data directly with native memory words, allowing embedded devices to read fields with single-cycle pointer offsets rather than executing an unpacking pass.
-
-### 6. Why UDP Multicast for Job Distribution?
-In industrial mining facilities hosting thousands of ASICs, transmitting a new block template via individual unicast TCP connections creates linear egress delay ($O(N)$), causing downstream miners to lag by hundreds of milliseconds during chain tip updates. Because a complete `MiningJob` serializes to under 850 bytes, it fits within a single unfragmented 1,500-byte UDP datagram. Multicasting allows companion daemons or farm proxies to push new templates to tens of thousands of workers simultaneously in a single network transmission, eliminating template distribution jitter.
-
-### 7. Secure Public WAN Traversal
-While named "Stratum Local" due to its primary design focus on local network mining hardware, companion daemons, and farm distribution, the protocol natively supports secure remote connections over untrusted wide-area networks. Clients and pool operators can deploy Stratum Local over TLS-encapsulated TCP (`stratum+tcps://`) or Binary WebSockets over TLS (`stratum+wss://`) on standard port `8337`, providing transport confidentiality and tamper-resistance against network adversaries without requiring complex peer-to-peer Noise handshakes.
+### 4. Public Network Operation
+While optimized for local networks and companion daemons, Stratum Local MAY be used across public networks by encapsulating connections in TLS (`stratum+tcps://`, `stratum+wss://`) on port `8337`, providing confidentiality and authentication without protocol-level changes.
 
 ---
 
@@ -613,14 +593,14 @@ Direct Framed TCP is the primary transport for Stratum Local, optimized for reso
 
 ### A.2 Optional Farm Distribution: UDP Multicast (`stratum+mcast://`)
 
-In dense mining environments with hundreds or thousands of ASICs on a local subnet, transmitting new block templates individually over thousands of unicast TCP streams introduces propagation skew and head-of-line networking delays when the chain tip advances. To achieve $O(1)$ distribution latency, servers MAY broadcast `MiningJob` messages over UDP multicast:
+On local networks with many workers, servers MAY broadcast `MiningJob` messages over UDP multicast as a single transmission to all receivers on the subnet:
 
 * **Multicast Group:** Administratively scoped IPv4 multicast (RFC 2365, e.g., `239.255.83.36:8336`) or IPv6 site-local multicast (e.g., `ff05::8336`).
-* **Datagram Framing:** Each UDP datagram encapsulates exactly one **unpacked** Cap'n Proto `StratumMessage` envelope containing a `MiningJob`. Because a canonical `MiningJob` serializes to ~800 to 850 bytes, it fits within a single unfragmented 1,500-byte Ethernet MTU. No length prefix is required as UDP preserves datagram boundaries natively.
+* **Datagram Framing:** Each UDP datagram encapsulates exactly one **unpacked** Cap'n Proto `StratumMessage` envelope containing a `MiningJob`. The message MUST fit within a single unfragmented Ethernet MTU (1,500 bytes). No length prefix is required as UDP preserves datagram boundaries natively.
 * **Unicast Operations:** Handshake registration (`RegisterRequest` / `RegisterResponse`), share submissions (`SubmitShare`), feedback (`ShareResponse`), and difficulty adjustments (`SetTarget`) remain on the bidirectional unicast TCP connection (`stratum+tcp://`).
-* **Dual Unicast Stream & Loss Resilience:** Because UDP multicast is inherently unacknowledged and subject to packet loss across saturated local switches or 802.11 Wi-Fi links, companion daemons broadcasting jobs over UDP multicast MUST concurrently transmit candidate `MiningJob` messages over each connected worker's unicast TCP stream. The unicast TCP stream serves as an authoritative, reliable fallback.
+* **Dual Unicast Stream & Loss Resilience:** Because UDP multicast is unacknowledged and subject to packet loss, companion daemons broadcasting jobs over UDP multicast MUST concurrently transmit candidate `MiningJob` messages over each connected worker's unicast TCP stream. The unicast TCP stream serves as an authoritative, reliable fallback.
 * **Normative Deduplication:** Workers listening on both the multicast group and unicast TCP stream MUST deduplicate incoming jobs by `jobId`. If a worker receives a `MiningJob` whose `jobId` is less than or equal to its currently active `jobId`, it MUST discard the message immediately without resetting or disrupting hardware hashing state.
-* **Multicast Trust Model & Security:** UDP multicast distribution operates without transport-level authentication or encryption. Any host attached to the local broadcast domain or VLAN can potentially inject forged `MiningJob` datagrams, inducing compute divergence or denial of service. Multicast distribution MUST be restricted to physically isolated or VLAN-segmented mining LANs.
+* **Multicast Trust Model & Security:** UDP multicast distribution operates without transport-level authentication or encryption. Any host attached to the local broadcast domain or VLAN can inject forged `MiningJob` datagrams. Multicast distribution MUST be restricted to physically isolated or VLAN-segmented mining networks.
 
 ### A.3 Optional Web Transport: Binary WebSockets (`stratum+ws://`, `stratum+wss://`)
 
@@ -682,9 +662,12 @@ When operating in delegated fleet mode (`unallocatedRewardSats == 0`), an embedd
 | `requiredOutputs` | `List(Data)` | Pass-Through | Opaque byte slice. Concatenated directly into coinbase `vout` array without parsing individual `TxOut`s. |
 | `merklePath` | `List(Data)` | Parse | Array of 32-byte intermediate branch hashes; folded with Leaf 0 (`hash0`) to compute `merkleRoot`. |
 
-### B.3 Cap'n Proto Micro-Reader Contract (Zero-Runtime Pointer Walking)
+### B.3 Cap'n Proto Micro-Reader Outline (Informative)
 
-To eliminate the need for a dynamic Cap'n Proto C++ runtime on resource-constrained microcontrollers, an embedded client can decode unpacked `StratumMessage` frames using direct 64-bit word pointer arithmetic:
+> [!NOTE]
+> This section is non-normative and provides an informative implementation outline for firmware developers reading unpacked messages without dynamic libraries. The authoritative wire layout is defined exclusively by the compiled schema (`stratum.capnp`) and the official Cap'n Proto binary encoding specification.
+
+On resource-constrained microcontrollers, an embedded client can decode unpacked `StratumMessage` frames using direct 64-bit word pointer arithmetic:
 
 #### 1. Frame Header and Stream Layout
 A Direct Framed TCP packet begins with a 4-byte big-endian length prefix, followed by the Cap'n Proto unpacked segment table:
@@ -733,14 +716,14 @@ Within the `MiningJob` struct body:
   - Bits 32..34: Element size `010b` (1 byte per element)
   - Bits 35..63: Byte length $N$
   - The byte payload begins at word $\text{ptr\_word\_index} + 1 + (\text{int32\_t})(\text{ptr\_word} \gg 2)$.
-  - **Witness Invariant:** The client MUST verify that for `witnessReserved` (Word 8), $N == 32$; if $N \ne 32$, the job MUST be rejected.
+  - **Witness Length:** The client verifies $N == 32$ for `witnessReserved` (Word 8) as required by [Section 1.1](#11-normative-byte-order-and-cryptographic-encodings).
 * **`List(Data)` Pointer Dereferencing:**
   - Bits 0..1: `01b` (List pointer type)
   - Bits 32..34: Element size `110b` (64-bit pointer elements)
   - Bits 35..63: Element count $C$
   - Points to an array of $C$ 64-bit `Data` pointers (e.g., intermediate 32-byte hashes in `merklePath` or serialized `TxOut`s in `requiredOutputs`).
 
-This micro-reader specification enables a zero-dependency C implementation under 100 lines of code that runs in bounded stack space without heap allocations.
+This outline illustrates how a zero-dependency C decoder can parse incoming templates directly from a static receive buffer in bounded memory.
 
 ### B.4 Simplified Legacy Coinbase Concatenation
 
