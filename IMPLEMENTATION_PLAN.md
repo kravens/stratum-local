@@ -87,7 +87,15 @@
 
 ### 4.1 Subsystem 1: Upstream IPC Client (`src/ipc/mining_client.cpp`)
 * **Interface:** Connects to `unix:/run/bitcoind/mining.sock` (or path configured in `stratum-ws.conf`).
-* **Bootstrap:** Bootstraps `interfaces::Mining` via `capnp::TwoPartyClient`.
+* **Dual-Version IPC Compatibility (v31.0 and v31.1 / v32):**
+  - **The Upstream Breaking Change:** In early 2026, upstream Bitcoin Core merged commit `2278f017af` and `9453c15361`, which removed deprecated raw transaction methods and renumbered `BlockTemplate` methods (e.g. `@5` changed from `getCoinbaseRawTx` to `getCoinbaseTx`), bumping `Init.makeMining` from `@2` to `@3`. Because method numbers overlap on the wire, deprecated methods cannot coexist in a single Cap'n Proto schema file.
+  - **Dual Schema Architecture:** `stratum-wsd` compiles **both** schema versions under isolated C++ namespaces:
+    * `proto/ipc_v2/mining.capnp` (namespace `ipc::v2`): Target for Bitcoin Core v31.1 and v32 (`makeMining @3`, structured `CoinbaseTx`).
+    * `proto/ipc_v1/mining.capnp` (namespace `ipc::v1`): Target for Bitcoin Core v31.0 (`makeMining @2`, raw transaction fallback).
+  - **Runtime Version Negotiation:**
+    * Upon connecting to `bitcoind`, the client first invokes `Init.makeMining @3` (v31.1/v32).
+    * If the node rejects the call with an unrecognized method error (signaling an older v31.0 node), the client catches the exception and falls back to `Init.makeMining @2`.
+    * Both adapters implement a unified internal `IMiningClient` interface, emitting the identical decomposed `MiningJobData` struct to downstream miners.
 * **Streaming (`waitNext`):** 
   - Maintains an asynchronous `BlockTemplate.waitNext(BlockWaitOptions)` stream.
   - Automatically receives push-based block template updates when the blockchain tip advances or high-fee mempool transactions arrive (`m_tip_block_cv`).
