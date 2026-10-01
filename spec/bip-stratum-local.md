@@ -128,14 +128,14 @@ struct MiningJob {
 
     # Header Consensus Fields
     version               @3 :UInt32;   # Base block version (little-endian)
-    prevHash              @4 :Data;     # 32-byte previous block hash
-    nbits                 @5 :UInt32;   # Network difficulty target in compact format
+    prevHash              @4 :Data;     # 32-byte previous block hash (consensus wire order, LE)
+    nbits                 @5 :UInt32;   # Network difficulty target in compact format (LE)
     minNtime              @6 :UInt32;   # Minimum allowable block timestamp (unix seconds)
     height                @7 :UInt32;   # Block height being mined
 
     # Merkle Root Construction
     merklePath            @8 :List(Data);
-                                        # Ordered intermediate Merkle branch hashes (deepest to root)
+                                        # Ordered intermediate Merkle branch hashes (deepest to root, internal SHA256d order)
 
     # Decomposed Consensus Coinbase Constraints
     unallocatedRewardSats @9 :UInt64;   # Remaining unallocated satoshis available for miner's payoutOutputs
@@ -153,9 +153,9 @@ struct SubmitShare {
     jobId             @1 :UInt64;   # References MiningJob.jobId this solve was built upon
     
     # Solved Block Header Fields
-    nonce             @2 :UInt32;   # Solved 32-bit nonce
-    ntime             @3 :UInt32;   # Block timestamp used (>= minNtime)
-    version           @4 :UInt32;   # Rolled version bits (conforming to versionRollingMask)
+    nonce             @2 :UInt32;   # Solved 32-bit nonce (LE)
+    ntime             @3 :UInt32;   # Block timestamp used (>= minNtime, LE)
+    version           @4 :UInt32;   # Full 32-bit candidate header version (conforming to versionRollingMask, LE)
 
     # Miner Coinbase Solution
     extranonce        @5 :Data;     # Miner's rolled extranonce bytes + optional local graffiti
@@ -244,6 +244,7 @@ sequenceDiagram
 When the chain tip advances or mempool transaction fees update, the server transmits `MiningJob`:
 * `cleanJobs`: If `true`, the miner MUST immediately drop its active hashing queue and restart on this new template. If `false`, the miner MAY complete its active roll.
 * `versionRollingMask`: Allowed rollable version bits (BIP 320 Overt AsicBoost + voting bits).
+* `minNtime`: Minimum allowable block timestamp. Miners SHOULD initialize their candidate block header timestamp as $\text{ntime}_0 = \max(\text{systemTime}, \text{minNtime})$.
 * `unallocatedRewardSats`: Unallocated satoshi budget available for miner payouts. When set to `0`, all payouts are managed by the server in `requiredOutputs`.
 * `scriptSigPrefix`: Mandatory scriptSig bytes (BIP 34 height push + optional server banner).
 * `witnessReserved`: 32-byte BIP 141 witness reserved value.
@@ -262,47 +263,69 @@ When a miner finds a header meeting its assigned difficulty target ($\text{SHA25
 For deeply constrained microcontrollers ($\le 64\text{ KiB}$ available SRAM), Stratum Local defines a **Minimal Client Profile**:
 1. **Delegated Payout Operation:** The client operates against a daemon configured in fleet mode (`unallocatedRewardSats = 0`). If an unconfigured minimal client receives a job with `unallocatedRewardSats > 0`, it MUST NOT hash the job.
 2. **Opaque Field Handling:** The client treats `requiredOutputs` as an opaque byte slice, bypassing individual `TxOut` parsing.
-3. **Coinbase Concatenation:** The client constructs the candidate coinbase by static byte concatenation:
+3. **Coinbase Concatenation:** The client constructs the candidate legacy coinbase transaction by static byte concatenation to derive $\text{hash}_0 = \text{txid}$:
    ```
-   [4B nVersion=2] || [1B vinCount=1] || [36B prevout] ||
-   [VarInt scriptSigLen] || [scriptSigPrefix] || [extranoncePrefix] || [extranonce] ||
+   [4B nVersion=2] || [1B vinCount=1] || [36B prevout (0x00...00, 0xFFFFFFFF)] ||
+   [CompactSize scriptSigLen] || [scriptSigPrefix] || [extranoncePrefix] || [extranonce] ||
    [4B nSequence=0xFFFFFFFF] ||
-   [VarInt voutCount = len(requiredOutputs)] || [requiredOutputs (verbatim)] ||
-   [1B witnessCount=1] || [1B stackItems=1] || [32B witnessReserved] ||
+   [CompactSize voutCount = count(requiredOutputs)] || [requiredOutputs (concatenated TxOuts)] ||
    [4B nLockTime=0]
    ```
+   Under BIP 141, the coinbase transaction ID (`txid`) committed to Leaf 0 of the block Merkle tree is computed from the legacy transaction serialization (which strictly omits the witness marker, flag, and witness stack). Microcontrollers do not parse, assemble, or hash witness stacks.
 4. **Submission:** The client submits `SubmitShare` with `payoutOutputs = []`, yielding a wire payload of under 40 bytes.
 
 ---
 
 ### 3. Coinbase Transaction & Block Assembly
 
-#### 3.1 Coinbase Construction Rules
-The candidate coinbase transaction is constructed as follows:
+#### 3.1 Candidate Legacy Coinbase (Miner Hashing & Merkle Root Derivation)
+To compute the coinbase transaction ID ($	ext{hash}_0 = 	ext{txid}$) committed to Leaf 0 of the block Merkle tree, the candidate legacy coinbase transaction is constructed as follows:
 
 ```
 [4 bytes: nVersion = 2]
 [1 byte:  vin count = 1]
   [32 bytes: prevout hash = 0x00...00]
   [4 bytes:  prevout index = 0xFFFFFFFF]
-  [VarInt:   scriptSig length]
+  [CompactSize: scriptSig length]
     [Data:   scriptSigPrefix (BIP 34 height + optional server graffiti)]
     [Data:   extranoncePrefix (unique session prefix)]
     [Data:   extranonce (miner rolled counter + optional local graffiti)]
   [4 bytes:  nSequence = 0xFFFFFFFF]
-[VarInt:  vout count = len(payoutOutputs) + len(requiredOutputs)]
+[CompactSize: vout count = len(payoutOutputs) + len(requiredOutputs)]
   [TxOuts:   payoutOutputs... (Miner's payout addresses; empty if unallocatedRewardSats == 0)]
   [TxOuts:   requiredOutputs... (SegWit commitment, pool fees, server payouts)]
-[1 byte:  witness count = 1]
-  [VarInt:   witness stack items = 1]
-    [32 bytes: witnessReserved (BIP 141)]
 [4 bytes: nLockTime = 0]
 ```
 
 Outputs MUST be concatenated in deterministic order:
 $$\text{TxOut}_{\text{total}} = \text{payoutOutputs} \,||\, \text{requiredOutputs}$$
 
-#### 3.2 SegWit Witness Commitment Verification
+All transaction length demarcations (`vin count`, `scriptSig length`, `vout count`, and individual `TxOut.scriptPubKey length`) MUST be serialized using standard Bitcoin **CompactSize** encoding (1 byte for values $< 253$; 3 bytes LE for values up to $65,535$).
+
+#### 3.2 Extended Witness Coinbase Assembly (Server Solution Relay)
+When a winning share meeting the network target is submitted via `SubmitShare`, the companion daemon reconstructs the full BIP 141 extended witness transaction for submission to Bitcoin Core (`submitSolution`):
+
+```
+[4 bytes: nVersion = 2]
+[1 byte:  marker = 0x00]
+[1 byte:  flag = 0x01]
+[1 byte:  vin count = 1]
+  [32 bytes: prevout hash = 0x00...00]
+  [4 bytes:  prevout index = 0xFFFFFFFF]
+  [CompactSize: scriptSig length]
+    [scriptSigPrefix || extranoncePrefix || extranonce]
+  [4 bytes:  nSequence = 0xFFFFFFFF]
+[CompactSize: vout count = len(payoutOutputs) + len(requiredOutputs)]
+  [TxOuts:   payoutOutputs || requiredOutputs]
+[1 byte:  witness count = 1]
+  [VarInt:   witness stack items = 1]
+    [32 bytes: witnessReserved (BIP 141)]
+[4 bytes: nLockTime = 0]
+```
+
+The companion daemon populates `witnessReserved` directly from the active template. Downstream miners only transmit `extranonce` and `payoutOutputs`, leaving witness assembly entirely to the companion daemon.
+
+#### 3.3 SegWit Witness Commitment Verification
 Under BIP 141, the coinbase transaction must commit to the witness root:
 $$\text{witnessCommitment} = \text{SHA256d}(\text{witnessRoot} \,||\, \text{witnessReserved})$$
 
@@ -312,11 +335,13 @@ scriptPubKey: OP_RETURN 0xaa21a9ed <32-byte witnessCommitment>
 ```
 The miner includes `requiredOutputs` verbatim without parsing transaction witness trees.
 
-#### 3.3 Merkle Root Derivation
-The miner derives the block header Merkle root by hashing the candidate coinbase transaction and folding it with `merklePath`:
-$$\text{hash}_0 = \text{SHA256d}(\text{coinbaseTx})$$
+#### 3.4 Merkle Root Derivation
+The miner derives the block header Merkle root by hashing the candidate legacy coinbase transaction and folding it with `merklePath`:
+$$\text{hash}_0 = \text{SHA256d}(\text{legacyCoinbaseTx})$$
 $$\text{hash}_{i+1} = \text{SHA256d}(\text{hash}_i \,||\, \text{merklePath}[i])$$
 $$\text{merkleRoot} = \text{hash}_N$$
+
+Each 32-byte element of `merklePath` is provided in internal SHA256d byte order (little-endian binary representation, matching the direct output of `SHA256d`). The pairwise folding operation concatenates intermediate 32-byte hashes without byte-swapping. The resulting `merkleRoot` is placed directly into bytes 36..67 of the 80-byte candidate block header in internal byte order.
 
 ---
 
@@ -363,6 +388,9 @@ To prevent full node validation bottlenecks, companion daemons MUST enforce cach
    * **Version Roll Check:** $(\text{version} \oplus \text{job.version}) \ \& \ \sim\text{versionRollingMask} == 0$ (rejection: `invalidVersion`)
    * **Timestamp Check:** $\text{job.minNtime} \le \text{ntime} \le (\text{systemTime} + 7200)$ (rejection: `invalidTime`)
 
+4. **Defensive Node Shielding:**
+   Before transmitting candidate blocks across IPC to Bitcoin Core via `checkBlock`, the companion daemon MUST perform local structural validation (verifying CompactSize lengths, confirming $\sum \text{payoutOutputs} \le \text{unallocatedRewardSats}$, and asserting that total scriptSig length does not exceed `maxScriptSigLen`). This prevents malformed client submissions from triggering unhandled deserialization exceptions in Bitcoin Core.
+
 #### 5.2 Solution Submission
 When a share satisfies the network target ($\text{hash} \le \text{nbits}$):
 1. The daemon submits the solved block to Bitcoin Core via `submitSolution()`.
@@ -403,13 +431,15 @@ Stratum Local accommodates both autonomous solo miners and centralized fleets wi
    $$\text{scriptSig} = \text{scriptSigPrefix} \,||\, \text{extranoncePrefix} \,||\, \text{extranonce}$$
 4. Total `scriptSig` length MUST NOT exceed `maxScriptSigLen` (default 100 bytes).
 
-#### 7.2 Recommended Prefix Allocation: Variable-Length Varints
-Servers MAY allocate unique prefixes using a monotonic atomic counter encoded with 7-bit continuation varints (LEB128):
+#### 7.2 Prefix Allocation Strategies
+The authoritative protocol requirement is that the server MUST allocate distinct, disjoint `extranoncePrefix` byte sequences across all concurrent active sessions sharing a template stream to guarantee completely collision-free proof-of-work search spaces across fleets.
+
+The specific scheme used by the server to generate unique prefixes is an internal implementation detail, provided the resulting prefix fits within the available scriptSig budget (`maxScriptSigLen`). For example, servers MAY allocate unique prefixes using a monotonic atomic counter encoded with 7-bit continuation varints (LEB128):
 * Values `0 .. 127`: Encoded in 1 byte.
 * Values `128 .. 16,383`: Encoded in 2 bytes.
 * Values `16,384 .. 2,097,151`: Encoded in 3 bytes.
 
-Intermediary proxies can nest prefixes hierarchically by appending their own local varint counter:
+Intermediary proxies can nest prefixes hierarchically by appending their own local counter:
 $$\text{extranoncePrefix}_{\text{worker}} = \text{extranoncePrefix}_{\text{proxy}} \,||\, \text{varint}(\text{workerId})$$
 
 ---
@@ -418,6 +448,7 @@ $$\text{extranoncePrefix}_{\text{worker}} = \text{extranoncePrefix}_{\text{proxy
 
 Stratum Local uses an exact 32-byte difficulty boundary `target` (little-endian byte order):
 $$\text{SHA256d}(\text{header}) \le \text{target}$$
+Both the candidate header double-SHA256 hash and `target` are evaluated as 256-bit little-endian unsigned integers.
 
 1. The initial target is communicated in `RegisterResponse.initialTarget`.
 2. The server adjusts worker targets dynamically using `SetTarget`.
@@ -433,12 +464,12 @@ Stratum Local specifies Direct Framed TCP as its normative default transport. Fo
 Stratum Local specifies Direct Framed TCP as its normative default transport. It is optimized for bare-metal ASIC control boards and resource-constrained microcontrollers:
 
 * **Default Port:** `8336` (cleartext on local area networks); `8337` (TLS-encapsulated TCP).
-* **Framing:** Every message is framed with a **4-byte big-endian length prefix** denoting the byte length $L$ of the payload:
+* **Framing:** Every message is framed with a **4-byte big-endian length prefix** (standard network byte order) denoting the byte length $L$ of the payload:
   ```
   [4 bytes: Message Length L (Big-Endian UInt32)] [L bytes: Unpacked Cap'n Proto StratumMessage]
   ```
 * **Serialization:** The payload MUST be serialized as an **unpacked** Cap'n Proto message stream (segment table followed by 64-bit aligned segment words). Unpacked serialization allows microcontrollers to parse fields directly from the receive buffer without decompression or dynamic heap allocations.
-* **Keepalives:** Implementations SHOULD enable TCP keepalives (`SO_KEEPALIVE`).
+* **Keepalives:** Implementations SHOULD enable TCP keepalives (`SO_KEEPALIVE`). On embedded platforms using lwIP (e.g., ESP32), socket options for idle intervals (`TCP_KEEPIDLE = 60`, `TCP_KEEPINTVL = 10`, `TCP_KEEPCNT = 3`) SHOULD be configured to maintain connections through NAT gateways.
 * **Connection Lifecycle:** 
   1. The client establishes a TCP socket connection to the server on port `8336`.
   2. The client transmits a framed `RegisterRequest`.
@@ -451,6 +482,7 @@ In dense mining environments with hundreds or thousands of ASICs on a local subn
 * **Multicast Group:** Administratively scoped IPv4 multicast (RFC 2365, e.g., `239.255.83.36:8336`) or IPv6 site-local multicast (e.g., `ff05::8336`).
 * **Datagram Framing:** Each UDP datagram encapsulates exactly one **unpacked** Cap'n Proto `StratumMessage` envelope containing a `MiningJob`. Because a canonical `MiningJob` serializes to ~800 to 850 bytes, it fits within a single unfragmented 1,500-byte Ethernet MTU. No length prefix is required as UDP preserves datagram boundaries natively.
 * **Unicast Operations:** Handshake registration (`RegisterRequest` / `RegisterResponse`), share submissions (`SubmitShare`), feedback (`ShareResponse`), and difficulty adjustments (`SetTarget`) remain on the bidirectional unicast TCP connection (`stratum+tcp://`).
+* **Dual Unicast Stream & Loss Resilience:** Because UDP multicast is inherently unacknowledged and subject to packet loss across saturated local switches or 802.11 Wi-Fi links, companion daemons broadcasting jobs over UDP multicast MUST concurrently transmit candidate `MiningJob` messages over each connected worker's unicast TCP stream. The unicast TCP stream serves as an authoritative, reliable fallback.
 * **De-duplication:** Workers listening on both the multicast group and unicast TCP stream deduplicate incoming jobs by `jobId`.
 
 ---

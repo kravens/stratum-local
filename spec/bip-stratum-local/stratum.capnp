@@ -69,14 +69,14 @@ struct MiningJob {
 
     # --- Header Consensus Fields ---
     version               @3 :UInt32;   # Base block version (little-endian) (SV1/SV2: version)
-    prevHash              @4 :Data;     # 32-byte previous block hash (SV1: prevhash, SV2: prev_hash)
-    nbits                 @5 :UInt32;   # Network difficulty target in compact format (SV1/SV2: nbits)
+    prevHash              @4 :Data;     # 32-byte previous block hash in consensus wire order (LE) (SV1: prevhash, SV2: prev_hash)
+    nbits                 @5 :UInt32;   # Network difficulty target in compact format (LE) (SV1/SV2: nbits)
     minNtime              @6 :UInt32;   # Minimum allowable block timestamp (unix seconds) (SV2: min_ntime)
     height                @7 :UInt32;   # Block height being mined
 
     # --- Merkle Path ---
     merklePath            @8 :List(Data);
-                                        # Array of 32-byte intermediate transaction hashes
+                                        # Array of 32-byte intermediate transaction hashes in internal SHA256d order
                                         # (Ordered from deepest leaf to Merkle root)
                                         # (SV1: merkle_branch, SV2: merkle_path)
 
@@ -101,9 +101,9 @@ struct SubmitShare {
     jobId             @1 :UInt64;   # References MiningJob.jobId this solve was built upon (SV1/SV2: job_id)
     
     # --- Solved Block Header Fields ---
-    nonce             @2 :UInt32;   # Winning 32-bit nonce discovered by ASIC (SV1/SV2: nonce)
-    ntime             @3 :UInt32;   # Block timestamp used (within minNtime and skew window) (SV1/SV2: ntime)
-    version           @4 :UInt32;   # Rolled version bits used (SV1: version_bits, SV2: version)
+    nonce             @2 :UInt32;   # Winning 32-bit nonce discovered by ASIC (LE) (SV1/SV2: nonce)
+    ntime             @3 :UInt32;   # Block timestamp used (within minNtime and skew window, LE) (SV1/SV2: ntime)
+    version           @4 :UInt32;   # Full 32-bit candidate header version (LE) conforming to versionRollingMask
 
     # --- Miner's Coinbase Solution ---
     extranonce        @5 :Data;     # Miner's rolled extranonce bytes + optional local graffiti (SV1: extranonce2, SV2: extranonce)
