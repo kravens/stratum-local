@@ -291,7 +291,7 @@ When a miner finds a header meeting its assigned difficulty target ($\text{SHA25
 2. The server acknowledges with `ShareResponse`:
    * `status`: `accepted` if valid, or an error status code.
    * `blockFound`: Set to `true` if the share satisfies the global network target ($\text{hash} \le \text{nbits}$) and was relayed to the network.
-3. **Pipelining and Shares in Flight:** Clients MAY pipeline share submissions asynchronously without waiting for sequential `ShareResponse` acknowledgments. Servers MUST support at least 16 concurrent unacknowledged shares in flight per session. Clients SHOULD limit unacknowledged shares to 16 to avoid client-side correlation overflow.
+3. **Pipelining and Shares in Flight:** Clients MAY pipeline share submissions asynchronously without waiting for sequential `ShareResponse` acknowledgments. Servers MUST support at least 16 concurrent unacknowledged shares in flight per session. Clients SHOULD limit unacknowledged shares to 16 to avoid client-side correlation overflow. Servers MUST emit exactly one `ShareResponse` per `SubmitShare` and MUST NOT send multiple acknowledgments for the same `shareId`.
 4. **Stale and Invalid Shares:** If a client submits a share with an unknown `jobId`, or a `jobId` that has been superseded by a clean template (`cleanJobs = true`), the server MUST reject the share with `ShareStatus.staleShare`. If a share's `ntime` is less than `job.minNtime` or exceeds `systemTime + 7200` (forward clock skew), the server MUST reject the share with `ShareStatus.invalidTime`.
 
 #### 2.4 Delegated Template Operation
@@ -402,10 +402,10 @@ To prevent full node validation bottlenecks, companion daemons MUST enforce cach
    $$\text{ValidationKey} = \text{SHA256}(\text{jobId} \,||\, \text{sessionId} \,||\, \text{payoutOutputs})$$
    In delegated fleet mode (`unallocatedRewardSats == 0`), `payoutOutputs` is empty, collapsing the key to $\text{ValidationKey} = \text{SHA256}(\text{jobId} \,||\, \text{sessionId})$. Furthermore, since all workers under delegated fleet operation share identical server-defined outputs, the companion daemon MAY cache pre-validation across the entire fleet keyed simply by $\text{SHA256}(\text{jobId})$.
 
-2. **First-Share Validation:**
+2. **First-Share Validation (Synchronous Verification):**
    Upon receiving the first share for a given `ValidationKey`, the daemon reconstructs the candidate block and submits it to Bitcoin Core for consensus validation with PoW checking disabled (`checkPow = false`). Core verifies transaction structure, BIP 34 height encoding, BIP 141 commitments, and subsidy bounds (see Bitcoin Core block validation rules).
 
-   If valid, `ValidationKey` is marked validated. If invalid, the share is rejected with `ShareStatus.invalidCoinbase`.
+   The daemon completes this verification synchronously before transmitting `ShareResponse`. Servers MUST NOT emit multiple `ShareResponse` acknowledgments for the same `shareId`. If valid, `ValidationKey` is cached as valid and the share is accepted. If invalid, `ValidationKey` is cached as invalid and the share is rejected with `ShareStatus.invalidCoinbase`.
 
 3. **Subsequent Share Verification (Fast Path):**
    Subsequent shares matching an already-validated `ValidationKey` MUST NOT trigger node IPC calls. The daemon verifies the share locally:
@@ -413,6 +413,7 @@ To prevent full node validation bottlenecks, companion daemons MUST enforce cach
    * **Extranonce Bounds:** $\text{len}(\text{extranoncePrefix}) + \text{len}(\text{extranonce}) \le \text{maxScriptSigLen}$ (rejection: `invalidCoinbase`)
    * **Version Roll Check:** $(\text{version} \oplus \text{job.version}) \ \& \ \sim\text{versionRollingMask} == 0$ (rejection: `invalidVersion`)
    * **Timestamp Check:** $\text{job.minNtime} \le \text{ntime} \le (\text{systemTime} + 7200)$ (rejection: `invalidTime`)
+   If `ValidationKey` is marked invalid in the cache, subsequent shares are rejected immediately on the local path with `ShareStatus.invalidCoinbase`.
 
 4. **Local Structural Checks Before IPC:**
    Before transmitting candidate blocks across IPC via `checkBlock`, the companion daemon MUST perform local structural validation (verifying CompactSize lengths, confirming $\sum \text{payoutOutputs} \le \text{unallocatedRewardSats}$, and asserting that total scriptSig length does not exceed `maxScriptSigLen`). Client submissions that fail local structural checks MUST be rejected immediately without invoking node IPC.
@@ -420,9 +421,9 @@ To prevent full node validation bottlenecks, companion daemons MUST enforce cach
 5. **Verification Pipeline and IPC Resilience:**
    Share processing MUST follow a strict ordered pipeline:
    1. *Local Structural & PoW Verification:* Verify basic wire limits, target difficulty, extranonce length, version roll mask, and timestamps.
-   2. *Cache Query:* If `ValidationKey` is already verified, accept the share immediately on the fast path.
-   3. *Node IPC Verification:* If the share represents a cache miss, invoke Bitcoin Core's `checkBlock(checkPow = false)`.
-   4. *IPC Unavailability Fallback:* If Bitcoin Core's IPC interface is temporarily slow, unreachable, or reconnecting, the companion daemon SHOULD NOT drop or reject valid worker shares. The daemon MUST accept shares meeting local PoW difficulty for worker vardiff and accounting purposes, while buffering candidate solution blocks for submission immediately upon IPC reconnection.
+   2. *Cache Query:* If `ValidationKey` is already cached as valid, transmit `ShareResponse(status = accepted)` immediately on the fast path. If cached as invalid, reject with `ShareStatus.invalidCoinbase`.
+   3. *Synchronous Node IPC Verification:* On a cache miss, invoke Bitcoin Core's `checkBlock(checkPow = false)` before transmitting `ShareResponse`. Caching the result ensures that node IPC latency (~1–3 ms) is incurred at most once per unique template.
+   4. *IPC Unavailability Fallback:* If Bitcoin Core's IPC interface is temporarily unreachable or reconnecting, the companion daemon SHOULD NOT drop or reject valid worker shares. The daemon MUST accept shares meeting local PoW difficulty for worker vardiff and accounting purposes, while buffering candidate solution blocks for submission immediately upon IPC reconnection.
 
 #### 5.2 Solution Submission
 When a share satisfies the network target ($\text{hash} \le \text{nbits}$):
@@ -489,6 +490,7 @@ Both the candidate header double-SHA256 hash and `target` are evaluated as 256-b
 2. The server adjusts worker targets dynamically using `SetTarget`.
 3. The client MUST update its comparison target upon receipt of `SetTarget`. Shares generated under a previous target during propagation SHOULD be evaluated gracefully for up to 30 seconds.
 4. **Session Scope:** `SetTarget` operates on a **per-connection / per-session** basis. Once received, the target applies immediately to all subsequent shares evaluated across that transport connection until another `SetTarget` is received. It is completely decoupled from individual `MiningJob` template updates.
+5. **Initial Target and Vardiff Ramp:** In autonomous mining mode, servers SHOULD assign an initial target (`initialTarget`) low enough (easier difficulty) to elicit a prompt initial share within several seconds of registration. This ensures candidate template pre-validation ([Section 5.1](#51-verification-flow--rate-limiting)) executes promptly. Once the initial template is validated and cached, the server adjusts target difficulty upward via `SetTarget` to standard steady-state share intervals (e.g. 10–15 seconds).
 
 ---
 
