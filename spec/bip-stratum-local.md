@@ -214,7 +214,7 @@ To prevent inter-platform inconsistencies and byte-swapping errors, all numerica
 * **Output Serialization (`requiredOutputs`, `payoutOutputs`):** Every element in `requiredOutputs` and `payoutOutputs` MUST be serialized as a standard Bitcoin `TxOut` structure without witness data:
   $$\text{TxOut} = [8\text{ bytes: } nValue \text{ (UInt64 LE)}] \,||\, [\text{CompactSize: } scriptPubKey\text{ length}] \,||\, [scriptPubKey\text{ bytes}]$$
 * **Handling of Null vs. Empty Data Fields:** Cap'n Proto differentiates between null and zero-length `Data` pointers. In Stratum Local, implementations MUST treat null `Data` fields identically to empty byte slices (`[]`). Specifically:
-  - `scriptSigPrefix`: MUST NOT be null; MAY be empty if BIP 34 height is pushed inside `extranoncePrefix`.
+  - `scriptSigPrefix`: MUST NOT be null. The BIP 34 block height serialization MUST appear at the start of the assembled `scriptSig` as supplied by the server in `scriptSigPrefix` (or embedded within the assigned prefix chain). Clients MUST NOT attempt to synthesize or alter BIP 34 height pushes independently.
   - `witnessReserved`: MUST NOT be null and MUST be exactly 32 bytes.
   - `extranoncePrefix`: When `RegisterResponse.status == accepted`, MUST NOT be null or empty.
 * **`RegisterResponse` on Rejection:** When `RegisterResponse.status != accepted`, the server MUST omit or set `sessionId` to `0`, and set `extranoncePrefix` and `initialTarget` to null/empty. Clients MUST NOT read or assume validity of session fields if `status != accepted`.
@@ -342,18 +342,18 @@ When a winning share meeting the network target is submitted via `SubmitShare`, 
   [4 bytes:  prevout index = 0xFFFFFFFF]
   [CompactSize: scriptSig length]
     [scriptSigPrefix || extranoncePrefix || extranonce]
-  [4 bytes:  nSequence = 0xFFFFFFFF]
+  [4 bytes:  nSequence = 0xFFFFFFFF (or non-final sequence if BIP 54 active)]
 [CompactSize: vout count = len(payoutOutputs) + len(requiredOutputs)]
   [TxOuts:   payoutOutputs || requiredOutputs]
 [1 byte:  witness count = 1]
   [VarInt:   witness stack items = 1]
     [32 bytes: witnessReserved (BIP 141)]
-[4 bytes: nLockTime = 0]
+[4 bytes: nLockTime = 0 (or height - 1 if BIP 54 active)]
 ```
 
 The companion daemon populates `witnessReserved` directly from the active template. Downstream miners only transmit `extranonce` and `payoutOutputs`, leaving witness assembly entirely to the companion daemon.
 
-* **Consensus Coinbase Invariants (BIP 54 & Locktime):** Under standard Bitcoin consensus rules, the candidate coinbase specifies `nSequence = 0xFFFFFFFF` and `nLockTime = 0`. However, if consensus soft-fork rules (such as BIP 54 Timewarp grace period rules) require height-locked coinbases, the companion daemon MUST set `nLockTime = height - 1` and a non-final sequence value when constructing the final block for `submitSolution`. This ensures that solo mining templates remain fully consensus-compliant under active soft forks without requiring firmware changes on downstream hashing hardware.
+* **Consensus Coinbase Invariants (BIP 54 & Locktime):** Under standard Bitcoin consensus rules, the candidate coinbase specifies `nSequence = 0xFFFFFFFF` and `nLockTime = 0`. However, if consensus soft-fork rules (such as BIP 54 Timewarp grace period rules) require height-locked coinbases, the companion daemon MUST set `nLockTime = height - 1` and a non-final sequence value (e.g., `0xFFFFFFFE`) when constructing the extended witness coinbase for `submitSolution`. This ensures that solo mining templates remain fully consensus-compliant under active soft forks without requiring firmware changes on downstream hashing hardware.
 
 #### 3.3 SegWit Witness Commitment Verification
 Under BIP 141, the coinbase transaction must commit to the witness root:
@@ -423,7 +423,7 @@ To prevent full node validation bottlenecks, companion daemons MUST enforce cach
    1. *Local Structural & PoW Verification:* Verify basic wire limits, target difficulty, extranonce length, version roll mask, and timestamps.
    2. *Cache Query:* If `ValidationKey` is already cached as valid, transmit `ShareResponse(status = accepted)` immediately on the fast path. If cached as invalid, reject with `ShareStatus.invalidCoinbase`.
    3. *Synchronous Node IPC Verification:* On a cache miss, invoke Bitcoin Core's `checkBlock(checkPow = false)` before transmitting `ShareResponse`. Caching the result ensures that node IPC latency (~1–3 ms) is incurred at most once per unique template.
-   4. *IPC Unavailability Fallback:* If Bitcoin Core's IPC interface is temporarily unreachable or reconnecting, the companion daemon SHOULD NOT drop or reject valid worker shares. The daemon MUST accept shares meeting local PoW difficulty for worker vardiff and accounting purposes, while buffering candidate solution blocks for submission immediately upon IPC reconnection.
+   4. *IPC Unavailability Fallback:* If Bitcoin Core's IPC interface is temporarily unreachable or reconnecting, the companion daemon SHOULD NOT drop or reject valid worker shares. The daemon SHOULD evaluate the share on local structural checks alone and accept it provisionally for accounting (or MAY reject with `ShareStatus.otherError` if strict node validation is mandated by server policy), while buffering any candidate solution blocks ($\text{hash} \le \text{nbits}$) for submission immediately upon IPC reconnection.
 
 #### 5.2 Solution Submission
 When a share satisfies the network target ($\text{hash} \le \text{nbits}$):
