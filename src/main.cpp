@@ -77,6 +77,7 @@ std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
 int main(int argc, char* argv[]) {
     std::string socket_path = "/run/bitcoind/mining.sock";
     uint16_t tcp_port = 8336;
+    bool disallow_unallocated_funds = true;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -92,11 +93,19 @@ int main(int argc, char* argv[]) {
             tcp_port = static_cast<uint16_t>(std::stoi(arg.substr(11)));
         } else if (arg.rfind("--ws-port=", 0) == 0) {
             tcp_port = static_cast<uint16_t>(std::stoi(arg.substr(10)));
+        } else if (arg == "--allow-unallocated-funds") {
+            disallow_unallocated_funds = false;
+        } else if (arg == "--disallow-unallocated-funds=false" || arg == "--disallow-unallocated-funds=0" || arg == "--no-disallow-unallocated-funds") {
+            disallow_unallocated_funds = false;
+        } else if (arg == "--disallow-unallocated-funds" || arg == "--disallow-unallocated-funds=true" || arg == "--disallow-unallocated-funds=1") {
+            disallow_unallocated_funds = true;
         } else if (arg == "--help" || arg == "-h") {
             std::cout << "Usage: stratum-locald [options]\n"
-                      << "  --ipc-sock <path>   Path to Bitcoin Core UNIX domain IPC socket (default: /run/bitcoind/mining.sock)\n"
-                      << "  --port <port>       Direct Framed TCP server port (default: 8336)\n"
-                      << "  --help              Display this help\n";
+                      << "  --ipc-sock <path>            Path to Bitcoin Core UNIX domain IPC socket (default: /run/bitcoind/mining.sock)\n"
+                      << "  --port <port>                Direct Framed TCP server port (default: 8336)\n"
+                      << "  --allow-unallocated-funds    Allow shares that leave unallocated block rewards (default: false)\n"
+                      << "  --disallow-unallocated-funds Disallow shares that leave unallocated block rewards (default: true)\n"
+                      << "  --help                       Display this help\n";
             return 0;
         }
     }
@@ -107,9 +116,10 @@ int main(int argc, char* argv[]) {
     std::cout << "==================================================" << std::endl;
     std::cout << " stratum-locald: Stratum Local Companion Daemon   " << std::endl;
     std::cout << "==================================================" << std::endl;
-    std::cout << "  Transport       : Direct Framed TCP (stratum+tcp://)" << std::endl;
-    std::cout << "  TCP Port        : " << tcp_port << std::endl;
-    std::cout << "  Bitcoin Core IPC: " << socket_path << std::endl;
+    std::cout << "  Transport                 : Direct Framed TCP (stratum+tcp://)" << std::endl;
+    std::cout << "  TCP Port                  : " << tcp_port << std::endl;
+    std::cout << "  Bitcoin Core IPC          : " << socket_path << std::endl;
+    std::cout << "  Disallow Unallocated Funds: " << (disallow_unallocated_funds ? "ENABLED (default: shares leaving unallocated funds rejected)" : "DISABLED (unallocated funds allowed)") << std::endl;
 
     auto ioContext = kj::setupAsyncIo();
     auto& waitScope = ioContext.waitScope;
@@ -200,7 +210,18 @@ int main(int argc, char* argv[]) {
         // Reward bounds check
         uint64_t unallocated_reward = static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0);
         if (payout_total_sats > unallocated_reward) {
+            std::cout << "[SHARE REJECT] #" << share.getShareId()
+                      << " worker=" << session->user_identity
+                      << " reward overclaim: claimed=" << payout_total_sats
+                      << " available=" << unallocated_reward << std::endl;
             return {stratum::capnp::ShareStatus::INVALID_COINBASE, "reward-overclaim", false};
+        }
+        if (disallow_unallocated_funds && payout_total_sats < unallocated_reward) {
+            std::cout << "[SHARE REJECT] #" << share.getShareId()
+                      << " worker=" << session->user_identity
+                      << " unallocated funds prohibited: claimed=" << payout_total_sats
+                      << " available=" << unallocated_reward << std::endl;
+            return {stratum::capnp::ShareStatus::INVALID_COINBASE, "unallocated-funds-prohibited", false};
         }
 
         // 5. Construct Candidate Legacy Coinbase and compute Merkle Root
@@ -316,6 +337,14 @@ int main(int argc, char* argv[]) {
                 }
             }
         }
+
+        std::cout << "[SHARE ACCEPTED] #" << share.getShareId()
+                  << " worker=" << session->user_identity
+                  << " job=" << job_id
+                  << " nonce=0x" << std::hex << share.getNonce() << std::dec
+                  << " diff=" << (vardiff ? session->vardiff_state.current_difficulty : 1.0)
+                  << (meets_network ? " [MEETS NETWORK TARGET]" : "")
+                  << std::endl;
 
         return {stratum::capnp::ShareStatus::ACCEPTED, "valid-share", false, new_target_opt};
     });

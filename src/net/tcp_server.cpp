@@ -143,9 +143,11 @@ kj::Promise<void> StratumTcpServer::handleConnection(kj::Own<kj::AsyncIoStream> 
     auto state = kj::heap<ConnectionState>(ConnectionState{kj::mv(stream), session_id, session, this, {0, 0, 0, 0}});
     auto promise = state->loop();
     return promise.then([this, session_id]() {
+        std::cout << "[CLIENT DISCONNECT] Session ID=" << session_id << std::endl;
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(session_id);
     }).catch_([this, session_id](kj::Exception&&) {
+        std::cout << "[CLIENT DISCONNECT] Session ID=" << session_id << std::endl;
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(session_id);
     }).attach(kj::mv(state));
@@ -194,6 +196,13 @@ kj::Promise<void> StratumTcpServer::handleRegister(
         session->vardiff_state = vardiff->initSession(session->session_id, session->nominal_hash_rate, net_target);
         session->target = session->vardiff_state.current_target;
     }
+
+    std::cout << "[CLIENT REGISTER] ID=" << session->session_id
+              << " user=" << session->user_identity
+              << " nominal=" << (session->nominal_hash_rate / 1e9f) << " GH/s"
+              << " vendor=" << session->vendor
+              << " initial_diff=" << (vardiff ? session->vardiff_state.current_difficulty : 1.0)
+              << std::endl;
 
     // Construct RegisterResponse conforming to bip-stratum-local
     capnp::MallocMessageBuilder msg;

@@ -5,18 +5,22 @@ import signal
 from framework.constants import STRATUM_LOCALD_BIN, TCP_PORT, log_info, log_pass, log_fail
 
 class StratumWsdDaemon:
-    def __init__(self, ipc_sock: str, tcp_port: int = TCP_PORT, bin_path: str = STRATUM_LOCALD_BIN):
+    def __init__(self, ipc_sock: str, tcp_port: int = TCP_PORT, bin_path: str = STRATUM_LOCALD_BIN, extra_args: list = None):
         self.ipc_sock = ipc_sock
         self.tcp_port = tcp_port
         self.bin_path = bin_path
+        self.extra_args = extra_args or []
         self.proc = None
 
-    def start(self):
+    def start(self, extra_args: list = None):
         cmd = [
             self.bin_path,
             f"--ipc-sock={self.ipc_sock}",
             f"--port={self.tcp_port}"
         ]
+        args_to_add = extra_args if extra_args is not None else self.extra_args
+        if args_to_add:
+            cmd.extend(args_to_add)
         log_info(f"Launching stratum-locald: {' '.join(cmd)}")
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 

@@ -32,7 +32,8 @@ from framework.btc_node import RegtestNode
 from framework.stratum_wsd_proc import StratumWsdProcess
 from framework.tcp_client import (
     StratumLocalTcpClient, dsha256, fold_merkle_root,
-    target_from_nbits, write_compact_size, assemble_legacy_coinbase
+    target_from_nbits, write_compact_size, assemble_legacy_coinbase,
+    build_p2wpkh_payout
 )
 
 # Stratum Local ShareStatus Enums (bip-stratum-local/stratum.capnp)
@@ -177,12 +178,72 @@ def run_test():
         assert ack_over["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE (4), got {ack_over['status']}"
         log_pass("Verified policy guard: Payout exceeding unallocatedRewardSats rejected with INVALID_COINBASE!")
 
+        # Step 7b: Adversarial Test 5b - Default Unallocated Funds Guard (underclaim prohibited by default)
+        log_step(8, "Adversarial Test 5b: Default Unallocated Funds Guard")
+        # 1. Test empty payout outputs when unallocatedRewardSats > 0
+        ack_unalloc = miner_a.submit_share(
+            share_id=60,
+            job_id=job1["jobId"],
+            nonce=0x1234,
+            ntime=job1["minNtime"],
+            version=job1["version"],
+            extranonce=b"\x01\x02\x03\x04",
+            payout_outputs=[] # 0 sats claimed out of 50 BTC!
+        )
+        assert ack_unalloc["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE (4), got {ack_unalloc['status']}"
+        assert "unallocated-funds-prohibited" in ack_unalloc["reason"], f"Expected unallocated-funds-prohibited, got: {ack_unalloc['reason']}"
+        log_pass("Verified default guard: Share leaving unallocated funds rejected with unallocated-funds-prohibited!")
+
+        # 2. Test partial underclaim (claiming less than available)
+        underclaim_val = job1["unallocatedRewardSats"] - 1000
+        underclaim_spk = b"\x00\x14" + (b"\x11" * 20)
+        underclaim_out = bytearray()
+        underclaim_out += struct.pack("<Q", underclaim_val)
+        underclaim_out += write_compact_size(len(underclaim_spk))
+        underclaim_out += underclaim_spk
+        ack_under = miner_a.submit_share(
+            share_id=61,
+            job_id=job1["jobId"],
+            nonce=0x1234,
+            ntime=job1["minNtime"],
+            version=job1["version"],
+            extranonce=b"\x01\x02\x03\x04",
+            payout_outputs=[bytes(underclaim_out)]
+        )
+        assert ack_under["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE (4), got {ack_under['status']}"
+        assert "unallocated-funds-prohibited" in ack_under["reason"], f"Expected unallocated-funds-prohibited, got: {ack_under['reason']}"
+        log_pass("Verified default guard: Partial reward underclaim rejected with unallocated-funds-prohibited!")
+
         # Step 8: Adversarial Test 6 - Baseline Low Difficulty Guard
         log_step(9, "Adversarial Test 6: Baseline Low Difficulty Guard")
+        net_target_int = target_from_nbits(job1["nbits"])
+        legacy_cb_test = assemble_legacy_coinbase(
+            job1["scriptSigPrefix"],
+            miner_a.extranonce_prefix,
+            b"\x01\x02\x03\x04",
+            [build_p2wpkh_payout(job1["unallocatedRewardSats"])],
+            job1["requiredOutputs"]
+        )
+        mr_test = fold_merkle_root(dsha256(legacy_cb_test), job1["merklePath"])
+        bad_nonce = None
+        for n in range(1000):
+            hdr = (
+                struct.pack("<I", job1["version"]) +
+                job1["prevHash"] +
+                mr_test +
+                struct.pack("<I", job1["minNtime"]) +
+                struct.pack("<I", job1["nbits"]) +
+                struct.pack("<I", n)
+            )
+            if int.from_bytes(dsha256(hdr), "little") > net_target_int:
+                bad_nonce = n
+                break
+        assert bad_nonce is not None, "Failed to find sub-target nonce"
+
         ack_diff = miner_a.submit_share(
             share_id=7,
             job_id=job1["jobId"],
-            nonce=0x99999999,
+            nonce=bad_nonce,
             ntime=job1["minNtime"],
             version=job1["version"],
             extranonce=b"\x01\x02\x03\x04"
@@ -294,6 +355,36 @@ def run_test():
                 break
         assert received_reward is True, f"Miner address {miner_addr} not found in coinbase outputs!"
         log_pass(f"Verified on-chain: Miner address {miner_addr} received full block reward ({job2['unallocatedRewardSats']} sats)!")
+
+        # Step 12: Positive Test 3 - Flag Override (--allow-unallocated-funds) Permits Incomplete Payout
+        log_step(13, "Positive Test 3: Flag Override (--allow-unallocated-funds)")
+        log_info("Launching second daemon with --allow-unallocated-funds override flag...")
+        daemon_opt = StratumWsdProcess(ipc_sock=ipc_sock, tcp_port=TCP_PORT + 1, extra_args=["--allow-unallocated-funds"])
+        daemon_opt.start()
+        try:
+            miner_opt = StratumLocalTcpClient(port=TCP_PORT + 1)
+            miner_opt.connect()
+            miner_opt.register(user_identity="opt_worker")
+            job_opt = miner_opt.recv_job()
+            nonce_opt, _, _ = miner_opt.solve_job(
+                job_opt,
+                extranonce=b"\x01\x02\x03\x04",
+                payout_outputs=[],
+                use_network_target=True
+            )
+            ack_opt = miner_opt.submit_share(
+                share_id=1,
+                job_id=job_opt["jobId"],
+                nonce=nonce_opt,
+                ntime=job_opt["minNtime"],
+                version=job_opt["version"],
+                extranonce=b"\x01\x02\x03\x04",
+                payout_outputs=[]
+            )
+            assert ack_opt["status"] == SHARE_STATUS_ACCEPTED, f"Expected ACCEPTED (0) with --allow-unallocated-funds, got {ack_opt['status']} ({ack_opt['reason']})"
+            log_pass("Verified flag override: --allow-unallocated-funds permits shares with unallocated funds!")
+        finally:
+            daemon_opt.stop()
 
         print(f"\n{GREEN}{BOLD}==========================================================================")
         print("🎉 SCENARIO 2 (ADVERSARIAL SECURITY & POLICY GUARDS) PASSED 100%! 🎉")

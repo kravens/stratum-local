@@ -107,8 +107,7 @@ def run_test():
                 nonce=nonce,
                 ntime=active_job["minNtime"],
                 version=active_job["version"],
-                extranonce=b"\x00" * 4 + bytes([i]),
-                payout_outputs=[]
+                extranonce=b"\x00" * 4 + bytes([i])
             )
             assert ack["status"] == 0, f"Share #{i} rejected: {ack['reason']}"
             if ack.get("setTarget") is not None:
@@ -143,8 +142,7 @@ def run_test():
             nonce=nonce_grace,
             ntime=active_job["minNtime"],
             version=active_job["version"],
-            extranonce=b"\x00" * 4 + b"\x99",
-            payout_outputs=[]
+            extranonce=b"\x00" * 4 + b"\x99"
         )
         assert ack_grace["status"] == 0, f"Grace period share rejected: {ack_grace['reason']}"
         log_pass("Verified: Share submitted under previous target accepted during 30s grace window!")
@@ -166,8 +164,7 @@ def run_test():
             nonce=nonce_win,
             ntime=active_job["minNtime"],
             version=active_job["version"],
-            extranonce=b"\x00" * 4 + b"\xaa",
-            payout_outputs=[]
+            extranonce=b"\x00" * 4 + b"\xaa"
         )
         assert ack_win["status"] == 0, f"Winning share rejected: {ack_win['reason']}"
         assert ack_win["blockFound"] is True, "Expected blockFound=True for network solution"

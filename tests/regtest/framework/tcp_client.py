@@ -68,6 +68,13 @@ def assemble_legacy_coinbase(
     tx += struct.pack("<I", 0)  # Locktime
     return bytes(tx)
 
+def build_p2wpkh_payout(value_sats: int, pkh: bytes = None) -> bytes:
+    """Builds serialized TxOut [8-byte value] [CompactSize scriptLen] [0x00 0x14 <20-byte PKH>]."""
+    if pkh is None:
+        pkh = bytes([0x22] * 20)
+    spk = bytes([0x00, 0x14]) + pkh
+    return struct.pack("<Q", value_sats) + write_compact_size(len(spk)) + spk
+
 class StratumLocalTcpClient:
     def __init__(self, host: str = "127.0.0.1", port: int = TCP_PORT):
         self.host = host
@@ -77,6 +84,7 @@ class StratumLocalTcpClient:
         self.extranonce_prefix: bytes = b""
         self.target: bytes = b""
         self.target_int: int = 0
+        self.last_unallocated_reward: int = 0
 
     def connect(self):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -144,6 +152,7 @@ class StratumLocalTcpClient:
             if which != "miningJob":
                 raise ValueError(f"Expected miningJob, got {which}")
             job = job_msg.miningJob
+            self.last_unallocated_reward = job.unallocatedRewardSats
             return {
                 "jobId": job.jobId,
                 "cleanJobs": job.cleanJobs,
@@ -169,8 +178,14 @@ class StratumLocalTcpClient:
         ntime: int,
         version: int,
         extranonce: bytes,
-        payout_outputs: List[bytes] = []
+        payout_outputs: Optional[List[bytes]] = None
     ) -> Dict[str, Any]:
+        if payout_outputs is None:
+            if getattr(self, "last_unallocated_reward", 0) > 0:
+                payout_outputs = [build_p2wpkh_payout(self.last_unallocated_reward)]
+            else:
+                payout_outputs = []
+
         msg = stratum_capnp.StratumMessage.new_message()
         sub = msg.init("submitShare")
         sub.shareId = share_id
@@ -230,11 +245,17 @@ class StratumLocalTcpClient:
         self,
         job: Dict[str, Any],
         extranonce: bytes = b"\x00\x00\x00\x00",
-        payout_outputs: List[bytes] = [],
+        payout_outputs: Optional[List[bytes]] = None,
         version: Optional[int] = None,
         use_network_target: bool = False
     ) -> Tuple[int, bytes, bytes]:
         """Finds a nonce meeting the target. Returns (nonce, header_hash, legacy_cb)."""
+        if payout_outputs is None:
+            if job.get("unallocatedRewardSats", 0) > 0:
+                payout_outputs = [build_p2wpkh_payout(job["unallocatedRewardSats"])]
+            else:
+                payout_outputs = []
+
         hdr_version = version if version is not None else job["version"]
         target = target_from_nbits(job["nbits"]) if use_network_target else self.target_int
 

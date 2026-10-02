@@ -110,6 +110,7 @@ int main(int argc, char* argv[]) {
     uint64_t job_id = 0;
     uint32_t version = 0;
     uint32_t ntime = 0;
+    uint64_t unallocated_reward = 0;
     {
         uint8_t len_buf[4];
         readExact(*stream, len_buf, 4).wait(waitScope);
@@ -129,11 +130,12 @@ int main(int argc, char* argv[]) {
         job_id = job.getJobId();
         version = job.getVersion();
         ntime = job.getMinNtime();
+        unallocated_reward = job.getUnallocatedRewardSats();
 
         std::cout << "[MINER] Received MiningJob: job_id=" << job_id
                   << " height=" << job.getHeight()
                   << " merkle_branches=" << job.getMerklePath().size()
-                  << " unallocatedReward=" << job.getUnallocatedRewardSats() << " sats" << std::endl;
+                  << " unallocatedReward=" << unallocated_reward << " sats" << std::endl;
     }
 
     // 4. Submit Proof-of-Work Solution Share
@@ -150,8 +152,28 @@ int main(int argc, char* argv[]) {
         std::vector<uint8_t> extranonce = {0x01, 0x02, 0x03, 0x04};
         submit.setExtranonce(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(extranonce.data()), extranonce.size()));
 
+        std::vector<std::vector<uint8_t>> payout_outs;
+        if (unallocated_reward > 0) {
+            std::vector<uint8_t> out(31);
+            for (size_t i = 0; i < 8; ++i) {
+                out[i] = static_cast<uint8_t>((unallocated_reward >> (8 * i)) & 0xFF);
+            }
+            out[8] = 22; // CompactSize scriptPubKey length (22 bytes)
+            out[9] = 0x00; // OP_0
+            out[10] = 0x14; // PUSH 20
+            for (size_t i = 0; i < 20; ++i) {
+                out[11 + i] = 0x42; // dummy pubkeyhash
+            }
+            payout_outs.push_back(std::move(out));
+        }
+
+        auto payouts = submit.initPayoutOutputs(static_cast<uint32_t>(payout_outs.size()));
+        for (uint32_t i = 0; i < payout_outs.size(); ++i) {
+            payouts.set(i, kj::arrayPtr(reinterpret_cast<const capnp::byte*>(payout_outs[i].data()), payout_outs[i].size()));
+        }
+
         writeFrame(*stream, share_msg).wait(waitScope);
-        std::cout << "[MINER] Submitted share #1 for job_id=" << job_id << " nonce=0x12345678" << std::endl;
+        std::cout << "[MINER] Submitted share #1 for job_id=" << job_id << " nonce=0x12345678 (payouts=" << payout_outs.size() << ")" << std::endl;
     }
 
     // 5. Receive ShareResponse

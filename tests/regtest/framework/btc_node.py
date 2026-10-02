@@ -109,7 +109,7 @@ port={self.p2p_port}
         log_info(f"Derived initial payout address: {self.payout_address}")
 
         log_info(f"Generating {num_blocks} blocks to mature coinbase subsidies...")
-        self.rpc("generatetoaddress", [num_blocks, self.payout_address])
+        self.rpc("generatetoaddress", [num_blocks, self.payout_address], timeout=60)
         height = self.rpc("getblockcount")
         log_pass(f"Chain initialized at block height: {height}")
         return self.payout_address
