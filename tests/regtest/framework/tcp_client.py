@@ -185,18 +185,46 @@ class StratumLocalTcpClient:
 
         self.send_frame(msg)
 
-        with self.recv_frame() as resp_msg:
-            which = resp_msg.which()
-            if which != "shareResponse":
-                raise ValueError(f"Expected shareResponse, got {which}")
-            resp = resp_msg.shareResponse
-            return {
-                "shareId": resp.shareId,
-                "jobId": resp.jobId,
-                "status": int(resp.status.raw),
-                "reason": str(resp.reason),
-                "blockFound": resp.blockFound,
-            }
+        set_target_received = None
+        new_job_received = None
+        while True:
+            with self.recv_frame() as resp_msg:
+                which = resp_msg.which()
+                if which == "setTarget":
+                    self.target = bytes(resp_msg.setTarget.target)
+                    self.target_int = int.from_bytes(self.target, "little")
+                    set_target_received = self.target
+                    continue
+                elif which == "miningJob":
+                    job = resp_msg.miningJob
+                    new_job_received = {
+                        "jobId": job.jobId,
+                        "cleanJobs": job.cleanJobs,
+                        "version": job.version,
+                        "prevHash": bytes(job.prevHash),
+                        "nbits": job.nbits,
+                        "minNtime": job.minNtime,
+                        "height": job.height,
+                        "merklePath": [bytes(b) for b in job.merklePath],
+                        "unallocatedRewardSats": job.unallocatedRewardSats,
+                        "scriptSigPrefix": bytes(job.scriptSigPrefix),
+                        "witnessReserved": bytes(job.witnessReserved),
+                        "requiredOutputs": [bytes(o) for o in job.requiredOutputs],
+                    }
+                    continue
+                elif which == "shareResponse":
+                    resp = resp_msg.shareResponse
+                    return {
+                        "shareId": resp.shareId,
+                        "jobId": resp.jobId,
+                        "status": int(resp.status.raw),
+                        "reason": str(resp.reason),
+                        "blockFound": resp.blockFound,
+                        "setTarget": set_target_received,
+                        "newJob": new_job_received,
+                    }
+                else:
+                    raise ValueError(f"Unexpected frame in response to submitShare: {which}")
 
     def solve_job(
         self,

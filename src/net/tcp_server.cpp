@@ -24,9 +24,32 @@ kj::Promise<void> readExact(kj::AsyncInputStream& stream, uint8_t* buffer, size_
 } // anonymous namespace
 
 StratumTcpServer::StratumTcpServer(uint16_t port)
-    : m_port(port) {}
+    : m_port(port), m_vardiff(std::make_shared<VardiffEngine>()) {
+    // Default network target (regtest/fallback)
+    m_network_target = target_from_nbits(0x207fffff);
+}
 
 StratumTcpServer::~StratumTcpServer() = default;
+
+void StratumTcpServer::setNetworkTarget(std::array<uint8_t, 32> net_target) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_network_target = net_target;
+}
+
+std::array<uint8_t, 32> StratumTcpServer::getNetworkTarget() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_network_target;
+}
+
+void StratumTcpServer::setVardiffEngine(std::shared_ptr<VardiffEngine> engine) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_vardiff = std::move(engine);
+}
+
+std::shared_ptr<VardiffEngine> StratumTcpServer::getVardiffEngine() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_vardiff;
+}
 
 kj::Promise<void> StratumTcpServer::writeFrame(kj::AsyncOutputStream& stream, const void* data, size_t size) {
     uint32_t len_be = htonl(static_cast<uint32_t>(size));
@@ -53,7 +76,19 @@ kj::Promise<void> StratumTcpServer::acceptSession(kj::Own<kj::AsyncIoStream> str
     size_t prefix_len = encode_varint7(client_num, prefix_buf);
     session->extranonce_prefix.assign(prefix_buf, prefix_buf + prefix_len);
 
-    session->target = target_from_nbits(0x207fffff); // Default target
+    std::array<uint8_t, 32> net_target;
+    std::shared_ptr<VardiffEngine> vardiff;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        net_target = m_network_target;
+        vardiff = m_vardiff;
+    }
+    if (vardiff) {
+        session->vardiff_state = vardiff->initSession(session->session_id, 0.0f, net_target);
+        session->target = session->vardiff_state.current_target;
+    } else {
+        session->target = target_from_nbits(0x207fffff);
+    }
 
     uint32_t sid = session->session_id;
     {
@@ -148,6 +183,18 @@ kj::Promise<void> StratumTcpServer::handleRegister(
     session->nominal_hash_rate = req.getNominalHashRate();
     session->vendor = req.getVendor().cStr();
 
+    std::array<uint8_t, 32> net_target;
+    std::shared_ptr<VardiffEngine> vardiff;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        net_target = m_network_target;
+        vardiff = m_vardiff;
+    }
+    if (vardiff) {
+        session->vardiff_state = vardiff->initSession(session->session_id, session->nominal_hash_rate, net_target);
+        session->target = session->vardiff_state.current_target;
+    }
+
     // Construct RegisterResponse conforming to bip-stratum-local
     capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
@@ -182,9 +229,28 @@ kj::Promise<void> StratumTcpServer::handleSubmitShare(
     std::shared_ptr<ClientSession> session,
     const stratum::capnp::SubmitShare::Reader& share) {
 
-    ShareResult result{stratum::capnp::ShareStatus::ACCEPTED, "valid-share", false};
+    ShareResult result{stratum::capnp::ShareStatus::ACCEPTED, "valid-share", false, std::nullopt};
     if (m_share_callback) {
         result = m_share_callback(share, session);
+    }
+
+    if (result.new_target.has_value()) {
+        capnp::MallocMessageBuilder target_msg;
+        auto root = target_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto set_target = root.initSetTarget();
+        set_target.setTarget(capnp::Data::Reader(result.new_target->data(), result.new_target->size()));
+
+        return writeFrame(stream, target_msg).then([this, &stream, share_id = share.getShareId(), job_id = share.getJobId(), result]() {
+            capnp::MallocMessageBuilder resp_msg;
+            auto root = resp_msg.initRoot<stratum::capnp::StratumMessage>();
+            auto resp = root.initShareResponse();
+            resp.setShareId(share_id);
+            resp.setJobId(job_id);
+            resp.setStatus(result.status);
+            resp.setReason(result.reason);
+            resp.setBlockFound(result.block_found);
+            return writeFrame(stream, resp_msg);
+        });
     }
 
     capnp::MallocMessageBuilder msg;

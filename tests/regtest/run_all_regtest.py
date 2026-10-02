@@ -12,6 +12,7 @@ REGTEST_DIR = os.path.dirname(os.path.abspath(__file__))
 TESTS = [
     "01_solo_mining_regtest.py",
     "02_adversarial_and_policy_guards.py",
+    "03_vardiff_retargeting.py",
 ]
 
 def main():

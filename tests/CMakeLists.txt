@@ -30,4 +30,9 @@ add_executable(test_coinbase unit/test_coinbase.cpp)
 target_link_libraries(test_coinbase PRIVATE stratum_common stratum_proto)
 add_test(NAME test_coinbase COMMAND test_coinbase)
 
+# 7. Vardiff Engine Unit Tests
+add_executable(test_vardiff unit/test_vardiff.cpp)
+target_link_libraries(test_vardiff PRIVATE stratum_common stratum_proto)
+add_test(NAME test_vardiff COMMAND test_vardiff)
+
 

@@ -228,12 +228,18 @@ int main(int argc, char* argv[]) {
 
         auto header_hash = stratum_local::sha256d(header);
 
-        // 7. Verify Proof-of-Work against Worker Target or Global Network Target
+        // 7. Verify Proof-of-Work against Worker Target (with grace period) or Global Network Target
         auto net_target = stratum_local::target_from_nbits(job.nbits);
-        bool meets_worker = stratum_local::check_target(header_hash, session->target);
+        auto vardiff = tcpServer.getVardiffEngine();
+        bool meets_worker = false;
+        if (vardiff) {
+            meets_worker = vardiff->checkShareTarget(session->vardiff_state, header_hash, net_target);
+        } else {
+            meets_worker = stratum_local::check_target(header_hash, session->target);
+        }
         bool meets_network = stratum_local::check_target(header_hash, net_target);
         if (!meets_worker && !meets_network) {
-            return {stratum::capnp::ShareStatus::LOW_DIFFICULTY, "low-difficulty", false};
+            return {stratum::capnp::ShareStatus::LOW_DIFFICULTY, "low-difficulty", false, std::nullopt};
         }
 
         // 8. Assemble Extended Witness Coinbase for node verification / solution relay
@@ -277,14 +283,24 @@ int main(int argc, char* argv[]) {
                 auto check_res = future.get();
                 if (!check_res.valid) {
                     std::cout << "[PRE-VALIDATION REJECT] " << check_res.reason << " (" << check_res.debug << ")" << std::endl;
-                    return {stratum::capnp::ShareStatus::INVALID_COINBASE, "consensus-invalid: " + check_res.reason, false};
+                    return {stratum::capnp::ShareStatus::INVALID_COINBASE, "consensus-invalid: " + check_res.reason, false, std::nullopt};
                 }
                 std::lock_guard<std::mutex> lock(val_mutex);
                 validated_keys.insert(val_key_hex);
             }
         }
 
-        // 10. Check if Share Meets Global Network Target
+        // 10. Check if Share Meets Global Network Target and evaluate Vardiff retarget
+        std::optional<std::array<uint8_t, 32>> new_target_opt;
+        if (vardiff) {
+            new_target_opt = vardiff->recordShare(session->vardiff_state, net_target);
+            if (new_target_opt.has_value()) {
+                session->target = *new_target_opt;
+                std::cout << "[VARDIFF] Worker " << session->user_identity << " (session " << session->session_id
+                          << ") retargeted to diff " << session->vardiff_state.current_difficulty << std::endl;
+            }
+        }
+
         if (meets_network) {
             auto p = std::make_shared<std::promise<bool>>();
             auto future = p->get_future();
@@ -296,12 +312,12 @@ int main(int argc, char* argv[]) {
                 bool relayed = future.get();
                 if (relayed) {
                     std::cout << "🏆 [WINNING BLOCK] Solution accepted by Bitcoin Core and relayed to P2P network!" << std::endl;
-                    return {stratum::capnp::ShareStatus::ACCEPTED, "block-accepted", true};
+                    return {stratum::capnp::ShareStatus::ACCEPTED, "block-accepted", true, new_target_opt};
                 }
             }
         }
 
-        return {stratum::capnp::ShareStatus::ACCEPTED, "valid-share", false};
+        return {stratum::capnp::ShareStatus::ACCEPTED, "valid-share", false, new_target_opt};
     });
 
     auto addr = network.parseAddress("0.0.0.0", tcp_port).wait(waitScope);
@@ -374,6 +390,7 @@ int main(int argc, char* argv[]) {
                         std::cout << "[IPC] Initial block template: height=" << job_opt->height
                                   << " reward=" << job_opt->block_reward_remaining << " sats ("
                                   << job_bytes.size() << " bytes)" << std::endl;
+                        tcpServer.setNetworkTarget(stratum_local::target_from_nbits(job_opt->nbits));
                         tcpServer.queueBroadcast(job_bytes);
                     }
                 } else {
@@ -400,6 +417,7 @@ int main(int argc, char* argv[]) {
                 }
                 auto job_bytes = serialize_job(*next_job);
                 std::cout << "[IPC] Tip update received: height=" << next_job->height << std::endl;
+                tcpServer.setNetworkTarget(stratum_local::target_from_nbits(next_job->nbits));
                 tcpServer.queueBroadcast(job_bytes);
             }
         }

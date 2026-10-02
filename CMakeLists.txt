@@ -115,6 +115,7 @@ add_library(stratum_common STATIC
     src/net/tcp_server.cpp
     src/net/ws_server.cpp
     src/ipc/mining_client.cpp
+    src/mining/vardiff.cpp
 )
 
 target_include_directories(stratum_common PUBLIC

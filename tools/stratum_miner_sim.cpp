@@ -156,24 +156,32 @@ int main(int argc, char* argv[]) {
 
     // 5. Receive ShareResponse
     {
-        uint8_t len_buf[4];
-        readExact(*stream, len_buf, 4).wait(waitScope);
-        uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
+        while (true) {
+            uint8_t len_buf[4];
+            readExact(*stream, len_buf, 4).wait(waitScope);
+            uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
 
-        auto words = kj::heapArray<capnp::word>(length / sizeof(capnp::word));
-        readExact(*stream, reinterpret_cast<uint8_t*>(words.begin()), length).wait(waitScope);
+            auto words = kj::heapArray<capnp::word>(length / sizeof(capnp::word));
+            readExact(*stream, reinterpret_cast<uint8_t*>(words.begin()), length).wait(waitScope);
 
-        capnp::FlatArrayMessageReader reader(words);
-        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
-        if (!msg.isShareResponse()) {
-            std::cerr << "[MINER ERROR] Expected ShareResponse, got: " << static_cast<int>(msg.which()) << std::endl;
-            return 1;
+            capnp::FlatArrayMessageReader reader(words);
+            auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+            if (msg.isSetTarget()) {
+                auto target = msg.getSetTarget().getTarget();
+                std::cout << "[MINER] Received SetTarget frame: len=" << target.size() << std::endl;
+                continue;
+            }
+            if (!msg.isShareResponse()) {
+                std::cerr << "[MINER ERROR] Expected ShareResponse, got: " << static_cast<int>(msg.which()) << std::endl;
+                return 1;
+            }
+
+            auto resp = msg.getShareResponse();
+            std::cout << "[MINER] Received ShareResponse: status=" << static_cast<int>(resp.getStatus())
+                      << " reason=" << resp.getReason().cStr()
+                      << " blockFound=" << (resp.getBlockFound() ? "true" : "false") << std::endl;
+            break;
         }
-
-        auto resp = msg.getShareResponse();
-        std::cout << "[MINER] Received ShareResponse: status=" << static_cast<int>(resp.getStatus())
-                  << " reason=" << resp.getReason().cStr()
-                  << " blockFound=" << (resp.getBlockFound() ? "true" : "false") << std::endl;
     }
 
     std::cout << "[MINER] Share cycle successfully completed." << std::endl;

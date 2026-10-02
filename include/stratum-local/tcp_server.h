@@ -1,6 +1,7 @@
 #pragma once
 
 #include "stratum-local/common.h"
+#include "stratum-local/vardiff.h"
 #include "proto/stratum.capnp.h"
 
 #include <kj/async-io.h>
@@ -15,6 +16,7 @@
 #include <vector>
 #include <array>
 #include <string>
+#include <optional>
 
 namespace stratum_local {
 
@@ -28,6 +30,7 @@ struct ClientSession {
     std::string vendor;
     std::vector<uint8_t> extranonce_prefix;
     std::array<uint8_t, 32> target{};
+    VardiffSessionState vardiff_state;
     kj::AsyncIoStream* stream{nullptr};
 };
 
@@ -46,6 +49,14 @@ public:
     void setCurrentJob(std::vector<uint8_t> job_bytes);
     std::vector<uint8_t> getCurrentJob() const;
 
+    // Set global network target for difficulty clamping
+    void setNetworkTarget(std::array<uint8_t, 32> net_target);
+    std::array<uint8_t, 32> getNetworkTarget() const;
+
+    // Vardiff engine management
+    void setVardiffEngine(std::shared_ptr<VardiffEngine> engine);
+    std::shared_ptr<VardiffEngine> getVardiffEngine() const;
+
     // Thread-safe broadcast queuing and processing on the event loop thread
     void queueBroadcast(std::vector<uint8_t> serialized_job);
     void processPendingBroadcasts();
@@ -55,6 +66,7 @@ public:
         stratum::capnp::ShareStatus status{stratum::capnp::ShareStatus::ACCEPTED};
         std::string reason{"valid-share"};
         bool block_found{false};
+        std::optional<std::array<uint8_t, 32>> new_target{std::nullopt};
     };
 
     using ShareCallback = std::function<ShareResult(const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<ClientSession> session)>;
@@ -76,6 +88,8 @@ private:
     std::vector<uint8_t> m_current_job;
     std::vector<std::vector<uint8_t>> m_pending_broadcasts;
     ShareCallback m_share_callback;
+    std::shared_ptr<VardiffEngine> m_vardiff;
+    std::array<uint8_t, 32> m_network_target{};
 
     // Message dispatch
     kj::Promise<void> dispatchMessage(
