@@ -59,6 +59,8 @@ void test_initial_session_target() {
     auto session_mainnet = engine.initSession(2, 0.0f, mainnet_target);
     assert(session_mainnet.session_id == 2);
     assert(std::abs(session_mainnet.current_difficulty - 1.0) < 0.001);
+    assert(stratum_local::check_target(mainnet_target, session_mainnet.current_target)); // diff 1.0 is easier than diff 100.0
+    assert(session_mainnet.current_target != mainnet_target); // MUST NOT clamp to mainnet network target!
 
     auto session_regtest = engine.initSession(3, 0.0f, net_target);
     assert(session_regtest.session_id == 3);
