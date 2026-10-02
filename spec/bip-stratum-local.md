@@ -486,11 +486,10 @@ Stratum Local uses an exact 32-byte difficulty boundary `target` (little-endian 
 $$\text{SHA256d}(\text{header}) \le \text{target}$$
 Both the candidate header double-SHA256 hash and `target` are evaluated as 256-bit little-endian unsigned integers.
 
-1. The initial target is communicated in `RegisterResponse.initialTarget`.
+1. The initial target is communicated in `RegisterResponse.initialTarget`, computed from the worker's reported `nominalHashRate` to target standard share submission intervals (typically 10 to 20 seconds).
 2. The server adjusts worker targets dynamically using `SetTarget`.
 3. The client MUST update its comparison target upon receipt of `SetTarget`. Shares generated under a previous target during propagation SHOULD be evaluated gracefully for up to 30 seconds.
 4. **Session Scope:** `SetTarget` operates on a **per-connection / per-session** basis. Once received, the target applies immediately to all subsequent shares evaluated across that transport connection until another `SetTarget` is received. It is completely decoupled from individual `MiningJob` template updates.
-5. **Initial Target and Vardiff Ramp:** In autonomous mining mode, servers SHOULD assign an initial target (`initialTarget`) low enough (easier difficulty) to elicit a prompt initial share within several seconds of registration. This ensures candidate template pre-validation ([Section 5.1](#51-verification-flow--rate-limiting)) executes promptly. Once the initial template is validated and cached, the server adjusts target difficulty upward via `SetTarget` to standard steady-state share intervals (e.g. 10–15 seconds).
 
 ---
 
