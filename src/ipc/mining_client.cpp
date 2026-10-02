@@ -183,7 +183,7 @@ std::optional<MiningJobData> MiningClient::createNewBlock() {
     }
 }
 
-std::optional<MiningJobData> MiningClient::waitNext(double timeout_seconds) {
+std::optional<MiningJobData> MiningClient::waitNext(double timeout_seconds, int64_t fee_threshold) {
     if (!m_has_template.load()) {
         return createNewBlock();
     }
@@ -195,6 +195,7 @@ std::optional<MiningJobData> MiningClient::waitNext(double timeout_seconds) {
 
         auto opts = req.initOptions();
         opts.setTimeout(timeout_seconds * 1000.0);
+        opts.setFeeThreshold(fee_threshold);
 
         auto resp = req.send().wait(ws);
         if (!resp.hasResult()) {

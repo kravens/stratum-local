@@ -58,7 +58,7 @@ public:
 
     // Template generation and streaming
     std::optional<MiningJobData> createNewBlock();
-    std::optional<MiningJobData> waitNext(double timeout_seconds = 60.0);
+    std::optional<MiningJobData> waitNext(double timeout_seconds = 25.0, int64_t fee_threshold = 50000);
     void interruptWait();
 
     // Solution verification and submission

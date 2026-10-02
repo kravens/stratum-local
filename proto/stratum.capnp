@@ -133,6 +133,7 @@ enum ShareStatus {
     invalidVersion    @5;           # Version roll exceeds versionRollingMask (SV2: invalid-version)
     invalidTime       @6;           # Header ntime violates minNtime or exceeds timestamp forward skew
     otherError        @7;
+    invalidPow        @8;           # Header hash difficulty < 1.0 (PoW failure: Merkle root, scriptSig, endianness mismatch or ASIC glitch)
 }
 
 # ==============================================================================

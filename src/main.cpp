@@ -260,6 +260,20 @@ int main(int argc, char* argv[]) {
         }
         bool meets_network = stratum_local::check_target(header_hash, net_target);
         if (!meets_worker && !meets_network) {
+            double net_diff = stratum_local::difficulty_from_target(net_target);
+            double diff_calc = stratum_local::difficulty_from_target(header_hash);
+            bool is_pow_failure = (net_diff >= 1.0) ? (diff_calc < 1.0) : (diff_calc < net_diff * 0.1);
+            if (is_pow_failure) {
+                std::cout << "[SHARE REJECT] #" << share.getShareId()
+                          << " worker=" << session->user_identity
+                          << " PoW failure (diff=" << diff_calc << " < 1.0 cut-off)" << std::endl;
+                return {stratum::capnp::ShareStatus::INVALID_POW, "pow-failure", false, std::nullopt};
+            }
+
+            std::cout << "[SHARE REJECT] #" << share.getShareId()
+                      << " worker=" << session->user_identity
+                      << " low-difficulty (diff=" << diff_calc << " < target="
+                      << (vardiff ? session->vardiff_state.current_difficulty : 1.0) << ")" << std::endl;
             return {stratum::capnp::ShareStatus::LOW_DIFFICULTY, "low-difficulty", false, std::nullopt};
         }
 
@@ -370,6 +384,9 @@ int main(int argc, char* argv[]) {
 
     // Companion IPC management thread
     std::thread ipcThread([&]() {
+        uint32_t last_height = 0;
+        std::array<uint8_t, 32> last_prev_hash{};
+
         while (g_running.load()) {
             // 1. Process any pending block pre-validations
             {
@@ -408,6 +425,8 @@ int main(int argc, char* argv[]) {
                     std::cout << "[IPC] Connected to Bitcoin Core!" << std::endl;
                     auto job_opt = miningClient.createNewBlock();
                     if (job_opt) {
+                        last_height = job_opt->height;
+                        last_prev_hash = job_opt->prev_hash;
                         {
                             std::lock_guard<std::mutex> lock(jobs_mutex);
                             active_jobs[job_opt->job_id] = *job_opt;
@@ -428,9 +447,15 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            // Stream new templates as blockchain tip advances
-            auto next_job = miningClient.waitNext(0.2); // 200ms
+            // Stream new templates as blockchain tip advances or fees increase by >= 50k sats
+            // If neither occurs within 25s, waitNext returns nullopt (timeout), triggering keep-alive refresh
+            auto next_job = miningClient.waitNext(25.0, 50000);
             if (next_job) {
+                bool is_new_tip = (next_job->height != last_height || next_job->prev_hash != last_prev_hash);
+                next_job->clean_jobs = is_new_tip;
+                last_height = next_job->height;
+                last_prev_hash = next_job->prev_hash;
+
                 {
                     std::lock_guard<std::mutex> lock(jobs_mutex);
                     active_jobs[next_job->job_id] = *next_job;
@@ -445,9 +470,30 @@ int main(int argc, char* argv[]) {
                     }
                 }
                 auto job_bytes = serialize_job(*next_job);
-                std::cout << "[IPC] Tip update received: height=" << next_job->height << std::endl;
+                std::cout << "[IPC] Template update received: height=" << next_job->height
+                          << (is_new_tip ? " (NEW BLOCK TIP)" : " (FEE INCREASE >= 50k sats)") << std::endl;
                 tcpServer.setNetworkTarget(stratum_local::target_from_nbits(next_job->nbits));
                 tcpServer.queueBroadcast(job_bytes);
+            } else if (miningClient.isConnected()) {
+                // Timeout (25s expired): Neither tip changed nor did fees rise by 50k sats.
+                // Pull a fresh block template to refresh timestamp and mempool, and broadcast with clean_jobs = false.
+                // This keeps miner pipelines active and resets the 60s miner watchdog!
+                auto fresh_job = miningClient.createNewBlock();
+                if (fresh_job) {
+                    fresh_job->clean_jobs = false;
+                    {
+                        std::lock_guard<std::mutex> lock(jobs_mutex);
+                        active_jobs[fresh_job->job_id] = *fresh_job;
+                        if (active_jobs.size() > 20) {
+                            active_jobs.erase(active_jobs.begin());
+                        }
+                    }
+                    auto job_bytes = serialize_job(*fresh_job);
+                    tcpServer.queueBroadcast(job_bytes);
+                    std::cout << "[IPC] Periodic watchdog refresh broadcasted: height=" << fresh_job->height
+                              << " job_id=" << fresh_job->job_id
+                              << " reward=" << fresh_job->block_reward_remaining << " sats" << std::endl;
+                }
             }
         }
         miningClient.interruptWait();
