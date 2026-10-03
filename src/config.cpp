@@ -334,6 +334,16 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                     config.mcast_port = static_cast<uint16_t>(std::stoi(val));
                 } else if (key == "mcast_ttl") {
                     config.mcast_ttl = static_cast<uint8_t>(std::stoi(val));
+                } else if (key == "tls" || key == "enable_tls") {
+                    config.enable_tls = (val == "true" || val == "1" || val == "yes");
+                } else if (key == "tls_port") {
+                    config.tls_port = static_cast<uint16_t>(std::stoi(val));
+                } else if (key == "tls_cert" || key == "tls_cert_path") {
+                    config.tls_cert_path = val;
+                    config.enable_tls = true;
+                } else if (key == "tls_key" || key == "tls_key_path") {
+                    config.tls_key_path = val;
+                    config.enable_tls = true;
                 } else if (key == "payout" || key == "payout_address") {
                     PayoutRule rule;
                     if (!parse_payout_rule(val, rule, err_msg)) {
@@ -402,6 +412,28 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
             config.mcast_ttl = static_cast<uint8_t>(std::stoi(argv[++i]));
         } else if (arg.rfind("--mcast-ttl=", 0) == 0) {
             config.mcast_ttl = static_cast<uint8_t>(std::stoi(arg.substr(12)));
+        } else if (arg == "--tls" || arg == "--enable-tls") {
+            config.enable_tls = true;
+        } else if (arg == "--no-tls" || arg == "--disable-tls") {
+            config.enable_tls = false;
+        } else if (arg == "--tls-port" && i + 1 < argc) {
+            config.tls_port = static_cast<uint16_t>(std::stoi(argv[++i]));
+            config.enable_tls = true;
+        } else if (arg.rfind("--tls-port=", 0) == 0) {
+            config.tls_port = static_cast<uint16_t>(std::stoi(arg.substr(11)));
+            config.enable_tls = true;
+        } else if (arg == "--tls-cert" && i + 1 < argc) {
+            config.tls_cert_path = argv[++i];
+            config.enable_tls = true;
+        } else if (arg.rfind("--tls-cert=", 0) == 0) {
+            config.tls_cert_path = arg.substr(11);
+            config.enable_tls = true;
+        } else if (arg == "--tls-key" && i + 1 < argc) {
+            config.tls_key_path = argv[++i];
+            config.enable_tls = true;
+        } else if (arg.rfind("--tls-key=", 0) == 0) {
+            config.tls_key_path = arg.substr(10);
+            config.enable_tls = true;
         } else if (arg == "--payout" && i + 1 < argc) {
             if (!payout_cli_specified) {
                 config.payouts.clear(); // CLI overrides config file payouts

@@ -76,9 +76,10 @@ def build_p2wpkh_payout(value_sats: int, pkh: bytes = None) -> bytes:
     return struct.pack("<Q", value_sats) + write_compact_size(len(spk)) + spk
 
 class StratumLocalTcpClient:
-    def __init__(self, host: str = "127.0.0.1", port: int = TCP_PORT):
+    def __init__(self, host: str = "127.0.0.1", port: int = TCP_PORT, use_tls: bool = False):
         self.host = host
         self.port = port
+        self.use_tls = use_tls
         self.sock: Optional[socket.socket] = None
         self.session_id: int = 0
         self.script_sig_body: bytes = b""
@@ -88,8 +89,16 @@ class StratumLocalTcpClient:
         self.last_unallocated_reward: int = 0
 
     def connect(self):
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.sock.settimeout(5.0)
+        raw_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        raw_sock.settimeout(5.0)
+        if self.use_tls:
+            import ssl
+            context = ssl.create_default_context()
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+            self.sock = context.wrap_socket(raw_sock, server_hostname="localhost")
+        else:
+            self.sock = raw_sock
         self.sock.connect((self.host, self.port))
 
     def close(self):

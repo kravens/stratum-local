@@ -1,5 +1,6 @@
 #include "stratum-local/tcp_server.h"
 #include "stratum-local/multicast.h"
+#include "stratum-local/tls.h"
 #include "stratum-local/mining_client.h"
 #include "stratum-local/common.h"
 #include "stratum-local/config.h"
@@ -94,6 +95,11 @@ int main(int argc, char* argv[]) {
                       << "  --no-mcast                   Disable UDP multicast job distribution (default)\n"
                       << "  --mcast-group <ip[:port]>    Multicast group IP and optional port (default: 239.255.83.36:8336)\n"
                       << "  --mcast-ttl <ttl>            Multicast TTL (default: 1)\n"
+                      << "  --tls                        Enable Direct Framed TCP over TLS (stratum+tcps://, default: false)\n"
+                      << "  --no-tls                     Disable Direct Framed TCP over TLS (default)\n"
+                      << "  --tls-port <port>            Direct Framed TCP TLS server port (default: 8337)\n"
+                      << "  --tls-cert <path>            Path to TLS certificate PEM file (optional, auto-generated if omitted)\n"
+                      << "  --tls-key <path>             Path to TLS private key PEM file (optional, auto-generated if omitted)\n"
                       << "  --payout <address>[:spec]    Server payout rule (e.g. bc1q...:100bps, bc1q...:50000sat, bc1q...)\n"
                       << "  --help                       Display this help\n";
             return 0;
@@ -118,6 +124,9 @@ int main(int argc, char* argv[]) {
     }
     std::cout << "  Transport                 : Direct Framed TCP (stratum+tcp://)" << std::endl;
     std::cout << "  TCP Port                  : " << config.tcp_port << std::endl;
+    if (config.enable_tls) {
+        std::cout << "  TCP+TLS Port (tcps)       : " << config.tls_port << " (stratum+tcps://)" << std::endl;
+    }
     if (config.enable_multicast) {
         std::cout << "  UDP Multicast             : ENABLED (" << config.mcast_group << ":" << config.mcast_port << ", TTL=" << static_cast<int>(config.mcast_ttl) << ")" << std::endl;
     } else {
@@ -432,6 +441,39 @@ int main(int argc, char* argv[]) {
     auto acceptPromise = acceptLoop->loop().eagerlyEvaluate([](kj::Exception&& e) {
         std::cerr << stratum_local::log_timestamp() << " [TCP ACCEPT ERROR] " << e.getDescription().cStr() << std::endl;
     }).attach(kj::mv(acceptLoop));
+
+    std::unique_ptr<stratum_local::StratumTlsServerContext> tlsContext;
+    kj::Own<kj::ConnectionReceiver> tlsReceiver;
+    kj::Promise<void> tlsAcceptPromise = kj::READY_NOW;
+    if (config.enable_tls) {
+        stratum_local::TlsCredentials creds;
+        std::string tls_err;
+        if (!stratum_local::setup_tls_credentials(config, creds, tls_err)) {
+            std::cerr << stratum_local::log_timestamp() << " [TLS ERROR] " << tls_err << std::endl;
+            return 1;
+        }
+
+        if (creds.is_self_signed) {
+            std::cout << stratum_local::log_timestamp() << " [TLS] Generated ephemeral self-signed RSA-2048 certificate ("
+                      << creds.fingerprint_sha256 << ")" << std::endl;
+        } else {
+            std::cout << stratum_local::log_timestamp() << " [TLS] Loaded certificate from " << config.tls_cert_path
+                      << " (" << creds.fingerprint_sha256 << ")" << std::endl;
+        }
+
+        tlsContext = std::make_unique<stratum_local::StratumTlsServerContext>(creds);
+        auto tlsAddr = network.parseAddress("0.0.0.0", config.tls_port).wait(waitScope);
+        auto rawTlsListener = tlsAddr->listen();
+        tlsReceiver = tlsContext->wrapPort(kj::mv(rawTlsListener));
+
+        auto tlsAcceptLoop = kj::heap<AcceptLoop>(AcceptLoop{*tlsReceiver, tcpServer});
+        tlsAcceptPromise = tlsAcceptLoop->loop().eagerlyEvaluate([](kj::Exception&& e) {
+            std::cerr << stratum_local::log_timestamp() << " [TLS ACCEPT ERROR] " << e.getDescription().cStr() << std::endl;
+        }).attach(kj::mv(tlsAcceptLoop));
+
+        std::cout << stratum_local::log_timestamp() << " [NET] Direct Framed TCP+TLS server listening on port "
+                  << config.tls_port << " (stratum+tcps://). Ready for secure miners." << std::endl;
+    }
 
     // 1. Dedicated Consensus Pre-Validation IPC Thread (validationClient)
     // Runs an isolated Cap'n Proto connection and event loop that NEVER calls waitNext(),

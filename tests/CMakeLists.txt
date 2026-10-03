@@ -45,5 +45,11 @@ add_executable(test_multicast unit/test_multicast.cpp)
 target_link_libraries(test_multicast PRIVATE stratum_common stratum_proto)
 add_test(NAME test_multicast COMMAND test_multicast)
 
+# 10. Direct Framed TCP over TLS (stratum+tcps://) Tests
+add_executable(test_tls unit/test_tls.cpp)
+target_link_libraries(test_tls PRIVATE stratum_common stratum_proto)
+add_test(NAME test_tls COMMAND test_tls)
+
+
 
 

@@ -23,7 +23,7 @@ endif()
 
 # Dependencies
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(CAPNP REQUIRED IMPORTED_TARGET capnp capnp-rpc kj kj-async kj-http)
+pkg_check_modules(CAPNP REQUIRED IMPORTED_TARGET capnp capnp-rpc kj kj-async kj-http kj-tls)
 find_package(OpenSSL REQUIRED)
 find_package(Threads REQUIRED)
 
@@ -137,6 +137,7 @@ add_library(stratum_common STATIC
     src/net/tcp_server.cpp
     src/net/ws_server.cpp
     src/net/multicast.cpp
+    src/net/tls.cpp
     src/ipc/mining_client.cpp
     src/mining/vardiff.cpp
 )
@@ -150,6 +151,7 @@ target_link_libraries(stratum_common PUBLIC
     stratum_compat
     stratum_proto
     OpenSSL::Crypto
+    OpenSSL::SSL
     PkgConfig::CAPNP
 )
 

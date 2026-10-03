@@ -13,6 +13,7 @@ TESTS = [
     "01_solo_mining_regtest.py",
     "02_adversarial_and_policy_guards.py",
     "03_vardiff_retargeting.py",
+    "04_tls_mining_regtest.py",
 ]
 
 def main():

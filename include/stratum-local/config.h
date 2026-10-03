@@ -40,6 +40,12 @@ struct ServerConfig {
     std::string mcast_group = "239.255.83.36";
     uint16_t mcast_port = 8336;
     uint8_t mcast_ttl = 1;
+
+    // Direct Framed TCP over TLS (BIP Section 4 & Appendix A: stratum+tcps://)
+    bool enable_tls = false;
+    uint16_t tls_port = 8337;
+    std::string tls_cert_path;
+    std::string tls_key_path;
 };
 
 /**
