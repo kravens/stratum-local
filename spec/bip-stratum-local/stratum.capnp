@@ -23,7 +23,7 @@ struct StratumMessage {
 }
 
 # ==============================================================================
-# 1. Registration (Worker Handshake & Extranonce Prefix Negotiation)
+# 1. Registration (Worker Handshake & ScriptSig Partition Negotiation)
 # ==============================================================================
 
 struct RegisterRequest {
@@ -39,7 +39,7 @@ struct RegisterResponse {
     status            @0 :RegisterStatus;
     reason            @1 :Text;     # Server banner on success or error explanation on failure
     sessionId         @2 :UInt32;   # Monotonic connection session identifier (valid if status == accepted)
-    extranoncePrefix  @3 :Data;     # Unique session extranonce prefix assigned to device (valid if status == accepted)
+    scriptSigBody     @3 :Data;     # Unique session scriptSig body/partition assigned to device (valid if status == accepted)
                                     # (Opaque binary; guarantees zero work collision across fleet)
                                     # (SV1: extranonce1, SV2: extranonce_prefix)
     initialTarget     @4 :Data;     # 32-byte initial difficulty target (LE) (valid if status == accepted)
@@ -85,7 +85,7 @@ struct MiningJob {
                                         # (Total block subsidy + fees minus sum of values in requiredOutputs)
                                         # If 0: server manages payouts; miner submits empty payoutOutputs
                                         # If > 0: miner specifies payoutOutputs up to this budget
-    scriptSigPrefix       @10 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
+    scriptSigHead         @10 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
     witnessReserved       @11 :Data;    # Mandatory BIP 141 32-byte witness commitment reserved value
     requiredOutputs       @12 :List(Data);
                                         # Mandatory consensus outputs serialized verbatim
@@ -106,7 +106,7 @@ struct SubmitShare {
     version           @4 :UInt32;   # Full 32-bit candidate header version (LE) conforming to versionRollingMask
 
     # --- Miner's Coinbase Solution ---
-    extranonce        @5 :Data;     # Miner's rolled extranonce bytes + optional local graffiti (SV1: extranonce2, SV2: extranonce)
+    scriptSigTail     @5 :Data;     # Miner's rolled scriptSig tail + optional local graffiti (SV1: extranonce2, SV2: extranonce)
     payoutOutputs     @6 :List(Data);
                                     # Serialized Bitcoin TxOuts paying the miner
                                     # (Sum of values must be <= unallocatedRewardSats; empty if unallocatedRewardSats == 0)
