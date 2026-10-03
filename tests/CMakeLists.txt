@@ -35,4 +35,9 @@ add_executable(test_vardiff unit/test_vardiff.cpp)
 target_link_libraries(test_vardiff PRIVATE stratum_common stratum_proto)
 add_test(NAME test_vardiff COMMAND test_vardiff)
 
+# 8. Server Configuration, Address Decoding & Multi-Payout Tests
+add_executable(test_config unit/test_config.cpp)
+target_link_libraries(test_config PRIVATE stratum_common stratum_proto)
+add_test(NAME test_config COMMAND test_config)
+
 

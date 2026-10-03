@@ -28,7 +28,7 @@ struct ClientSession {
     std::string user_identity;
     float nominal_hash_rate{0.0f};
     std::string vendor;
-    std::vector<uint8_t> extranonce_prefix;
+    std::vector<uint8_t> script_sig_body;
     std::array<uint8_t, 32> target{};
     VardiffSessionState vardiff_state;
     kj::AsyncIoStream* stream{nullptr};
@@ -60,6 +60,9 @@ public:
     // Thread-safe broadcast queuing and processing on the event loop thread
     void queueBroadcast(std::vector<uint8_t> serialized_job);
     void processPendingBroadcasts();
+
+    // Check for stranded/idle miners and send SetTarget frames to rescue them
+    void checkIdleRetargets();
 
     // Share submission callback
     struct ShareResult {

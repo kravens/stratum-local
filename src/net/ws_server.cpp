@@ -81,7 +81,7 @@ kj::Promise<void> StratumWsServer::acceptSession(kj::Own<kj::WebSocket> ws) {
 
     uint8_t prefix_buf[16] = {0};
     size_t prefix_len = encode_varint7(client_num, prefix_buf);
-    session->extranonce_prefix.assign(prefix_buf, prefix_buf + prefix_len);
+    session->script_sig_body.assign(prefix_buf, prefix_buf + prefix_len);
 
     std::fill(session->target.begin(), session->target.end(), 0x00);
     session->target[30] = 0x01; // initial share target
@@ -188,7 +188,7 @@ kj::Promise<void> StratumWsServer::handleRegister(
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
     resp.setReason("Stratum Local WebSocket Server v0.1.0");
     resp.setSessionId(session->session_id);
-    resp.setExtranoncePrefix(capnp::Data::Reader(session->extranonce_prefix.data(), session->extranonce_prefix.size()));
+    resp.setScriptSigBody(capnp::Data::Reader(session->script_sig_body.data(), session->script_sig_body.size()));
     resp.setInitialTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
     resp.setMaxScriptSigLen(100);
 

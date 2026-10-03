@@ -8,6 +8,8 @@
 #include <string>
 #include <string_view>
 #include <optional>
+#include <list>
+#include <unordered_map>
 
 namespace stratum_local {
 
@@ -80,9 +82,9 @@ std::array<uint8_t, 32> fold_merkle_root(
  * Serializes candidate legacy coinbase transaction (BIP Section 3.1).
  */
 std::vector<uint8_t> assemble_legacy_coinbase(
-    std::span<const uint8_t> script_sig_prefix,
-    std::span<const uint8_t> extranonce_prefix,
-    std::span<const uint8_t> extranonce,
+    std::span<const uint8_t> script_sig_head,
+    std::span<const uint8_t> script_sig_body,
+    std::span<const uint8_t> script_sig_tail,
     const std::vector<std::vector<uint8_t>>& payout_outputs,
     const std::vector<std::vector<uint8_t>>& required_outputs);
 
@@ -90,9 +92,9 @@ std::vector<uint8_t> assemble_legacy_coinbase(
  * Serializes extended BIP 141 witness coinbase transaction (BIP Section 3.2).
  */
 std::vector<uint8_t> assemble_extended_coinbase(
-    std::span<const uint8_t> script_sig_prefix,
-    std::span<const uint8_t> extranonce_prefix,
-    std::span<const uint8_t> extranonce,
+    std::span<const uint8_t> script_sig_head,
+    std::span<const uint8_t> script_sig_body,
+    std::span<const uint8_t> script_sig_tail,
     const std::vector<std::vector<uint8_t>>& payout_outputs,
     const std::vector<std::vector<uint8_t>>& required_outputs,
     std::span<const uint8_t> witness_reserved);
@@ -127,6 +129,90 @@ std::array<uint8_t, 32> compute_validation_key(
     const std::vector<std::vector<uint8_t>>& payout_outputs);
 
 /**
+ * Computes invariant payout script validation key: SHA256(scriptPubKeys...).
+ * Only hashes the scriptPubKeys, ignoring variable amounts, session IDs, and job IDs.
+ */
+std::array<uint8_t, 32> compute_payout_script_key(
+    const std::vector<std::vector<uint8_t>>& payout_outputs);
+
+/**
+ * Validation cache entry containing consensus validity status and diagnostic reason.
+ */
+struct ScriptValidationEntry {
+    bool valid{true};
+    std::string reason;
+};
+
+/**
+ * Thread-safe/caller-synchronized generic LRU cache.
+ */
+template <typename Key, typename Value>
+class LruCache {
+public:
+    explicit LruCache(size_t capacity = 1000) : m_capacity(capacity) {}
+
+    bool get(const Key& key, Value& value) {
+        auto it = m_map.find(key);
+        if (it == m_map.end()) return false;
+        m_list.splice(m_list.begin(), m_list, it->second);
+        value = it->second->second;
+        return true;
+    }
+
+    bool contains(const Key& key) const {
+        return m_map.find(key) != m_map.end();
+    }
+
+    void put(const Key& key, Value value) {
+        if (m_capacity == 0) return;
+        auto it = m_map.find(key);
+        if (it != m_map.end()) {
+            it->second->second = std::move(value);
+            m_list.splice(m_list.begin(), m_list, it->second);
+            return;
+        }
+        if (m_map.size() >= m_capacity) {
+            auto last = m_list.end();
+            --last;
+            m_map.erase(last->first);
+            m_list.pop_back();
+        }
+        m_list.emplace_front(key, std::move(value));
+        m_map[key] = m_list.begin();
+    }
+
+    void remove(const Key& key) {
+        auto it = m_map.find(key);
+        if (it != m_map.end()) {
+            m_list.erase(it->second);
+            m_map.erase(it);
+        }
+    }
+
+    void clear() {
+        m_list.clear();
+        m_map.clear();
+    }
+
+    size_t size() const { return m_map.size(); }
+    size_t capacity() const { return m_capacity; }
+    void setCapacity(size_t cap) {
+        m_capacity = cap;
+        while (m_map.size() > m_capacity && !m_list.empty()) {
+            auto last = m_list.end();
+            --last;
+            m_map.erase(last->first);
+            m_list.pop_back();
+        }
+    }
+
+private:
+    size_t m_capacity;
+    std::list<std::pair<Key, Value>> m_list;
+    std::unordered_map<Key, typename std::list<std::pair<Key, Value>>::iterator> m_map;
+};
+
+/**
  * Serializes a block height according to BIP 34 standard script format:
  * [op_push length] [little-endian height bytes]
  * (e.g. height 1 -> 0x01 0x01; height 500000 -> 0x03 0x20 0xa1 0x07)
@@ -146,6 +232,31 @@ bool check_target(const std::array<uint8_t, 32> &hash,
 
 std::string to_hex(std::span<const uint8_t> bytes);
 std::vector<uint8_t> from_hex(std::string_view hex);
+
+// ==============================================================================
+// 5. Bitcoin Core Style Logging Helpers
+// ==============================================================================
+
+/**
+ * Formats current UTC timestamp conforming to Bitcoin Core LogPrintf format:
+ * YYYY-MM-DDTHH:MM:SSZ
+ */
+std::string log_timestamp();
+
+/**
+ * Formats difficulty in standard non-scientific fixed-point notation:
+ * - For diff >= 1.0: formatted with 2 decimal places (e.g. "1681600.00", "4433.78").
+ * - For 0.00000001 <= diff < 1.0: formatted up to 8 decimal places (e.g. "0.00001").
+ * - For diff < 1e-8: fallback to default notation.
+ */
+std::string format_difficulty(double diff);
+
+/**
+ * Formats hashrate in standard metric units:
+ * EH/s, PH/s, TH/s, GH/s, MH/s, KH/s, H/s
+ * e.g. "508.40 GH/s", "1.25 TH/s"
+ */
+std::string format_hashrate(double hashrate_h_s);
 
 } // namespace stratum_local
 

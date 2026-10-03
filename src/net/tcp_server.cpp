@@ -1,6 +1,8 @@
 #include "stratum-local/tcp_server.h"
 
 #include <arpa/inet.h>
+#include <netinet/tcp.h>
+#include <netinet/in.h>
 #include <sstream>
 #include <iostream>
 #include <cstring>
@@ -68,13 +70,23 @@ kj::Promise<void> StratumTcpServer::writeFrame(kj::AsyncOutputStream& stream, ca
 }
 
 kj::Promise<void> StratumTcpServer::acceptSession(kj::Own<kj::AsyncIoStream> stream) {
+    int one = 1;
+    try {
+        stream->setsockopt(IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    } catch (...) {
+        // Ignored for non-socket streams (e.g. in-memory test pipes)
+    }
+    KJ_IF_MAYBE(fd, stream->getFd()) {
+        ::setsockopt(*fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    }
+
     uint64_t client_num = m_next_client_id.fetch_add(1);
     auto session = std::make_shared<ClientSession>();
     session->session_id = static_cast<uint32_t>(client_num);
 
     uint8_t prefix_buf[16] = {0};
     size_t prefix_len = encode_varint7(client_num, prefix_buf);
-    session->extranonce_prefix.assign(prefix_buf, prefix_buf + prefix_len);
+    session->script_sig_body.assign(prefix_buf, prefix_buf + prefix_len);
 
     std::array<uint8_t, 32> net_target;
     std::shared_ptr<VardiffEngine> vardiff;
@@ -143,11 +155,11 @@ kj::Promise<void> StratumTcpServer::handleConnection(kj::Own<kj::AsyncIoStream> 
     auto state = kj::heap<ConnectionState>(ConnectionState{kj::mv(stream), session_id, session, this, {0, 0, 0, 0}});
     auto promise = state->loop();
     return promise.then([this, session_id]() {
-        std::cout << "[CLIENT DISCONNECT] Session ID=" << session_id << std::endl;
+        std::cout << log_timestamp() << " [CLIENT DISCONNECT] Session ID=" << session_id << std::endl;
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(session_id);
     }).catch_([this, session_id](kj::Exception&&) {
-        std::cout << "[CLIENT DISCONNECT] Session ID=" << session_id << std::endl;
+        std::cout << log_timestamp() << " [CLIENT DISCONNECT] Session ID=" << session_id << std::endl;
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(session_id);
     }).attach(kj::mv(state));
@@ -197,11 +209,11 @@ kj::Promise<void> StratumTcpServer::handleRegister(
         session->target = session->vardiff_state.current_target;
     }
 
-    std::cout << "[CLIENT REGISTER] ID=" << session->session_id
+    std::cout << log_timestamp() << " [CLIENT REGISTER] ID=" << session->session_id
               << " user=" << session->user_identity
               << " nominal=" << (session->nominal_hash_rate / 1e9f) << " GH/s"
               << " vendor=" << session->vendor
-              << " initial_diff=" << (vardiff ? session->vardiff_state.current_difficulty : 1.0)
+              << " initial_diff=" << format_difficulty(vardiff ? session->vardiff_state.current_difficulty : 1.0)
               << std::endl;
 
     // Construct RegisterResponse conforming to bip-stratum-local
@@ -212,7 +224,7 @@ kj::Promise<void> StratumTcpServer::handleRegister(
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
     resp.setReason("Stratum Local Server v0.1.0");
     resp.setSessionId(session->session_id);
-    resp.setExtranoncePrefix(capnp::Data::Reader(session->extranonce_prefix.data(), session->extranonce_prefix.size()));
+    resp.setScriptSigBody(capnp::Data::Reader(session->script_sig_body.data(), session->script_sig_body.size()));
     resp.setInitialTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
     resp.setMaxScriptSigLen(100);
 
@@ -306,6 +318,42 @@ void StratumTcpServer::processPendingBroadcasts() {
             if (session->stream != nullptr) {
                 writeFrame(*session->stream, job.data(), job.size()).detach([](kj::Exception&&) {});
             }
+        }
+    }
+}
+
+void StratumTcpServer::checkIdleRetargets() {
+    std::shared_ptr<VardiffEngine> vardiff;
+    std::array<uint8_t, 32> net_target;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        vardiff = m_vardiff;
+        net_target = m_network_target;
+    }
+    if (!vardiff) return;
+
+    auto now = std::chrono::steady_clock::now();
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (auto& [sid, session] : m_sessions) {
+        double silence_s = (session->vardiff_state.last_actual_share_time != std::chrono::steady_clock::time_point{})
+            ? std::chrono::duration<double>(now - session->vardiff_state.last_actual_share_time).count()
+            : std::chrono::duration<double>(now - session->vardiff_state.last_share_time).count();
+        double drought_p = vardiff->getDroughtProbability(session->vardiff_state, now);
+
+        auto new_target_opt = vardiff->checkIdleRetarget(session->vardiff_state, net_target, now);
+        if (new_target_opt.has_value() && session->stream != nullptr) {
+            session->target = *new_target_opt;
+            std::cout << log_timestamp() << " [VARDIFF RESCUE] Worker " << session->user_identity
+                      << " (session " << session->session_id << ") silent for " << std::fixed << std::setprecision(1) << silence_s << "s"
+                      << " (drought prob=" << std::setprecision(2) << (drought_p * 100.0) << "%)"
+                      << " diff eased to " << format_difficulty(session->vardiff_state.current_difficulty) << std::endl;
+
+            // Send SetTarget frame to the miner
+            capnp::MallocMessageBuilder target_msg;
+            auto root = target_msg.initRoot<stratum::capnp::StratumMessage>();
+            auto set_target = root.initSetTarget();
+            set_target.setTarget(capnp::Data::Reader(new_target_opt->data(), new_target_opt->size()));
+            writeFrame(*session->stream, target_msg).detach([](kj::Exception&&) {});
         }
     }
 }

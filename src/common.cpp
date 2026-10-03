@@ -4,6 +4,9 @@
 #include <iomanip>
 #include <sstream>
 #include <algorithm>
+#include <chrono>
+#include <ctime>
+#include <cmath>
 
 namespace stratum_local {
 
@@ -154,9 +157,9 @@ std::array<uint8_t, 32> fold_merkle_root(
 }
 
 std::vector<uint8_t> assemble_legacy_coinbase(
-    std::span<const uint8_t> script_sig_prefix,
-    std::span<const uint8_t> extranonce_prefix,
-    std::span<const uint8_t> extranonce,
+    std::span<const uint8_t> script_sig_head,
+    std::span<const uint8_t> script_sig_body,
+    std::span<const uint8_t> script_sig_tail,
     const std::vector<std::vector<uint8_t>>& payout_outputs,
     const std::vector<std::vector<uint8_t>>& required_outputs) {
 
@@ -178,9 +181,9 @@ std::vector<uint8_t> assemble_legacy_coinbase(
 
     // ScriptSig
     std::vector<uint8_t> script_sig;
-    script_sig.insert(script_sig.end(), script_sig_prefix.begin(), script_sig_prefix.end());
-    script_sig.insert(script_sig.end(), extranonce_prefix.begin(), extranonce_prefix.end());
-    script_sig.insert(script_sig.end(), extranonce.begin(), extranonce.end());
+    script_sig.insert(script_sig.end(), script_sig_head.begin(), script_sig_head.end());
+    script_sig.insert(script_sig.end(), script_sig_body.begin(), script_sig_body.end());
+    script_sig.insert(script_sig.end(), script_sig_tail.begin(), script_sig_tail.end());
 
     write_compact_size(script_sig.size(), tx);
     tx.insert(tx.end(), script_sig.begin(), script_sig.end());
@@ -204,9 +207,9 @@ std::vector<uint8_t> assemble_legacy_coinbase(
 }
 
 std::vector<uint8_t> assemble_extended_coinbase(
-    std::span<const uint8_t> script_sig_prefix,
-    std::span<const uint8_t> extranonce_prefix,
-    std::span<const uint8_t> extranonce,
+    std::span<const uint8_t> script_sig_head,
+    std::span<const uint8_t> script_sig_body,
+    std::span<const uint8_t> script_sig_tail,
     const std::vector<std::vector<uint8_t>>& payout_outputs,
     const std::vector<std::vector<uint8_t>>& required_outputs,
     std::span<const uint8_t> witness_reserved) {
@@ -233,9 +236,9 @@ std::vector<uint8_t> assemble_extended_coinbase(
 
     // ScriptSig
     std::vector<uint8_t> script_sig;
-    script_sig.insert(script_sig.end(), script_sig_prefix.begin(), script_sig_prefix.end());
-    script_sig.insert(script_sig.end(), extranonce_prefix.begin(), extranonce_prefix.end());
-    script_sig.insert(script_sig.end(), extranonce.begin(), extranonce.end());
+    script_sig.insert(script_sig.end(), script_sig_head.begin(), script_sig_head.end());
+    script_sig.insert(script_sig.end(), script_sig_body.begin(), script_sig_body.end());
+    script_sig.insert(script_sig.end(), script_sig_tail.begin(), script_sig_tail.end());
 
     write_compact_size(script_sig.size(), tx);
     tx.insert(tx.end(), script_sig.begin(), script_sig.end());
@@ -312,7 +315,7 @@ std::vector<uint8_t> assemble_raw_block(
     write_compact_size(total_tx_count, block);
     block.insert(block.end(), extended_coinbase.begin(), extended_coinbase.end());
     if (vtx1_offset < raw_template_block.size()) {
-        block.insert(block.end(), raw_template_block.begin() + vtx1_offset, raw_template_block.end());
+        block.insert(block.end(), raw_template_block.begin() + static_cast<std::ptrdiff_t>(vtx1_offset), raw_template_block.end());
     }
     return block;
 }
@@ -335,6 +338,29 @@ std::array<uint8_t, 32> compute_validation_key(
 
     std::array<uint8_t, 32> out{};
     SHA256(data.data(), data.size(), out.data());
+    return out;
+}
+
+std::array<uint8_t, 32> compute_payout_script_key(
+    const std::vector<std::vector<uint8_t>>& payout_outputs) {
+
+    std::vector<uint8_t> scripts_data;
+    for (const auto& out : payout_outputs) {
+        if (out.size() > 8) {
+            uint64_t spk_len = 0;
+            size_t cs_len = 0;
+            if (read_compact_size(std::span<const uint8_t>(out.data() + 8, out.size() - 8), spk_len, cs_len)) {
+                if (8 + cs_len + spk_len <= out.size()) {
+                    auto start_it = out.begin() + static_cast<std::ptrdiff_t>(8 + cs_len);
+                    auto end_it = start_it + static_cast<std::ptrdiff_t>(spk_len);
+                    scripts_data.insert(scripts_data.end(), start_it, end_it);
+                }
+            }
+        }
+    }
+
+    std::array<uint8_t, 32> out{};
+    SHA256(scripts_data.data(), scripts_data.size(), out.data());
     return out;
 }
 
@@ -392,6 +418,56 @@ std::vector<uint8_t> from_hex(std::string_view hex) {
         bytes.push_back(byte_val);
     }
     return bytes;
+}
+
+// ==============================================================================
+// 5. Bitcoin Core Style Logging Helpers
+// ==============================================================================
+
+std::string log_timestamp() {
+    auto now = std::chrono::system_clock::now();
+    auto time_t_now = std::chrono::system_clock::to_time_t(now);
+    std::tm tm_buf;
+    gmtime_r(&time_t_now, &tm_buf);
+    char buf[32];
+    std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &tm_buf);
+    return std::string(buf);
+}
+
+std::string format_difficulty(double diff) {
+    if (std::isnan(diff) || std::isinf(diff) || diff <= 0.0) {
+        return "0.00";
+    }
+    std::ostringstream ss;
+    if (diff >= 1.0) {
+        ss << std::fixed << std::setprecision(2) << diff;
+    } else if (diff >= 0.00000001) {
+        ss << std::fixed << std::setprecision(8) << diff;
+        std::string s = ss.str();
+        while (s.size() > 4 && s.back() == '0' && s[s.size() - 2] != '.') {
+            s.pop_back();
+        }
+        return s;
+    } else {
+        ss << std::defaultfloat << diff;
+    }
+    return ss.str();
+}
+
+std::string format_hashrate(double hashrate_h_s) {
+    if (std::isnan(hashrate_h_s) || std::isinf(hashrate_h_s) || hashrate_h_s <= 0.0) {
+        return "0.00 H/s";
+    }
+    const char* units[] = {"H/s", "KH/s", "MH/s", "GH/s", "TH/s", "PH/s", "EH/s"};
+    int unit_idx = 0;
+    double val = hashrate_h_s;
+    while (val >= 1000.0 && unit_idx < 6) {
+        val /= 1000.0;
+        unit_idx++;
+    }
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(2) << val << " " << units[unit_idx];
+    return ss.str();
 }
 
 } // namespace stratum_local

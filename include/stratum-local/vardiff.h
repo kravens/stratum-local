@@ -51,12 +51,23 @@ struct VardiffConfig {
     double target_share_interval_s{10.0};   // Target interval between shares (nominal 10s)
     double min_difficulty{0.00001};         // Minimum allowed difficulty
     double max_difficulty{1e15};            // Maximum allowed difficulty
-    double low_threshold_factor{0.70};      // Share interval < (target * 0.7) triggers step-up
-    double high_threshold_factor{1.35};     // Share interval > (target * 1.35) triggers step-down
-    size_t min_shares_for_retarget{4};      // Minimum shares in window before adjusting
-    double max_step_up{4.0};                // Maximum multiplier increase per retarget
-    double max_step_down{0.25};             // Maximum multiplier decrease per retarget
+    double low_threshold_factor{0.50};      // Share interval < (target * low_factor) triggers step-up
+    double high_threshold_factor{1.75};     // Share interval > (target * high_factor) triggers step-down
+    size_t min_shares_for_retarget{4};      // Minimum shares in batch before evaluating retarget
+    double max_step_up{1.30};               // Maximum multiplier increase per retarget (steady-state: +30%)
+    double max_step_down{0.75};             // Maximum multiplier decrease per retarget (steady-state: -25%)
     uint32_t grace_period_s{30};            // Previous target grace period in seconds (BIP Section 8)
+    double dampening_factor{0.50};          // Dampening coefficient (0.0 to 1.0) to smooth adjustments
+    double min_retarget_interval_s{60.0};   // Minimum time in seconds between steady-state retargets (60s prevents fast flapping)
+    double emergency_threshold_factor{0.25};// Share interval < (target * 0.25) triggers emergency step-up
+    double emergency_cooldown_s{15.0};      // Minimum time in seconds between emergency retargets
+    double idle_timeout_factor{6.0};        // Silence > (target * 6.0) triggers idle rescue ease
+    double k_confidence{2.0};               // Statistical confidence factor (~95% rough interval)
+    double alpha_min{0.05};                 // Min EWMA adaptation rate
+    double alpha_max{0.25};                 // Max EWMA adaptation rate
+    double batch_max_time_s{180.0};         // Maximum batch duration before evaluation
+    double min_change_pct{0.04};            // Minimum difficulty change (4%) to emit Stratum update
+    double ema_window_s{180.0};             // Continuous EMA smoothing window (default 180s = 3 min)
 };
 
 struct VardiffSessionState {
@@ -66,15 +77,29 @@ struct VardiffSessionState {
     std::array<uint8_t, 32> previous_target{};
     std::chrono::steady_clock::time_point previous_target_expiry{};
 
-    // Rolling share arrival statistics
+    // Rolling share arrival statistics & batch state
     std::chrono::steady_clock::time_point window_start{};
     std::chrono::steady_clock::time_point last_share_time{};
+    std::chrono::steady_clock::time_point last_actual_share_time{};
+    std::chrono::steady_clock::time_point last_retarget_time{};
     size_t window_shares{0};
+    size_t shares_since_diff_change{0}; // ckpool ssdc: shares since last retarget
+
+    // Adaptive EWMA state (rate & effective sample size)
+    double est_rate{0.1}; // shares per second (initially 1 / target_interval)
+    double n_eff{0.0};    // effective sample size
+    double dsps{0.0};     // ckpool dsps: diff-shares per second (EMA)
 
     // Cumulative session telemetry
     uint64_t total_shares_accepted{0};
     double total_difficulty_accepted{0.0};
     std::chrono::steady_clock::time_point session_start{};
+
+    // Diagnostic telemetry for monitoring and logging
+    double last_rel_err{0.0};
+    double last_alpha{0.05};
+    double last_luck{100.0};
+    double last_stability{100.0}; // 0.0% to 100.0%
 };
 
 class VardiffEngine {
@@ -106,6 +131,23 @@ public:
         VardiffSessionState& state,
         const std::array<uint8_t, 32>& max_target,
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+
+    // Real-time estimated hashrate in H/s from smoothed rate and difficulty
+    double getEstimatedHashrate(const VardiffSessionState& state) const;
+
+    // 95% Confidence margin of error as a percentage (e.g. 24.5 means +/- 24.5%)
+    double getConfidenceMarginPct(const VardiffSessionState& state) const;
+
+    // Hardware and network stability score (0.0% to 100.0%)
+    double getStabilityScore(const VardiffSessionState& state) const;
+
+    // Current batch luck percentage (e.g. 115.0 means 115% luck)
+    double getBatchLuckPct(const VardiffSessionState& state) const;
+
+    // Probability that silence since last share is a random Poisson drought (0.0 to 1.0)
+    double getDroughtProbability(
+        const VardiffSessionState& state,
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) const;
 
     // Hashrate estimate over lifetime of session
     double getSessionHashrate(

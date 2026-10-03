@@ -26,7 +26,7 @@ struct MiningJobData {
     uint32_t min_ntime{0};
     uint32_t height{0};
     int64_t block_reward_remaining{0};
-    std::vector<uint8_t> script_sig_prefix;
+    std::vector<uint8_t> script_sig_head;
     std::vector<uint8_t> witness_reserved;
     std::vector<std::vector<uint8_t>> required_outputs;
     std::vector<std::array<uint8_t, 32>> merkle_path;

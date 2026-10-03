@@ -36,9 +36,9 @@ void test_mining_job_wire_size_and_mtu() {
 
     job.setUnallocatedRewardSats(312500000ULL + 50000000ULL); // Subsidy + mempool fees
 
-    // BIP 34 height prefix
+    // BIP 34 height head
     auto bip34 = stratum_ws::encode_bip34_height(840000);
-    job.setScriptSigPrefix(::capnp::Data::Reader(bip34.data(), bip34.size()));
+    job.setScriptSigHead(::capnp::Data::Reader(bip34.data(), bip34.size()));
 
     // BIP 141 witness reserved
     std::array<uint8_t, 32> witness_reserved = {0};
@@ -112,7 +112,7 @@ void test_register_and_share_cycle() {
         
         // 1-byte assigned prefix (LEB128 for first worker: 0x01)
         uint8_t prefix[1] = {0x01};
-        resp.setExtranoncePrefix(::capnp::Data::Reader(prefix, 1));
+        resp.setScriptSigBody(::capnp::Data::Reader(prefix, 1));
         
         std::array<uint8_t, 32> target = {0};
         target[30] = 0x01;
@@ -126,7 +126,7 @@ void test_register_and_share_cycle() {
         auto r = read_root.getRegisterResponse();
         assert(r.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
         assert(r.getSessionId() == 42);
-        assert(r.getExtranoncePrefix().size() == 1);
+        assert(r.getScriptSigBody().size() == 1);
     }
 
     // 3. SubmitShare & ShareResponse
@@ -140,8 +140,8 @@ void test_register_and_share_cycle() {
         share.setNtime(1700000010);
         share.setVersion(0x20000000);
 
-        uint8_t enonce[4] = {0x01, 0x02, 0x03, 0x04};
-        share.setExtranonce(::capnp::Data::Reader(enonce, 4));
+        uint8_t tail[4] = {0x01, 0x02, 0x03, 0x04};
+        share.setScriptSigTail(::capnp::Data::Reader(tail, 4));
 
         auto words = capnp::messageToFlatArray(msg);
         ::capnp::FlatArrayMessageReader reader(words);
@@ -150,7 +150,7 @@ void test_register_and_share_cycle() {
         auto s = read_root.getSubmitShare();
         assert(s.getShareId() == 7);
         assert(s.getNonce() == 0x12345678);
-        assert(s.getExtranonce().size() == 4);
+        assert(s.getScriptSigTail().size() == 4);
     }
 
     std::cout << "  -> Registration and Share cycle roundtrip serialization passed!" << std::endl;

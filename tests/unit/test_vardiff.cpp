@@ -107,6 +107,8 @@ void test_vardiff_retarget_step_down() {
     config.target_share_interval_s = 10.0;
     config.min_shares_for_retarget = 4;
     config.high_threshold_factor = 1.35; // interval > 13.5s triggers step-down
+    config.dampening_factor = 1.0;       // Raw undampened step-down verification
+    config.max_step_down = 0.25;
     stratum_local::VardiffEngine engine(config);
 
     auto net_target = stratum_local::target_from_nbits(0x207fffff);
@@ -129,7 +131,70 @@ void test_vardiff_retarget_step_down() {
     // factor = 10.0 / 20.0 = 0.5 -> new diff = 50.0
     assert(std::abs(session.current_difficulty - 50.0) < 0.1);
 
-    std::cout << "  [✓] Slow shares triggered 0.5x difficulty step-down" << std::endl;
+    std::cout << "  [✓] Slow shares triggered 0.5x difficulty step-down (undampened)" << std::endl;
+}
+
+void test_vardiff_dampening_and_cooldown() {
+    std::cout << "[TEST] Running test_vardiff_dampening_and_cooldown..." << std::endl;
+
+    stratum_local::VardiffConfig config; // Uses default dampening 0.50, min cooldown 15s
+    stratum_local::VardiffEngine engine(config);
+
+    auto net_target = stratum_local::target_from_nbits(0x207fffff);
+    auto session = engine.initSession(1, 0.0f, net_target);
+    session.current_difficulty = 100.0;
+    session.current_target = stratum_local::target_from_difficulty(100.0, net_target);
+
+    auto t0 = std::chrono::steady_clock::now();
+    session.window_start = t0;
+
+    // 1. Moderate slow shares: 4 shares arriving every 20s (raw_factor = 10 / 20 = 0.50)
+    // Dampened factor = 1.0 + 0.5 * (0.5 - 1.0) = 0.75 -> new diff = 75.0 (smooth, no overshoot)
+    std::optional<std::array<uint8_t, 32>> retarget;
+    for (int i = 1; i <= 4; ++i) {
+        auto share_time = t0 + std::chrono::seconds(i * 20);
+        retarget = engine.recordShare(session, net_target, share_time);
+    }
+    assert(retarget.has_value());
+    assert(std::abs(session.current_difficulty - 75.0) < 0.1);
+    std::cout << "  [✓] Verified 50% dampening on step-down: diff dropped smoothly to 75.0" << std::endl;
+
+    // 2. Cooldown enforcement:
+    // Shares arrive every 3.0s (avg 3.0s < 5.0s low threshold, so it requests step-up, but > 2.5s so non-emergency)
+    // 4 shares in 12s: time_since_retarget is 12s < 15s cooldown -> blocked by steady-state cooldown!
+    auto t_retarget = t0 + std::chrono::seconds(80);
+    for (int i = 1; i <= 4; ++i) {
+        auto share_time = t_retarget + std::chrono::seconds(i * 3); // 12s total < 15s cooldown
+        retarget = engine.recordShare(session, net_target, share_time);
+    }
+    assert(!retarget.has_value()); // Must NOT retarget during cooldown!
+    std::cout << "  [✓] Verified 15s retarget cooldown blocked target flapping" << std::endl;
+}
+
+void test_vardiff_deadband_stability() {
+    std::cout << "[TEST] Running test_vardiff_deadband_stability..." << std::endl;
+
+    stratum_local::VardiffConfig config; // default deadband: [0.50, 1.75] -> [5.0s, 17.5s]
+    stratum_local::VardiffEngine engine(config);
+
+    auto net_target = stratum_local::target_from_nbits(0x207fffff);
+    auto session = engine.initSession(1, 0.0f, net_target);
+    session.current_difficulty = 2000.0;
+    session.current_target = stratum_local::target_from_difficulty(2000.0, net_target);
+
+    auto t0 = std::chrono::steady_clock::now();
+    session.window_start = t0;
+
+    // Simulate Poisson variance: 4 shares in 28 seconds (avg 7.0s, which previously triggered step-up)
+    // Under new deadband [5.0s, 17.5s], this must stay completely stable!
+    std::optional<std::array<uint8_t, 32>> retarget;
+    for (int i = 1; i <= 4; ++i) {
+        auto share_time = t0 + std::chrono::seconds(i * 7);
+        retarget = engine.recordShare(session, net_target, share_time);
+    }
+    assert(!retarget.has_value());
+    assert(std::abs(session.current_difficulty - 2000.0) < 0.01);
+    std::cout << "  [✓] Verified deadband stability: Poisson fluctuation at 7.0s did not trip vardiff" << std::endl;
 }
 
 void test_grace_period_bip_section_8() {
@@ -175,15 +240,122 @@ void test_grace_period_bip_section_8() {
     std::cout << "  [✓] BIP Section 8 30-second target grace period verified" << std::endl;
 }
 
+void test_format_difficulty() {
+    std::cout << "[TEST] Running test_format_difficulty..." << std::endl;
+
+    // Million+ difficulty (must be non-scientific notation)
+    assert(stratum_local::format_difficulty(1.6816e6) == "1681600.00");
+    assert(stratum_local::format_difficulty(1681600.45) == "1681600.45");
+    assert(stratum_local::format_difficulty(4433.78) == "4433.78");
+    assert(stratum_local::format_difficulty(1.0) == "1.00");
+    assert(stratum_local::format_difficulty(0.00001) == "0.00001");
+    assert(stratum_local::format_difficulty(0.00004) == "0.00004");
+    assert(stratum_local::format_difficulty(0.0) == "0.00");
+
+    std::cout << "  [✓] format_difficulty non-scientific formatting passed" << std::endl;
+}
+
+void test_format_hashrate() {
+    std::cout << "[TEST] Running test_format_hashrate..." << std::endl;
+
+    assert(stratum_local::format_hashrate(0.0) == "0.00 H/s");
+    assert(stratum_local::format_hashrate(500.0) == "500.00 H/s");
+    assert(stratum_local::format_hashrate(55e3) == "55.00 KH/s");
+    assert(stratum_local::format_hashrate(12.5e6) == "12.50 MH/s");
+    assert(stratum_local::format_hashrate(500e9) == "500.00 GH/s");
+    assert(stratum_local::format_hashrate(1.25e12) == "1.25 TH/s");
+    assert(stratum_local::format_hashrate(2.5e15) == "2.50 PH/s");
+    assert(stratum_local::format_hashrate(1.1e18) == "1.10 EH/s");
+
+    std::cout << "  [✓] format_hashrate metric formatting passed" << std::endl;
+}
+
+void test_stranded_miner_idle_rescue() {
+    std::cout << "[TEST] Running test_stranded_miner_idle_rescue..." << std::endl;
+
+    stratum_local::VardiffConfig config;
+    config.target_share_interval_s = 10.0;
+    config.idle_timeout_factor = 6.0; // 60s silence triggers rescue
+    config.max_step_down = 0.75;
+    stratum_local::VardiffEngine engine(config);
+
+    auto net_target = stratum_local::target_from_nbits(0x207fffff);
+    auto session = engine.initSession(1, 0.0f, net_target);
+    session.current_difficulty = 64000.0;
+    session.current_target = stratum_local::target_from_difficulty(64000.0, net_target);
+
+    auto t0 = std::chrono::steady_clock::now();
+    session.last_share_time = t0;
+    session.last_actual_share_time = t0;
+
+    // 1. At 30s silence (< 60s rescue interval), checkIdleRetarget must do nothing
+    auto retarget_30s = engine.checkIdleRetarget(session, net_target, t0 + std::chrono::seconds(30));
+    assert(!retarget_30s.has_value());
+    assert(session.current_difficulty == 64000.0);
+
+    // 2. At 65s silence (>= 60s rescue interval), checkIdleRetarget triggers gentle ease (0.75x)
+    auto retarget_65s = engine.checkIdleRetarget(session, net_target, t0 + std::chrono::seconds(65));
+    assert(retarget_65s.has_value());
+    assert(std::abs(session.current_difficulty - (64000.0 * 0.75)) < 1.0); // 48,000
+    assert(session.est_rate == 0.1); // Reset to neutral re-acquisition
+    assert(session.n_eff == 1.0);
+
+    std::cout << "  [✓] Stranded miner rescued at 65s silence: 64,000 -> 48,000" << std::endl;
+}
+
+void test_adaptive_ewma_statistics() {
+    std::cout << "[TEST] Running test_adaptive_ewma_statistics..." << std::endl;
+
+    stratum_local::VardiffConfig config;
+    config.target_share_interval_s = 10.0;
+    stratum_local::VardiffEngine engine(config);
+
+    auto net_target = stratum_local::target_from_nbits(0x207fffff);
+    auto session = engine.initSession(1, 500e9f, net_target); // Bitaxe ~500 GH/s
+
+    // Estimated hashrate should match nominal ~500 GH/s
+    double rate_h_s = engine.getEstimatedHashrate(session);
+    assert(rate_h_s > 490e9 && rate_h_s < 510e9);
+
+    // Initial confidence margin is wide
+    double margin = engine.getConfidenceMarginPct(session);
+    assert(margin >= 100.0); // low confidence on init
+
+    // Stability score starts at 100%
+    double stability = engine.getStabilityScore(session);
+    assert(stability == 100.0);
+
+    // Drought probability decreases with elapsed silence
+    auto now = std::chrono::steady_clock::now();
+    double p_0s = engine.getDroughtProbability(session, now);
+    assert(std::abs(p_0s - 1.0) < 0.001);
+
+    // At 10s silence (lambda = 0.1 -> e^-1.0 ~ 0.368)
+    double p_10s = engine.getDroughtProbability(session, now + std::chrono::seconds(10));
+    assert(std::abs(p_10s - 0.3678) < 0.01);
+
+    // At 30s silence (lambda = 0.1 -> e^-3.0 ~ 0.0498)
+    double p_30s = engine.getDroughtProbability(session, now + std::chrono::seconds(30));
+    assert(std::abs(p_30s - 0.0498) < 0.01);
+
+    std::cout << "  [✓] Estimated hashrate, confidence margin, and drought probability verified" << std::endl;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Running Stratum Local Vardiff Unit Tests" << std::endl;
     std::cout << "========================================" << std::endl;
 
+    test_format_difficulty();
+    test_format_hashrate();
     test_difficulty_conversions();
     test_initial_session_target();
     test_vardiff_retarget_step_up();
     test_vardiff_retarget_step_down();
+    test_vardiff_dampening_and_cooldown();
+    test_vardiff_deadband_stability();
+    test_stranded_miner_idle_rescue();
+    test_adaptive_ewma_statistics();
     test_grace_period_bip_section_8();
 
     std::cout << "========================================" << std::endl;

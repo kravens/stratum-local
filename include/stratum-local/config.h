@@ -1,0 +1,81 @@
+#pragma once
+
+#include <string>
+#include <vector>
+#include <cstdint>
+#include <optional>
+
+namespace stratum_local {
+
+enum class PayoutType {
+    FIXED_SATS,   // Fixed amount in satoshis
+    BASIS_POINTS, // 100 bps = 1.00% = 10,000 ppm
+    PPM,          // Parts per million (1,000,000 ppm = 100%)
+};
+
+struct PayoutRule {
+    std::string address;
+    PayoutType type = PayoutType::BASIS_POINTS;
+    uint64_t value = 0; // satoshis, bps (0-10000), or ppm (0-1000000)
+    std::vector<uint8_t> script_pubkey;
+};
+
+struct ServerPayoutPlan {
+    std::vector<std::vector<uint8_t>> server_txouts; // Serialized standard TxOuts
+    uint64_t total_server_sats = 0;
+    uint64_t miner_remaining_sats = 0;
+};
+
+struct ServerConfig {
+    std::string socket_path = "/run/bitcoind/mining.sock";
+    uint16_t tcp_port = 8336;
+    size_t val_cache_size = 1000;
+    bool disallow_unallocated_funds = true;
+    std::string graffiti;
+    std::vector<PayoutRule> payouts;
+    std::string config_file_path; // path if loaded from file
+};
+
+/**
+ * Decodes a Bitcoin address (Bech32 P2WPKH/P2WSH, Bech32m P2TR, Base58Check P2PKH/P2SH)
+ * across mainnet, testnet, and regtest into its corresponding scriptPubKey bytes.
+ */
+bool decode_bitcoin_address(const std::string& addr, std::vector<uint8_t>& script_pubkey, std::string& err_msg);
+
+/**
+ * Encodes a scriptPubKey back into its canonical Bitcoin address string
+ * (Bech32 P2WPKH/P2WSH, Bech32m P2TR, Base58Check P2PKH/P2SH).
+ */
+std::string encode_bitcoin_address(const std::vector<uint8_t>& script_pubkey, const std::string& hrp = "bc", bool is_testnet = false);
+
+/**
+ * Parses a payout rule string with syntax:
+ *   <address>[:<spec>]
+ * Spec formats:
+ *   "100bps" or "100" -> 100 basis points (1.0%)
+ *   "10000ppm"        -> 10,000 ppm (1.0%)
+ *   "1.5%"            -> 15,000 ppm (1.5%)
+ *   "50000sat"        -> 50,000 satoshis fixed
+ * If no spec is given, defaults to 10,000 bps (100% full solo cold storage).
+ */
+bool parse_payout_rule(const std::string& spec, PayoutRule& rule, std::string& err_msg);
+
+/**
+ * Calculates server TxOuts to inject into required_outputs and the net block reward
+ * remaining for miners. Handles integer division remainders and dust limits.
+ */
+bool calculate_server_payouts(
+    uint64_t total_block_reward,
+    const std::vector<PayoutRule>& rules,
+    ServerPayoutPlan& plan,
+    std::string& err_msg
+);
+
+/**
+ * Parses configuration from INI config file (stratum-local.conf) and CLI arguments.
+ * CLI arguments override config file values.
+ * Returns true if successful, false if fatal error (e.g. invalid address or bad file).
+ */
+bool load_server_config(int argc, char* argv[], ServerConfig& config, std::string& err_msg);
+
+} // namespace stratum_local

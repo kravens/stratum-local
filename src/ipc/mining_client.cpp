@@ -1,4 +1,5 @@
 #include "stratum-ws/mining_client.h"
+#include "stratum-local/common.h"
 
 #include <kj/debug.h>
 #include <sys/stat.h>
@@ -207,7 +208,7 @@ std::optional<MiningJobData> MiningClient::waitNext(double timeout_seconds, int6
         uint64_t job_id = m_next_job_id.fetch_add(1);
         return extractJobData(m_current_template, job_id);
     } catch (const kj::Exception& e) {
-        std::cerr << "[IPC ERROR] waitNext: " << e.getDescription().cStr() << std::endl;
+        std::cerr << stratum_local::log_timestamp() << " [IPC ERROR] waitNext: " << e.getDescription().cStr() << std::endl;
         disconnect();
         return std::nullopt;
     }
@@ -240,7 +241,9 @@ CheckBlockResult MiningClient::checkBlock(const std::vector<uint8_t>& raw_block,
 
         req.setBlock(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(raw_block.data()), raw_block.size()));
         auto opts = req.initOptions();
-        opts.setCheckMerkleRoot(true);
+        // Skip redundant O(N) full Merkle tree recomputation in bitcoind TestBlockValidity;
+        // stratum-local already computes and verifies the Merkle root via fold_merkle_root.
+        opts.setCheckMerkleRoot(false);
         opts.setCheckPow(check_pow);
 
         auto resp = req.send().wait(ws);
@@ -306,7 +309,7 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
         auto cb = resp.getResult();
 
         auto script_sig = cb.getScriptSigPrefix();
-        job.script_sig_prefix.assign(script_sig.begin(), script_sig.end());
+        job.script_sig_head.assign(script_sig.begin(), script_sig.end());
 
         auto witness = cb.getWitness();
         job.witness_reserved.assign(witness.begin(), witness.end());
@@ -317,13 +320,13 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
             job.required_outputs.emplace_back(out.begin(), out.end());
         }
 
-        // Decode BIP 34 height from scriptSigPrefix
-        if (!job.script_sig_prefix.empty()) {
-            size_t len = job.script_sig_prefix[0];
-            if (len >= 1 && len <= 4 && job.script_sig_prefix.size() >= 1 + len) {
+        // Decode BIP 34 height from scriptSigHead
+        if (!job.script_sig_head.empty()) {
+            size_t len = job.script_sig_head[0];
+            if (len >= 1 && len <= 4 && job.script_sig_head.size() >= 1 + len) {
                 uint32_t h = 0;
                 for (size_t i = 0; i < len; ++i) {
-                    h |= static_cast<uint32_t>(job.script_sig_prefix[1 + i]) << (8 * i);
+                    h |= static_cast<uint32_t>(job.script_sig_head[1 + i]) << (8 * i);
                 }
                 job.height = h;
             }

@@ -19,7 +19,7 @@ struct ClientSession {
     std::string user_identity;
     float nominal_hash_rate{0.0f};
     std::string vendor;
-    std::vector<uint8_t> extranonce_prefix;
+    std::vector<uint8_t> script_sig_body;
     std::array<uint8_t, 32> target{};
 
     kj::WebSocket* ws{nullptr};

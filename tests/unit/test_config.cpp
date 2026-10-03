@@ -1,0 +1,210 @@
+#include "stratum-local/config.h"
+#include <cassert>
+#include <iostream>
+#include <fstream>
+#include <filesystem>
+
+void test_address_decoding() {
+    std::cout << "[TEST] Running test_address_decoding..." << std::endl;
+
+    std::vector<uint8_t> spk;
+    std::string err;
+
+    // 1. Bech32 P2WPKH (Mainnet)
+    assert(stratum_local::decode_bitcoin_address("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq", spk, err));
+    assert(spk.size() == 22);
+    assert(spk[0] == 0x00 && spk[1] == 0x14); // OP_0 PUSH(20)
+    assert(stratum_local::encode_bitcoin_address(spk, "bc", false) == "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq");
+
+    // 2. Bech32m P2TR Taproot (Mainnet)
+    assert(stratum_local::decode_bitcoin_address("bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0", spk, err));
+    assert(spk.size() == 34);
+    assert(spk[0] == 0x51 && spk[1] == 0x20); // OP_1 PUSH(32)
+    assert(stratum_local::encode_bitcoin_address(spk, "bc", false) == "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0");
+
+    // 3. Base58Check P2PKH (Mainnet)
+    assert(stratum_local::decode_bitcoin_address("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", spk, err));
+    assert(spk.size() == 25);
+    assert(spk[0] == 0x76 && spk[1] == 0xa9 && spk[2] == 0x14 && spk[23] == 0x88 && spk[24] == 0xac);
+    assert(stratum_local::encode_bitcoin_address(spk, "bc", false) == "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa");
+
+    // 4. Base58Check P2SH (Mainnet)
+    assert(stratum_local::decode_bitcoin_address("3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy", spk, err));
+    assert(spk.size() == 23);
+    assert(spk[0] == 0xa9 && spk[1] == 0x14 && spk[22] == 0x87);
+    assert(stratum_local::encode_bitcoin_address(spk, "bc", false) == "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy");
+
+    // 5. Regtest Bech32 P2WPKH
+    assert(stratum_local::decode_bitcoin_address("bcrt1qcqlva59wdfrywdr7t6n636uvt7cyxcl6sr9k4n", spk, err));
+    assert(spk.size() == 22);
+    assert(spk[0] == 0x00 && spk[1] == 0x14);
+    assert(stratum_local::encode_bitcoin_address(spk, "bcrt", true) == "bcrt1qcqlva59wdfrywdr7t6n636uvt7cyxcl6sr9k4n");
+
+    // 6. Invalid addresses
+    assert(!stratum_local::decode_bitcoin_address("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5md9", spk, err)); // bad checksum
+    assert(!stratum_local::decode_bitcoin_address("not_an_address", spk, err));
+    assert(!stratum_local::decode_bitcoin_address("", spk, err));
+
+    std::cout << "  [✓] Address decoding & roundtrip encoding (Bech32, Bech32m, Base58Check) verified" << std::endl;
+}
+
+void test_payout_rule_parsing() {
+    std::cout << "[TEST] Running test_payout_rule_parsing..." << std::endl;
+
+    stratum_local::PayoutRule rule;
+    std::string err;
+
+    // 1. Default (no spec) -> 10,000 bps (100%)
+    assert(stratum_local::parse_payout_rule("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq", rule, err));
+    assert(rule.type == stratum_local::PayoutType::BASIS_POINTS && rule.value == 10000);
+
+    // 2. Basis points: 100bps (1.0%)
+    assert(stratum_local::parse_payout_rule("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq:100bps", rule, err));
+    assert(rule.type == stratum_local::PayoutType::BASIS_POINTS && rule.value == 100);
+
+    // 3. Parts per million: 10000ppm (1.0%)
+    assert(stratum_local::parse_payout_rule("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq:10000ppm", rule, err));
+    assert(rule.type == stratum_local::PayoutType::PPM && rule.value == 10000);
+
+    // 4. Percentage: 1.5% -> 15,000 ppm
+    assert(stratum_local::parse_payout_rule("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq:1.5%", rule, err));
+    assert(rule.type == stratum_local::PayoutType::PPM && rule.value == 15000);
+
+    // 5. Fixed satoshis: 50000sat
+    assert(stratum_local::parse_payout_rule("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq:50000sat", rule, err));
+    assert(rule.type == stratum_local::PayoutType::FIXED_SATS && rule.value == 50000);
+
+    // 6. Error cases
+    assert(!stratum_local::parse_payout_rule("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq:10500bps", rule, err)); // > 10,000 bps
+    assert(!stratum_local::parse_payout_rule("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq:105%", rule, err)); // > 100%
+    assert(!stratum_local::parse_payout_rule("bad_address:100bps", rule, err)); // bad address
+
+    std::cout << "  [✓] Payout rule parsing (bps, ppm, %, sat) verified" << std::endl;
+}
+
+void test_payout_calculations() {
+    std::cout << "[TEST] Running test_payout_calculations..." << std::endl;
+
+    std::string err;
+    uint64_t block_reward = 325000000; // 3.25 BTC (subsidy + fees)
+
+    // 1. Solo Cold Storage Split: 60% (6000 bps) + 40% (4000 bps)
+    std::vector<stratum_local::PayoutRule> solo_rules;
+    stratum_local::PayoutRule r1, r2;
+    assert(stratum_local::parse_payout_rule("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq:6000bps", r1, err));
+    assert(stratum_local::parse_payout_rule("bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0:4000bps", r2, err));
+    solo_rules.push_back(r1);
+    solo_rules.push_back(r2);
+
+    stratum_local::ServerPayoutPlan solo_plan;
+    assert(stratum_local::calculate_server_payouts(block_reward, solo_rules, solo_plan, err));
+    assert(solo_plan.server_txouts.size() == 2);
+    assert(solo_plan.total_server_sats == block_reward); // 100% allocated
+    assert(solo_plan.miner_remaining_sats == 0);          // Delegated mode for miners
+
+    // Extract amounts from TxOuts (first 8 bytes LE)
+    auto get_amount = [](const std::vector<uint8_t>& txout) -> uint64_t {
+        uint64_t a = 0;
+        for (size_t i = 0; i < 8; ++i) a |= static_cast<uint64_t>(txout[i]) << (8 * i);
+        return a;
+    };
+    uint64_t a1 = get_amount(solo_plan.server_txouts[0]);
+    uint64_t a2 = get_amount(solo_plan.server_txouts[1]);
+    assert(a1 == 195000000); // 60% of 325,000,000
+    assert(a2 == 130000000); // 40% of 325,000,000
+    assert(a1 + a2 == block_reward);
+
+    // 2. Pool Fee Cut: 1.0% (100 bps) + 20,000 sat fixed
+    std::vector<stratum_local::PayoutRule> fee_rules;
+    stratum_local::PayoutRule r_fee, r_fixed;
+    assert(stratum_local::parse_payout_rule("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq:100bps", r_fee, err));
+    assert(stratum_local::parse_payout_rule("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa:20000sat", r_fixed, err));
+    fee_rules.push_back(r_fee);
+    fee_rules.push_back(r_fixed);
+
+    stratum_local::ServerPayoutPlan fee_plan;
+    assert(stratum_local::calculate_server_payouts(block_reward, fee_rules, fee_plan, err));
+    assert(fee_plan.server_txouts.size() == 2);
+    // 20,000 sat fixed + 1% of remaining (324,980,000) = 3,249,800
+    assert(fee_plan.total_server_sats == 20000 + 3249800);
+    assert(fee_plan.miner_remaining_sats == block_reward - fee_plan.total_server_sats);
+
+    // 3. Dust rejection
+    std::vector<stratum_local::PayoutRule> dust_rules;
+    stratum_local::PayoutRule r_dust;
+    assert(stratum_local::parse_payout_rule("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq:100sat", r_dust, err)); // 100 sat < 546 dust limit
+    dust_rules.push_back(r_dust);
+    stratum_local::ServerPayoutPlan dust_plan;
+    assert(!stratum_local::calculate_server_payouts(block_reward, dust_rules, dust_plan, err));
+
+    std::cout << "  [✓] Payout calculations (split, fees, dust protection) verified" << std::endl;
+}
+
+void test_config_file_loader() {
+    std::cout << "[TEST] Running test_config_file_loader..." << std::endl;
+
+    std::string test_conf = "test_stratum.conf";
+    {
+        std::ofstream f(test_conf);
+        f << "# Stratum Local test configuration\n"
+          << "[server]\n"
+          << "port = 8338\n"
+          << "graffiti = /TestFarm/\n"
+          << "[ipc]\n"
+          << "socket_path = /tmp/test_mining.sock\n"
+          << "[mining]\n"
+          << "val_cache_size = 2500\n"
+          << "disallow_unallocated_funds = false\n"
+          << "payout = bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq:5000bps\n"
+          << "payout = bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0:5000bps\n";
+    }
+
+    stratum_local::ServerConfig config;
+    std::string err;
+    const char* argv[] = {"stratum-locald", "--conf", test_conf.c_str()};
+    assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
+
+    assert(config.tcp_port == 8338);
+    assert(config.graffiti == "/TestFarm/");
+    assert(config.socket_path == "/tmp/test_mining.sock");
+    assert(config.val_cache_size == 2500);
+    assert(config.disallow_unallocated_funds == false);
+    assert(config.payouts.size() == 2);
+    assert(config.payouts[0].value == 5000);
+    assert(config.payouts[1].value == 5000);
+
+    // Test CLI overrides precedence
+    const char* argv_override[] = {
+        "stratum-locald",
+        "--conf", test_conf.c_str(),
+        "--port=9999",
+        "--graffiti=/OverrideFarm/",
+        "--payout=1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa:100bps"
+    };
+    stratum_local::ServerConfig config2;
+    assert(stratum_local::load_server_config(6, const_cast<char**>(argv_override), config2, err));
+    assert(config2.tcp_port == 9999);
+    assert(config2.graffiti == "/OverrideFarm/");
+    assert(config2.payouts.size() == 1);
+    assert(config2.payouts[0].address == "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa");
+    assert(config2.payouts[0].value == 100);
+
+    std::filesystem::remove(test_conf);
+    std::cout << "  [✓] Config file loading & CLI override precedence verified" << std::endl;
+}
+
+int main() {
+    std::cout << "========================================" << std::endl;
+    std::cout << " Running Stratum Local Config Unit Tests" << std::endl;
+    std::cout << "========================================" << std::endl;
+
+    test_address_decoding();
+    test_payout_rule_parsing();
+    test_payout_calculations();
+    test_config_file_loader();
+
+    std::cout << "========================================" << std::endl;
+    std::cout << " All Config Unit Tests PASSED!          " << std::endl;
+    std::cout << "========================================" << std::endl;
+    return 0;
+}

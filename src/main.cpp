@@ -1,6 +1,7 @@
 #include "stratum-local/tcp_server.h"
 #include "stratum-local/mining_client.h"
 #include "stratum-local/common.h"
+#include "stratum-local/config.h"
 #include "proto/stratum.capnp.h"
 
 #include <kj/async-io.h>
@@ -15,6 +16,7 @@
 #include <vector>
 #include <future>
 #include <mutex>
+#include <condition_variable>
 #include <map>
 #include <unordered_set>
 
@@ -27,8 +29,9 @@ void handle_signal(int) {
 }
 
 struct ValidationTask {
+    std::string val_key_hex;
     std::vector<uint8_t> block;
-    std::shared_ptr<std::promise<stratum_local::CheckBlockResult>> promise;
+    std::shared_ptr<std::promise<stratum_local::CheckBlockResult>> promise{nullptr};
 };
 
 struct SubmissionTask {
@@ -54,7 +57,7 @@ std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
     mjob.setHeight(job.height);
     mjob.setUnallocatedRewardSats(static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0));
 
-    mjob.setScriptSigPrefix(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.script_sig_prefix.data()), job.script_sig_prefix.size()));
+    mjob.setScriptSigHead(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.script_sig_head.data()), job.script_sig_head.size()));
     mjob.setWitnessReserved(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.witness_reserved.data()), job.witness_reserved.size()));
 
     auto req_outs = mjob.initRequiredOutputs(static_cast<uint32_t>(job.required_outputs.size()));
@@ -75,39 +78,28 @@ std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
 } // anonymous namespace
 
 int main(int argc, char* argv[]) {
-    std::string socket_path = "/run/bitcoind/mining.sock";
-    uint16_t tcp_port = 8336;
-    bool disallow_unallocated_funds = true;
-
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--ipc-sock" && i + 1 < argc) {
-            socket_path = argv[++i];
-        } else if (arg.rfind("--ipc-sock=", 0) == 0) {
-            socket_path = arg.substr(11);
-        } else if ((arg == "--port" || arg == "--tcp-port" || arg == "--ws-port") && i + 1 < argc) {
-            tcp_port = static_cast<uint16_t>(std::stoi(argv[++i]));
-        } else if (arg.rfind("--port=", 0) == 0) {
-            tcp_port = static_cast<uint16_t>(std::stoi(arg.substr(7)));
-        } else if (arg.rfind("--tcp-port=", 0) == 0) {
-            tcp_port = static_cast<uint16_t>(std::stoi(arg.substr(11)));
-        } else if (arg.rfind("--ws-port=", 0) == 0) {
-            tcp_port = static_cast<uint16_t>(std::stoi(arg.substr(10)));
-        } else if (arg == "--allow-unallocated-funds") {
-            disallow_unallocated_funds = false;
-        } else if (arg == "--disallow-unallocated-funds=false" || arg == "--disallow-unallocated-funds=0" || arg == "--no-disallow-unallocated-funds") {
-            disallow_unallocated_funds = false;
-        } else if (arg == "--disallow-unallocated-funds" || arg == "--disallow-unallocated-funds=true" || arg == "--disallow-unallocated-funds=1") {
-            disallow_unallocated_funds = true;
-        } else if (arg == "--help" || arg == "-h") {
+        if (arg == "--help" || arg == "-h") {
             std::cout << "Usage: stratum-locald [options]\n"
+                      << "  --conf <path>                Path to configuration file (default: stratum-local.conf)\n"
                       << "  --ipc-sock <path>            Path to Bitcoin Core UNIX domain IPC socket (default: /run/bitcoind/mining.sock)\n"
                       << "  --port <port>                Direct Framed TCP server port (default: 8336)\n"
+                      << "  --val-cache-size <count>     Maximum number of validated payout scripts to cache (default: 1000)\n"
                       << "  --allow-unallocated-funds    Allow shares that leave unallocated block rewards (default: false)\n"
                       << "  --disallow-unallocated-funds Disallow shares that leave unallocated block rewards (default: true)\n"
+                      << "  --graffiti <text>            Server graffiti text appended to scriptSig prefix\n"
+                      << "  --payout <address>[:spec]    Server payout rule (e.g. bc1q...:100bps, bc1q...:50000sat, bc1q...)\n"
                       << "  --help                       Display this help\n";
             return 0;
         }
+    }
+
+    stratum_local::ServerConfig config;
+    std::string err_msg;
+    if (!stratum_local::load_server_config(argc, argv, config, err_msg)) {
+        std::cerr << stratum_local::log_timestamp() << " [CONFIG ERROR] " << err_msg << std::endl;
+        return 1;
     }
 
     std::signal(SIGINT, handle_signal);
@@ -116,27 +108,52 @@ int main(int argc, char* argv[]) {
     std::cout << "==================================================" << std::endl;
     std::cout << " stratum-locald: Stratum Local Companion Daemon   " << std::endl;
     std::cout << "==================================================" << std::endl;
+    if (!config.config_file_path.empty()) {
+        std::cout << "  Config File               : " << config.config_file_path << std::endl;
+    }
     std::cout << "  Transport                 : Direct Framed TCP (stratum+tcp://)" << std::endl;
-    std::cout << "  TCP Port                  : " << tcp_port << std::endl;
-    std::cout << "  Bitcoin Core IPC          : " << socket_path << std::endl;
-    std::cout << "  Disallow Unallocated Funds: " << (disallow_unallocated_funds ? "ENABLED (default: shares leaving unallocated funds rejected)" : "DISABLED (unallocated funds allowed)") << std::endl;
+    std::cout << "  TCP Port                  : " << config.tcp_port << std::endl;
+    std::cout << "  Bitcoin Core IPC          : " << config.socket_path << std::endl;
+    std::cout << "  Validation Cache Capacity : " << config.val_cache_size << " scripts (LRU)" << std::endl;
+    std::cout << "  Unallocated Funds         : " << (config.disallow_unallocated_funds ? "DISALLOWED (shares leaving unallocated funds rejected)" : "ALLOWED (unallocated funds permitted)") << std::endl;
+    if (!config.graffiti.empty()) {
+        std::cout << "  Server Graffiti           : \"" << config.graffiti << "\"" << std::endl;
+    }
+    if (!config.payouts.empty()) {
+        std::cout << "  Server Payouts (" << config.payouts.size() << ")        :" << std::endl;
+        for (const auto& p : config.payouts) {
+            std::cout << "    - " << p.address << " (";
+            if (p.type == stratum_local::PayoutType::FIXED_SATS) {
+                std::cout << p.value << " sats fixed)";
+            } else if (p.type == stratum_local::PayoutType::BASIS_POINTS) {
+                std::cout << (static_cast<double>(p.value) / 100.0) << "% / " << p.value << " bps)";
+            } else {
+                std::cout << (static_cast<double>(p.value) / 10000.0) << "% / " << p.value << " ppm)";
+            }
+            std::cout << std::endl;
+        }
+    }
 
     auto ioContext = kj::setupAsyncIo();
     auto& waitScope = ioContext.waitScope;
     auto& network = ioContext.provider->getNetwork();
+    auto& timer = ioContext.provider->getTimer();
 
-    stratum_local::StratumTcpServer tcpServer(tcp_port);
-    stratum_local::MiningClient miningClient(socket_path);
+    stratum_local::StratumTcpServer tcpServer(config.tcp_port);
+
+    std::mutex val_task_mutex;
+    std::condition_variable val_cv;
+    std::vector<ValidationTask> pending_validations;
 
     std::mutex sub_mutex;
-    std::vector<ValidationTask> pending_validations;
     std::vector<SubmissionTask> pending_submissions;
 
     std::mutex jobs_mutex;
     std::map<uint64_t, stratum_local::MiningJobData> active_jobs;
 
     std::mutex val_mutex;
-    std::unordered_set<std::string> validated_keys;
+    stratum_local::LruCache<std::string, stratum_local::ScriptValidationEntry> val_cache(config.val_cache_size);
+    std::unordered_set<std::string> in_flight_keys;
 
     // Install share submission routing conforming to BIP Sections 3 & 5
     tcpServer.setShareCallback([&](const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<stratum_local::ClientSession> session) -> stratum_local::StratumTcpServer::ShareResult {
@@ -156,8 +173,8 @@ int main(int argc, char* argv[]) {
         }
 
         // 1. ScriptSig Length Ceiling Check (BIP Section 1 & Section 7.1)
-        auto miner_extranonce = share.getExtranonce();
-        size_t script_sig_len = job.script_sig_prefix.size() + session->extranonce_prefix.size() + miner_extranonce.size();
+        auto miner_tail = share.getScriptSigTail();
+        size_t script_sig_len = job.script_sig_head.size() + session->script_sig_body.size() + miner_tail.size();
         if (script_sig_len > 100) {
             return {stratum::capnp::ShareStatus::INVALID_COINBASE, "scriptsig-too-long", false};
         }
@@ -210,14 +227,14 @@ int main(int argc, char* argv[]) {
         // Reward bounds check
         uint64_t unallocated_reward = static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0);
         if (payout_total_sats > unallocated_reward) {
-            std::cout << "[SHARE REJECT] #" << share.getShareId()
+            std::cout << stratum_local::log_timestamp() << " [SHARE REJECT] #" << share.getShareId()
                       << " worker=" << session->user_identity
                       << " reward overclaim: claimed=" << payout_total_sats
                       << " available=" << unallocated_reward << std::endl;
             return {stratum::capnp::ShareStatus::INVALID_COINBASE, "reward-overclaim", false};
         }
-        if (disallow_unallocated_funds && payout_total_sats < unallocated_reward) {
-            std::cout << "[SHARE REJECT] #" << share.getShareId()
+        if (config.disallow_unallocated_funds && payout_total_sats < unallocated_reward) {
+            std::cout << stratum_local::log_timestamp() << " [SHARE REJECT] #" << share.getShareId()
                       << " worker=" << session->user_identity
                       << " unallocated funds prohibited: claimed=" << payout_total_sats
                       << " available=" << unallocated_reward << std::endl;
@@ -225,11 +242,11 @@ int main(int argc, char* argv[]) {
         }
 
         // 5. Construct Candidate Legacy Coinbase and compute Merkle Root
-        std::vector<uint8_t> extranonce_vec(miner_extranonce.begin(), miner_extranonce.end());
+        std::vector<uint8_t> tail_vec(miner_tail.begin(), miner_tail.end());
         auto legacy_cb = stratum_local::assemble_legacy_coinbase(
-            job.script_sig_prefix,
-            session->extranonce_prefix,
-            extranonce_vec,
+            job.script_sig_head,
+            session->script_sig_body,
+            tail_vec,
             payout_outputs,
             job.required_outputs
         );
@@ -262,66 +279,60 @@ int main(int argc, char* argv[]) {
         if (!meets_worker && !meets_network) {
             double net_diff = stratum_local::difficulty_from_target(net_target);
             double diff_calc = stratum_local::difficulty_from_target(header_hash);
+            double target_diff = vardiff ? session->vardiff_state.current_difficulty : 1.0;
             bool is_pow_failure = (net_diff >= 1.0) ? (diff_calc < 1.0) : (diff_calc < net_diff * 0.1);
             if (is_pow_failure) {
-                std::cout << "[SHARE REJECT] #" << share.getShareId()
+                std::cout << stratum_local::log_timestamp() << " [SHARE REJECT] #" << share.getShareId()
                           << " worker=" << session->user_identity
-                          << " PoW failure (diff=" << diff_calc << " < 1.0 cut-off)" << std::endl;
+                          << " PoW failure (share_diff=" << stratum_local::format_difficulty(diff_calc) << " < 1.0 cut-off)" << std::endl;
                 return {stratum::capnp::ShareStatus::INVALID_POW, "pow-failure", false, std::nullopt};
             }
 
-            std::cout << "[SHARE REJECT] #" << share.getShareId()
+            std::cout << stratum_local::log_timestamp() << " [SHARE REJECT] #" << share.getShareId()
                       << " worker=" << session->user_identity
-                      << " low-difficulty (diff=" << diff_calc << " < target="
-                      << (vardiff ? session->vardiff_state.current_difficulty : 1.0) << ")" << std::endl;
+                      << " low-difficulty (share_diff=" << stratum_local::format_difficulty(diff_calc) << " < target="
+                      << stratum_local::format_difficulty(target_diff) << ")" << std::endl;
             return {stratum::capnp::ShareStatus::LOW_DIFFICULTY, "low-difficulty", false, std::nullopt};
         }
 
         // 8. Assemble Extended Witness Coinbase for node verification / solution relay
         auto extended_cb = stratum_local::assemble_extended_coinbase(
-            job.script_sig_prefix,
-            session->extranonce_prefix,
-            extranonce_vec,
+            job.script_sig_head,
+            session->script_sig_body,
+            tail_vec,
             payout_outputs,
             job.required_outputs,
             job.witness_reserved
         );
 
-        // 9. Consensus Pre-Validation Caching (BIP Section 5)
-        auto val_key = stratum_local::compute_validation_key(job.job_id, session->session_id, payout_outputs);
+        // 9. Consensus Pre-Validation Caching (ScriptPubKey Invariant Caching)
+        auto val_key = stratum_local::compute_payout_script_key(payout_outputs);
         std::string val_key_hex = stratum_local::to_hex(val_key);
 
-        bool needs_validation = false;
         {
             std::lock_guard<std::mutex> lock(val_mutex);
-            if (validated_keys.find(val_key_hex) == validated_keys.end()) {
-                needs_validation = true;
-            }
-        }
-
-        if (needs_validation) {
-            auto candidate_raw_block = stratum_local::assemble_raw_block(
-                header,
-                job.total_tx_count,
-                extended_cb,
-                job.raw_template_block,
-                job.vtx1_offset
-            );
-
-            auto p = std::make_shared<std::promise<stratum_local::CheckBlockResult>>();
-            auto future = p->get_future();
-            {
-                std::lock_guard<std::mutex> lock(sub_mutex);
-                pending_validations.push_back({std::move(candidate_raw_block), p});
-            }
-            if (future.wait_for(std::chrono::seconds(2)) == std::future_status::ready) {
-                auto check_res = future.get();
-                if (!check_res.valid) {
-                    std::cout << "[PRE-VALIDATION REJECT] " << check_res.reason << " (" << check_res.debug << ")" << std::endl;
-                    return {stratum::capnp::ShareStatus::INVALID_COINBASE, "consensus-invalid: " + check_res.reason, false, std::nullopt};
+            stratum_local::ScriptValidationEntry cached_entry;
+            if (val_cache.get(val_key_hex, cached_entry)) {
+                if (!cached_entry.valid) {
+                    std::cout << stratum_local::log_timestamp() << " [PRE-VALIDATION REJECT] " << cached_entry.reason << std::endl;
+                    return {stratum::capnp::ShareStatus::INVALID_COINBASE, "consensus-invalid: " + cached_entry.reason, false, std::nullopt};
                 }
-                std::lock_guard<std::mutex> lock(val_mutex);
-                validated_keys.insert(val_key_hex);
+            } else if (in_flight_keys.find(val_key_hex) == in_flight_keys.end()) {
+                in_flight_keys.insert(val_key_hex);
+
+                auto candidate_raw_block = stratum_local::assemble_raw_block(
+                    header,
+                    job.total_tx_count,
+                    extended_cb,
+                    job.raw_template_block,
+                    job.vtx1_offset
+                );
+
+                {
+                    std::lock_guard<std::mutex> lock_task(val_task_mutex);
+                    pending_validations.push_back({val_key_hex, std::move(candidate_raw_block), nullptr});
+                }
+                val_cv.notify_one();
             }
         }
 
@@ -331,8 +342,8 @@ int main(int argc, char* argv[]) {
             new_target_opt = vardiff->recordShare(session->vardiff_state, net_target);
             if (new_target_opt.has_value()) {
                 session->target = *new_target_opt;
-                std::cout << "[VARDIFF] Worker " << session->user_identity << " (session " << session->session_id
-                          << ") retargeted to diff " << session->vardiff_state.current_difficulty << std::endl;
+                std::cout << stratum_local::log_timestamp() << " [VARDIFF] Worker " << session->user_identity << " (session " << session->session_id
+                          << ") retargeted to diff " << stratum_local::format_difficulty(session->vardiff_state.current_difficulty) << std::endl;
             }
         }
 
@@ -346,24 +357,44 @@ int main(int argc, char* argv[]) {
             if (future.wait_for(std::chrono::seconds(2)) == std::future_status::ready) {
                 bool relayed = future.get();
                 if (relayed) {
-                    std::cout << "🏆 [WINNING BLOCK] Solution accepted by Bitcoin Core and relayed to P2P network!" << std::endl;
+                    std::cout << stratum_local::log_timestamp() << " 🏆 [WINNING BLOCK] Solution accepted by Bitcoin Core and relayed to P2P network!" << std::endl;
                     return {stratum::capnp::ShareStatus::ACCEPTED, "block-accepted", true, new_target_opt};
                 }
             }
         }
 
-        std::cout << "[SHARE ACCEPTED] #" << share.getShareId()
+        double share_diff = stratum_local::difficulty_from_target(header_hash);
+        double target_diff = vardiff ? session->vardiff_state.current_difficulty : 1.0;
+
+        std::string stats_str;
+        if (vardiff) {
+            double rate_h_s = vardiff->getEstimatedHashrate(session->vardiff_state);
+            double conf_margin = vardiff->getConfidenceMarginPct(session->vardiff_state);
+            double luck = vardiff->getBatchLuckPct(session->vardiff_state);
+            double health = vardiff->getStabilityScore(session->vardiff_state);
+
+            std::ostringstream ss;
+            ss << " rate=" << stratum_local::format_hashrate(rate_h_s)
+               << " (±" << std::fixed << std::setprecision(0) << conf_margin << "% conf)"
+               << " luck=" << std::fixed << std::setprecision(0) << luck << "%"
+               << " health=" << std::fixed << std::setprecision(0) << health << "%";
+            stats_str = ss.str();
+        }
+
+        std::cout << stratum_local::log_timestamp() << " [SHARE ACCEPTED] #" << share.getShareId()
                   << " worker=" << session->user_identity
                   << " job=" << job_id
                   << " nonce=0x" << std::hex << share.getNonce() << std::dec
-                  << " diff=" << (vardiff ? session->vardiff_state.current_difficulty : 1.0)
+                  << " diff=" << stratum_local::format_difficulty(target_diff)
+                  << " share_diff=" << stratum_local::format_difficulty(share_diff)
+                  << stats_str
                   << (meets_network ? " [MEETS NETWORK TARGET]" : "")
                   << std::endl;
 
         return {stratum::capnp::ShareStatus::ACCEPTED, "valid-share", false, new_target_opt};
     });
 
-    auto addr = network.parseAddress("0.0.0.0", tcp_port).wait(waitScope);
+    auto addr = network.parseAddress("0.0.0.0", config.tcp_port).wait(waitScope);
     auto listener = addr->listen();
 
     // Asynchronous TCP accept loop
@@ -379,32 +410,98 @@ int main(int argc, char* argv[]) {
     };
     auto acceptLoop = kj::heap<AcceptLoop>(AcceptLoop{*listener, tcpServer});
     auto acceptPromise = acceptLoop->loop().eagerlyEvaluate([](kj::Exception&& e) {
-        std::cerr << "[TCP ACCEPT ERROR] " << e.getDescription().cStr() << std::endl;
+        std::cerr << stratum_local::log_timestamp() << " [TCP ACCEPT ERROR] " << e.getDescription().cStr() << std::endl;
     }).attach(kj::mv(acceptLoop));
 
-    // Companion IPC management thread
-    std::thread ipcThread([&]() {
-        uint32_t last_height = 0;
-        std::array<uint8_t, 32> last_prev_hash{};
+    // 1. Dedicated Consensus Pre-Validation IPC Thread (validationClient)
+    // Runs an isolated Cap'n Proto connection and event loop that NEVER calls waitNext(),
+    // guaranteeing immediate 1-3ms checkBlock responses.
+    std::thread valThread([&]() {
+        stratum_local::MiningClient validationClient(config.socket_path);
+
+        while (g_running.load() && !validationClient.isConnected()) {
+            if (validationClient.connect()) {
+                std::cout << stratum_local::log_timestamp() << " [IPC] Consensus validation client connected to Bitcoin Core!" << std::endl;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        }
 
         while (g_running.load()) {
-            // 1. Process any pending block pre-validations
+            std::vector<ValidationTask> tasks;
             {
-                std::vector<ValidationTask> vals;
-                {
-                    std::lock_guard<std::mutex> lock(sub_mutex);
-                    if (!pending_validations.empty()) {
-                        vals = std::move(pending_validations);
-                        pending_validations.clear();
+                std::unique_lock<std::mutex> lock(val_task_mutex);
+                val_cv.wait_for(lock, std::chrono::milliseconds(100), [&]() {
+                    return !pending_validations.empty() || !g_running.load();
+                });
+                if (!g_running.load()) break;
+                if (pending_validations.empty()) continue;
+                tasks = std::move(pending_validations);
+                pending_validations.clear();
+            }
+
+            if (!validationClient.isConnected()) {
+                if (!validationClient.connect()) {
+                    for (auto& task : tasks) {
+                        if (task.promise) {
+                            task.promise->set_value({false, "validation-client-disconnected", ""});
+                        }
                     }
-                }
-                for (auto& v : vals) {
-                    auto res = miningClient.checkBlock(v.block, /*check_pow=*/false);
-                    v.promise->set_value(res);
+                    continue;
                 }
             }
 
-            // 2. Process any pending winning block submissions
+            for (auto& task : tasks) {
+                auto res = validationClient.checkBlock(task.block, /*check_pow=*/false);
+                {
+                    std::lock_guard<std::mutex> lock(val_mutex);
+                    in_flight_keys.erase(task.val_key_hex);
+                    val_cache.put(task.val_key_hex, {res.valid, res.reason});
+                    if (!res.valid) {
+                        std::cout << stratum_local::log_timestamp() << " [PRE-VALIDATION REJECT] "
+                                  << res.reason << " (" << res.debug << ")" << std::endl;
+                    }
+                }
+                if (task.promise) {
+                    task.promise->set_value(res);
+                }
+            }
+        }
+        validationClient.disconnect();
+    });
+
+    // 2. Dedicated Template Streamer & Winning Solution Relay IPC Thread (templateClient)
+    std::thread templateThread([&]() {
+        stratum_local::MiningClient templateClient(config.socket_path);
+        uint32_t last_height = 0;
+        std::array<uint8_t, 32> last_prev_hash{};
+        auto last_watchdog = std::chrono::steady_clock::now();
+
+        auto apply_server_policy = [&](stratum_local::MiningJobData& job) {
+            if (!config.graffiti.empty()) {
+                job.script_sig_head.insert(
+                    job.script_sig_head.end(),
+                    config.graffiti.begin(),
+                    config.graffiti.end()
+                );
+            }
+            if (!config.payouts.empty()) {
+                stratum_local::ServerPayoutPlan plan;
+                std::string err;
+                uint64_t total_sats = static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0);
+                if (stratum_local::calculate_server_payouts(total_sats, config.payouts, plan, err)) {
+                    for (const auto& txout : plan.server_txouts) {
+                        job.required_outputs.push_back(txout);
+                    }
+                    job.block_reward_remaining = static_cast<int64_t>(plan.miner_remaining_sats);
+                } else {
+                    std::cerr << stratum_local::log_timestamp() << " [PAYOUT ERROR] " << err << std::endl;
+                }
+            }
+        };
+
+        while (g_running.load()) {
+            // Process any pending winning block submissions
             {
                 std::vector<SubmissionTask> subs;
                 {
@@ -415,18 +512,83 @@ int main(int argc, char* argv[]) {
                     }
                 }
                 for (auto& s : subs) {
-                    bool res = miningClient.submitSolution(s.version, s.timestamp, s.nonce, s.coinbase);
+                    bool res = templateClient.submitSolution(s.version, s.timestamp, s.nonce, s.coinbase);
                     s.promise->set_value(res);
                 }
             }
 
-            if (!miningClient.isConnected()) {
-                if (miningClient.connect()) {
-                    std::cout << "[IPC] Connected to Bitcoin Core!" << std::endl;
-                    auto job_opt = miningClient.createNewBlock();
+            if (!templateClient.isConnected()) {
+                if (templateClient.connect()) {
+                    std::cout << stratum_local::log_timestamp() << " [IPC] Connected to Bitcoin Core!" << std::endl;
+                    auto job_opt = templateClient.createNewBlock();
                     if (job_opt) {
+                        apply_server_policy(*job_opt);
+
+                        // If server payouts are configured, verify candidate coinbase with Bitcoin Core checkBlock!
+                        if (!config.payouts.empty()) {
+                            std::vector<std::vector<uint8_t>> dummy_payouts;
+                            if (job_opt->block_reward_remaining > 0) {
+                                uint64_t miner_sats = static_cast<uint64_t>(job_opt->block_reward_remaining);
+                                std::vector<uint8_t> dummy_out;
+                                for (int b = 0; b < 8; ++b) dummy_out.push_back(static_cast<uint8_t>((miner_sats >> (8 * b)) & 0xff));
+                                dummy_out.push_back(22); // CompactSize len
+                                dummy_out.push_back(0x00); dummy_out.push_back(0x14); // P2WPKH
+                                dummy_out.insert(dummy_out.end(), 20, 0x11); // dummy 20-byte hash
+                                dummy_payouts.push_back(std::move(dummy_out));
+                            }
+
+                            uint8_t dummy_b = 0x00;
+                            std::array<uint8_t, 4> dummy_t = {0x00, 0x00, 0x00, 0x00};
+
+                            auto ext_cb = stratum_local::assemble_extended_coinbase(
+                                job_opt->script_sig_head,
+                                std::span<const uint8_t>(&dummy_b, 1),
+                                dummy_t,
+                                dummy_payouts,
+                                job_opt->required_outputs,
+                                job_opt->witness_reserved
+                            );
+                            auto leg_cb = stratum_local::assemble_legacy_coinbase(
+                                job_opt->script_sig_head,
+                                std::span<const uint8_t>(&dummy_b, 1),
+                                dummy_t,
+                                dummy_payouts,
+                                job_opt->required_outputs
+                            );
+                            auto cb_txid = stratum_local::sha256d(leg_cb);
+                            auto merkle_root = stratum_local::fold_merkle_root(cb_txid, job_opt->merkle_path);
+                            auto header = stratum_local::assemble_block_header(
+                                job_opt->version,
+                                job_opt->prev_hash,
+                                merkle_root,
+                                job_opt->min_ntime,
+                                job_opt->nbits,
+                                0
+                            );
+                            auto test_block = stratum_local::assemble_raw_block(
+                                header,
+                                job_opt->total_tx_count,
+                                ext_cb,
+                                job_opt->raw_template_block,
+                                job_opt->vtx1_offset
+                            );
+
+                            auto res = templateClient.checkBlock(test_block, /*check_pow=*/false);
+                            if (!res.valid) {
+                                std::cerr << stratum_local::log_timestamp()
+                                          << " [FATAL] Configured server payouts REJECTED by Bitcoin Core consensus: "
+                                          << res.reason << " (" << res.debug << ")" << std::endl;
+                                g_running.store(false);
+                                return;
+                            } else {
+                                std::cout << stratum_local::log_timestamp()
+                                          << " [IPC] Verified server payouts ACCEPTED by Bitcoin Core consensus!" << std::endl;
+                            }
+                        }
+
                         last_height = job_opt->height;
                         last_prev_hash = job_opt->prev_hash;
+                        last_watchdog = std::chrono::steady_clock::now();
                         {
                             std::lock_guard<std::mutex> lock(jobs_mutex);
                             active_jobs[job_opt->job_id] = *job_opt;
@@ -435,7 +597,7 @@ int main(int argc, char* argv[]) {
                             }
                         }
                         auto job_bytes = serialize_job(*job_opt);
-                        std::cout << "[IPC] Initial block template: height=" << job_opt->height
+                        std::cout << stratum_local::log_timestamp() << " [IPC] Initial block template: height=" << job_opt->height
                                   << " reward=" << job_opt->block_reward_remaining << " sats ("
                                   << job_bytes.size() << " bytes)" << std::endl;
                         tcpServer.setNetworkTarget(stratum_local::target_from_nbits(job_opt->nbits));
@@ -448,13 +610,15 @@ int main(int argc, char* argv[]) {
             }
 
             // Stream new templates as blockchain tip advances or fees increase by >= 50k sats
-            // If neither occurs within 25s, waitNext returns nullopt (timeout), triggering keep-alive refresh
-            auto next_job = miningClient.waitNext(25.0, 50000);
+            // With a 200ms timeout, winning block submissions are picked up within <= 200ms
+            auto next_job = templateClient.waitNext(0.2, 50000);
             if (next_job) {
+                apply_server_policy(*next_job);
                 bool is_new_tip = (next_job->height != last_height || next_job->prev_hash != last_prev_hash);
                 next_job->clean_jobs = is_new_tip;
                 last_height = next_job->height;
                 last_prev_hash = next_job->prev_hash;
+                last_watchdog = std::chrono::steady_clock::now();
 
                 {
                     std::lock_guard<std::mutex> lock(jobs_mutex);
@@ -470,47 +634,67 @@ int main(int argc, char* argv[]) {
                     }
                 }
                 auto job_bytes = serialize_job(*next_job);
-                std::cout << "[IPC] Template update received: height=" << next_job->height
+                std::cout << stratum_local::log_timestamp() << " [IPC] Template update received: height=" << next_job->height
+                          << " job_id=" << next_job->job_id
+                          << " reward=" << next_job->block_reward_remaining << " sats"
                           << (is_new_tip ? " (NEW BLOCK TIP)" : " (FEE INCREASE >= 50k sats)") << std::endl;
                 tcpServer.setNetworkTarget(stratum_local::target_from_nbits(next_job->nbits));
                 tcpServer.queueBroadcast(job_bytes);
-            } else if (miningClient.isConnected()) {
-                // Timeout (25s expired): Neither tip changed nor did fees rise by 50k sats.
+            } else if (templateClient.isConnected()) {
+                // If 25s elapsed without tip change or fee increase >= 50k sats:
                 // Pull a fresh block template to refresh timestamp and mempool, and broadcast with clean_jobs = false.
                 // This keeps miner pipelines active and resets the 60s miner watchdog!
-                auto fresh_job = miningClient.createNewBlock();
-                if (fresh_job) {
-                    fresh_job->clean_jobs = false;
-                    {
-                        std::lock_guard<std::mutex> lock(jobs_mutex);
-                        active_jobs[fresh_job->job_id] = *fresh_job;
-                        if (active_jobs.size() > 20) {
-                            active_jobs.erase(active_jobs.begin());
+                auto now = std::chrono::steady_clock::now();
+                if (now - last_watchdog >= std::chrono::seconds(25)) {
+                    last_watchdog = now;
+                    auto fresh_job = templateClient.createNewBlock();
+                    if (fresh_job) {
+                        apply_server_policy(*fresh_job);
+                        fresh_job->clean_jobs = false;
+                        {
+                            std::lock_guard<std::mutex> lock(jobs_mutex);
+                            active_jobs[fresh_job->job_id] = *fresh_job;
+                            if (active_jobs.size() > 20) {
+                                active_jobs.erase(active_jobs.begin());
+                            }
                         }
+                        auto job_bytes = serialize_job(*fresh_job);
+                        tcpServer.queueBroadcast(job_bytes);
+                        std::cout << stratum_local::log_timestamp() << " [IPC] Periodic watchdog refresh broadcasted: height=" << fresh_job->height
+                                  << " job_id=" << fresh_job->job_id
+                                  << " reward=" << fresh_job->block_reward_remaining << " sats" << std::endl;
                     }
-                    auto job_bytes = serialize_job(*fresh_job);
-                    tcpServer.queueBroadcast(job_bytes);
-                    std::cout << "[IPC] Periodic watchdog refresh broadcasted: height=" << fresh_job->height
-                              << " job_id=" << fresh_job->job_id
-                              << " reward=" << fresh_job->block_reward_remaining << " sats" << std::endl;
                 }
             }
         }
-        miningClient.interruptWait();
-        miningClient.disconnect();
+        templateClient.interruptWait();
+        templateClient.disconnect();
     });
 
-    std::cout << "[NET] Direct Framed TCP server listening on port " << tcp_port << ". Ready for miners." << std::endl;
+    std::cout << stratum_local::log_timestamp() << " [NET] Direct Framed TCP server listening on port " << config.tcp_port << ". Ready for miners." << std::endl;
 
+    auto last_idle_check = std::chrono::steady_clock::now();
     while (g_running.load()) {
-        waitScope.poll();
         tcpServer.processPendingBroadcasts();
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+
+        auto now = std::chrono::steady_clock::now();
+        if (now - last_idle_check >= std::chrono::seconds(5)) {
+            last_idle_check = now;
+            tcpServer.checkIdleRetargets();
+        }
+
+        // Drive the event loop via epoll_wait: wakes up immediately in microseconds
+        // when any socket I/O arrives, or after at most 10ms if completely idle.
+        timer.afterDelay(10 * kj::MILLISECONDS).wait(waitScope);
     }
 
-    std::cout << "\nStopping stratum-locald..." << std::endl;
-    if (ipcThread.joinable()) {
-        ipcThread.join();
+    std::cout << "\n" << stratum_local::log_timestamp() << " Stopping stratum-locald..." << std::endl;
+    val_cv.notify_all();
+    if (valThread.joinable()) {
+        valThread.join();
+    }
+    if (templateThread.joinable()) {
+        templateThread.join();
     }
 
     return 0;

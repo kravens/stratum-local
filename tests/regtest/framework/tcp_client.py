@@ -42,14 +42,14 @@ def write_compact_size(val: int) -> bytes:
         return b'\xff' + struct.pack("<Q", val)
 
 def assemble_legacy_coinbase(
-    script_sig_prefix: bytes,
-    extranonce_prefix: bytes,
-    extranonce: bytes,
+    script_sig_head: bytes,
+    script_sig_body: bytes,
+    script_sig_tail: bytes,
     payout_outputs: List[bytes],
     required_outputs: List[bytes]
 ) -> bytes:
     """Assembles candidate legacy coinbase transaction (BIP Section 3.1)."""
-    script_sig = script_sig_prefix + extranonce_prefix + extranonce
+    script_sig = script_sig_head + script_sig_body + script_sig_tail
     tx = bytearray()
     tx += struct.pack("<I", 2)  # Version = 2
     tx += write_compact_size(1) # Vin count = 1
@@ -81,6 +81,7 @@ class StratumLocalTcpClient:
         self.port = port
         self.sock: Optional[socket.socket] = None
         self.session_id: int = 0
+        self.script_sig_body: bytes = b""
         self.extranonce_prefix: bytes = b""
         self.target: bytes = b""
         self.target_int: int = 0
@@ -134,14 +135,16 @@ class StratumLocalTcpClient:
                 raise ValueError(f"Expected registerResponse, got {which}")
             resp = resp_msg.registerResponse
             self.session_id = resp.sessionId
-            self.extranonce_prefix = bytes(resp.extranoncePrefix)
+            self.script_sig_body = bytes(resp.scriptSigBody)
+            self.extranonce_prefix = self.script_sig_body
             self.target = bytes(resp.initialTarget)
             self.target_int = int.from_bytes(self.target, "little")
             return {
                 "status": int(resp.status.raw),
                 "reason": str(resp.reason),
                 "sessionId": resp.sessionId,
-                "extranoncePrefix": self.extranonce_prefix,
+                "scriptSigBody": self.script_sig_body,
+                "extranoncePrefix": self.script_sig_body,
                 "initialTarget": self.target,
                 "maxScriptSigLen": resp.maxScriptSigLen,
             }
@@ -153,6 +156,7 @@ class StratumLocalTcpClient:
                 raise ValueError(f"Expected miningJob, got {which}")
             job = job_msg.miningJob
             self.last_unallocated_reward = job.unallocatedRewardSats
+            head = bytes(job.scriptSigHead)
             return {
                 "jobId": job.jobId,
                 "cleanJobs": job.cleanJobs,
@@ -165,7 +169,8 @@ class StratumLocalTcpClient:
                 "height": job.height,
                 "merklePath": [bytes(b) for b in job.merklePath],
                 "unallocatedRewardSats": job.unallocatedRewardSats,
-                "scriptSigPrefix": bytes(job.scriptSigPrefix),
+                "scriptSigHead": head,
+                "scriptSigPrefix": head,
                 "witnessReserved": bytes(job.witnessReserved),
                 "requiredOutputs": [bytes(ro) for ro in job.requiredOutputs],
             }
@@ -177,14 +182,17 @@ class StratumLocalTcpClient:
         nonce: int,
         ntime: int,
         version: int,
-        extranonce: bytes,
-        payout_outputs: Optional[List[bytes]] = None
+        script_sig_tail: bytes = b"\x00\x00\x00\x00",
+        payout_outputs: Optional[List[bytes]] = None,
+        extranonce: Optional[bytes] = None
     ) -> Dict[str, Any]:
         if payout_outputs is None:
             if getattr(self, "last_unallocated_reward", 0) > 0:
                 payout_outputs = [build_p2wpkh_payout(self.last_unallocated_reward)]
             else:
                 payout_outputs = []
+
+        tail = extranonce if extranonce is not None else script_sig_tail
 
         msg = stratum_capnp.StratumMessage.new_message()
         sub = msg.init("submitShare")
@@ -193,7 +201,7 @@ class StratumLocalTcpClient:
         sub.nonce = nonce
         sub.ntime = ntime
         sub.version = version
-        sub.extranonce = extranonce
+        sub.scriptSigTail = tail
         sub_outs = sub.init("payoutOutputs", len(payout_outputs))
         for i, po in enumerate(payout_outputs):
             sub_outs[i] = po
@@ -212,6 +220,7 @@ class StratumLocalTcpClient:
                     continue
                 elif which == "miningJob":
                     job = resp_msg.miningJob
+                    head = bytes(job.scriptSigHead)
                     new_job_received = {
                         "jobId": job.jobId,
                         "cleanJobs": job.cleanJobs,
@@ -222,7 +231,8 @@ class StratumLocalTcpClient:
                         "height": job.height,
                         "merklePath": [bytes(b) for b in job.merklePath],
                         "unallocatedRewardSats": job.unallocatedRewardSats,
-                        "scriptSigPrefix": bytes(job.scriptSigPrefix),
+                        "scriptSigHead": head,
+                        "scriptSigPrefix": head,
                         "witnessReserved": bytes(job.witnessReserved),
                         "requiredOutputs": [bytes(o) for o in job.requiredOutputs],
                     }
@@ -244,10 +254,11 @@ class StratumLocalTcpClient:
     def solve_job(
         self,
         job: Dict[str, Any],
-        extranonce: bytes = b"\x00\x00\x00\x00",
+        script_sig_tail: Optional[bytes] = None,
         payout_outputs: Optional[List[bytes]] = None,
         version: Optional[int] = None,
-        use_network_target: bool = False
+        use_network_target: bool = False,
+        extranonce: Optional[bytes] = None
     ) -> Tuple[int, bytes, bytes]:
         """Finds a nonce meeting the target. Returns (nonce, header_hash, legacy_cb)."""
         if payout_outputs is None:
@@ -256,13 +267,15 @@ class StratumLocalTcpClient:
             else:
                 payout_outputs = []
 
+        tail = extranonce if extranonce is not None else (script_sig_tail if script_sig_tail is not None else b"\x00\x00\x00\x00")
+        head = job.get("scriptSigHead", job.get("scriptSigPrefix"))
         hdr_version = version if version is not None else job["version"]
         target = target_from_nbits(job["nbits"]) if use_network_target else self.target_int
 
         legacy_cb = assemble_legacy_coinbase(
-            job["scriptSigPrefix"],
-            self.extranonce_prefix,
-            extranonce,
+            head,
+            self.script_sig_body,
+            tail,
             payout_outputs,
             job["requiredOutputs"]
         )

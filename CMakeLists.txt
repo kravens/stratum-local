@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(stratum-local VERSION 0.1.0 LANGUAGES CXX)
+project(stratum-local VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,10 +14,10 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         -Wall
         -Wextra
         -Wpedantic
-        -Wconversion
-        -Wsign-conversion
-        -Wnon-virtual-dtor
-        -Wold-style-cast
+        $<$<COMPILE_LANGUAGE:CXX>:-Wconversion>
+        $<$<COMPILE_LANGUAGE:CXX>:-Wsign-conversion>
+        $<$<COMPILE_LANGUAGE:CXX>:-Wnon-virtual-dtor>
+        $<$<COMPILE_LANGUAGE:CXX>:-Wold-style-cast>
     )
 endif()
 
@@ -30,6 +30,7 @@ find_package(Threads REQUIRED)
 # Include directories
 include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/stratum-local/compat
     ${CMAKE_CURRENT_BINARY_DIR}
 )
 
@@ -108,10 +109,31 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 # ------------------------------------------------------------------------------
-# 2. Core Domain Library (stratum_common)
+# 2. Vendored Compatibility Library (stratum_compat)
+#    Pieter Wuille's segwit_addr and Luke Dashjr's libbase58
+# ------------------------------------------------------------------------------
+add_library(stratum_compat STATIC
+    src/compat/segwit_addr.c
+    src/compat/base58.c
+    src/compat/script_builder.c
+)
+target_include_directories(stratum_compat PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/stratum-local/compat
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_link_libraries(stratum_compat PUBLIC
+    OpenSSL::Crypto
+)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(stratum_compat PRIVATE -Wno-conversion -Wno-sign-conversion -Wno-unused-parameter)
+endif()
+
+# ------------------------------------------------------------------------------
+# 3. Core Domain Library (stratum_common)
 # ------------------------------------------------------------------------------
 add_library(stratum_common STATIC
     src/common.cpp
+    src/config.cpp
     src/net/tcp_server.cpp
     src/net/ws_server.cpp
     src/ipc/mining_client.cpp
@@ -124,6 +146,7 @@ target_include_directories(stratum_common PUBLIC
 )
 
 target_link_libraries(stratum_common PUBLIC
+    stratum_compat
     stratum_proto
     OpenSSL::Crypto
     PkgConfig::CAPNP

@@ -61,7 +61,7 @@ void test_websocket_session_lifecycle() {
         auto reg_resp = stratum_msg.getRegisterResponse();
         assert(reg_resp.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
         assert(reg_resp.getSessionId() == 1);
-        assert(reg_resp.getExtranoncePrefix().size() > 0);
+        assert(reg_resp.getScriptSigBody().size() > 0);
         std::cout << "  [PASS] RegisterRequest / RegisterResponse roundtrip." << std::endl;
     }
 

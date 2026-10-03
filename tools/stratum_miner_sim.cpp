@@ -103,7 +103,7 @@ int main(int argc, char* argv[]) {
         session_id = resp.getSessionId();
         std::cout << "[MINER] Registered successfully: session_id=" << session_id
                   << " status=" << static_cast<int>(resp.getStatus())
-                  << " prefix_len=" << resp.getExtranoncePrefix().size() << std::endl;
+                  << " body_len=" << resp.getScriptSigBody().size() << std::endl;
     }
 
     // 3. Receive framed MiningJob
@@ -149,8 +149,8 @@ int main(int argc, char* argv[]) {
         submit.setNtime(ntime);
         submit.setVersion(version);
 
-        std::vector<uint8_t> extranonce = {0x01, 0x02, 0x03, 0x04};
-        submit.setExtranonce(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(extranonce.data()), extranonce.size()));
+        std::vector<uint8_t> script_sig_tail = {0x01, 0x02, 0x03, 0x04};
+        submit.setScriptSigTail(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(script_sig_tail.data()), script_sig_tail.size()));
 
         std::vector<std::vector<uint8_t>> payout_outs;
         if (unallocated_reward > 0) {

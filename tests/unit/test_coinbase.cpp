@@ -56,9 +56,9 @@ void test_target_derivation() {
 void test_coinbase_assembly() {
     std::cout << "[TEST] Coinbase assembly and Merkle root derivation..." << std::endl;
 
-    std::vector<uint8_t> script_sig_prefix = encode_bip34_height(101);
-    std::vector<uint8_t> extranonce_prefix = {0x01, 0x02};
-    std::vector<uint8_t> extranonce = {0xaa, 0xbb, 0xcc, 0xdd};
+    std::vector<uint8_t> script_sig_head = encode_bip34_height(101);
+    std::vector<uint8_t> script_sig_body = {0x01, 0x02};
+    std::vector<uint8_t> script_sig_tail = {0xaa, 0xbb, 0xcc, 0xdd};
 
     // Payout output (P2WPKH: 0x00 0x14 <20 bytes>)
     std::vector<uint8_t> payout_out;
@@ -85,7 +85,7 @@ void test_coinbase_assembly() {
 
     // Legacy coinbase
     auto legacy_cb = assemble_legacy_coinbase(
-        script_sig_prefix, extranonce_prefix, extranonce, payout_outputs, required_outputs
+        script_sig_head, script_sig_body, script_sig_tail, payout_outputs, required_outputs
     );
     assert(legacy_cb.size() > 60);
     // Version = 2
@@ -93,7 +93,7 @@ void test_coinbase_assembly() {
 
     // Extended coinbase
     auto extended_cb = assemble_extended_coinbase(
-        script_sig_prefix, extranonce_prefix, extranonce, payout_outputs, required_outputs, witness_reserved
+        script_sig_head, script_sig_body, script_sig_tail, payout_outputs, required_outputs, witness_reserved
     );
     assert(extended_cb.size() > legacy_cb.size());
     // Marker 0x00 and Flag 0x01 at index 4 and 5
@@ -116,6 +116,86 @@ void test_coinbase_assembly() {
     std::cout << "  [PASS] Legacy and Extended coinbase assembled and verified." << std::endl;
 }
 
+void test_payout_script_key() {
+    std::cout << "[TEST] Invariant payout script key calculation..." << std::endl;
+
+    std::vector<uint8_t> p2wpkh_spk = {0x00, 0x14, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+                                       0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14};
+
+    // Output A: 3.17 BTC to p2wpkh_spk
+    std::vector<uint8_t> out_A;
+    uint64_t val_A = 317000000;
+    for (int i = 0; i < 8; ++i) out_A.push_back((val_A >> (8 * i)) & 0xff);
+    write_compact_size(p2wpkh_spk.size(), out_A);
+    out_A.insert(out_A.end(), p2wpkh_spk.begin(), p2wpkh_spk.end());
+
+    // Output B: 3.25 BTC (different amount!) to same p2wpkh_spk
+    std::vector<uint8_t> out_B;
+    uint64_t val_B = 325000000;
+    for (int i = 0; i < 8; ++i) out_B.push_back((val_B >> (8 * i)) & 0xff);
+    write_compact_size(p2wpkh_spk.size(), out_B);
+    out_B.insert(out_B.end(), p2wpkh_spk.begin(), p2wpkh_spk.end());
+
+    // Output C: Different script (P2TR)
+    std::vector<uint8_t> p2tr_spk(34, 0x51);
+    p2tr_spk[1] = 0x20;
+    std::vector<uint8_t> out_C;
+    uint64_t val_C = 317000000;
+    for (int i = 0; i < 8; ++i) out_C.push_back((val_C >> (8 * i)) & 0xff);
+    write_compact_size(p2tr_spk.size(), out_C);
+    out_C.insert(out_C.end(), p2tr_spk.begin(), p2tr_spk.end());
+
+    auto key_A = compute_payout_script_key({out_A});
+    auto key_B = compute_payout_script_key({out_B});
+    auto key_C = compute_payout_script_key({out_C});
+    auto key_empty = compute_payout_script_key({});
+
+    // Same scriptPubKeys with different amounts MUST yield identical validation keys!
+    assert(key_A == key_B);
+
+    // Different scriptPubKeys MUST yield distinct keys!
+    assert(key_A != key_C);
+    assert(key_A != key_empty);
+
+    std::cout << "  [PASS] compute_payout_script_key is invariant to satoshi amounts." << std::endl;
+}
+
+void test_lru_cache() {
+    std::cout << "[TEST] Bounded LRU Cache eviction and retrieval..." << std::endl;
+
+    LruCache<std::string, ScriptValidationEntry> cache(3); // capacity 3
+    assert(cache.capacity() == 3);
+    assert(cache.size() == 0);
+
+    cache.put("k1", {true, ""});
+    cache.put("k2", {true, ""});
+    cache.put("k3", {false, "rejected-reason"});
+    assert(cache.size() == 3);
+
+    ScriptValidationEntry entry;
+    assert(cache.get("k1", entry) && entry.valid);
+    assert(cache.get("k3", entry) && !entry.valid && entry.reason == "rejected-reason");
+
+    // "k2" is now the least recently used. Adding "k4" should evict "k2".
+    cache.put("k4", {true, ""});
+    assert(cache.size() == 3);
+    assert(!cache.contains("k2"));
+    assert(cache.contains("k1"));
+    assert(cache.contains("k3"));
+    assert(cache.contains("k4"));
+
+    // Overwriting updates value and moves to front
+    cache.put("k3", {true, "now-valid"});
+    assert(cache.get("k3", entry) && entry.valid && entry.reason == "now-valid");
+
+    // Dynamic resize
+    cache.setCapacity(2);
+    assert(cache.size() == 2);
+    assert(!cache.contains("k1")); // k1 was oldest
+
+    std::cout << "  [PASS] LruCache operations, LRU eviction, and resizing verified." << std::endl;
+}
+
 int main() {
     std::cout << "==========================================" << std::endl;
     std::cout << " Running Coinbase & Consensus Unit Tests  " << std::endl;
@@ -124,6 +204,8 @@ int main() {
     test_compact_size();
     test_target_derivation();
     test_coinbase_assembly();
+    test_payout_script_key();
+    test_lru_cache();
 
     std::cout << "\nALL COINBASE & CONSENSUS TESTS PASSED! 🚀" << std::endl;
     return 0;
