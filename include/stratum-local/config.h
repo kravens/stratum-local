@@ -34,6 +34,12 @@ struct ServerConfig {
     std::string graffiti;
     std::vector<PayoutRule> payouts;
     std::string config_file_path; // path if loaded from file
+
+    // Multicast job distribution (BIP Section A.2)
+    bool enable_multicast = false;
+    std::string mcast_group = "239.255.83.36";
+    uint16_t mcast_port = 8336;
+    uint8_t mcast_ttl = 1;
 };
 
 /**

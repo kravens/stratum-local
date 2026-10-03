@@ -1,4 +1,4 @@
-#include "stratum-ws/common.h"
+#include "stratum-local/common.h"
 
 #include <cassert>
 #include <iostream>
@@ -28,7 +28,7 @@ void test_varint_encoding_decoding() {
 
     for (const auto &tc : cases) {
         uint8_t buf[16] = {0};
-        size_t written = stratum_ws::encode_varint7(tc.value, buf);
+        size_t written = stratum_local::encode_varint7(tc.value, buf);
         assert(written == tc.expected_len);
         for (size_t i = 0; i < written; ++i) {
             assert(buf[i] == tc.expected_bytes[i]);
@@ -36,7 +36,7 @@ void test_varint_encoding_decoding() {
 
         uint64_t decoded_val = 0;
         size_t consumed = 0;
-        bool ok = stratum_ws::decode_varint7(std::span<const uint8_t>(buf, written), decoded_val, consumed);
+        bool ok = stratum_local::decode_varint7(std::span<const uint8_t>(buf, written), decoded_val, consumed);
         assert(ok);
         assert(decoded_val == tc.value);
         assert(consumed == tc.expected_len);
@@ -52,13 +52,13 @@ void test_varint_error_handling() {
     std::vector<uint8_t> truncated = {0x80, 0x80}; // expects more bytes
     uint64_t val = 0;
     size_t consumed = 0;
-    bool ok = stratum_ws::decode_varint7(truncated, val, consumed);
+    bool ok = stratum_local::decode_varint7(truncated, val, consumed);
     assert(!ok);
     assert(consumed == 0);
 
     // Empty buffer
     std::vector<uint8_t> empty;
-    ok = stratum_ws::decode_varint7(empty, val, consumed);
+    ok = stratum_local::decode_varint7(empty, val, consumed);
     assert(!ok);
     assert(consumed == 0);
 
@@ -80,9 +80,9 @@ void test_target_boundary_checks() {
     std::array<uint8_t, 32> losing_hash = {0};
     losing_hash[29] = 0x02; // strictly greater than target
 
-    assert(stratum_ws::check_target(winning_hash, target));
-    assert(stratum_ws::check_target(equal_hash, target));
-    assert(!stratum_ws::check_target(losing_hash, target));
+    assert(stratum_local::check_target(winning_hash, target));
+    assert(stratum_local::check_target(equal_hash, target));
+    assert(!stratum_local::check_target(losing_hash, target));
 
     std::cout << "  -> PoW target boundary comparison tests passed!" << std::endl;
 }
@@ -91,13 +91,13 @@ void test_bip34_height_encoding() {
     std::cout << "[RUN] test_bip34_height_encoding..." << std::endl;
 
     // Height 1 -> 0x01 0x01
-    auto h1 = stratum_ws::encode_bip34_height(1);
+    auto h1 = stratum_local::encode_bip34_height(1);
     assert(h1.size() == 2);
     assert(h1[0] == 0x01);
     assert(h1[1] == 0x01);
 
     // Height 800000 (0x0c3500)
-    auto h800k = stratum_ws::encode_bip34_height(800000);
+    auto h800k = stratum_local::encode_bip34_height(800000);
     assert(h800k[0] == 3);
     assert(h800k[1] == 0x00);
     assert(h800k[2] == 0x35);

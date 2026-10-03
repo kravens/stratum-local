@@ -1,11 +1,11 @@
-#include "stratum-ws/ws_server.h"
+#include "stratum-local/ws_server.h"
 
 #include <capnp/serialize.h>
 #include <kj/debug.h>
 #include <sstream>
 #include <iostream>
 
-namespace stratum_ws {
+namespace stratum_local {
 
 StratumWsServer::StratumWsServer(uint16_t port)
     : m_port(port),
@@ -26,11 +26,15 @@ kj::Promise<void> StratumWsServer::request(
     if (headers.isWebSocket()) {
         auto subprotocol = headers.get(m_hdr_sec_websocket_protocol);
         bool protocol_matched = false;
+        std::string selected_protocol = "stratum-local.capnp.v1";
 
         KJ_IF_MAYBE(proto, subprotocol) {
-            // Check if requested protocol contains stratum-ws.capnp.v1
             std::string_view sv(proto->cStr(), proto->size());
-            if (sv.find("stratum-ws.capnp.v1") != std::string_view::npos) {
+            if (sv.find("stratum-local.capnp.v1") != std::string_view::npos) {
+                selected_protocol = "stratum-local.capnp.v1";
+                protocol_matched = true;
+            } else if (sv.find("stratum-ws.capnp.v1") != std::string_view::npos) {
+                selected_protocol = "stratum-ws.capnp.v1";
                 protocol_matched = true;
             }
         }
@@ -38,12 +42,12 @@ kj::Promise<void> StratumWsServer::request(
         if (!protocol_matched) {
             // Reject WebSocket if required subprotocol is not proposed
             std::cout << "[WS_SERVER] Subprotocol mismatch!" << std::endl;
-            return response.sendError(400, "Bad Request: Sec-WebSocket-Protocol stratum-ws.capnp.v1 required", *m_header_table);
+            return response.sendError(400, "Bad Request: Sec-WebSocket-Protocol stratum-local.capnp.v1 required", *m_header_table);
         }
 
         // Accept WebSocket upgrade
         kj::HttpHeaders resp_headers(*m_header_table);
-        resp_headers.set(m_hdr_sec_websocket_protocol, "stratum-ws.capnp.v1");
+        resp_headers.set(m_hdr_sec_websocket_protocol, selected_protocol);
         auto ws = response.acceptWebSocket(resp_headers);
         std::cout << "[WS_SERVER] WebSocket upgrade accepted!" << std::endl;
         return acceptSession(kj::mv(ws));
@@ -61,9 +65,9 @@ kj::Promise<void> StratumWsServer::request(
     // 3. HTTP Route: Status JSON (/)
     std::ostringstream json;
     json << "{\n"
-         << "  \"service\": \"stratum-wsd\",\n"
+         << "  \"service\": \"stratum-locald\",\n"
          << "  \"version\": \"0.1.0\",\n"
-         << "  \"protocol\": \"stratum-ws.capnp.v1\",\n"
+         << "  \"protocol\": \"stratum-local.capnp.v1\",\n"
          << "  \"active_clients\": " << m_sessions.size() << "\n"
          << "}\n";
     std::string json_str = json.str();
@@ -76,7 +80,7 @@ kj::Promise<void> StratumWsServer::request(
 
 kj::Promise<void> StratumWsServer::acceptSession(kj::Own<kj::WebSocket> ws) {
     uint64_t client_num = m_next_client_id.fetch_add(1);
-    auto session = std::make_shared<ClientSession>();
+    auto session = std::make_shared<WsClientSession>();
     session->session_id = static_cast<uint32_t>(client_num);
 
     uint8_t prefix_buf[16] = {0};
@@ -96,7 +100,7 @@ kj::Promise<void> StratumWsServer::acceptSession(kj::Own<kj::WebSocket> ws) {
 }
 
 kj::Promise<void> StratumWsServer::handleConnection(kj::Own<kj::WebSocket> ws, uint32_t session_id) {
-    std::shared_ptr<ClientSession> session;
+    std::shared_ptr<WsClientSession> session;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         auto it = m_sessions.find(session_id);
@@ -110,7 +114,7 @@ kj::Promise<void> StratumWsServer::handleConnection(kj::Own<kj::WebSocket> ws, u
     struct ConnectionState {
         kj::Own<kj::WebSocket> ws;
         uint32_t session_id;
-        std::shared_ptr<ClientSession> session;
+        std::shared_ptr<WsClientSession> session;
         StratumWsServer* server;
 
         kj::Promise<void> loop() {
@@ -143,7 +147,7 @@ kj::Promise<void> StratumWsServer::handleConnection(kj::Own<kj::WebSocket> ws, u
 
 kj::Promise<void> StratumWsServer::dispatchMessage(
     kj::WebSocket& ws,
-    std::shared_ptr<ClientSession> session,
+    std::shared_ptr<WsClientSession> session,
     kj::ArrayPtr<const kj::byte> bytes) {
 
     // Cap'n Proto requires word-aligned slices (8-byte boundary)
@@ -166,14 +170,14 @@ kj::Promise<void> StratumWsServer::dispatchMessage(
                 // Ignore unhandled messages for forward compatibility
                 return kj::READY_NOW;
         }
-    } catch (const kj::Exception& e) {
+    } catch (const kj::Exception&) {
         return ws.close(1002, "Malformed Cap'n Proto message");
     }
 }
 
 kj::Promise<void> StratumWsServer::handleRegister(
     kj::WebSocket& ws,
-    std::shared_ptr<ClientSession> session,
+    std::shared_ptr<WsClientSession> session,
     const stratum::capnp::RegisterRequest::Reader& req) {
 
     session->user_identity = req.getUserIdentity().cStr();
@@ -213,7 +217,7 @@ kj::Promise<void> StratumWsServer::handleRegister(
 
 kj::Promise<void> StratumWsServer::handleSubmitShare(
     kj::WebSocket& ws,
-    std::shared_ptr<ClientSession> session,
+    std::shared_ptr<WsClientSession> session,
     const stratum::capnp::SubmitShare::Reader& share) {
 
     bool accepted = true;
@@ -297,10 +301,13 @@ size_t StratumWsServer::activeClientCount() const {
 std::string StratumWsServer::generatePrometheusMetrics() const {
     size_t count = activeClientCount();
     std::ostringstream oss;
-    oss << "# HELP stratum_ws_connected_clients Number of active connected WebSocket miners\n"
+    oss << "# HELP stratum_local_connected_clients Number of active connected WebSocket miners\n"
+        << "# TYPE stratum_local_connected_clients gauge\n"
+        << "stratum_local_connected_clients " << count << "\n"
+        << "# HELP stratum_ws_connected_clients Number of active connected WebSocket miners (deprecated alias)\n"
         << "# TYPE stratum_ws_connected_clients gauge\n"
         << "stratum_ws_connected_clients " << count << "\n";
     return oss.str();
 }
 
-} // namespace stratum_ws
+} // namespace stratum_local

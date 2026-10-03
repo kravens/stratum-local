@@ -40,4 +40,10 @@ add_executable(test_config unit/test_config.cpp)
 target_link_libraries(test_config PRIVATE stratum_common stratum_proto)
 add_test(NAME test_config COMMAND test_config)
 
+# 9. UDP Multicast Job Distribution Tests
+add_executable(test_multicast unit/test_multicast.cpp)
+target_link_libraries(test_multicast PRIVATE stratum_common stratum_proto)
+add_test(NAME test_multicast COMMAND test_multicast)
+
+
 

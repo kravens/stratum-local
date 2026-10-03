@@ -1,4 +1,4 @@
-#include "stratum-ws/ws_server.h"
+#include "stratum-local/ws_server.h"
 #include "proto/stratum.capnp.h"
 
 #include <capnp/message.h>
@@ -10,11 +10,11 @@
 void test_metrics_and_status() {
     std::cout << "[RUN] test_metrics_and_status..." << std::endl;
 
-    stratum_ws::StratumWsServer server(8336);
+    stratum_local::StratumWsServer server(8336);
     assert(server.activeClientCount() == 0);
 
     std::string metrics = server.generatePrometheusMetrics();
-    assert(metrics.find("stratum_ws_connected_clients 0") != std::string::npos);
+    assert(metrics.find("stratum_local_connected_clients 0") != std::string::npos);
 
     std::cout << "  [PASS] Prometheus metrics format verified." << std::endl;
 }
@@ -25,7 +25,7 @@ void test_websocket_session_lifecycle() {
     auto io_context = kj::setupAsyncIo();
     auto& waitScope = io_context.waitScope;
 
-    stratum_ws::StratumWsServer server(8336);
+    stratum_local::StratumWsServer server(8336);
 
     // Create an in-memory WebSocket bidirectional pipe
     auto pipe = kj::newWebSocketPipe();
@@ -145,12 +145,12 @@ void test_websocket_session_lifecycle() {
 
 int main() {
     std::cout << "========================================" << std::endl;
-    std::cout << " Stratum-WS Phase 3 Unit Tests         " << std::endl;
+    std::cout << " Stratum-Local Phase 3 Unit Tests       " << std::endl;
     std::cout << "========================================" << std::endl;
 
     test_metrics_and_status();
     test_websocket_session_lifecycle();
 
-    std::cout << "All Stratum-WS Phase 3 tests passed successfully!" << std::endl;
+    std::cout << "All Stratum-Local Phase 3 tests passed successfully!" << std::endl;
     return 0;
 }

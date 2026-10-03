@@ -1,5 +1,5 @@
 #include "proto/stratum.capnp.h"
-#include "stratum-ws/common.h"
+#include "stratum-local/common.h"
 
 #include <capnp/message.h>
 #include <capnp/serialize.h>
@@ -37,7 +37,7 @@ void test_mining_job_wire_size_and_mtu() {
     job.setUnallocatedRewardSats(312500000ULL + 50000000ULL); // Subsidy + mempool fees
 
     // BIP 34 height head
-    auto bip34 = stratum_ws::encode_bip34_height(840000);
+    auto bip34 = stratum_local::encode_bip34_height(840000);
     job.setScriptSigHead(::capnp::Data::Reader(bip34.data(), bip34.size()));
 
     // BIP 141 witness reserved

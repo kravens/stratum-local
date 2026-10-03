@@ -1,6 +1,6 @@
 #pragma once
 
-#include "stratum-ws/common.h"
+#include "stratum-local/common.h"
 #include "proto/stratum.capnp.h"
 
 #include <kj/async-io.h>
@@ -12,9 +12,9 @@
 #include <atomic>
 #include <functional>
 
-namespace stratum_ws {
+namespace stratum_local {
 
-struct ClientSession {
+struct WsClientSession {
     uint32_t session_id{0};
     std::string user_identity;
     float nominal_hash_rate{0.0f};
@@ -56,29 +56,23 @@ public:
     std::vector<uint8_t> getCurrentJob() const;
 
     // Optional share submission callback
-    using ShareCallback = std::function<bool(const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<ClientSession> session)>;
+    using ShareCallback = std::function<bool(const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<WsClientSession> session)>;
     void setShareCallback(ShareCallback cb) { m_share_callback = std::move(cb); }
 
-    // Number of active connected WebSocket miners
+    // Diagnostic queries
     size_t activeClientCount() const;
-
-    // Metrics for Prometheus (/metrics)
     std::string generatePrometheusMetrics() const;
-
-    // Header table for HttpServer binding
-    const kj::HttpHeaderTable& getHeaderTable() const { return *m_header_table; }
 
 private:
     uint16_t m_port;
+    std::atomic<uint64_t> m_next_client_id{1};
+
     kj::HttpHeaderTable::Builder m_header_table_builder;
     kj::HttpHeaderId m_hdr_sec_websocket_protocol;
     kj::Own<const kj::HttpHeaderTable> m_header_table;
 
-    std::atomic<uint64_t> m_next_client_id{1};
-
-    // Client session registry & current job
     mutable std::mutex m_mutex;
-    std::unordered_map<uint32_t, std::shared_ptr<ClientSession>> m_sessions;
+    std::unordered_map<uint32_t, std::shared_ptr<WsClientSession>> m_sessions;
     std::vector<uint8_t> m_current_job;
     std::vector<std::vector<uint8_t>> m_pending_broadcasts;
     ShareCallback m_share_callback;
@@ -89,19 +83,19 @@ private:
     // Dispatch an incoming binary Cap'n Proto message frame
     kj::Promise<void> dispatchMessage(
         kj::WebSocket& ws,
-        std::shared_ptr<ClientSession> session,
+        std::shared_ptr<WsClientSession> session,
         kj::ArrayPtr<const kj::byte> bytes);
 
     // Handlers for individual message types
     kj::Promise<void> handleRegister(
         kj::WebSocket& ws,
-        std::shared_ptr<ClientSession> session,
+        std::shared_ptr<WsClientSession> session,
         const stratum::capnp::RegisterRequest::Reader& req);
 
     kj::Promise<void> handleSubmitShare(
         kj::WebSocket& ws,
-        std::shared_ptr<ClientSession> session,
+        std::shared_ptr<WsClientSession> session,
         const stratum::capnp::SubmitShare::Reader& share);
 };
 
-} // namespace stratum_ws
+} // namespace stratum_local

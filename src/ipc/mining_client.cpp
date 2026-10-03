@@ -1,4 +1,4 @@
-#include "stratum-ws/mining_client.h"
+#include "stratum-local/mining_client.h"
 #include "stratum-local/common.h"
 
 #include <kj/debug.h>
@@ -6,7 +6,7 @@
 #include <cstring>
 #include <iostream>
 
-namespace stratum_ws {
+namespace stratum_local {
 
 namespace {
 
@@ -75,7 +75,7 @@ bool MiningClient::connect() {
         m_our_threadmap = mp::ThreadMap::Client(kj::heap<ThreadMapServer>());
         {
             auto mk = m_our_threadmap.makeThreadRequest();
-            mk.setName("stratum-wsd-callback");
+            mk.setName("stratum-locald-callback");
             m_callback_thread = mk.send().wait(ws).getResult();
         }
 
@@ -421,4 +421,4 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
     return job;
 }
 
-} // namespace stratum_ws
+} // namespace stratum_local

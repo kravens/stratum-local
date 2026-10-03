@@ -1,4 +1,5 @@
 #include "stratum-local/tcp_server.h"
+#include "stratum-local/multicast.h"
 #include "stratum-local/mining_client.h"
 #include "stratum-local/common.h"
 #include "stratum-local/config.h"
@@ -89,6 +90,10 @@ int main(int argc, char* argv[]) {
                       << "  --allow-unallocated-funds    Allow shares that leave unallocated block rewards (default: false)\n"
                       << "  --disallow-unallocated-funds Disallow shares that leave unallocated block rewards (default: true)\n"
                       << "  --graffiti <text>            Server graffiti text appended to scriptSig prefix\n"
+                      << "  --mcast                      Enable UDP multicast job distribution (BIP Section A.2)\n"
+                      << "  --no-mcast                   Disable UDP multicast job distribution (default)\n"
+                      << "  --mcast-group <ip[:port]>    Multicast group IP and optional port (default: 239.255.83.36:8336)\n"
+                      << "  --mcast-ttl <ttl>            Multicast TTL (default: 1)\n"
                       << "  --payout <address>[:spec]    Server payout rule (e.g. bc1q...:100bps, bc1q...:50000sat, bc1q...)\n"
                       << "  --help                       Display this help\n";
             return 0;
@@ -113,6 +118,11 @@ int main(int argc, char* argv[]) {
     }
     std::cout << "  Transport                 : Direct Framed TCP (stratum+tcp://)" << std::endl;
     std::cout << "  TCP Port                  : " << config.tcp_port << std::endl;
+    if (config.enable_multicast) {
+        std::cout << "  UDP Multicast             : ENABLED (" << config.mcast_group << ":" << config.mcast_port << ", TTL=" << static_cast<int>(config.mcast_ttl) << ")" << std::endl;
+    } else {
+        std::cout << "  UDP Multicast             : DISABLED" << std::endl;
+    }
     std::cout << "  Bitcoin Core IPC          : " << config.socket_path << std::endl;
     std::cout << "  Validation Cache Capacity : " << config.val_cache_size << " scripts (LRU)" << std::endl;
     std::cout << "  Unallocated Funds         : " << (config.disallow_unallocated_funds ? "DISALLOWED (shares leaving unallocated funds rejected)" : "ALLOWED (unallocated funds permitted)") << std::endl;
@@ -140,6 +150,16 @@ int main(int argc, char* argv[]) {
     auto& timer = ioContext.provider->getTimer();
 
     stratum_local::StratumTcpServer tcpServer(config.tcp_port);
+    stratum_local::MulticastBroadcaster mcast;
+    if (config.enable_multicast) {
+        if (!mcast.init(config.mcast_group, config.mcast_port, config.mcast_ttl)) {
+            std::cerr << stratum_local::log_timestamp() << " [MCAST WARNING] Failed to initialize UDP multicast broadcaster on "
+                      << config.mcast_group << ":" << config.mcast_port << std::endl;
+        } else {
+            std::cout << stratum_local::log_timestamp() << " [MCAST] UDP multicast broadcaster active on "
+                      << config.mcast_group << ":" << config.mcast_port << " (TTL=" << static_cast<int>(config.mcast_ttl) << ")" << std::endl;
+        }
+    }
 
     std::mutex val_task_mutex;
     std::condition_variable val_cv;
@@ -500,6 +520,13 @@ int main(int argc, char* argv[]) {
             }
         };
 
+        auto broadcast_job = [&](const std::vector<uint8_t>& job_bytes) {
+            tcpServer.queueBroadcast(job_bytes);
+            if (mcast.isEnabled()) {
+                mcast.broadcastJob(job_bytes);
+            }
+        };
+
         while (g_running.load()) {
             // Process any pending winning block submissions
             {
@@ -601,7 +628,7 @@ int main(int argc, char* argv[]) {
                                   << " reward=" << job_opt->block_reward_remaining << " sats ("
                                   << job_bytes.size() << " bytes)" << std::endl;
                         tcpServer.setNetworkTarget(stratum_local::target_from_nbits(job_opt->nbits));
-                        tcpServer.queueBroadcast(job_bytes);
+                        broadcast_job(job_bytes);
                     }
                 } else {
                     std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -639,7 +666,7 @@ int main(int argc, char* argv[]) {
                           << " reward=" << next_job->block_reward_remaining << " sats"
                           << (is_new_tip ? " (NEW BLOCK TIP)" : " (FEE INCREASE >= 50k sats)") << std::endl;
                 tcpServer.setNetworkTarget(stratum_local::target_from_nbits(next_job->nbits));
-                tcpServer.queueBroadcast(job_bytes);
+                broadcast_job(job_bytes);
             } else if (templateClient.isConnected()) {
                 // If 25s elapsed without tip change or fee increase >= 50k sats:
                 // Pull a fresh block template to refresh timestamp and mempool, and broadcast with clean_jobs = false.
@@ -659,7 +686,7 @@ int main(int argc, char* argv[]) {
                             }
                         }
                         auto job_bytes = serialize_job(*fresh_job);
-                        tcpServer.queueBroadcast(job_bytes);
+                        broadcast_job(job_bytes);
                         std::cout << stratum_local::log_timestamp() << " [IPC] Periodic watchdog refresh broadcasted: height=" << fresh_job->height
                                   << " job_id=" << fresh_job->job_id
                                   << " reward=" << fresh_job->block_reward_remaining << " sats" << std::endl;

@@ -1,5 +1,5 @@
-#include "stratum-ws/mining_client.h"
-#include "stratum-ws/common.h"
+#include "stratum-local/mining_client.h"
+#include "stratum-local/common.h"
 
 #include <capnp/ez-rpc.h>
 #include <kj/async-io.h>
@@ -60,7 +60,7 @@ protected:
         cb.setVersion(2);
         cb.setSequence(0xffffffff);
 
-        auto bip34 = stratum_ws::encode_bip34_height(840000);
+        auto bip34 = stratum_local::encode_bip34_height(840000);
         cb.setScriptSigPrefix(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(bip34.data()), bip34.size()));
 
         std::array<uint8_t, 32> witness_reserved{};
@@ -162,7 +162,7 @@ void test_mining_client_ipc_flow() {
     }
 
     // Verify client connection
-    stratum_ws::MiningClient client(test_sock);
+    stratum_local::MiningClient client(test_sock);
     assert(!client.isConnected());
 
     bool connected = client.connect();
@@ -211,11 +211,11 @@ void test_mining_client_ipc_flow() {
 
 int main() {
     std::cout << "========================================" << std::endl;
-    std::cout << " Stratum-WS Phase 4 IPC Unit Tests      " << std::endl;
+    std::cout << " Stratum-Local Phase 4 IPC Unit Tests   " << std::endl;
     std::cout << "========================================" << std::endl;
 
     test_mining_client_ipc_flow();
 
-    std::cout << "All Stratum-WS Phase 4 tests passed successfully!" << std::endl;
+    std::cout << "All Stratum-Local Phase 4 tests passed successfully!" << std::endl;
     return 0;
 }

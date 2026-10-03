@@ -1,4 +1,4 @@
-#include "stratum-ws/common.h"
+#include "stratum-local/common.h"
 
 #include <openssl/sha.h>
 #include <iomanip>

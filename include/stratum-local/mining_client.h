@@ -1,6 +1,6 @@
 #pragma once
 
-#include "stratum-ws/common.h"
+#include "stratum-local/common.h"
 #include "proto/bitcoin/mining.capnp.h"
 #include "proto/bitcoin/init.capnp.h"
 #include "proto/mp/proxy.capnp.h"
@@ -15,7 +15,7 @@
 #include <atomic>
 #include <optional>
 
-namespace stratum_ws {
+namespace stratum_local {
 
 struct MiningJobData {
     uint64_t job_id{0};
@@ -92,10 +92,4 @@ private:
     MiningJobData extractJobData(ipc::capnp::messages::BlockTemplate::Client& block_template, uint64_t job_id);
 };
 
-} // namespace stratum_ws
-
-namespace stratum_local {
-    using stratum_ws::MiningClient;
-    using stratum_ws::MiningJobData;
-    using stratum_ws::CheckBlockResult;
-}
+} // namespace stratum_local

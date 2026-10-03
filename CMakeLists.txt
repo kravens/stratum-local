@@ -136,6 +136,7 @@ add_library(stratum_common STATIC
     src/config.cpp
     src/net/tcp_server.cpp
     src/net/ws_server.cpp
+    src/net/multicast.cpp
     src/ipc/mining_client.cpp
     src/mining/vardiff.cpp
 )

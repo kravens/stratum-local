@@ -320,6 +320,20 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                     config.disallow_unallocated_funds = (val == "true" || val == "1");
                 } else if (key == "graffiti") {
                     config.graffiti = val;
+                } else if (key == "mcast" || key == "enable_multicast") {
+                    config.enable_multicast = (val == "true" || val == "1" || val == "yes");
+                } else if (key == "mcast_group") {
+                    auto c_pos = val.rfind(':');
+                    if (c_pos != std::string::npos) {
+                        config.mcast_group = val.substr(0, c_pos);
+                        config.mcast_port = static_cast<uint16_t>(std::stoi(val.substr(c_pos + 1)));
+                    } else {
+                        config.mcast_group = val;
+                    }
+                } else if (key == "mcast_port") {
+                    config.mcast_port = static_cast<uint16_t>(std::stoi(val));
+                } else if (key == "mcast_ttl") {
+                    config.mcast_ttl = static_cast<uint8_t>(std::stoi(val));
                 } else if (key == "payout" || key == "payout_address") {
                     PayoutRule rule;
                     if (!parse_payout_rule(val, rule, err_msg)) {
@@ -360,6 +374,34 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
             config.graffiti = argv[++i];
         } else if (arg.rfind("--graffiti=", 0) == 0) {
             config.graffiti = arg.substr(11);
+        } else if (arg == "--mcast" || arg == "--enable-mcast") {
+            config.enable_multicast = true;
+        } else if (arg == "--no-mcast" || arg == "--disable-mcast") {
+            config.enable_multicast = false;
+        } else if (arg == "--mcast-group" && i + 1 < argc) {
+            std::string mg = argv[++i];
+            auto c_pos = mg.rfind(':');
+            if (c_pos != std::string::npos) {
+                config.mcast_group = mg.substr(0, c_pos);
+                config.mcast_port = static_cast<uint16_t>(std::stoi(mg.substr(c_pos + 1)));
+            } else {
+                config.mcast_group = mg;
+            }
+            config.enable_multicast = true;
+        } else if (arg.rfind("--mcast-group=", 0) == 0) {
+            std::string mg = arg.substr(14);
+            auto c_pos = mg.rfind(':');
+            if (c_pos != std::string::npos) {
+                config.mcast_group = mg.substr(0, c_pos);
+                config.mcast_port = static_cast<uint16_t>(std::stoi(mg.substr(c_pos + 1)));
+            } else {
+                config.mcast_group = mg;
+            }
+            config.enable_multicast = true;
+        } else if (arg == "--mcast-ttl" && i + 1 < argc) {
+            config.mcast_ttl = static_cast<uint8_t>(std::stoi(argv[++i]));
+        } else if (arg.rfind("--mcast-ttl=", 0) == 0) {
+            config.mcast_ttl = static_cast<uint8_t>(std::stoi(arg.substr(12)));
         } else if (arg == "--payout" && i + 1 < argc) {
             if (!payout_cli_specified) {
                 config.payouts.clear(); // CLI overrides config file payouts
