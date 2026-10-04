@@ -1,8 +1,8 @@
-# Stratum-WS Reference Implementation Plan (`stratum-wsd`)
+# Stratum-Local Reference Implementation Plan (`stratum-locald`)
 
-> **Component:** `stratum-wsd` (Stratum-WS Companion Daemon)  
-> **Target Specification:** [BIP: Stratum-WS (`bip-stratum-ws.md`)](file:///home/mutatrum/workspace-mut/bips/bip-stratum-ws.md)  
-> **Schema:** [`proto/stratum.capnp`](file:///home/mutatrum/workspace-mut/stratum-ws/proto/stratum.capnp)  
+> **Component:** `stratum-locald` (Stratum-Local Companion Daemon)  
+> **Target Specification:** [BIP: Stratum-Local (`bip-stratum-local.md`)](file:///home/mutatrum/workspace-mut/bips/bip-stratum-local.md)  
+> **Schema:** [`proto/stratum.capnp`](file:///home/mutatrum/workspace-mut/stratum-local/proto/stratum.capnp)  
 > **Architecture:** Modern C++20, Kenton Varda's Cap'n Proto & KJ Async I/O, RFC 6455 WebSockets  
 > **Primary Upstream:** Bitcoin Core v32+ multiprocess IPC (`interfaces::Mining` via `mining.capnp`)  
 > **Primary Downstream:** Bitaxe / ESP32 microcontrollers, local proxies, and sovereign home miners  
@@ -11,11 +11,11 @@
 
 ## 1. Executive Summary & Goals
 
-`stratum-wsd` is the official reference companion daemon for the **Stratum-WS** protocol. It serves as the sovereign bridge between a local Bitcoin Core full node (v32+) and mining hardware across the local area network.
+`stratum-locald` is the official reference companion daemon for the **Stratum-Local** protocol. It serves as the sovereign bridge between a local Bitcoin Core full node (v32+) and mining hardware across the local area network.
 
 ### Key Architectural Objectives:
 1. **Native IPC Zero-Copy Bridge:** Directly link Bitcoin Core's `interfaces::Mining` domain socket (`mining.capnp`) with zero FFI overhead, zero serialization translation, and single-event-loop execution.
-2. **True Single-Port WebSockets:** Expose a single WebSocket port (`8336` cleartext, `8337` WSS) implementing the `stratum-ws.capnp.v1` binary subprotocol.
+2. **True Single-Port WebSockets:** Expose a single WebSocket port (`8336` cleartext, `8337` WSS) implementing the `stratum-local.capnp.v1` binary subprotocol.
 3. **Open Template & Negotiated Sovereignty:** Support full autonomy (client-managed payouts/graffiti) while providing zero-configuration fleet administration for multi-miner farms (`serverManaged` payouts with cold storage injection).
 4. **Consensus Pre-Validation:** Automatically test lower-difficulty shares against Bitcoin Core consensus rules via `Mining.checkBlock(checkPow = false)` to detect template errors before a network block is hit.
 5. **Microcontroller-Optimized Wire Footprint:** Maintain all candidate jobs within a single TCP MTU frame (~804–844 bytes, $\le 58\%$ of 1,448-byte MSS).
@@ -26,11 +26,11 @@
 ## 2. Technology Stack & Architectural Decisions
 
 ### 2.1 Language: Modern C++ (C++20)
-* **Rationale:** Bitcoin Core's multiprocess IPC (`src/ipc/capnp/`, `mp::ProxyClient`) is native C++20. Kenton Varda's reference implementation of Cap'n Proto and KJ is C++. Writing `stratum-wsd` in C++20 eliminates language boundary impedance, dynamic allocation wrappers, and foreign function interface (FFI) maintenance.
+* **Rationale:** Bitcoin Core's multiprocess IPC (`src/ipc/capnp/`, `mp::ProxyClient`) is native C++20. Kenton Varda's reference implementation of Cap'n Proto and KJ is C++. Writing `stratum-locald` in C++20 eliminates language boundary impedance, dynamic allocation wrappers, and foreign function interface (FFI) maintenance.
 * **Standards:** C++20 (`-std=c++20`), strict warnings (`-Wall -Wextra -Wpedantic -Werror`), address and thread sanitizers (`ASan`, `TSan`).
 
 ### 2.2 Networking & Event Loop: `libkj-http`
-* **Single Unified Event Loop:** Instead of introducing external dependencies (Boost.Beast, libuv), `stratum-wsd` utilizes Cap'n Proto’s built-in **`kj-http`** library.
+* **Single Unified Event Loop:** Instead of introducing external dependencies (Boost.Beast, libuv), `stratum-locald` utilizes Cap'n Proto’s built-in **`kj-http`** library.
 * **Zero Mutex Contention:** Both the upstream UNIX domain socket RPC client and the downstream WebSocket server run on the same non-blocking `kj::AsyncIoContext` event loop.
 
 ### 2.3 Cryptography & Hashing
@@ -42,7 +42,7 @@
 
 ```
 +-------------------------------------------------------------------------------------------------+
-|                                         stratum-wsd                                             |
+|                                         stratum-locald                                             |
 |                                                                                                 |
 |   +--------------------------+    kj::Promise    +------------------------------------------+   |
 |   |   MiningIpcClient        |<----------------->|   TemplateManager                        |   |
@@ -67,7 +67,7 @@
 |                                                  +------------------------------------------+   |
 |                                                  |   StratumWsServer (kj-http)              |   |
 |                                                  |   - RFC 6455 Binary WebSocket            |   |
-|                                                  |   - Subprotocol: stratum-ws.capnp.v1     |   |
+|                                                  |   - Subprotocol: stratum-local.capnp.v1     |   |
 |                                                  |   - Port 8336 (WS) / 8337 (WSS)          |   |
 |                                                  +------------------------------------------+   |
 |                                                                       ^                         |
@@ -77,7 +77,7 @@
                                                    +------------------------------------------+
                                                    | Downstream Miners / Fleet                |
                                                    | - Bitaxe Ultra / Supra (ESP32)           |
-                                                   | - Stratum-WS Translation Proxies         |
+                                                   | - Stratum-Local Translation Proxies         |
                                                    +------------------------------------------+
 ```
 
@@ -86,10 +86,10 @@
 ## 4. Subsystem Module Breakdown
 
 ### 4.1 Subsystem 1: Upstream IPC Client (`src/ipc/mining_client.cpp`)
-* **Interface:** Connects to `unix:/run/bitcoind/mining.sock` (or path configured in `stratum-ws.conf`).
+* **Interface:** Connects to `unix:/run/bitcoind/mining.sock` (or path configured in `stratum-local.conf`).
 * **Dual-Version IPC Compatibility (v31.0 and v31.1 / v32):**
   - **The Upstream Breaking Change:** In early 2026, upstream Bitcoin Core merged commit `2278f017af` and `9453c15361`, which removed deprecated raw transaction methods and renumbered `BlockTemplate` methods (e.g. `@5` changed from `getCoinbaseRawTx` to `getCoinbaseTx`), bumping `Init.makeMining` from `@2` to `@3`. Because method numbers overlap on the wire, deprecated methods cannot coexist in a single Cap'n Proto schema file.
-  - **Dual Schema Architecture:** `stratum-wsd` compiles **both** schema versions under isolated C++ namespaces:
+  - **Dual Schema Architecture:** `stratum-locald` compiles **both** schema versions under isolated C++ namespaces:
     * `proto/ipc_v2/mining.capnp` (namespace `ipc::v2`): Target for Bitcoin Core v31.1 and v32 (`makeMining @3`, structured `CoinbaseTx`).
     * `proto/ipc_v1/mining.capnp` (namespace `ipc::v1`): Target for Bitcoin Core v31.0 (`makeMining @2`, raw transaction fallback).
   - **Runtime Version Negotiation:**
@@ -105,7 +105,7 @@
 * **Pre-Validation Hook:** Invokes `Mining.checkBlock(block, BlockCheckOptions{checkPow: false})` to verify candidate coinbase constructions on lower-difficulty shares.
 * **Autonomous Solution Relay (`submitSolution`):**
   - Passes solved `(version, timestamp, nonce, coinbase)` directly to `BlockTemplate.submitSolution()`.
-  - Bitcoin Core attaches the coinbase and automatically triggers `chainman().ProcessNewBlock()`, relaying the winning block across the global Bitcoin P2P network. `stratum-wsd` requires zero raw P2P broadcast code.
+  - Bitcoin Core attaches the coinbase and automatically triggers `chainman().ProcessNewBlock()`, relaying the winning block across the global Bitcoin P2P network. `stratum-locald` requires zero raw P2P broadcast code.
 
 ### 4.2 Subsystem 2: Template Manager & Coinbase Engine (`src/core/template_mgr.cpp`)
 * **Job Decomposition:** Converts incoming `mining.capnp` block templates into `MiningJob` Cap'n Proto structs:
@@ -128,7 +128,7 @@
 
 ### 4.4 Subsystem 4: WebSocket Server & Framing (`src/net/ws_server.cpp`)
 * **Transport:** Implements `kj::HttpService` with WebSocket upgrade handling.
-* **Subprotocol Enforcement:** Validates `Sec-WebSocket-Protocol: stratum-ws.capnp.v1`.
+* **Subprotocol Enforcement:** Validates `Sec-WebSocket-Protocol: stratum-local.capnp.v1`.
 * **Framing Rules:**
   - Enforces Binary Frames (Opcode `0x2`).
   - Immediately closes text frame connections with code `1003` (Unsupported Data).
@@ -166,17 +166,17 @@
 ## 5. Source Tree Layout
 
 ```
-stratum-ws/
+stratum-local/
 ├── CMakeLists.txt                  # Top-level CMake build script (C++20)
 ├── README.md                       # Repository overview and quickstart guide
 ├── IMPLEMENTATION_PLAN.md          # This implementation plan
 ├── .gitignore                      # Git ignore rules
 │
 ├── proto/                          # Canonical Cap'n Proto schemas
-│   ├── stratum.capnp               # Stratum-WS wire schema
+│   ├── stratum.capnp               # Stratum-Local wire schema
 │   └── mining.capnp                # Imported Bitcoin Core IPC interface
 │
-├── include/stratum-ws/             # Public C++ header files
+├── include/stratum-local/             # Public C++ header files
 │   ├── common.h                    # Types, constants, and LEB128 varint utils
 │   ├── mining_client.h             # Bitcoin Core IPC client interface
 │   ├── template_mgr.h              # Block template & coinbase manager
@@ -200,7 +200,7 @@ stratum-ws/
 │       └── ws_server.cpp           # WebSocket connection & framing engine
 │
 ├── config/
-│   └── stratum-ws.conf.example     # Reference configuration file
+│   └── stratum-local.conf.example     # Reference configuration file
 │
 └── tests/                          # Test suite
     ├── unit/
@@ -247,7 +247,7 @@ flowchart TD
 ### Phase 3: WebSocket Transport & Framing Engine
 * **Deliverables:**
   - Implement `ws_server.cpp` using `libkj-http`.
-  - Implement HTTP upgrade handler validating `Sec-WebSocket-Protocol: stratum-ws.capnp.v1`.
+  - Implement HTTP upgrade handler validating `Sec-WebSocket-Protocol: stratum-local.capnp.v1`.
   - Implement binary frame encoder/decoder converting `kj::WebSocket` payloads directly to/from `capnp::FlatArrayMessageReader` and `capnp::messageToFlatArray`.
   - Enforce frame boundary checks and protocol error handling.
   - Implement mock client to test registration handshake.
@@ -271,17 +271,17 @@ flowchart TD
 
 ### Phase 6: End-to-End Regtest & Hardware Verification
 * **Deliverables:**
-  - Comprehensive Python integration test suite launching `bitcoind -regtest`, `stratum-wsd`, and simulated WebSocket workers.
-  - Hardware validation against Bitaxe / ESP32 running Stratum-WS firmware.
+  - Comprehensive Python integration test suite launching `bitcoind -regtest`, `stratum-locald`, and simulated WebSocket workers.
+  - Hardware validation against Bitaxe / ESP32 running Stratum-Local firmware.
   - Document performance metrics, memory benchmarks, and latency comparisons.
 
 ---
 
-## 7. Configuration Reference (`stratum-ws.conf`)
+## 7. Configuration Reference (`stratum-local.conf`)
 
 ```toml
 [server]
-# Port for cleartext Stratum-WS (default: 8336)
+# Port for cleartext Stratum-Local (default: 8336)
 listen_port = 8336
 # Bind address (0.0.0.0 for LAN, 127.0.0.1 for host-local)
 bind_address = "0.0.0.0"
@@ -303,7 +303,7 @@ scriptsig_policy = "serverManaged"
 voting_policy = "serverManaged"
 
 # Farm identity tag appended to scriptSig prefix
-graffiti = "stratum-wsd/0.1.0/SoloFarm"
+graffiti = "stratum-locald/0.1.0/SoloFarm"
 
 [vardiff]
 # Target share submission interval in seconds

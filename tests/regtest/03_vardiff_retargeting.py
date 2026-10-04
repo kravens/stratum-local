@@ -24,7 +24,7 @@ from framework.constants import (
     GREEN, BOLD, RESET
 )
 from framework.btc_node import RegtestNode
-from framework.stratum_wsd_proc import StratumWsdProcess
+from framework.stratum_locald_proc import StratumLocaldProcess
 from framework.tcp_client import (
     StratumLocalTcpClient, dsha256, fold_merkle_root,
     target_from_nbits, assemble_legacy_coinbase
@@ -44,7 +44,7 @@ def run_test():
         log_pass("Bitcoin Core online at mature block height 101")
 
         log_step(2, "Launching stratum-locald Companion Daemon")
-        daemon = StratumWsdProcess(ipc_sock=ipc_sock, tcp_port=TCP_PORT)
+        daemon = StratumLocaldProcess(ipc_sock=ipc_sock, tcp_port=TCP_PORT)
         daemon.start()
         log_pass(f"stratum-locald listening on Direct Framed TCP port {TCP_PORT}")
 

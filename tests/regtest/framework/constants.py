@@ -41,31 +41,24 @@ def get_bitcoind_bin() -> str:
     return "/usr/local/bin/bitcoin-node"
 
 def get_stratum_locald_bin() -> str:
-    """Resolves stratum-locald / stratum-wsd binary path via CLI arg, env var, or build directory."""
+    """Resolves stratum-locald binary path via CLI arg, env var, or build directory."""
     for i, arg in enumerate(sys.argv):
-        if (arg == "--stratum-locald" or arg == "--stratum-wsd") and i + 1 < len(sys.argv):
+        if arg == "--stratum-locald" and i + 1 < len(sys.argv):
             return os.path.abspath(sys.argv[i + 1])
-        elif arg.startswith("--stratum-locald=") or arg.startswith("--stratum-wsd="):
+        elif arg.startswith("--stratum-locald="):
             return os.path.abspath(arg.split("=", 1)[1])
 
     if os.environ.get("STRATUM_LOCALD_PATH"):
         return os.path.abspath(os.environ["STRATUM_LOCALD_PATH"])
-    if os.environ.get("STRATUM_WSD_PATH"):
-        return os.path.abspath(os.environ["STRATUM_WSD_PATH"])
 
     build_bin = os.path.join(PROJECT_DIR, "build", "stratum-locald")
     if os.path.isfile(build_bin) and os.access(build_bin, os.X_OK):
         return build_bin
 
-    build_bin_ws = os.path.join(PROJECT_DIR, "build", "stratum-wsd")
-    if os.path.isfile(build_bin_ws) and os.access(build_bin_ws, os.X_OK):
-        return build_bin_ws
-
     return build_bin
 
 BITCOIND_BIN = get_bitcoind_bin()
 STRATUM_LOCALD_BIN = get_stratum_locald_bin()
-STRATUM_WSD_BIN = STRATUM_LOCALD_BIN
 
 # Regtest Network Ports
 RPC_USER = "regtest"

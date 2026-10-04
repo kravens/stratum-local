@@ -33,9 +33,6 @@ kj::Promise<void> StratumWsServer::request(
             if (sv.find("stratum-local.capnp.v1") != std::string_view::npos) {
                 selected_protocol = "stratum-local.capnp.v1";
                 protocol_matched = true;
-            } else if (sv.find("stratum-ws.capnp.v1") != std::string_view::npos) {
-                selected_protocol = "stratum-ws.capnp.v1";
-                protocol_matched = true;
             }
         }
 
@@ -303,10 +300,7 @@ std::string StratumWsServer::generatePrometheusMetrics() const {
     std::ostringstream oss;
     oss << "# HELP stratum_local_connected_clients Number of active connected WebSocket miners\n"
         << "# TYPE stratum_local_connected_clients gauge\n"
-        << "stratum_local_connected_clients " << count << "\n"
-        << "# HELP stratum_ws_connected_clients Number of active connected WebSocket miners (deprecated alias)\n"
-        << "# TYPE stratum_ws_connected_clients gauge\n"
-        << "stratum_ws_connected_clients " << count << "\n";
+        << "stratum_local_connected_clients " << count << "\n";
     return oss.str();
 }
 

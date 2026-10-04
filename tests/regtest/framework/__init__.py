@@ -1,1 +1,1 @@
-# Stratum-WS Regtest Test Framework
+# Stratum Local Regtest Test Framework

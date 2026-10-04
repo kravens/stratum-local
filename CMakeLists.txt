@@ -156,22 +156,13 @@ target_link_libraries(stratum_common PUBLIC
 )
 
 # ------------------------------------------------------------------------------
-# 3. Main Server Daemons (stratum-locald & stratum-wsd alias)
+# 3. Main Server Daemon (stratum-locald)
 # ------------------------------------------------------------------------------
 add_executable(stratum-locald
     src/main.cpp
 )
 
 target_link_libraries(stratum-locald PRIVATE
-    stratum_common
-    stratum_proto
-)
-
-add_executable(stratum-wsd
-    src/main.cpp
-)
-
-target_link_libraries(stratum-wsd PRIVATE
     stratum_common
     stratum_proto
 )

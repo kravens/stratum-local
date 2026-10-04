@@ -27,7 +27,7 @@ from framework.constants import (
     GREEN, BOLD, RESET
 )
 from framework.btc_node import RegtestNode
-from framework.stratum_wsd_proc import StratumWsdDaemon
+from framework.stratum_locald_proc import StratumLocaldDaemon
 from framework.tcp_client import (
     StratumLocalTcpClient, dsha256, fold_merkle_root,
     target_from_nbits, assemble_legacy_coinbase
@@ -53,7 +53,7 @@ def run_test():
 
         # Step 2: Launch stratum-locald with TLS enabled
         log_step(2, f"Launching stratum-locald with TLS Enabled (port {TLS_PORT})")
-        daemon = StratumWsdDaemon(
+        daemon = StratumLocaldDaemon(
             ipc_sock=ipc_sock,
             tcp_port=TCP_PORT,
             extra_args=["--tls", f"--tls-port={TLS_PORT}"]

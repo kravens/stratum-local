@@ -29,7 +29,7 @@ from framework.constants import (
     GREEN, BOLD, RESET
 )
 from framework.btc_node import RegtestNode
-from framework.stratum_wsd_proc import StratumWsdProcess
+from framework.stratum_locald_proc import StratumLocaldProcess
 from framework.tcp_client import (
     StratumLocalTcpClient, dsha256, fold_merkle_root,
     target_from_nbits, write_compact_size, assemble_legacy_coinbase,
@@ -61,7 +61,7 @@ def run_test():
         log_pass("Bitcoin Core online at mature block height 101")
 
         log_step(2, "Launching stratum-locald Companion Daemon")
-        daemon = StratumWsdProcess(ipc_sock=ipc_sock, tcp_port=TCP_PORT)
+        daemon = StratumLocaldProcess(ipc_sock=ipc_sock, tcp_port=TCP_PORT)
         daemon.start()
         log_pass(f"stratum-locald listening on Direct Framed TCP port {TCP_PORT}")
 
@@ -359,7 +359,7 @@ def run_test():
         # Step 12: Positive Test 3 - Flag Override (--allow-unallocated-funds) Permits Incomplete Payout
         log_step(13, "Positive Test 3: Flag Override (--allow-unallocated-funds)")
         log_info("Launching second daemon with --allow-unallocated-funds override flag...")
-        daemon_opt = StratumWsdProcess(ipc_sock=ipc_sock, tcp_port=TCP_PORT + 1, extra_args=["--allow-unallocated-funds"])
+        daemon_opt = StratumLocaldProcess(ipc_sock=ipc_sock, tcp_port=TCP_PORT + 1, extra_args=["--allow-unallocated-funds"])
         daemon_opt.start()
         try:
             miner_opt = StratumLocalTcpClient(port=TCP_PORT + 1)

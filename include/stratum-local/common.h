@@ -260,7 +260,3 @@ std::string format_hashrate(double hashrate_h_s);
 
 } // namespace stratum_local
 
-namespace stratum_ws {
-    using namespace stratum_local;
-}
-

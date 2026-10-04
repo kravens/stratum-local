@@ -4,7 +4,7 @@ import socket
 import signal
 from framework.constants import STRATUM_LOCALD_BIN, TCP_PORT, log_info, log_pass, log_fail
 
-class StratumWsdDaemon:
+class StratumLocaldProcess:
     def __init__(self, ipc_sock: str, tcp_port: int = TCP_PORT, bin_path: str = STRATUM_LOCALD_BIN, extra_args: list = None):
         self.ipc_sock = ipc_sock
         self.tcp_port = tcp_port
@@ -40,7 +40,7 @@ class StratumWsdDaemon:
 
     def stop(self):
         if self.proc:
-            log_info("Stopping stratum-wsd...")
+            log_info("Stopping stratum-locald...")
             self.proc.send_signal(signal.SIGINT)
             try:
                 stdout, stderr = self.proc.communicate(timeout=5)
@@ -48,11 +48,11 @@ class StratumWsdDaemon:
                 self.proc.kill()
                 stdout, stderr = self.proc.communicate()
             if stdout:
-                log_info(f"stratum-wsd stdout:\n{stdout}")
+                log_info(f"stratum-locald stdout:\n{stdout}")
             if stderr:
-                log_info(f"stratum-wsd stderr:\n{stderr}")
+                log_info(f"stratum-locald stderr:\n{stderr}")
             self.proc = None
-            log_pass("stratum-wsd stopped.")
+            log_pass("stratum-locald stopped.")
 
     def print_log_tail(self):
         if self.proc:
@@ -65,5 +65,4 @@ class StratumWsdDaemon:
             except Exception:
                 pass
 
-StratumWsdProcess = StratumWsdDaemon
-
+StratumLocaldDaemon = StratumLocaldProcess

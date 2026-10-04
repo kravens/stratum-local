@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-Test 01: Solo Mining Regtest Verification for Stratum-WS
-=========================================================
+Test 01: Solo Mining Regtest Verification for Stratum Local
+===========================================================
 1. Starts Bitcoin Core in regtest mode with native IPC socket bound (-ipcbind=unix:.../mining.sock).
 2. Initializes chain with 101 mature blocks.
-3. Starts stratum-wsd daemon connected to Bitcoin Core over IPC.
-4. Simulated miner connects over WebSocket (ws://127.0.0.1:18336), negotiates stratum-ws.capnp.v1.
+3. Starts stratum-locald daemon connected to Bitcoin Core over IPC.
+4. Simulated miner connects over WebSocket (ws://127.0.0.1:18336), negotiates stratum-local.capnp.v1.
 5. Miner receives initial candidate MiningJob block template.
 6. Miner submits a proof-of-work share.
-7. stratum-wsd ingests share, verifies, and routes solution to Bitcoin Core via submitSolution().
+7. stratum-locald ingests share, verifies, and routes solution to Bitcoin Core via submitSolution().
 8. Verifies end-to-end integration and telemetry.
 """
 
@@ -23,7 +23,7 @@ from framework.constants import (
     GREEN, BOLD, RESET
 )
 from framework.btc_node import RegtestNode
-from framework.stratum_wsd_proc import StratumWsdDaemon
+from framework.stratum_locald_proc import StratumLocaldProcess as StratumLocaldDaemon
 from framework.miner_sim import SimulatedWsMiner
 
 def run_test():
@@ -46,7 +46,7 @@ def run_test():
 
         # Step 2: Launch stratum-locald daemon
         log_step(2, "Launching stratum-locald Daemon Connected over IPC")
-        daemon = StratumWsdDaemon(ipc_sock=ipc_sock, tcp_port=TCP_PORT)
+        daemon = StratumLocaldDaemon(ipc_sock=ipc_sock, tcp_port=TCP_PORT)
         daemon.start()
         time.sleep(1.0)
         log_pass("stratum-locald daemon is live and connected to Bitcoin Core IPC!")
