@@ -190,13 +190,21 @@ int main(int argc, char* argv[]) {
             return {stratum::capnp::ShareStatus::OTHER_ERROR, "invalid-session", false};
         }
 
+        auto vardiff = tcpServer.getVardiffEngine();
+        auto reject_share = [&](stratum::capnp::ShareStatus status, const std::string& reason) -> stratum_local::StratumTcpServer::ShareResult {
+            if (vardiff) {
+                vardiff->recordRejectedShare(session->vardiff_state);
+            }
+            return {status, reason, false, std::nullopt};
+        };
+
         uint64_t job_id = share.getJobId();
         stratum_local::MiningJobData job;
         {
             std::lock_guard<std::mutex> lock(jobs_mutex);
             auto it = active_jobs.find(job_id);
             if (it == active_jobs.end()) {
-                return {stratum::capnp::ShareStatus::STALE_SHARE, "stale-job", false};
+                return reject_share(stratum::capnp::ShareStatus::STALE_SHARE, "stale-job");
             }
             job = it->second;
         }
@@ -205,22 +213,22 @@ int main(int argc, char* argv[]) {
         auto miner_tail = share.getScriptSigTail();
         size_t script_sig_len = job.script_sig_head.size() + session->script_sig_body.size() + miner_tail.size();
         if (script_sig_len > 100) {
-            return {stratum::capnp::ShareStatus::INVALID_COINBASE, "scriptsig-too-long", false};
+            return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "scriptsig-too-long");
         }
 
         // 2. BIP 320 Version Mask Check
         uint32_t version_mask = 0x1fffe000;
         if (((share.getVersion() ^ job.version) & ~version_mask) != 0) {
-            return {stratum::capnp::ShareStatus::INVALID_VERSION, "invalid-version-mask", false};
+            return reject_share(stratum::capnp::ShareStatus::INVALID_VERSION, "invalid-version-mask");
         }
 
         // 3. nTime Bounds Check
         uint32_t now = static_cast<uint32_t>(time(nullptr));
         if (share.getNtime() < job.min_ntime) {
-            return {stratum::capnp::ShareStatus::INVALID_TIME, "time-too-old", false};
+            return reject_share(stratum::capnp::ShareStatus::INVALID_TIME, "time-too-old");
         }
         if (share.getNtime() > now + 7200) {
-            return {stratum::capnp::ShareStatus::INVALID_TIME, "time-too-new", false};
+            return reject_share(stratum::capnp::ShareStatus::INVALID_TIME, "time-too-new");
         }
 
         // 4. Extract and Validate Payout Outputs (Defensive Node Shielding)
@@ -229,7 +237,7 @@ int main(int argc, char* argv[]) {
         for (auto out_reader : share.getPayoutOutputs()) {
             std::vector<uint8_t> out_bytes(out_reader.begin(), out_reader.end());
             if (out_bytes.size() < 9) {
-                return {stratum::capnp::ShareStatus::INVALID_COINBASE, "malformed-payout-output", false};
+                return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "malformed-payout-output");
             }
             // Extract nValue (8 bytes LE)
             uint64_t n_val = 0;
@@ -242,13 +250,13 @@ int main(int argc, char* argv[]) {
             uint64_t spk_len = 0;
             size_t cs_len = 0;
             if (!stratum_local::read_compact_size(std::span<const uint8_t>(out_bytes.data() + 8, out_bytes.size() - 8), spk_len, cs_len)) {
-                return {stratum::capnp::ShareStatus::INVALID_COINBASE, "malformed-payout-script", false};
+                return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "malformed-payout-script");
             }
             if (spk_len == 0) {
-                return {stratum::capnp::ShareStatus::INVALID_COINBASE, "script0-prohibited", false};
+                return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "script0-prohibited");
             }
             if (8 + cs_len + spk_len != out_bytes.size()) {
-                return {stratum::capnp::ShareStatus::INVALID_COINBASE, "payout-output-size-mismatch", false};
+                return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "payout-output-size-mismatch");
             }
             payout_outputs.push_back(std::move(out_bytes));
         }
@@ -260,14 +268,14 @@ int main(int argc, char* argv[]) {
                       << " worker=" << session->user_identity
                       << " reward overclaim: claimed=" << payout_total_sats
                       << " available=" << unallocated_reward << std::endl;
-            return {stratum::capnp::ShareStatus::INVALID_COINBASE, "reward-overclaim", false};
+            return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "reward-overclaim");
         }
         if (config.disallow_unallocated_funds && payout_total_sats < unallocated_reward) {
             std::cout << stratum_local::log_timestamp() << " [SHARE REJECT] #" << share.getShareId()
                       << " worker=" << session->user_identity
                       << " unallocated funds prohibited: claimed=" << payout_total_sats
                       << " available=" << unallocated_reward << std::endl;
-            return {stratum::capnp::ShareStatus::INVALID_COINBASE, "unallocated-funds-prohibited", false};
+            return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "unallocated-funds-prohibited");
         }
 
         // 5. Construct Candidate Legacy Coinbase and compute Merkle Root
@@ -297,7 +305,6 @@ int main(int argc, char* argv[]) {
 
         // 7. Verify Proof-of-Work against Worker Target (with grace period) or Global Network Target
         auto net_target = stratum_local::target_from_nbits(job.nbits);
-        auto vardiff = tcpServer.getVardiffEngine();
         bool meets_worker = false;
         if (vardiff) {
             meets_worker = vardiff->checkShareTarget(session->vardiff_state, header_hash, net_target);
@@ -314,14 +321,14 @@ int main(int argc, char* argv[]) {
                 std::cout << stratum_local::log_timestamp() << " [SHARE REJECT] #" << share.getShareId()
                           << " worker=" << session->user_identity
                           << " PoW failure (share_diff=" << stratum_local::format_difficulty(diff_calc) << " < 1.0 cut-off)" << std::endl;
-                return {stratum::capnp::ShareStatus::INVALID_POW, "pow-failure", false, std::nullopt};
+                return reject_share(stratum::capnp::ShareStatus::INVALID_POW, "pow-failure");
             }
 
             std::cout << stratum_local::log_timestamp() << " [SHARE REJECT] #" << share.getShareId()
                       << " worker=" << session->user_identity
                       << " low-difficulty (share_diff=" << stratum_local::format_difficulty(diff_calc) << " < target="
                       << stratum_local::format_difficulty(target_diff) << ")" << std::endl;
-            return {stratum::capnp::ShareStatus::LOW_DIFFICULTY, "low-difficulty", false, std::nullopt};
+            return reject_share(stratum::capnp::ShareStatus::LOW_DIFFICULTY, "low-difficulty");
         }
 
         // 8. Assemble Extended Witness Coinbase for node verification / solution relay
@@ -344,7 +351,7 @@ int main(int argc, char* argv[]) {
             if (val_cache.get(val_key_hex, cached_entry)) {
                 if (!cached_entry.valid) {
                     std::cout << stratum_local::log_timestamp() << " [PRE-VALIDATION REJECT] " << cached_entry.reason << std::endl;
-                    return {stratum::capnp::ShareStatus::INVALID_COINBASE, "consensus-invalid: " + cached_entry.reason, false, std::nullopt};
+                    return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "consensus-invalid: " + cached_entry.reason);
                 }
             } else if (in_flight_keys.find(val_key_hex) == in_flight_keys.end()) {
                 in_flight_keys.insert(val_key_hex);
@@ -742,15 +749,8 @@ int main(int argc, char* argv[]) {
 
     std::cout << stratum_local::log_timestamp() << " [NET] Direct Framed TCP server listening on port " << config.tcp_port << ". Ready for miners." << std::endl;
 
-    auto last_idle_check = std::chrono::steady_clock::now();
     while (g_running.load()) {
         tcpServer.processPendingBroadcasts();
-
-        auto now = std::chrono::steady_clock::now();
-        if (now - last_idle_check >= std::chrono::seconds(5)) {
-            last_idle_check = now;
-            tcpServer.checkIdleRetargets();
-        }
 
         // Drive the event loop via epoll_wait: wakes up immediately in microseconds
         // when any socket I/O arrives, or after at most 10ms if completely idle.

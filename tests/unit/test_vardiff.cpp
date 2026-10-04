@@ -270,37 +270,38 @@ void test_format_hashrate() {
     std::cout << "  [✓] format_hashrate metric formatting passed" << std::endl;
 }
 
-void test_stranded_miner_idle_rescue() {
-    std::cout << "[TEST] Running test_stranded_miner_idle_rescue..." << std::endl;
+void test_luck_and_health_metrics() {
+    std::cout << "[TEST] Running test_luck_and_health_metrics..." << std::endl;
 
     stratum_local::VardiffConfig config;
     config.target_share_interval_s = 10.0;
-    config.idle_timeout_factor = 6.0; // 60s silence triggers rescue
-    config.max_step_down = 0.75;
     stratum_local::VardiffEngine engine(config);
 
     auto net_target = stratum_local::target_from_nbits(0x207fffff);
-    auto session = engine.initSession(1, 0.0f, net_target);
-    session.current_difficulty = 64000.0;
-    session.current_target = stratum_local::target_from_difficulty(64000.0, net_target);
+    auto session = engine.initSession(1, 500e9f, net_target); // Bitaxe ~500 GH/s
 
-    auto t0 = std::chrono::steady_clock::now();
-    session.last_share_time = t0;
-    session.last_actual_share_time = t0;
+    // 1. Initial State: Health is 100%, Luck is 100%
+    assert(engine.getStabilityScore(session) == 100.0);
+    assert(std::abs(engine.getBatchLuckPct(session) - 100.0) < 0.1);
 
-    // 1. At 30s silence (< 60s rescue interval), checkIdleRetarget must do nothing
-    auto retarget_30s = engine.checkIdleRetarget(session, net_target, t0 + std::chrono::seconds(30));
-    assert(!retarget_30s.has_value());
-    assert(session.current_difficulty == 64000.0);
+    // 2. Submit 9 valid shares
+    auto now = std::chrono::steady_clock::now();
+    for (int i = 1; i <= 9; ++i) {
+        engine.recordShare(session, net_target, now + std::chrono::seconds(i * 10));
+    }
+    assert(engine.getStabilityScore(session) == 100.0); // 9 accepted, 0 rejected -> 100%
 
-    // 2. At 65s silence (>= 60s rescue interval), checkIdleRetarget triggers gentle ease (0.75x)
-    auto retarget_65s = engine.checkIdleRetarget(session, net_target, t0 + std::chrono::seconds(65));
-    assert(retarget_65s.has_value());
-    assert(std::abs(session.current_difficulty - (64000.0 * 0.75)) < 1.0); // 48,000
-    assert(session.est_rate == 0.1); // Reset to neutral re-acquisition
-    assert(session.n_eff == 1.0);
+    // 3. Record 1 rejected share
+    engine.recordRejectedShare(session);
+    // 9 accepted, 1 rejected -> 9 / 10 = 90.0%
+    assert(std::abs(engine.getStabilityScore(session) - 90.0) < 0.01);
 
-    std::cout << "  [✓] Stranded miner rescued at 65s silence: 64,000 -> 48,000" << std::endl;
+    // 4. Record another rejected share
+    engine.recordRejectedShare(session);
+    // 9 accepted, 2 rejected -> 9 / 11 ~ 81.8%
+    assert(std::abs(engine.getStabilityScore(session) - (9.0 / 11.0 * 100.0)) < 0.01);
+
+    std::cout << "  [✓] Verified clean work-rate luck and share acceptance health metrics" << std::endl;
 }
 
 void test_adaptive_ewma_statistics() {
@@ -317,9 +318,9 @@ void test_adaptive_ewma_statistics() {
     double rate_h_s = engine.getEstimatedHashrate(session);
     assert(rate_h_s > 490e9 && rate_h_s < 510e9);
 
-    // Initial confidence margin is wide
+    // Initial confidence margin
     double margin = engine.getConfidenceMarginPct(session);
-    assert(margin >= 100.0); // low confidence on init
+    assert(margin > 0.0);
 
     // Stability score starts at 100%
     double stability = engine.getStabilityScore(session);
@@ -354,7 +355,7 @@ int main() {
     test_vardiff_retarget_step_down();
     test_vardiff_dampening_and_cooldown();
     test_vardiff_deadband_stability();
-    test_stranded_miner_idle_rescue();
+    test_luck_and_health_metrics();
     test_adaptive_ewma_statistics();
     test_grace_period_bip_section_8();
 

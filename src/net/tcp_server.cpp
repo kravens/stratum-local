@@ -322,42 +322,6 @@ void StratumTcpServer::processPendingBroadcasts() {
     }
 }
 
-void StratumTcpServer::checkIdleRetargets() {
-    std::shared_ptr<VardiffEngine> vardiff;
-    std::array<uint8_t, 32> net_target;
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        vardiff = m_vardiff;
-        net_target = m_network_target;
-    }
-    if (!vardiff) return;
-
-    auto now = std::chrono::steady_clock::now();
-    std::lock_guard<std::mutex> lock(m_mutex);
-    for (auto& [sid, session] : m_sessions) {
-        double silence_s = (session->vardiff_state.last_actual_share_time != std::chrono::steady_clock::time_point{})
-            ? std::chrono::duration<double>(now - session->vardiff_state.last_actual_share_time).count()
-            : std::chrono::duration<double>(now - session->vardiff_state.last_share_time).count();
-        double drought_p = vardiff->getDroughtProbability(session->vardiff_state, now);
-
-        auto new_target_opt = vardiff->checkIdleRetarget(session->vardiff_state, net_target, now);
-        if (new_target_opt.has_value() && session->stream != nullptr) {
-            session->target = *new_target_opt;
-            std::cout << log_timestamp() << " [VARDIFF RESCUE] Worker " << session->user_identity
-                      << " (session " << session->session_id << ") silent for " << std::fixed << std::setprecision(1) << silence_s << "s"
-                      << " (drought prob=" << std::setprecision(2) << (drought_p * 100.0) << "%)"
-                      << " diff eased to " << format_difficulty(session->vardiff_state.current_difficulty) << std::endl;
-
-            // Send SetTarget frame to the miner
-            capnp::MallocMessageBuilder target_msg;
-            auto root = target_msg.initRoot<stratum::capnp::StratumMessage>();
-            auto set_target = root.initSetTarget();
-            set_target.setTarget(capnp::Data::Reader(new_target_opt->data(), new_target_opt->size()));
-            writeFrame(*session->stream, target_msg).detach([](kj::Exception&&) {});
-        }
-    }
-}
-
 size_t StratumTcpServer::activeClientCount() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_sessions.size();

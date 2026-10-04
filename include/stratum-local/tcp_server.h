@@ -61,9 +61,6 @@ public:
     void queueBroadcast(std::vector<uint8_t> serialized_job);
     void processPendingBroadcasts();
 
-    // Check for stranded/idle miners and send SetTarget frames to rescue them
-    void checkIdleRetargets();
-
     // Share submission callback
     struct ShareResult {
         stratum::capnp::ShareStatus status{stratum::capnp::ShareStatus::ACCEPTED};
