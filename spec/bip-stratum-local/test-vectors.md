@@ -102,8 +102,8 @@ Each message on the wire is transmitted as:
 0000014000000000270000000000000001000100020000000000000000000000
 0500050065000000000000000100000000e0ff1f00000020978a051700f15365
 40d10c00205fa0120000000011000000020100001d0000001600000041000000
-2200000041000000020100004d0000000e000000111111111111111111111111
-1111111111111111111111111111111111111111050000000201000011000000
+2200000041000000020100004d0000000e000000ab948491071265ad552351d0
+ad625745668da54b017201000000000000000000050000000201000011000000
 02010000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 aaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 bbbbbbbb0320a107000000000000000000000000000000000000000000000000
@@ -131,10 +131,10 @@ bbbbbbbb0320a107000000000000000000000000000000000000000000000000
 | Word 11 |  88.. 95 | `0x0000002200000041` | `41 00 00 00 22 00 00 00` | **scriptSigHead Pointer**: List(1-byte, Data, len=4), points to Word 28 |
 | Word 12 |  96..103 | `0x0000010200000041` | `41 00 00 00 02 01 00 00` | **witnessReserved Pointer**: List(1-byte, Data, len=32), points to Word 29 |
 | Word 13 | 104..111 | `0x0000000e0000004d` | `4d 00 00 00 0e 00 00 00` | **requiredOutputs Pointer**: List(POINTER=6, count=1), points to Word 33 |
-| Word 14 | 112..119 | `0x1111111111111111` | `11 11 11 11 11 11 11 11` | **prevHash Data (bytes 0..7)** |
-| Word 15 | 120..127 | `0x1111111111111111` | `11 11 11 11 11 11 11 11` | **prevHash Data (bytes 8..15)** |
-| Word 16 | 128..135 | `0x1111111111111111` | `11 11 11 11 11 11 11 11` | **prevHash Data (bytes 16..23)** |
-| Word 17 | 136..143 | `0x1111111111111111` | `11 11 11 11 11 11 11 11` | **prevHash Data (bytes 24..31)** |
+| Word 14 | 112..119 | `0xad651207918494ab` | `ab 94 84 91 07 12 65 ad` | **prevHash Data (bytes 0..7)** |
+| Word 15 | 120..127 | `0x455762add0512355` | `55 23 51 d0 ad 62 57 45` | **prevHash Data (bytes 8..15)** |
+| Word 16 | 128..135 | `0x000172014ba58d66` | `66 8d a5 4b 01 72 01 00` | **prevHash Data (bytes 16..23)** |
+| Word 17 | 136..143 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **prevHash Data (bytes 24..31)**: trailing zeros in consensus order |
 | Word 18 | 144..151 | `0x0000010200000005` | `05 00 00 00 02 01 00 00` | **merklePath[0] Pointer**: points to branch 0 (Word 20, len=32) |
 | Word 19 | 152..159 | `0x0000010200000011` | `11 00 00 00 02 01 00 00` | **merklePath[1] Pointer**: points to branch 1 (Word 24, len=32) |
 | Word 20 | 160..167 | `0xaaaaaaaaaaaaaaaa` | `aa aa aa aa aa aa aa aa` | **merklePath[0] Hash (bytes 0..7)** |
@@ -288,4 +288,84 @@ bbbbbbbb0320a107000000000000000000000000000000000000000000000000
 | Word  8 |  64.. 71 | `0x0001000000000000` | `00 00 00 00 00 00 01 00` | **target Data (bytes 24..31)**: byte 30 = `0x01` |
 
 ---
+
+## 8. JSON Companion Test Vectors (Informative)
+
+This section provides canonical JSON representations and annotated downstream `_meta` payloads corresponding to the binary test vectors above, conforming to [Appendix C of the BIP](../bip-stratum-local.md#appendix-c-companion-http--json-observability-stream).
+
+### 8.1 MiningJob JSON (Corresponds to Binary Test Vector 3)
+
+Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, including the non-normative downstream `_meta` annotations:
+
+```json
+{
+  "miningJob": {
+    "jobId": "101",
+    "cleanJobs": true,
+    "versionRollingMask": 536862720,
+    "version": 536870912,
+    "prevHash": "ab948491071265ad552351d0ad625745668da54b017201000000000000000000",
+    "nbits": 386247319,
+    "minNtime": 1700000000,
+    "height": 840000,
+    "merklePath": [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ],
+    "unallocatedRewardSats": "312500000",
+    "scriptSigHead": "0320a107",
+    "witnessReserved": "0000000000000000000000000000000000000000000000000000000000000000",
+    "requiredOutputs": [
+      "0000000000000000266a24aa21a9ed0000000000000000000000000000000000000000000000000000000000000000"
+    ],
+    "_meta": {
+      "blockHash": "0000000000000000000172014ba58d66455762add0512355ad651207918494ab",
+      "networkDifficulty": "73.20 T",
+      "versionHex": "0x20000000",
+      "versionRollingMaskHex": "0x1fffe000",
+      "minNtimeIso": "2023-11-14T22:13:20Z",
+      "unallocatedRewardBtc": "3.12500000",
+      "decodedOutputs": [
+        {
+          "type": "witnessCommitment",
+          "valueSats": "0",
+          "valueBtc": "0.00000000",
+          "commitment": "aa21a9ed00000000000000000000000000000000000000000000000000000000"
+        }
+      ]
+    }
+  }
+}
+```
+
+### 8.2 SetTarget JSON (Corresponds to Binary Test Vector 7)
+
+```json
+{
+  "setTarget": {
+    "target": "0000000000000000000000000000000000000000000000000000000000000100",
+    "_meta": {
+      "difficulty": 65536.0
+    }
+  }
+}
+```
+
+### 8.3 ShareResponse JSON (Corresponds to Binary Test Vector 6)
+
+```json
+{
+  "shareResponse": {
+    "shareId": 84,
+    "jobId": "101",
+    "status": "accepted",
+    "reason": "valid",
+    "blockFound": false,
+    "_meta": {
+      "statusDescription": "Share accepted"
+    }
+  }
+}
+```
+
 

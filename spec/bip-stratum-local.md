@@ -25,6 +25,7 @@ This specification defines **Stratum Local**, a transport-agnostic binary mining
 Stratum Local separates message serialization from transport framing:
 * **Message Layer:** All messages use unpacked Cap'n Proto binary serialization (`stratum.capnp`), decoupled from Bitcoin Core's internal node IPC.
 * **Transport Bindings ([Appendix A](#appendix-a-transport-bindings--network-framing)):** Direct Framed TCP (`stratum+tcp://`) on port `8336` is the default. UDP Multicast (`stratum+mcast://`) provides one-way template distribution via a single transmission to many receivers on local farm subnets. Binary WebSockets (`stratum+ws://`, `stratum+wss://`) are optionally supported for browser environments.
+* **Companion Observability ([Appendix C](#appendix-c-companion-http--json-observability-stream)):** An informative JSON streaming interface (`/ws/json`) and REST endpoint (`/job.json`) providing canonical Cap'n Proto JSON transcoding with non-normative derived annotations (`_meta`) for web dashboards, mobile apps, and monitoring tools without requiring binary Cap'n Proto runtimes.
 
 Stratum Local specifies:
 1. **Autonomous and Delegated Templates:** Work distribution supports custom miner payout outputs and soft-fork version signaling, or delegated payouts so devices need no wallet configuration.
@@ -499,6 +500,8 @@ Stratum Local strictly decouples application-layer message serialization from ne
 
 Full framing profiles and network bindings—including Direct Framed TCP, UDP Multicast for high-density mining farms, and Binary WebSockets for web applications—are specified in [Appendix A: Transport Bindings & Network Framing](#appendix-a-transport-bindings--network-framing).
 
+For web dashboards, mobile applications, and local monitoring utilities, an informative JSON companion stream and REST polling endpoint are specified in [Appendix C: Companion HTTP & JSON Observability Stream](#appendix-c-companion-http--json-observability-stream).
+
 ---
 
 ## Protocol Comparison
@@ -579,6 +582,8 @@ Mining endpoints and hardware configurations MUST use the following canonical UR
 | `stratum+mcast://group_ip[:port]` | UDP Multicast | `8336` | One-way candidate job distribution across local farm subnets. |
 | `stratum+ws://[user@]host[:port][/path]` | Binary WebSocket | `8336` | Cleartext WebSocket transport for local dashboards and proxies. |
 | `stratum+wss://[user@]host[:port][/path]` | Binary WebSocket (TLS) | `8337` | Secure WebSocket transport for remote dashboards and WAN proxies. |
+| `ws://host[:port]/ws/json` | JSON WebSocket (Informative) | `8338` / `8336` | Cleartext UTF-8 JSON telemetry stream with `_meta` helpers ([Appendix C](#appendix-c-companion-http--json-observability-stream)). |
+| `wss://host[:port]/ws/json` | JSON WebSocket (TLS, Informative) | `8337` | TLS-secured UTF-8 JSON telemetry stream with `_meta` helpers ([Appendix C](#appendix-c-companion-http--json-observability-stream)). |
 
 If the port is omitted from the URI, the client MUST assume the default port specified in the table above.
 
@@ -620,7 +625,7 @@ For web browsers, monitoring dashboards, proxy gateways, and environments where 
   ```http
   Sec-WebSocket-Protocol: stratum-local.capnp.v1
   ```
-* **Framing:** All messages MUST be transmitted as **Binary Data Frames** (WebSocket opcode `0x2`). Each binary frame encapsulates exactly one **unpacked** Cap'n Proto `StratumMessage`. Frame length demarcations are provided natively by WebSocket frame headers; the 4-byte length prefix used in Direct Framed TCP MUST NOT be included inside WebSocket frames. Text frames (opcode `0x1`) MUST NOT be used and MUST be rejected with close code `1003` (Unsupported Data).
+* **Framing:** Unpacked Cap'n Proto binary messages MUST be transmitted as **Binary Data Frames** (WebSocket opcode `0x2`). Each binary frame encapsulates exactly one **unpacked** Cap'n Proto `StratumMessage`. Frame length demarcations are provided natively by WebSocket frame headers; the 4-byte length prefix used in Direct Framed TCP MUST NOT be included inside WebSocket frames. Binary miner sessions negotiated with `stratum-local.capnp.v1` SHOULD reject Text frames (opcode `0x1`) with close code `1003` (Unsupported Data), unless the server supports dual-opcode auto-detection ([Appendix C.4](#c4-transport-bindings-routing--subprotocol-negotiation)).
 * **Keepalives:** Standard WebSocket Ping (`0x9`) and Pong (`0xA`) control frames MUST be supported.
 * **Security:** WebSocket connections routed across untrusted networks or the public internet MUST use TLS (`stratum+wss://`) on port `8337`.
 
@@ -746,3 +751,59 @@ In delegated mode (`unallocatedRewardSats = 0`), the client constructs the candi
 ```
 
 Under BIP 141, the coinbase transaction ID (`txid`) committed to Leaf 0 of the block Merkle tree is computed from the legacy transaction serialization (which strictly omits the witness marker, flag, and witness stack). Microcontrollers do not parse, assemble, or hash witness stacks.
+
+---
+
+## Appendix C: Companion HTTP & JSON Observability Stream (Informative)
+
+This appendix specifies an optional JSON companion interface for web dashboards, monitoring collectors, and development scripts.
+
+### C.1 Motivation & Scope Boundary
+
+Hardware miners strictly use unpacked binary Cap'n Proto ([Appendix A](#appendix-a-transport-bindings--network-framing)). To eliminate client-side Cap'n Proto decoding dependencies for web dashboards (Umbrel, Start9, Bitaxe WebUI) and monitoring tools, companion daemons optionally expose a companion JSON streaming and polling interface.
+
+### C.2 Transcoding & Byte Slice Encoding
+
+Messages follow official Cap'n Proto JSON codec rules (`libcapnp-json.so`), with one protocol-level rule for byte slices (`Data`):
+* **Hexadecimal `Data` Encoding:** Rather than default decimal integer arrays (`[0..255]`), `Data` fields are serialized and deserialized as lowercase hexadecimal strings without a `0x` prefix in **consensus wire order** (e.g., `"prevHash": "2a7f...0000"`).
+
+### C.3 Derived Annotations (`_meta`)
+
+To provide human-readable representations (byte-reversed block hashes, difficulty floats, Bech32 addresses) without altering the canonical schema, companion daemons MAY attach a non-normative `_meta` object to downstream messages. `_meta` is strictly a downstream (server-to-client) enrichment; clients MUST NOT send `_meta` properties when submitting messages to the server (any submitted `_meta` is ignored by the decoder).
+
+#### Standard Downstream `_meta` Dictionary
+
+| Parent Message | `_meta` Field | Type | Description |
+| :--- | :--- | :--- | :--- |
+| `MiningJob` | `blockHash` | String (Hex) | RPC display order (byte-reversed, big-endian) of `prevHash` with leading zeros first. |
+| `MiningJob` | `networkDifficulty` | String | Human-readable network difficulty derived from `nbits` (e.g., `"92.67 T"`). |
+| `MiningJob` | `versionHex` | String (Hex) | Hexadecimal representation of base `version` (e.g., `"0x20000000"`). |
+| `MiningJob` | `versionRollingMaskHex` | String (Hex) | Hexadecimal representation of BIP 320 rollable mask (e.g., `"0x1fffe000"`). |
+| `MiningJob` | `minNtimeIso` | String (ISO 8601) | UTC timestamp string of `minNtime` (e.g., `"2026-10-04T12:00:00Z"`). |
+| `MiningJob` | `unallocatedRewardBtc` | String (Decimal) | Decimal string of unallocated satoshis formatted in BTC (e.g., `"3.12500000"`). |
+| `MiningJob` | `poolGraffiti` | String (UTF-8) | Printable ASCII/UTF-8 string extracted from `scriptSigHead` (if present). |
+| `MiningJob` | `decodedOutputs` | List(Object) | Decomposed array of `requiredOutputs`: `{ "type", "valueSats", "valueBtc", "address" (Bech32/Base58), "commitment" }`. |
+| `SetTarget` / `RegisterResponse` | `difficulty` | Float | Floating-point share difficulty relative to Diff-1 ($\text{diff} = \text{target}_1 / \text{target}$). |
+| `ShareResponse` | `statusDescription` | String | Human-readable diagnostic description of `status`. |
+| `ShareResponse` | `shareHash` | String (Hex) | Byte-reversed double-SHA256 candidate header hash achieving the share target. |
+
+For complete annotated JSON test vectors corresponding to the binary test vectors, see [`bip-stratum-local/test-vectors.md#8-json-companion-test-vectors-informative`](bip-stratum-local/test-vectors.md#8-json-companion-test-vectors-informative).
+
+### C.4 Transport Bindings, Routing & Subprotocol Negotiation
+
+| Protocol | Route / Endpoint | Framing & Opcode | Subprotocol Token | Direction | Purpose |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **JSON WebSocket** | `ws://host:8336/ws/json`<br>(or port `8338`) | Opcode `0x1` (UTF-8 Text Frame) | `stratum-local.json.v1` | Bidirectional (Server-broadcast default) | Real-time candidate block templates, difficulty updates, and share submission responses. |
+| **REST Polling** | `GET /job.json` | HTTP `200 OK`<br>`application/json` | N/A | Server $\to$ Client (GET) | Periodic template polling, healthchecks, and CLI scraping (`curl`). |
+
+* **Port & Transport Multiplexing:** Companion daemons MAY serve Direct Framed TCP, Binary WebSockets, JSON WebSockets, and HTTP REST on the same TCP port (`8336` for cleartext, `8337` for TLS). Cleartext transports share port `8336` via HTTP Upgrade detection (sniffing initial incoming stream bytes for `GET /`), URL path routing (`/` vs `/ws/json`), or `Sec-WebSocket-Protocol` subprotocol negotiation. Alternatively, daemons MAY bind WebSockets and HTTP to an independent dedicated port (e.g., `8338`).
+* **Frame Opcode Mapping:** Unpacked Cap'n Proto binary messages use **Binary Data Frames** (opcode `0x2`), while JSON companion messages use **Text Data Frames** (opcode `0x1`). Servers MAY support both formats on the same WebSocket connection via opcode auto-detection, or MAY negotiate formats during the handshake. If a server restricts a connection to a single format, it SHOULD reject mismatched frame opcodes with close code `1003` (Unsupported Data).
+* **Mining Policy:** While the JSON WebSocket supports the full protocol lifecycle, companion daemons SHOULD default to template broadcast mode and MAY require administrative activation (`--enable-json-mining`) to accept share submissions over JSON.
+
+### C.5 Web Security & Cross-Site WebSocket Hijacking (CSWSH) Mitigation
+
+Because WebSockets bypass browser Same-Origin Policy, daemons implementing `/ws/json` MUST inspect the HTTP `Origin` header during handshake:
+* Missing `Origin` headers (CLI tools, `curl`, native scripts) and requests from `localhost`, `127.0.0.1`, `[::1]`, or whitelisted local domains (e.g., `*.local`, `umbrel.local`) MUST be permitted.
+* Unrecognized third-party web domains (e.g., `https://malicious-site.example`) MUST be rejected immediately with HTTP `403 Forbidden`.
+* Daemons SHOULD enforce a maximum frame size of 64 KiB and rate-limit connection handshakes on JSON routes.
+
