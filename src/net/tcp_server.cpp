@@ -195,7 +195,7 @@ kj::Promise<void> StratumTcpServer::handleRegister(
 
     session->user_identity = req.getUserIdentity().cStr();
     session->nominal_hash_rate = req.getNominalHashRate();
-    session->vendor = req.getVendor().cStr();
+    session->user_agent = req.getUserAgent().cStr();
 
     std::array<uint8_t, 32> net_target;
     std::shared_ptr<VardiffEngine> vardiff;
@@ -212,7 +212,7 @@ kj::Promise<void> StratumTcpServer::handleRegister(
     std::cout << log_timestamp() << " [CLIENT REGISTER] ID=" << session->session_id
               << " user=" << session->user_identity
               << " nominal=" << (session->nominal_hash_rate / 1e9f) << " GH/s"
-              << " vendor=" << session->vendor
+              << " agent=" << session->user_agent
               << " initial_diff=" << format_difficulty(vardiff ? session->vardiff_state.current_difficulty : 1.0)
               << std::endl;
 
@@ -222,11 +222,13 @@ kj::Promise<void> StratumTcpServer::handleRegister(
     auto resp = root.initRegisterResponse();
 
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
-    resp.setReason("Stratum Local Server v0.1.0");
+    resp.setServerAgent("stratum-locald/0.1.0");
     resp.setSessionId(session->session_id);
     resp.setScriptSigBody(capnp::Data::Reader(session->script_sig_body.data(), session->script_sig_body.size()));
     resp.setInitialTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
     resp.setMaxScriptSigLen(100);
+    resp.setRejectReason("");
+    resp.setNetworkMagic(m_network_magic);
 
     auto send_resp = writeFrame(stream, msg);
 

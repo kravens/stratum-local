@@ -228,6 +228,9 @@ std::string MetaEnricher::enrichMiningJobJson(const stratum::capnp::MiningJob::R
     // totalRewardBtc
     meta << ",\"totalRewardBtc\":\"" << formatBtcAmount(job.getTotalRewardSats()) << "\"";
 
+    // feesBtc
+    meta << ",\"feesBtc\":\"" << formatBtcAmount(job.getFeesSats()) << "\"";
+
     // unallocatedRewardBtc
     meta << ",\"unallocatedRewardBtc\":\"" << formatBtcAmount(job.getUnallocatedRewardSats()) << "\"";
 
@@ -315,9 +318,6 @@ std::string MetaEnricher::enrichShareResponseJson(const stratum::capnp::ShareRes
             break;
         case stratum::capnp::ShareStatus::INVALID_TIME:
             desc = "Invalid timestamp";
-            break;
-        case stratum::capnp::ShareStatus::INVALID_POW:
-            desc = "Proof-of-work failure";
             break;
         case stratum::capnp::ShareStatus::OTHER_ERROR:
             desc = "Other error";

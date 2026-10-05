@@ -25,6 +25,8 @@ struct MiningJobData {
     uint32_t nbits{0};
     uint32_t min_ntime{0};
     uint32_t height{0};
+    uint32_t tx_count{1};
+    uint64_t fees_sats{0};
     int64_t block_reward_remaining{0};
     uint64_t total_reward_sats{0};
     std::vector<uint8_t> script_sig_head;

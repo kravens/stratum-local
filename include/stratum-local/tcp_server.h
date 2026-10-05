@@ -27,7 +27,7 @@ struct ClientSession {
     uint32_t session_id{0};
     std::string user_identity;
     float nominal_hash_rate{0.0f};
-    std::string vendor;
+    std::string user_agent;
     std::vector<uint8_t> script_sig_body;
     std::array<uint8_t, 32> target{};
     VardiffSessionState vardiff_state;
@@ -52,6 +52,10 @@ public:
     // Set global network target for difficulty clamping
     void setNetworkTarget(std::array<uint8_t, 32> net_target);
     std::array<uint8_t, 32> getNetworkTarget() const;
+
+    // Network P2P magic for RegisterResponse
+    void setNetworkMagic(uint32_t magic) { m_network_magic = magic; }
+    uint32_t getNetworkMagic() const { return m_network_magic; }
 
     // Vardiff engine management
     void setVardiffEngine(std::shared_ptr<VardiffEngine> engine);
@@ -90,6 +94,7 @@ private:
     ShareCallback m_share_callback;
     std::shared_ptr<VardiffEngine> m_vardiff;
     std::array<uint8_t, 32> m_network_target{};
+    uint32_t m_network_magic{0xD9B4BEF9};
 
     // Message dispatch
     kj::Promise<void> dispatchMessage(

@@ -76,7 +76,7 @@ int main(int argc, char* argv[]) {
         auto reg_req = root.initRegisterRequest();
         reg_req.setUserIdentity(identity);
         reg_req.setNominalHashRate(500e9f);
-        reg_req.setVendor("Bitaxe Ultra Regtest");
+        reg_req.setUserAgent("Bitaxe Ultra Regtest");
 
         writeFrame(*stream, reg_msg).wait(waitScope);
         std::cout << "[MINER] Sent RegisterRequest for worker: " << identity << std::endl;

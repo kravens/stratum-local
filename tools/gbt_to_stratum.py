@@ -96,6 +96,8 @@ def main():
         "nbits": nbits,
         "minNtime": gbt["mintime"],
         "height": gbt["height"],
+        "txCount": 1 + len(gbt.get("transactions", [])),
+        "feesSats": str(sum(tx.get("fee", 0) for tx in gbt.get("transactions", []))),
         "merklePath": merkle_path,
         "totalRewardSats": str(gbt["coinbasevalue"]),
         "unallocatedRewardSats": str(gbt["coinbasevalue"]),

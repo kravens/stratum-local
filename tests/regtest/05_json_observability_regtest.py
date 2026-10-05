@@ -150,7 +150,7 @@ def run_test():
             "registerRequest": {
                 "userIdentity": "dashboard-observer-01",
                 "nominalHashRate": 1000000000.0,
-                "vendor": "WebDashboard"
+                "userAgent": "WebDashboard"
             }
         })
         ws_client.send_text(reg_payload)

@@ -26,6 +26,8 @@ void test_mining_job_wire_size_and_mtu() {
     job.setNbits(0x17058a97);
     job.setMinNtime(1700000000);
     job.setHeight(840000);
+    job.setTxCount(3482);
+    job.setFeesSats(50000000);
 
     // 14 Merkle branches (supporting 16,384 transactions)
     auto merkle_path = job.initMerklePath(14);
@@ -70,6 +72,8 @@ void test_mining_job_wire_size_and_mtu() {
     assert(read_job.getJobId() == 1042);
     assert(read_job.getCleanJobs() == true);
     assert(read_job.getHeight() == 840000);
+    assert(read_job.getTxCount() == 3482);
+    assert(read_job.getFeesSats() == 50000000);
     assert(read_job.getTotalRewardSats() == 312500000ULL + 50000000ULL);
     assert(read_job.getUnallocatedRewardSats() == 312500000ULL + 50000000ULL);
     assert(read_job.getMerklePath().size() == 14);
@@ -89,7 +93,7 @@ void test_register_and_share_cycle() {
         auto req = root.initRegisterRequest();
         req.setUserIdentity("axe-worker-01");
         req.setNominalHashRate(500e9f); // 500 GH/s
-        req.setVendor("Bitaxe Ultra");
+        req.setUserAgent("Bitaxe Ultra");
 
         auto words = capnp::messageToFlatArray(msg);
         ::capnp::FlatArrayMessageReader reader(words);
@@ -97,7 +101,7 @@ void test_register_and_share_cycle() {
         assert(read_root.isRegisterRequest());
         auto r = read_root.getRegisterRequest();
         assert(r.getUserIdentity() == "axe-worker-01");
-        assert(r.getVendor() == "Bitaxe Ultra");
+        assert(r.getUserAgent() == "Bitaxe Ultra");
     }
 
     // 2. RegisterResponse
@@ -106,7 +110,7 @@ void test_register_and_share_cycle() {
         auto root = msg.initRoot<stratum::capnp::StratumMessage>();
         auto resp = root.initRegisterResponse();
         resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
-        resp.setReason("Stratum Local Server v0.1.0");
+        resp.setServerAgent("stratum-locald/0.1.0");
         resp.setSessionId(42);
         
         // 1-byte assigned prefix (LEB128 for first worker: 0x01)
@@ -117,6 +121,8 @@ void test_register_and_share_cycle() {
         target[30] = 0x01;
         resp.setInitialTarget(::capnp::Data::Reader(target.data(), target.size()));
         resp.setMaxScriptSigLen(100);
+        resp.setRejectReason("");
+        resp.setNetworkMagic(0xD9B4BEF9);
 
         auto words = capnp::messageToFlatArray(msg);
         ::capnp::FlatArrayMessageReader reader(words);
@@ -124,8 +130,10 @@ void test_register_and_share_cycle() {
         assert(read_root.isRegisterResponse());
         auto r = read_root.getRegisterResponse();
         assert(r.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
+        assert(r.getServerAgent() == "stratum-locald/0.1.0");
         assert(r.getSessionId() == 42);
         assert(r.getScriptSigBody().size() == 1);
+        assert(r.getNetworkMagic() == 0xD9B4BEF9);
     }
 
     // 3. SubmitShare & ShareResponse

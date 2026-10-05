@@ -258,5 +258,21 @@ std::string format_difficulty(double diff);
  */
 std::string format_hashrate(double hashrate_h_s);
 
+/**
+ * Returns the 4-byte Bitcoin P2P network magic in consensus wire order (LE)
+ * for a given network chain name.
+ * 0xD9B4BEF9 = mainnet
+ * 0x283F161C = testnet4
+ * 0x40CF030A = signet
+ * 0xDAB5BFFA = regtest
+ */
+inline uint32_t get_network_magic(const std::string& chain) {
+    if (chain == "main" || chain == "mainnet") return 0xD9B4BEF9;
+    if (chain == "test" || chain == "testnet" || chain == "testnet4") return 0x283F161C;
+    if (chain == "signet") return 0x40CF030A;
+    if (chain == "regtest") return 0xDAB5BFFA;
+    return 0xDAB5BFFA;
+}
+
 } // namespace stratum_local
 

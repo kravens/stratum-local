@@ -58,6 +58,8 @@ std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
     mjob.setNbits(job.nbits);
     mjob.setMinNtime(job.min_ntime);
     mjob.setHeight(job.height);
+    mjob.setTxCount(job.tx_count);
+    mjob.setFeesSats(job.fees_sats);
     mjob.setTotalRewardSats(job.total_reward_sats);
     mjob.setUnallocatedRewardSats(static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0));
 
@@ -195,7 +197,10 @@ int main(int argc, char* argv[]) {
     auto& timer = ioContext.provider->getTimer();
 
     stratum_local::StratumTcpServer tcpServer(config.tcp_port);
+    tcpServer.setNetworkMagic(stratum_local::get_network_magic(config.chain));
+
     stratum_local::StratumHttpServer httpServer(config.http_port, config.enable_json_mining, config.allowed_origins);
+    httpServer.setNetworkMagic(stratum_local::get_network_magic(config.chain));
     stratum_local::MulticastBroadcaster mcast;
     if (config.enable_multicast) {
         if (!mcast.init(config.mcast_group, config.mcast_port, config.mcast_ttl)) {
@@ -363,7 +368,7 @@ int main(int argc, char* argv[]) {
                 std::cout << stratum_local::log_timestamp() << " [SHARE REJECT] #" << share.getShareId()
                           << " worker=" << user_identity
                           << " PoW failure (share_diff=" << stratum_local::format_difficulty(diff_calc) << " < 1.0 cut-off)" << std::endl;
-                return reject_share(stratum::capnp::ShareStatus::INVALID_POW, "pow-failure");
+                return reject_share(stratum::capnp::ShareStatus::LOW_DIFFICULTY, "pow-failure");
             }
 
             std::cout << stratum_local::log_timestamp() << " [SHARE REJECT] #" << share.getShareId()

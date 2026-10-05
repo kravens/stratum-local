@@ -103,7 +103,7 @@ void test_json_websocket_and_mining_policy() {
         auto server_promise = server.acceptSession(kj::mv(server_ws), stratum_local::SessionType::JSON).eagerlyEvaluate(nullptr);
 
         // 1. Client registers over JSON
-        std::string reg_json = R"({"registerRequest":{"userIdentity":"web-dashboard-01","nominalHashRate":1000000000.0,"vendor":"WebClient"}})";
+        std::string reg_json = R"({"registerRequest":{"userIdentity":"web-dashboard-01","nominalHashRate":1000000000.0,"userAgent":"WebClient"}})";
         kj::ArrayPtr<const char> reg_slice(reg_json.data(), reg_json.size());
         client_ws->send(reg_slice).wait(waitScope);
 

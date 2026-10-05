@@ -129,12 +129,12 @@ class StratumLocalTcpClient:
         data = self.recv_exact(length)
         return stratum_capnp.StratumMessage.from_bytes(data)
 
-    def register(self, user_identity: str = "regtest_miner_01", nominal_hashrate: float = 1e12, vendor: str = "Bitaxe Ultra") -> Dict[str, Any]:
+    def register(self, user_identity: str = "regtest_miner_01", nominal_hashrate: float = 1e12, user_agent: str = "Bitaxe Ultra", vendor: str = None) -> Dict[str, Any]:
         msg = stratum_capnp.StratumMessage.new_message()
         req = msg.init("registerRequest")
         req.userIdentity = user_identity
         req.nominalHashRate = nominal_hashrate
-        req.vendor = vendor
+        req.userAgent = user_agent if vendor is None else vendor
 
         self.send_frame(msg)
 
@@ -150,7 +150,10 @@ class StratumLocalTcpClient:
             self.target_int = int.from_bytes(self.target, "little")
             return {
                 "status": int(resp.status.raw),
-                "reason": str(resp.reason),
+                "serverAgent": str(resp.serverAgent),
+                "reason": str(resp.rejectReason),
+                "rejectReason": str(resp.rejectReason),
+                "networkMagic": resp.networkMagic,
                 "sessionId": resp.sessionId,
                 "scriptSigBody": self.script_sig_body,
                 "extranoncePrefix": self.script_sig_body,
@@ -176,6 +179,8 @@ class StratumLocalTcpClient:
                 "nbits": job.nbits,
                 "minNtime": job.minNtime,
                 "height": job.height,
+                "txCount": job.txCount,
+                "feesSats": job.feesSats,
                 "merklePath": [bytes(b) for b in job.merklePath],
                 "totalRewardSats": job.totalRewardSats,
                 "unallocatedRewardSats": job.unallocatedRewardSats,

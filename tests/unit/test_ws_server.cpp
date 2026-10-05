@@ -43,7 +43,7 @@ void test_websocket_session_lifecycle() {
         auto reg_req = reg_root.initRegisterRequest();
         reg_req.setUserIdentity("axe-worker-01");
         reg_req.setNominalHashRate(500e9f); // 500 GH/s
-        reg_req.setVendor("Bitaxe Ultra");
+        reg_req.setUserAgent("Bitaxe Ultra");
 
         auto flat_reg = capnp::messageToFlatArray(reg_msg);
         client_ws->send(flat_reg.asBytes()).wait(waitScope);
@@ -60,6 +60,7 @@ void test_websocket_session_lifecycle() {
         assert(stratum_msg.isRegisterResponse());
         auto reg_resp = stratum_msg.getRegisterResponse();
         assert(reg_resp.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
+        assert(reg_resp.getServerAgent() == "stratum-locald/0.1.0");
         assert(reg_resp.getSessionId() == 1);
         assert(reg_resp.getScriptSigBody().size() > 0);
         std::cout << "  [PASS] RegisterRequest / RegisterResponse roundtrip." << std::endl;

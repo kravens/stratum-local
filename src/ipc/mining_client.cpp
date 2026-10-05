@@ -427,6 +427,21 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
         job.vtx1_offset = job.raw_template_block.size();
     }
 
+    // 5. Extract transaction fees and transaction count
+    job.tx_count = static_cast<uint32_t>(job.total_tx_count > 0 ? job.total_tx_count : 1);
+    try {
+        auto req = block_template.getTxFeesRequest();
+        fillContext(req.initContext());
+        auto resp = req.send().wait(ws);
+        uint64_t total_fees = 0;
+        for (auto fee : resp.getResult()) {
+            if (fee > 0) total_fees += static_cast<uint64_t>(fee);
+        }
+        job.fees_sats = total_fees;
+    } catch (const kj::Exception&) {
+        job.fees_sats = 0;
+    }
+
     return job;
 }
 

@@ -30,7 +30,7 @@ struct WsClientSession {
     SessionType type{SessionType::CAPNP};
     std::string user_identity;
     float nominal_hash_rate{0.0f};
-    std::string vendor;
+    std::string user_agent;
     std::vector<uint8_t> script_sig_body;
     std::array<uint8_t, 32> target{};
 
@@ -59,6 +59,9 @@ public:
     // Configuration
     void setEnableJsonMining(bool enable) { m_enable_json_mining = enable; }
     bool isJsonMiningEnabled() const { return m_enable_json_mining; }
+
+    void setNetworkMagic(uint32_t magic) { m_network_magic = magic; }
+    uint32_t getNetworkMagic() const { return m_network_magic; }
 
     void setAllowedOrigins(std::vector<std::string> origins) {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -135,6 +138,7 @@ private:
 
     JsonTranscoder m_json_transcoder;
     MetaEnricher m_meta_enricher;
+    uint32_t m_network_magic{0xD9B4BEF9};
 
     // Handle an individual established WebSocket connection
     kj::Promise<void> handleConnection(kj::Own<kj::WebSocket> ws, uint32_t session_id);

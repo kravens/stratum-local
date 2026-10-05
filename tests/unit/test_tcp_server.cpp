@@ -60,7 +60,7 @@ void test_tcp_server_lifecycle() {
         auto req = root.initRegisterRequest();
         req.setUserIdentity("axe-01");
         req.setNominalHashRate(500e9f);
-        req.setVendor("Bitaxe Ultra");
+        req.setUserAgent("Bitaxe Ultra");
 
         auto words = capnp::messageToFlatArray(reg_msg);
         auto bytes = words.asBytes();
@@ -84,6 +84,7 @@ void test_tcp_server_lifecycle() {
         assert(reg_msg_read.isRegisterResponse());
         auto reg_resp = reg_msg_read.getRegisterResponse();
         assert(reg_resp.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
+        assert(reg_resp.getServerAgent() == "stratum-locald/0.1.0");
         assert(reg_resp.getSessionId() == 1);
         std::cout << "  [PASS] Received framed RegisterResponse: session=" << reg_resp.getSessionId() << std::endl;
 

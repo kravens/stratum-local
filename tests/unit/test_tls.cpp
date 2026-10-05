@@ -123,7 +123,7 @@ void test_tls_server_connection() {
         auto req = root.initRegisterRequest();
         req.setUserIdentity("tls_miner_01");
         req.setNominalHashRate(1000e9f);
-        req.setVendor("Bitaxe Supra TLS");
+        req.setUserAgent("Bitaxe Supra TLS");
 
         auto words = capnp::messageToFlatArray(reg_msg);
         auto bytes = words.asBytes();
@@ -147,6 +147,7 @@ void test_tls_server_connection() {
         assert(reg_msg_read.isRegisterResponse());
         auto reg_resp = reg_msg_read.getRegisterResponse();
         assert(reg_resp.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
+        assert(reg_resp.getServerAgent() == "stratum-locald/0.1.0");
         assert(reg_resp.getSessionId() == 1);
         std::cout << "  [PASS] TLS Client received RegisterResponse (session=" << reg_resp.getSessionId() << ")" << std::endl;
     }

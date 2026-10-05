@@ -404,18 +404,20 @@ kj::Promise<void> StratumWsServer::handleRegister(
 
     session->user_identity = req.getUserIdentity().cStr();
     session->nominal_hash_rate = req.getNominalHashRate();
-    session->vendor = req.getVendor().cStr();
+    session->user_agent = req.getUserAgent().cStr();
 
     capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
     auto resp = root.initRegisterResponse();
 
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
-    resp.setReason("Stratum Local WebSocket Server v0.1.0");
+    resp.setServerAgent("stratum-locald/0.1.0");
     resp.setSessionId(session->session_id);
     resp.setScriptSigBody(capnp::Data::Reader(session->script_sig_body.data(), session->script_sig_body.size()));
     resp.setInitialTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
     resp.setMaxScriptSigLen(100);
+    resp.setRejectReason("");
+    resp.setNetworkMagic(m_network_magic);
 
     auto flat = capnp::messageToFlatArray(msg);
     auto send_resp = ws.send(flat.asBytes()).attach(kj::mv(flat));
@@ -442,18 +444,20 @@ kj::Promise<void> StratumWsServer::handleRegisterJson(
 
     session->user_identity = req.getUserIdentity().cStr();
     session->nominal_hash_rate = req.getNominalHashRate();
-    session->vendor = req.getVendor().cStr();
+    session->user_agent = req.getUserAgent().cStr();
 
     capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
     auto resp = root.initRegisterResponse();
 
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
-    resp.setReason("Stratum Local JSON Companion v0.1.0");
+    resp.setServerAgent("stratum-locald/0.1.0");
     resp.setSessionId(session->session_id);
     resp.setScriptSigBody(capnp::Data::Reader(session->script_sig_body.data(), session->script_sig_body.size()));
     resp.setInitialTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
     resp.setMaxScriptSigLen(100);
+    resp.setRejectReason("");
+    resp.setNetworkMagic(m_network_magic);
 
     kj::String base_json = m_json_transcoder.encodeMessage(root.asReader());
     std::string enriched_json = m_meta_enricher.enrichMessage(root.asReader(), std::string(base_json.cStr(), base_json.size()));
