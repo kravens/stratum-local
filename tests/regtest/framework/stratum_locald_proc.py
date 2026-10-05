@@ -2,7 +2,8 @@ import subprocess
 import time
 import socket
 import signal
-from framework.constants import STRATUM_LOCALD_BIN, TCP_PORT, log_info, log_pass, log_fail
+import os
+from framework.constants import STRATUM_LOCALD_BIN, TCP_PORT, DATA_DIR, log_info, log_pass, log_fail
 
 class StratumLocaldProcess:
     def __init__(self, ipc_sock: str, tcp_port: int = TCP_PORT, bin_path: str = STRATUM_LOCALD_BIN, extra_args: list = None):
@@ -11,6 +12,9 @@ class StratumLocaldProcess:
         self.bin_path = bin_path
         self.extra_args = extra_args or []
         self.proc = None
+        self.log_path = os.path.join(DATA_DIR, f"stratum-locald-{self.tcp_port}.log")
+        self.log_file = None
+        self.last_stdout = ""
 
     def start(self, extra_args: list = None):
         cmd = [
@@ -24,13 +28,18 @@ class StratumLocaldProcess:
         if args_to_add:
             cmd.extend(args_to_add)
         log_info(f"Launching stratum-locald: {' '.join(cmd)}")
-        self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+        os.makedirs(DATA_DIR, exist_ok=True)
+        self.log_file = open(self.log_path, "w+", encoding="utf-8")
+        self.proc = subprocess.Popen(cmd, stdout=self.log_file, stderr=subprocess.STDOUT, text=True)
 
         log_info(f"Waiting for stratum-locald Direct Framed TCP endpoint on port {self.tcp_port}...")
         for _ in range(40):
             if self.proc.poll() is not None:
-                stdout, stderr = self.proc.communicate()
-                raise RuntimeError(f"stratum-locald exited prematurely (code {self.proc.returncode}):\n{stderr}\n{stdout}")
+                self.log_file.flush()
+                self.log_file.seek(0)
+                output = self.log_file.read()
+                raise RuntimeError(f"stratum-locald exited prematurely (code {self.proc.returncode}):\n{output}")
             try:
                 with socket.create_connection(("127.0.0.1", self.tcp_port), timeout=0.5):
                     log_pass(f"stratum-locald is listening on Direct Framed TCP port {self.tcp_port}!")
@@ -40,31 +49,43 @@ class StratumLocaldProcess:
 
         raise RuntimeError(f"stratum-locald failed to listen on port {self.tcp_port} within 8 seconds")
 
+    def get_log(self) -> str:
+        if self.log_file:
+            self.log_file.flush()
+            pos = self.log_file.tell()
+            self.log_file.seek(0)
+            data = self.log_file.read()
+            self.log_file.seek(pos)
+            return data
+        if os.path.exists(self.log_path):
+            with open(self.log_path, "r", encoding="utf-8") as f:
+                return f.read()
+        return self.last_stdout
+
     def stop(self):
         if self.proc:
             log_info("Stopping stratum-locald...")
             self.proc.send_signal(signal.SIGINT)
             try:
-                stdout, stderr = self.proc.communicate(timeout=5)
+                self.proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
-                stdout, stderr = self.proc.communicate()
-            if stdout:
-                log_info(f"stratum-locald stdout:\n{stdout}")
-            if stderr:
-                log_info(f"stratum-locald stderr:\n{stderr}")
+                self.proc.wait()
+            if self.log_file:
+                self.log_file.flush()
+                self.log_file.seek(0)
+                self.last_stdout = self.log_file.read()
+                self.log_file.close()
+                self.log_file = None
+            if self.last_stdout:
+                log_info(f"stratum-locald stdout:\n{self.last_stdout}")
             self.proc = None
             log_pass("stratum-locald stopped.")
 
     def print_log_tail(self):
-        if self.proc:
-            try:
-                stdout, stderr = self.proc.communicate(timeout=1)
-                if stdout:
-                    print(f"stdout:\n{stdout}")
-                if stderr:
-                    print(f"stderr:\n{stderr}")
-            except Exception:
-                pass
+        log = self.get_log()
+        if log:
+            tail = log[-2000:]
+            print(f"Log tail:\n{tail}")
 
 StratumLocaldDaemon = StratumLocaldProcess

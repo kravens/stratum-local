@@ -807,6 +807,9 @@ int main(int argc, char* argv[]) {
                                   << job_bytes.size() << " bytes)" << std::endl;
                         tcpServer.setNetworkTarget(stratum_local::target_from_nbits(job_opt->nbits));
                         broadcast_job(job_bytes);
+                    } else {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                        continue;
                     }
                 } else {
                     std::this_thread::sleep_for(std::chrono::milliseconds(200));
