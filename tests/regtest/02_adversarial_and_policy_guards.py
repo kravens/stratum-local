@@ -386,6 +386,84 @@ def run_test():
         finally:
             daemon_opt.stop()
 
+        # Step 14: Server Graffiti Budget Enforcement & Exact Boundary Testing
+        log_step(14, "Server Graffiti ScriptSig Budget Enforcement & Boundary Testing")
+        graffiti_text = "/StratumLocal:Farm42/"
+        graffiti_bytes = graffiti_text.encode("utf-8")
+        log_info(f"Launching daemon with --graffiti={graffiti_text} ({len(graffiti_bytes)} bytes)...")
+        daemon_graf = StratumLocaldProcess(
+            ipc_sock=ipc_sock,
+            tcp_port=TCP_PORT + 2,
+            extra_args=[f"--graffiti={graffiti_text}"]
+        )
+        daemon_graf.start()
+        try:
+            miner_graf = StratumLocalTcpClient(port=TCP_PORT + 2)
+            miner_graf.connect()
+            reg_graf = miner_graf.register(user_identity="graf_worker")
+            max_len = reg_graf["maxScriptSigLen"]
+            assert max_len == 100, f"Expected maxScriptSigLen=100, got {max_len}"
+
+            job_graf = miner_graf.recv_job()
+            head = job_graf["scriptSigHead"]
+            body = reg_graf["extranoncePrefix"]
+            assert head.endswith(graffiti_bytes), f"scriptSigHead {head} does not end with graffiti {graffiti_bytes}"
+            log_pass(f"Verified server appended graffiti ({len(graffiti_bytes)} bytes) into scriptSigHead: {head.hex()}")
+
+            # Compute exact remaining budget for scriptSigTail:
+            # maxScriptSigLen (100) = len(head) + len(body) + budget
+            budget = max_len - len(head) - len(body)
+            log_info(f"Calculated scriptSig budget: max={max_len} - head={len(head)} - body={len(body)} = {budget} bytes")
+
+            # 14a. Adversarial: exceed the graffiti-reduced budget by 1 byte -> INVALID_COINBASE
+            over_tail = b"\xee" * (budget + 1)
+            assert len(head) + len(body) + len(over_tail) == 101
+            ack_over = miner_graf.submit_share(
+                share_id=1,
+                job_id=job_graf["jobId"],
+                nonce=0x1234,
+                ntime=job_graf["minNtime"],
+                version=job_graf["version"],
+                extranonce=over_tail,
+                payout_outputs=[build_p2wpkh_payout(job_graf["unallocatedRewardSats"])]
+            )
+            assert ack_over["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE for budget+1, got {ack_over}"
+            assert ack_over["reason"] == "scriptsig-too-long", f"Expected scriptsig-too-long, got {ack_over['reason']}"
+            log_pass(f"Verified guard: Submitting {len(over_tail)} bytes (budget + 1 = 101 bytes total) rejected with INVALID_COINBASE!")
+
+            # 14b. Exact boundary: exactly budget bytes -> ACCEPTED (total scriptSig = 100 bytes)
+            exact_tail = b"\xdd" * budget
+            assert len(head) + len(body) + len(exact_tail) == 100
+            nonce_exact, _, _ = miner_graf.solve_job(
+                job_graf,
+                extranonce=exact_tail,
+                payout_outputs=[build_p2wpkh_payout(job_graf["unallocatedRewardSats"])],
+                use_network_target=True
+            )
+            ack_exact = miner_graf.submit_share(
+                share_id=2,
+                job_id=job_graf["jobId"],
+                nonce=nonce_exact,
+                ntime=job_graf["minNtime"],
+                version=job_graf["version"],
+                extranonce=exact_tail,
+                payout_outputs=[build_p2wpkh_payout(job_graf["unallocatedRewardSats"])]
+            )
+            assert ack_exact["status"] == SHARE_STATUS_ACCEPTED, f"Expected ACCEPTED at exact boundary (100 bytes), got {ack_exact}"
+            assert ack_exact["blockFound"] is True
+            log_pass(f"Verified boundary: Submitting {len(exact_tail)} bytes (exact 100 bytes total) ACCEPTED!")
+
+            # Verify mined block on Bitcoin Core contains server graffiti on-chain!
+            time.sleep(0.5)
+            tip_hash = node.get_tip()
+            block_data = node.rpc("getblock", [tip_hash, 2])
+            coinbase_tx = block_data["tx"][0]
+            coinbase_vin_script = coinbase_tx["vin"][0]["coinbase"]
+            assert graffiti_bytes.hex() in coinbase_vin_script, f"Graffiti {graffiti_bytes} not found in on-chain coinbase {coinbase_vin_script}"
+            log_pass(f"Verified on-chain: Block coinbase scriptSig confirmed containing server graffiti: {coinbase_vin_script}")
+        finally:
+            daemon_graf.stop()
+
         print(f"\n{GREEN}{BOLD}==========================================================================")
         print("🎉 SCENARIO 2 (ADVERSARIAL SECURITY & POLICY GUARDS) PASSED 100%! 🎉")
         print(f"=========================================================================={RESET}\n")
