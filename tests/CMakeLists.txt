@@ -50,6 +50,22 @@ add_executable(test_tls unit/test_tls.cpp)
 target_link_libraries(test_tls PRIVATE stratum_common stratum_proto)
 add_test(NAME test_tls COMMAND test_tls)
 
+# 11. Cap'n Proto JSON Transcoder & Hex Handler Tests
+add_executable(test_json_codec unit/test_json_codec.cpp)
+target_link_libraries(test_json_codec PRIVATE stratum_common stratum_proto)
+add_test(NAME test_json_codec COMMAND test_json_codec)
+
+# 12. MetaEnricher Downstream Annotation Tests
+add_executable(test_meta_enricher unit/test_meta_enricher.cpp)
+target_link_libraries(test_meta_enricher PRIVATE stratum_common stratum_proto)
+add_test(NAME test_meta_enricher COMMAND test_meta_enricher)
+
+# 13. CSWSH Security & JSON Companion Tests
+add_executable(test_cswsh_security unit/test_cswsh_security.cpp)
+target_link_libraries(test_cswsh_security PRIVATE stratum_common stratum_proto)
+add_test(NAME test_cswsh_security COMMAND test_cswsh_security)
+
+
 
 
 

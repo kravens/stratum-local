@@ -46,6 +46,11 @@ struct ServerConfig {
     uint16_t tls_port = 8337;
     std::string tls_cert_path;
     std::string tls_key_path;
+
+    // Companion HTTP REST & JSON Observability Stream (BIP Appendix C)
+    uint16_t http_port = 8338; // 0 to disable
+    bool enable_json_mining = false; // default false (broadcast-only)
+    std::vector<std::string> allowed_origins; // CSWSH whitelist
 };
 
 /**

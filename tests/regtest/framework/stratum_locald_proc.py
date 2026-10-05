@@ -18,7 +18,9 @@ class StratumLocaldProcess:
             f"--ipc-sock={self.ipc_sock}",
             f"--port={self.tcp_port}"
         ]
-        args_to_add = extra_args if extra_args is not None else self.extra_args
+        args_to_add = list(extra_args if extra_args is not None else (self.extra_args or []))
+        if not any(arg.startswith("--http-port") for arg in args_to_add):
+            args_to_add.append("--http-port=0")
         if args_to_add:
             cmd.extend(args_to_add)
         log_info(f"Launching stratum-locald: {' '.join(cmd)}")

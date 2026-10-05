@@ -34,6 +34,7 @@ void test_mining_job_wire_size_and_mtu() {
         merkle_path.set(static_cast<uint32_t>(i), ::capnp::Data::Reader(branch_hash.data(), branch_hash.size()));
     }
 
+    job.setTotalRewardSats(312500000ULL + 50000000ULL);
     job.setUnallocatedRewardSats(312500000ULL + 50000000ULL); // Subsidy + mempool fees
 
     // BIP 34 height head
@@ -73,6 +74,8 @@ void test_mining_job_wire_size_and_mtu() {
     assert(read_job.getJobId() == 1042);
     assert(read_job.getCleanJobs() == true);
     assert(read_job.getHeight() == 840000);
+    assert(read_job.getTotalRewardSats() == 312500000ULL + 50000000ULL);
+    assert(read_job.getUnallocatedRewardSats() == 312500000ULL + 50000000ULL);
     assert(read_job.getMerklePath().size() == 14);
     assert(read_job.getRequiredOutputs().size() == 1);
 

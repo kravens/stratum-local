@@ -316,9 +316,18 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
 
         job.block_reward_remaining = cb.getBlockRewardRemaining();
 
+        uint64_t initial_required_sats = 0;
         for (auto out : cb.getRequiredOutputs()) {
             job.required_outputs.emplace_back(out.begin(), out.end());
+            if (out.size() >= 8) {
+                uint64_t val = 0;
+                for (size_t b = 0; b < 8; ++b) {
+                    val |= static_cast<uint64_t>(out[b]) << (8 * b);
+                }
+                initial_required_sats += val;
+            }
         }
+        job.total_reward_sats = static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0) + initial_required_sats;
 
         // Decode BIP 34 height from scriptSigHead
         if (!job.script_sig_head.empty()) {

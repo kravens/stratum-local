@@ -23,7 +23,7 @@ endif()
 
 # Dependencies
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(CAPNP REQUIRED IMPORTED_TARGET capnp capnp-rpc kj kj-async kj-http kj-tls)
+pkg_check_modules(CAPNP REQUIRED IMPORTED_TARGET capnp capnp-rpc capnp-json kj kj-async kj-http kj-tls)
 find_package(OpenSSL REQUIRED)
 find_package(Threads REQUIRED)
 
@@ -140,6 +140,8 @@ add_library(stratum_common STATIC
     src/net/tls.cpp
     src/ipc/mining_client.cpp
     src/mining/vardiff.cpp
+    src/proto/json_codec.cpp
+    src/proto/meta_enricher.cpp
 )
 
 target_include_directories(stratum_common PUBLIC

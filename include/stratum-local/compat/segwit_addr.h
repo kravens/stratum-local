@@ -25,6 +25,10 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /** Encode a SegWit address
  *
  *  Out: output:   Pointer to a buffer of size 73 + strlen(hrp) that will be
@@ -109,5 +113,9 @@ bech32_encoding bech32_decode(
     size_t *data_len,
     const char *input
 );
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

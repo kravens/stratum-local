@@ -1,6 +1,8 @@
 #pragma once
 
 #include "stratum-local/common.h"
+#include "stratum-local/proto/json_codec.h"
+#include "stratum-local/proto/meta_enricher.h"
 #include "proto/stratum.capnp.h"
 
 #include <kj/async-io.h>
@@ -11,11 +13,21 @@
 #include <memory>
 #include <atomic>
 #include <functional>
+#include <mutex>
+#include <vector>
+#include <string>
+#include <optional>
 
 namespace stratum_local {
 
+enum class SessionType {
+    CAPNP, // Opcode 0x2 binary
+    JSON   // Opcode 0x1 text
+};
+
 struct WsClientSession {
     uint32_t session_id{0};
+    SessionType type{SessionType::CAPNP};
     std::string user_identity;
     float nominal_hash_rate{0.0f};
     std::string vendor;
@@ -25,13 +37,40 @@ struct WsClientSession {
     kj::WebSocket* ws{nullptr};
 };
 
+struct WsShareResult {
+    stratum::capnp::ShareStatus status{stratum::capnp::ShareStatus::ACCEPTED};
+    std::string reason{"valid-share"};
+    bool block_found{false};
+    std::optional<std::array<uint8_t, 32>> new_target{std::nullopt};
+    double share_diff{1.0};
+    std::string share_hash_rpc;
+};
+
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wnon-virtual-dtor"
 class StratumWsServer final : public kj::HttpService {
 public:
-    explicit StratumWsServer(uint16_t port = 8336);
+    explicit StratumWsServer(uint16_t port = 8338, bool enable_json_mining = false, std::vector<std::string> allowed_origins = {});
     ~StratumWsServer();
 #pragma GCC diagnostic pop
+
+    const kj::HttpHeaderTable& getHeaderTable() const { return *m_header_table; }
+
+    // Configuration
+    void setEnableJsonMining(bool enable) { m_enable_json_mining = enable; }
+    bool isJsonMiningEnabled() const { return m_enable_json_mining; }
+
+    void setAllowedOrigins(std::vector<std::string> origins) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_allowed_origins = std::move(origins);
+    }
+    std::vector<std::string> getAllowedOrigins() const {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_allowed_origins;
+    }
+
+    // Static CSWSH validation
+    static bool isOriginAllowed(kj::StringPtr origin, const std::vector<std::string>& allowed_origins);
 
     // HTTP / WebSocket entry point
     kj::Promise<void> request(
@@ -42,7 +81,7 @@ public:
         Response& response) override;
 
     // Ingest an already upgraded or synthetic WebSocket session
-    kj::Promise<void> acceptSession(kj::Own<kj::WebSocket> ws);
+    kj::Promise<void> acceptSession(kj::Own<kj::WebSocket> ws, SessionType type = SessionType::CAPNP);
 
     // Broadcast a new mining job to all connected active clients
     kj::Promise<void> broadcastMiningJob(const std::vector<uint8_t>& serialized_capnp_job);
@@ -51,42 +90,68 @@ public:
     void queueBroadcast(std::vector<uint8_t> job_bytes);
     void processPendingBroadcasts();
 
-    // Cache latest block template for instant delivery to new registrants
+    // Cache latest block template for instant delivery to new registrants & GET /job.json
     void setCurrentJob(std::vector<uint8_t> job_bytes);
     std::vector<uint8_t> getCurrentJob() const;
 
-    // Optional share submission callback
-    using ShareCallback = std::function<bool(const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<WsClientSession> session)>;
+    void setCurrentJobJson(std::string job_json);
+    std::string getCurrentJobJson() const;
+
+    // Share submission callback
+    using ShareCallback = std::function<WsShareResult(const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<WsClientSession> session)>;
+    using LegacyShareCallback = std::function<bool(const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<WsClientSession> session)>;
+
     void setShareCallback(ShareCallback cb) { m_share_callback = std::move(cb); }
+    void setLegacyShareCallback(LegacyShareCallback cb) { m_legacy_share_callback = std::move(cb); }
 
     // Diagnostic queries
     size_t activeClientCount() const;
+    size_t activeCapnpClientCount() const;
+    size_t activeJsonClientCount() const;
     std::string generatePrometheusMetrics() const;
 
 private:
     uint16_t m_port;
+    bool m_enable_json_mining{false};
+    std::vector<std::string> m_allowed_origins;
     std::atomic<uint64_t> m_next_client_id{1};
 
     kj::HttpHeaderTable::Builder m_header_table_builder;
     kj::HttpHeaderId m_hdr_sec_websocket_protocol;
+    kj::HttpHeaderId m_hdr_origin;
+    kj::HttpHeaderId m_hdr_access_control_allow_origin;
+    kj::HttpHeaderId m_hdr_access_control_allow_methods;
+    kj::HttpHeaderId m_hdr_access_control_allow_headers;
     kj::Own<const kj::HttpHeaderTable> m_header_table;
 
     mutable std::mutex m_mutex;
     std::unordered_map<uint32_t, std::shared_ptr<WsClientSession>> m_sessions;
     std::vector<uint8_t> m_current_job;
+    std::string m_current_job_json;
     std::vector<std::vector<uint8_t>> m_pending_broadcasts;
+    std::vector<std::string> m_pending_json_broadcasts;
     ShareCallback m_share_callback;
+    LegacyShareCallback m_legacy_share_callback;
+
+    JsonTranscoder m_json_transcoder;
+    MetaEnricher m_meta_enricher;
 
     // Handle an individual established WebSocket connection
     kj::Promise<void> handleConnection(kj::Own<kj::WebSocket> ws, uint32_t session_id);
 
-    // Dispatch an incoming binary Cap'n Proto message frame
-    kj::Promise<void> dispatchMessage(
+    // Dispatch binary Cap'n Proto frame (opcode 0x2)
+    kj::Promise<void> dispatchBinaryMessage(
         kj::WebSocket& ws,
         std::shared_ptr<WsClientSession> session,
         kj::ArrayPtr<const kj::byte> bytes);
 
-    // Handlers for individual message types
+    // Dispatch text JSON frame (opcode 0x1)
+    kj::Promise<void> dispatchJsonMessage(
+        kj::WebSocket& ws,
+        std::shared_ptr<WsClientSession> session,
+        kj::StringPtr text);
+
+    // Handlers for Cap'n Proto messages
     kj::Promise<void> handleRegister(
         kj::WebSocket& ws,
         std::shared_ptr<WsClientSession> session,
@@ -96,6 +161,19 @@ private:
         kj::WebSocket& ws,
         std::shared_ptr<WsClientSession> session,
         const stratum::capnp::SubmitShare::Reader& share);
+
+    // Handlers for JSON messages
+    kj::Promise<void> handleRegisterJson(
+        kj::WebSocket& ws,
+        std::shared_ptr<WsClientSession> session,
+        const stratum::capnp::RegisterRequest::Reader& req);
+
+    kj::Promise<void> handleSubmitShareJson(
+        kj::WebSocket& ws,
+        std::shared_ptr<WsClientSession> session,
+        const stratum::capnp::SubmitShare::Reader& share);
 };
+
+using StratumHttpServer = StratumWsServer;
 
 } // namespace stratum_local

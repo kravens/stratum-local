@@ -81,13 +81,14 @@ struct MiningJob {
                                         # (SV1: merkle_branch, SV2: merkle_path)
 
     # --- Decomposed Consensus Coinbase Constraints ---
-    unallocatedRewardSats @9 :UInt64;   # Remaining unallocated satoshis available for miner's payoutOutputs
+    totalRewardSats       @9 :UInt64;   # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
+    unallocatedRewardSats @10 :UInt64;  # Remaining unallocated satoshis available for miner's payoutOutputs
                                         # (Total block subsidy + fees minus sum of values in requiredOutputs)
                                         # If 0: server manages payouts; miner submits empty payoutOutputs
                                         # If > 0: miner specifies payoutOutputs up to this budget
-    scriptSigHead         @10 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
-    witnessReserved       @11 :Data;    # Mandatory BIP 141 32-byte witness commitment reserved value
-    requiredOutputs       @12 :List(Data);
+    scriptSigHead         @11 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
+    witnessReserved       @12 :Data;    # Mandatory BIP 141 32-byte witness commitment reserved value
+    requiredOutputs       @13 :List(Data);
                                         # Mandatory consensus outputs serialized verbatim
                                         # (Contains SegWit commitment: OP_RETURN 0xaa21a9ed..., pool fees, server payouts)
 }

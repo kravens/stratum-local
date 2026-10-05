@@ -1,4 +1,5 @@
 #include "stratum-local/tcp_server.h"
+#include "stratum-local/http_server.h"
 #include "stratum-local/multicast.h"
 #include "stratum-local/tls.h"
 #include "stratum-local/mining_client.h"
@@ -57,6 +58,7 @@ std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
     mjob.setNbits(job.nbits);
     mjob.setMinNtime(job.min_ntime);
     mjob.setHeight(job.height);
+    mjob.setTotalRewardSats(job.total_reward_sats);
     mjob.setUnallocatedRewardSats(static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0));
 
     mjob.setScriptSigHead(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.script_sig_head.data()), job.script_sig_head.size()));
@@ -100,6 +102,9 @@ int main(int argc, char* argv[]) {
                       << "  --tls-port <port>            Direct Framed TCP TLS server port (default: 8337)\n"
                       << "  --tls-cert <path>            Path to TLS certificate PEM file (optional, auto-generated if omitted)\n"
                       << "  --tls-key <path>             Path to TLS private key PEM file (optional, auto-generated if omitted)\n"
+                      << "  --http-port <port>           Companion HTTP / WebSocket server port (default: 8338, 0 disables)\n"
+                      << "  --enable-json-mining         Permit share submissions over /ws/json (default: disabled/broadcast-only)\n"
+                      << "  --allowed-origins <domains>  Comma-separated whitelist of allowed CSWSH origins (e.g. umbrel.lan,example.com)\n"
                       << "  --payout <address>[:spec]    Server payout rule (e.g. bc1q...:100bps, bc1q...:50000sat, bc1q...)\n"
                       << "  --help                       Display this help\n";
             return 0;
@@ -126,6 +131,24 @@ int main(int argc, char* argv[]) {
     std::cout << "  TCP Port                  : " << config.tcp_port << std::endl;
     if (config.enable_tls) {
         std::cout << "  TCP+TLS Port (tcps)       : " << config.tls_port << " (stratum+tcps://)" << std::endl;
+    }
+    if (config.http_port > 0) {
+        std::cout << "  HTTP / WebSockets Port    : " << config.http_port << " (http://, ws://)" << std::endl;
+        std::cout << "    * Binary WebSocket      : /ws/capnp (stratum-local.capnp.v1)" << std::endl;
+        std::cout << "    * JSON WebSocket        : /ws/json (stratum-local.json.v1)" << std::endl;
+        std::cout << "    * REST Job Polling      : /job.json" << std::endl;
+        std::cout << "  JSON Mining Policy        : " << (config.enable_json_mining ? "ENABLED (shares accepted on /ws/json)" : "DISABLED (broadcast-only)") << std::endl;
+        if (!config.allowed_origins.empty()) {
+            std::cout << "  CSWSH Allowed Origins     : localhost, 127.0.0.1, *.local";
+            for (const auto& o : config.allowed_origins) {
+                std::cout << ", " << o;
+            }
+            std::cout << std::endl;
+        } else {
+            std::cout << "  CSWSH Allowed Origins     : localhost, 127.0.0.1, *.local" << std::endl;
+        }
+    } else {
+        std::cout << "  HTTP / WebSockets         : DISABLED" << std::endl;
     }
     if (config.enable_multicast) {
         std::cout << "  UDP Multicast             : ENABLED (" << config.mcast_group << ":" << config.mcast_port << ", TTL=" << static_cast<int>(config.mcast_ttl) << ")" << std::endl;
@@ -159,6 +182,7 @@ int main(int argc, char* argv[]) {
     auto& timer = ioContext.provider->getTimer();
 
     stratum_local::StratumTcpServer tcpServer(config.tcp_port);
+    stratum_local::StratumHttpServer httpServer(config.http_port, config.enable_json_mining, config.allowed_origins);
     stratum_local::MulticastBroadcaster mcast;
     if (config.enable_multicast) {
         if (!mcast.init(config.mcast_group, config.mcast_port, config.mcast_ttl)) {
@@ -184,16 +208,21 @@ int main(int argc, char* argv[]) {
     stratum_local::LruCache<std::string, stratum_local::ScriptValidationEntry> val_cache(config.val_cache_size);
     std::unordered_set<std::string> in_flight_keys;
 
-    // Install share submission routing conforming to BIP Sections 3 & 5
-    tcpServer.setShareCallback([&](const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<stratum_local::ClientSession> session) -> stratum_local::StratumTcpServer::ShareResult {
-        if (!session) {
-            return {stratum::capnp::ShareStatus::OTHER_ERROR, "invalid-session", false};
-        }
-
+    // Shared share submission verification conforming to BIP Sections 3 & 5
+    auto process_share = [&](
+        const stratum::capnp::SubmitShare::Reader& share,
+        uint32_t session_id,
+        const std::string& user_identity,
+        const std::vector<uint8_t>& script_sig_body,
+        std::array<uint8_t, 32>& session_target,
+        stratum_local::VardiffSessionState* vardiff_state,
+        double* out_share_diff = nullptr,
+        std::string* out_share_hash_rpc = nullptr
+    ) -> stratum_local::StratumTcpServer::ShareResult {
         auto vardiff = tcpServer.getVardiffEngine();
         auto reject_share = [&](stratum::capnp::ShareStatus status, const std::string& reason) -> stratum_local::StratumTcpServer::ShareResult {
-            if (vardiff) {
-                vardiff->recordRejectedShare(session->vardiff_state);
+            if (vardiff && vardiff_state) {
+                vardiff->recordRejectedShare(*vardiff_state);
             }
             return {status, reason, false, std::nullopt};
         };
@@ -211,7 +240,7 @@ int main(int argc, char* argv[]) {
 
         // 1. ScriptSig Length Ceiling Check (BIP Section 1 & Section 7.1)
         auto miner_tail = share.getScriptSigTail();
-        size_t script_sig_len = job.script_sig_head.size() + session->script_sig_body.size() + miner_tail.size();
+        size_t script_sig_len = job.script_sig_head.size() + script_sig_body.size() + miner_tail.size();
         if (script_sig_len > 100) {
             return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "scriptsig-too-long");
         }
@@ -265,14 +294,14 @@ int main(int argc, char* argv[]) {
         uint64_t unallocated_reward = static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0);
         if (payout_total_sats > unallocated_reward) {
             std::cout << stratum_local::log_timestamp() << " [SHARE REJECT] #" << share.getShareId()
-                      << " worker=" << session->user_identity
+                      << " worker=" << user_identity
                       << " reward overclaim: claimed=" << payout_total_sats
                       << " available=" << unallocated_reward << std::endl;
             return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "reward-overclaim");
         }
         if (config.disallow_unallocated_funds && payout_total_sats < unallocated_reward) {
             std::cout << stratum_local::log_timestamp() << " [SHARE REJECT] #" << share.getShareId()
-                      << " worker=" << session->user_identity
+                      << " worker=" << user_identity
                       << " unallocated funds prohibited: claimed=" << payout_total_sats
                       << " available=" << unallocated_reward << std::endl;
             return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "unallocated-funds-prohibited");
@@ -282,7 +311,7 @@ int main(int argc, char* argv[]) {
         std::vector<uint8_t> tail_vec(miner_tail.begin(), miner_tail.end());
         auto legacy_cb = stratum_local::assemble_legacy_coinbase(
             job.script_sig_head,
-            session->script_sig_body,
+            script_sig_body,
             tail_vec,
             payout_outputs,
             job.required_outputs
@@ -306,26 +335,26 @@ int main(int argc, char* argv[]) {
         // 7. Verify Proof-of-Work against Worker Target (with grace period) or Global Network Target
         auto net_target = stratum_local::target_from_nbits(job.nbits);
         bool meets_worker = false;
-        if (vardiff) {
-            meets_worker = vardiff->checkShareTarget(session->vardiff_state, header_hash, net_target);
+        if (vardiff && vardiff_state) {
+            meets_worker = vardiff->checkShareTarget(*vardiff_state, header_hash, net_target);
         } else {
-            meets_worker = stratum_local::check_target(header_hash, session->target);
+            meets_worker = stratum_local::check_target(header_hash, session_target);
         }
         bool meets_network = stratum_local::check_target(header_hash, net_target);
         if (!meets_worker && !meets_network) {
             double net_diff = stratum_local::difficulty_from_target(net_target);
             double diff_calc = stratum_local::difficulty_from_target(header_hash);
-            double target_diff = vardiff ? session->vardiff_state.current_difficulty : 1.0;
+            double target_diff = (vardiff && vardiff_state) ? vardiff_state->current_difficulty : stratum_local::difficulty_from_target(session_target);
             bool is_pow_failure = (net_diff >= 1.0) ? (diff_calc < 1.0) : (diff_calc < net_diff * 0.1);
             if (is_pow_failure) {
                 std::cout << stratum_local::log_timestamp() << " [SHARE REJECT] #" << share.getShareId()
-                          << " worker=" << session->user_identity
+                          << " worker=" << user_identity
                           << " PoW failure (share_diff=" << stratum_local::format_difficulty(diff_calc) << " < 1.0 cut-off)" << std::endl;
                 return reject_share(stratum::capnp::ShareStatus::INVALID_POW, "pow-failure");
             }
 
             std::cout << stratum_local::log_timestamp() << " [SHARE REJECT] #" << share.getShareId()
-                      << " worker=" << session->user_identity
+                      << " worker=" << user_identity
                       << " low-difficulty (share_diff=" << stratum_local::format_difficulty(diff_calc) << " < target="
                       << stratum_local::format_difficulty(target_diff) << ")" << std::endl;
             return reject_share(stratum::capnp::ShareStatus::LOW_DIFFICULTY, "low-difficulty");
@@ -334,7 +363,7 @@ int main(int argc, char* argv[]) {
         // 8. Assemble Extended Witness Coinbase for node verification / solution relay
         auto extended_cb = stratum_local::assemble_extended_coinbase(
             job.script_sig_head,
-            session->script_sig_body,
+            script_sig_body,
             tail_vec,
             payout_outputs,
             job.required_outputs,
@@ -374,12 +403,12 @@ int main(int argc, char* argv[]) {
 
         // 10. Check if Share Meets Global Network Target and evaluate Vardiff retarget
         std::optional<std::array<uint8_t, 32>> new_target_opt;
-        if (vardiff) {
-            new_target_opt = vardiff->recordShare(session->vardiff_state, net_target);
+        if (vardiff && vardiff_state) {
+            new_target_opt = vardiff->recordShare(*vardiff_state, net_target);
             if (new_target_opt.has_value()) {
-                session->target = *new_target_opt;
-                std::cout << stratum_local::log_timestamp() << " [VARDIFF] Worker " << session->user_identity << " (session " << session->session_id
-                          << ") retargeted to diff " << stratum_local::format_difficulty(session->vardiff_state.current_difficulty) << std::endl;
+                session_target = *new_target_opt;
+                std::cout << stratum_local::log_timestamp() << " [VARDIFF] Worker " << user_identity << " (session " << session_id
+                          << ") retargeted to diff " << stratum_local::format_difficulty(vardiff_state->current_difficulty) << std::endl;
             }
         }
 
@@ -400,14 +429,28 @@ int main(int argc, char* argv[]) {
         }
 
         double share_diff = stratum_local::difficulty_from_target(header_hash);
-        double target_diff = vardiff ? session->vardiff_state.current_difficulty : 1.0;
+        double target_diff = (vardiff && vardiff_state) ? vardiff_state->current_difficulty : stratum_local::difficulty_from_target(session_target);
+
+        if (out_share_diff) {
+            *out_share_diff = share_diff;
+        }
+        if (out_share_hash_rpc) {
+            std::string rev;
+            rev.reserve(64);
+            for (int i = 31; i >= 0; --i) {
+                char buf[3];
+                snprintf(buf, sizeof(buf), "%02x", header_hash[static_cast<size_t>(i)]);
+                rev.append(buf);
+            }
+            *out_share_hash_rpc = std::move(rev);
+        }
 
         std::string stats_str;
-        if (vardiff) {
-            double rate_h_s = vardiff->getEstimatedHashrate(session->vardiff_state);
-            double conf_margin = vardiff->getConfidenceMarginPct(session->vardiff_state);
-            double luck = vardiff->getBatchLuckPct(session->vardiff_state);
-            double health = vardiff->getStabilityScore(session->vardiff_state);
+        if (vardiff && vardiff_state) {
+            double rate_h_s = vardiff->getEstimatedHashrate(*vardiff_state);
+            double conf_margin = vardiff->getConfidenceMarginPct(*vardiff_state);
+            double luck = vardiff->getBatchLuckPct(*vardiff_state);
+            double health = vardiff->getStabilityScore(*vardiff_state);
 
             std::ostringstream ss;
             ss << " rate=" << stratum_local::format_hashrate(rate_h_s)
@@ -418,7 +461,7 @@ int main(int argc, char* argv[]) {
         }
 
         std::cout << stratum_local::log_timestamp() << " [SHARE ACCEPTED] #" << share.getShareId()
-                  << " worker=" << session->user_identity
+                  << " worker=" << user_identity
                   << " job=" << job_id
                   << " nonce=0x" << std::hex << share.getNonce() << std::dec
                   << " diff=" << stratum_local::format_difficulty(target_diff)
@@ -428,6 +471,23 @@ int main(int argc, char* argv[]) {
                   << std::endl;
 
         return {stratum::capnp::ShareStatus::ACCEPTED, "valid-share", false, new_target_opt};
+    };
+
+    tcpServer.setShareCallback([&](const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<stratum_local::ClientSession> session) -> stratum_local::StratumTcpServer::ShareResult {
+        if (!session) {
+            return {stratum::capnp::ShareStatus::OTHER_ERROR, "invalid-session", false};
+        }
+        return process_share(share, session->session_id, session->user_identity, session->script_sig_body, session->target, &session->vardiff_state);
+    });
+
+    httpServer.setShareCallback([&](const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<stratum_local::WsClientSession> session) -> stratum_local::WsShareResult {
+        if (!session) {
+            return {stratum::capnp::ShareStatus::OTHER_ERROR, "invalid-session", false, std::nullopt, 1.0, ""};
+        }
+        double s_diff = 1.0;
+        std::string s_hash;
+        auto res = process_share(share, session->session_id, session->user_identity, session->script_sig_body, session->target, nullptr, &s_diff, &s_hash);
+        return {res.status, res.reason, res.block_found, res.new_target, s_diff, s_hash};
     });
 
     auto addr = network.parseAddress("0.0.0.0", config.tcp_port).wait(waitScope);
@@ -480,6 +540,21 @@ int main(int argc, char* argv[]) {
 
         std::cout << stratum_local::log_timestamp() << " [NET] Direct Framed TCP+TLS server listening on port "
                   << config.tls_port << " (stratum+tcps://). Ready for secure miners." << std::endl;
+    }
+
+    std::unique_ptr<kj::HttpServer> kjHttpServer;
+    kj::Own<kj::ConnectionReceiver> httpReceiver;
+    kj::Promise<void> httpListenPromise = kj::READY_NOW;
+    if (config.http_port > 0) {
+        auto httpAddr = network.parseAddress("0.0.0.0", config.http_port).wait(waitScope);
+        httpReceiver = httpAddr->listen();
+        kjHttpServer = std::make_unique<kj::HttpServer>(timer, httpServer.getHeaderTable(), httpServer);
+        httpListenPromise = kjHttpServer->listenHttp(*httpReceiver).eagerlyEvaluate([](kj::Exception&& e) {
+            std::cerr << stratum_local::log_timestamp() << " [HTTP ACCEPT ERROR] " << e.getDescription().cStr() << std::endl;
+        });
+
+        std::cout << stratum_local::log_timestamp() << " [NET] Companion HTTP/WS server listening on port "
+                  << config.http_port << " (http://, ws://). Ready for web clients." << std::endl;
     }
 
     // 1. Dedicated Consensus Pre-Validation IPC Thread (validationClient)
@@ -557,7 +632,9 @@ int main(int argc, char* argv[]) {
             if (!config.payouts.empty()) {
                 stratum_local::ServerPayoutPlan plan;
                 std::string err;
-                uint64_t total_sats = static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0);
+                uint64_t total_sats = job.total_reward_sats > 0
+                    ? job.total_reward_sats
+                    : static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0);
                 if (stratum_local::calculate_server_payouts(total_sats, config.payouts, plan, err)) {
                     for (const auto& txout : plan.server_txouts) {
                         job.required_outputs.push_back(txout);
@@ -571,6 +648,9 @@ int main(int argc, char* argv[]) {
 
         auto broadcast_job = [&](const std::vector<uint8_t>& job_bytes) {
             tcpServer.queueBroadcast(job_bytes);
+            if (config.http_port > 0) {
+                httpServer.queueBroadcast(job_bytes);
+            }
             if (mcast.isEnabled()) {
                 mcast.broadcastJob(job_bytes);
             }
@@ -751,6 +831,9 @@ int main(int argc, char* argv[]) {
 
     while (g_running.load()) {
         tcpServer.processPendingBroadcasts();
+        if (config.http_port > 0) {
+            httpServer.processPendingBroadcasts();
+        }
 
         // Drive the event loop via epoll_wait: wakes up immediately in microseconds
         // when any socket I/O arrives, or after at most 10ms if completely idle.

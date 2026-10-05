@@ -4,88 +4,277 @@
 #include <kj/debug.h>
 #include <sstream>
 #include <iostream>
+#include <algorithm>
+#include <cctype>
 
 namespace stratum_local {
 
-StratumWsServer::StratumWsServer(uint16_t port)
+StratumWsServer::StratumWsServer(uint16_t port, bool enable_json_mining, std::vector<std::string> allowed_origins)
     : m_port(port),
+      m_enable_json_mining(enable_json_mining),
+      m_allowed_origins(std::move(allowed_origins)),
       m_hdr_sec_websocket_protocol(m_header_table_builder.add("Sec-WebSocket-Protocol")),
+      m_hdr_origin(m_header_table_builder.add("Origin")),
+      m_hdr_access_control_allow_origin(m_header_table_builder.add("Access-Control-Allow-Origin")),
+      m_hdr_access_control_allow_methods(m_header_table_builder.add("Access-Control-Allow-Methods")),
+      m_hdr_access_control_allow_headers(m_header_table_builder.add("Access-Control-Allow-Headers")),
       m_header_table(m_header_table_builder.build()) {}
 
 StratumWsServer::~StratumWsServer() = default;
 
+bool StratumWsServer::isOriginAllowed(kj::StringPtr origin_ptr, const std::vector<std::string>& allowed_origins) {
+    if (origin_ptr == nullptr || origin_ptr.size() == 0) {
+        return true; // No Origin header (CLI, curl, native tools) -> Allowed
+    }
+
+    std::string origin(origin_ptr.cStr(), origin_ptr.size());
+
+    // Extract scheme: "http://" or "https://"
+    std::string_view host_port;
+    if (origin.starts_with("http://")) {
+        host_port = std::string_view(origin).substr(7);
+    } else if (origin.starts_with("https://")) {
+        host_port = std::string_view(origin).substr(8);
+    } else {
+        return false;
+    }
+
+    // Extract host (handle IPv6 bracket notation [::1] and optional port)
+    std::string_view host;
+    if (host_port.starts_with("[")) {
+        size_t close_bracket = host_port.find(']');
+        if (close_bracket == std::string_view::npos) {
+            return false;
+        }
+        host = host_port.substr(0, close_bracket + 1);
+    } else {
+        size_t colon_pos = host_port.find(':');
+        if (colon_pos != std::string_view::npos) {
+            host = host_port.substr(0, colon_pos);
+        } else {
+            size_t slash_pos = host_port.find('/');
+            if (slash_pos != std::string_view::npos) {
+                host = host_port.substr(0, slash_pos);
+            } else {
+                host = host_port;
+            }
+        }
+    }
+
+    std::string host_lower(host);
+    std::transform(host_lower.begin(), host_lower.end(), host_lower.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+
+    // 1. Loopback addresses
+    if (host_lower == "localhost" || host_lower == "127.0.0.1" || host_lower == "[::1]") {
+        return true;
+    }
+
+    // 2. Local mDNS domains
+    if (host_lower == "local" || host_lower.ends_with(".local")) {
+        return true;
+    }
+
+    // 3. User-configured allowed origins
+    for (const auto& allowed : allowed_origins) {
+        if (allowed.empty()) continue;
+
+        std::string allowed_lower = allowed;
+        std::transform(allowed_lower.begin(), allowed_lower.end(), allowed_lower.begin(), [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+
+        if (origin == allowed || host_lower == allowed_lower) {
+            return true;
+        }
+
+        if (allowed_lower.starts_with("*.")) {
+            std::string suffix = allowed_lower.substr(1);
+            if (host_lower.ends_with(suffix)) {
+                return true;
+            }
+        } else if (allowed_lower.starts_with(".")) {
+            if (host_lower.ends_with(allowed_lower)) {
+                return true;
+            }
+        } else {
+            if (host_lower.ends_with("." + allowed_lower)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 kj::Promise<void> StratumWsServer::request(
-    kj::HttpMethod /*method*/,
+    kj::HttpMethod method,
     kj::StringPtr url,
     const kj::HttpHeaders& headers,
     kj::AsyncInputStream& /*requestBody*/,
     Response& response) {
 
-    // 1. Handle WebSocket Upgrade Handshake
-    std::cout << "[WS_SERVER] HTTP Request: " << url.cStr() << " isWebSocket=" << headers.isWebSocket() << std::endl;
+    // 1. Handle WebSocket Upgrade Handshakes
     if (headers.isWebSocket()) {
+        auto origin = headers.get(m_hdr_origin);
         auto subprotocol = headers.get(m_hdr_sec_websocket_protocol);
-        bool protocol_matched = false;
-        std::string selected_protocol = "stratum-local.capnp.v1";
 
-        KJ_IF_MAYBE(proto, subprotocol) {
-            std::string_view sv(proto->cStr(), proto->size());
-            if (sv.find("stratum-local.capnp.v1") != std::string_view::npos) {
-                selected_protocol = "stratum-local.capnp.v1";
-                protocol_matched = true;
+        if (url == "/ws/json") {
+            // CSWSH Origin Validation for /ws/json
+            KJ_IF_MAYBE(orig, origin) {
+                if (!isOriginAllowed(*orig, m_allowed_origins)) {
+                    return response.sendError(403, "Forbidden: Cross-Site WebSocket Hijacking (CSWSH) protection rejected Origin", *m_header_table);
+                }
             }
+
+            std::string selected_protocol = "stratum-local.json.v1";
+            KJ_IF_MAYBE(proto, subprotocol) {
+                std::string_view sv(proto->cStr(), proto->size());
+                if (sv.find("stratum-local.json.v1") == std::string_view::npos) {
+                    return response.sendError(400, "Bad Request: Sec-WebSocket-Protocol stratum-local.json.v1 required on /ws/json", *m_header_table);
+                }
+            }
+
+            kj::HttpHeaders resp_headers(*m_header_table);
+            resp_headers.set(m_hdr_sec_websocket_protocol, selected_protocol);
+            auto ws = response.acceptWebSocket(resp_headers);
+            return acceptSession(kj::mv(ws), SessionType::JSON);
         }
 
-        if (!protocol_matched) {
-            // Reject WebSocket if required subprotocol is not proposed
-            std::cout << "[WS_SERVER] Subprotocol mismatch!" << std::endl;
-            return response.sendError(400, "Bad Request: Sec-WebSocket-Protocol stratum-local.capnp.v1 required", *m_header_table);
+        if (url == "/ws/capnp") {
+            std::string selected_protocol = "stratum-local.capnp.v1";
+            KJ_IF_MAYBE(proto, subprotocol) {
+                std::string_view sv(proto->cStr(), proto->size());
+                if (sv.find("stratum-local.capnp.v1") == std::string_view::npos) {
+                    return response.sendError(400, "Bad Request: Sec-WebSocket-Protocol stratum-local.capnp.v1 required on /ws/capnp", *m_header_table);
+                }
+            }
+
+            kj::HttpHeaders resp_headers(*m_header_table);
+            resp_headers.set(m_hdr_sec_websocket_protocol, selected_protocol);
+            auto ws = response.acceptWebSocket(resp_headers);
+            return acceptSession(kj::mv(ws), SessionType::CAPNP);
         }
 
-        // Accept WebSocket upgrade
-        kj::HttpHeaders resp_headers(*m_header_table);
-        resp_headers.set(m_hdr_sec_websocket_protocol, selected_protocol);
-        auto ws = response.acceptWebSocket(resp_headers);
-        std::cout << "[WS_SERVER] WebSocket upgrade accepted!" << std::endl;
-        return acceptSession(kj::mv(ws));
+        if (url == "/" || url == "") {
+            KJ_IF_MAYBE(proto, subprotocol) {
+                std::string_view sv(proto->cStr(), proto->size());
+                if (sv.find("stratum-local.json.v1") != std::string_view::npos) {
+                    KJ_IF_MAYBE(orig, origin) {
+                        if (!isOriginAllowed(*orig, m_allowed_origins)) {
+                            return response.sendError(403, "Forbidden: CSWSH protection rejected Origin", *m_header_table);
+                        }
+                    }
+                    kj::HttpHeaders resp_headers(*m_header_table);
+                    resp_headers.set(m_hdr_sec_websocket_protocol, "stratum-local.json.v1");
+                    auto ws = response.acceptWebSocket(resp_headers);
+                    return acceptSession(kj::mv(ws), SessionType::JSON);
+                }
+                if (sv.find("stratum-local.capnp.v1") != std::string_view::npos) {
+                    kj::HttpHeaders resp_headers(*m_header_table);
+                    resp_headers.set(m_hdr_sec_websocket_protocol, "stratum-local.capnp.v1");
+                    auto ws = response.acceptWebSocket(resp_headers);
+                    return acceptSession(kj::mv(ws), SessionType::CAPNP);
+                }
+                return response.sendError(400, "Bad Request: Unsupported Sec-WebSocket-Protocol", *m_header_table);
+            }
+
+            // Default to binary Cap'n Proto when no subprotocol specified on root
+            kj::HttpHeaders resp_headers(*m_header_table);
+            resp_headers.set(m_hdr_sec_websocket_protocol, "stratum-local.capnp.v1");
+            auto ws = response.acceptWebSocket(resp_headers);
+            return acceptSession(kj::mv(ws), SessionType::CAPNP);
+        }
+
+        return response.sendError(404, "Not Found: Invalid WebSocket endpoint", *m_header_table);
     }
 
-    // 2. HTTP Route: Prometheus Metrics (/metrics)
-    if (url == "/metrics" || url.startsWith("/metrics?")) {
-        std::string metrics = generatePrometheusMetrics();
+    // 2. CORS Preflight (OPTIONS)
+    if (method == kj::HttpMethod::OPTIONS) {
         kj::HttpHeaders resp_headers(*m_header_table);
-        resp_headers.set(kj::HttpHeaderId::CONTENT_TYPE, "text/plain; version=0.0.4");
-        auto out = response.send(200, "OK", resp_headers, metrics.size());
-        return out->write(metrics.data(), metrics.size());
+        resp_headers.set(m_hdr_access_control_allow_origin, "*");
+        resp_headers.set(m_hdr_access_control_allow_methods, "GET, OPTIONS");
+        resp_headers.set(m_hdr_access_control_allow_headers, "*");
+        auto out = response.send(204, "No Content", resp_headers, static_cast<uint64_t>(0));
+        return kj::READY_NOW;
     }
 
-    // 3. HTTP Route: Status JSON (/)
-    std::ostringstream json;
-    json << "{\n"
-         << "  \"service\": \"stratum-locald\",\n"
-         << "  \"version\": \"0.1.0\",\n"
-         << "  \"protocol\": \"stratum-local.capnp.v1\",\n"
-         << "  \"active_clients\": " << m_sessions.size() << "\n"
-         << "}\n";
-    std::string json_str = json.str();
+    // 3. HTTP GET Routes
+    if (method == kj::HttpMethod::GET) {
+        // A. Candidate Block Template REST Polling (/job.json)
+        if (url == "/job.json" || url.startsWith("/job.json?")) {
+            std::string job_json;
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                job_json = m_current_job_json;
+            }
+            if (job_json.empty()) {
+                job_json = "{}";
+            }
 
-    kj::HttpHeaders resp_headers(*m_header_table);
-    resp_headers.set(kj::HttpHeaderId::CONTENT_TYPE, "application/json");
-    auto out = response.send(200, "OK", resp_headers, json_str.size());
-    return out->write(json_str.data(), json_str.size());
+            kj::HttpHeaders resp_headers(*m_header_table);
+            resp_headers.set(kj::HttpHeaderId::CONTENT_TYPE, "application/json");
+            resp_headers.set(m_hdr_access_control_allow_origin, "*");
+            auto out = response.send(200, "OK", resp_headers, static_cast<uint64_t>(job_json.size()));
+            auto slice = kj::arrayPtr(job_json.data(), job_json.size());
+            return out->write(slice.begin(), slice.size()).attach(kj::mv(out), kj::mv(job_json));
+        }
+
+        // B. Prometheus Observability Metrics (/metrics)
+        if (url == "/metrics" || url.startsWith("/metrics?")) {
+            std::string metrics = generatePrometheusMetrics();
+            kj::HttpHeaders resp_headers(*m_header_table);
+            resp_headers.set(kj::HttpHeaderId::CONTENT_TYPE, "text/plain; version=0.0.4");
+            auto out = response.send(200, "OK", resp_headers, static_cast<uint64_t>(metrics.size()));
+            auto slice = kj::arrayPtr(metrics.data(), metrics.size());
+            return out->write(slice.begin(), slice.size()).attach(kj::mv(out), kj::mv(metrics));
+        }
+
+        // C. Service Status (/ or /status)
+        if (url == "/" || url == "/status") {
+            size_t count = activeClientCount();
+            size_t capnp = activeCapnpClientCount();
+            size_t json_c = activeJsonClientCount();
+            std::ostringstream json;
+            json << "{\n"
+                 << "  \"service\": \"stratum-locald\",\n"
+                 << "  \"version\": \"0.1.0\",\n"
+                 << "  \"protocol\": \"stratum-local.capnp.v1\",\n"
+                 << "  \"json_protocol\": \"stratum-local.json.v1\",\n"
+                 << "  \"active_clients\": " << count << ",\n"
+                 << "  \"active_capnp_clients\": " << capnp << ",\n"
+                 << "  \"active_json_clients\": " << json_c << ",\n"
+                 << "  \"json_mining_enabled\": " << (m_enable_json_mining ? "true" : "false") << "\n"
+                 << "}\n";
+            std::string json_str = json.str();
+
+            kj::HttpHeaders resp_headers(*m_header_table);
+            resp_headers.set(kj::HttpHeaderId::CONTENT_TYPE, "application/json");
+            resp_headers.set(m_hdr_access_control_allow_origin, "*");
+            auto out = response.send(200, "OK", resp_headers, static_cast<uint64_t>(json_str.size()));
+            auto slice = kj::arrayPtr(json_str.data(), json_str.size());
+            return out->write(slice.begin(), slice.size()).attach(kj::mv(out), kj::mv(json_str));
+        }
+
+        return response.sendError(404, "Not Found", *m_header_table);
+    }
+
+    return response.sendError(405, "Method Not Allowed", *m_header_table);
 }
 
-kj::Promise<void> StratumWsServer::acceptSession(kj::Own<kj::WebSocket> ws) {
+kj::Promise<void> StratumWsServer::acceptSession(kj::Own<kj::WebSocket> ws, SessionType type) {
     uint64_t client_num = m_next_client_id.fetch_add(1);
     auto session = std::make_shared<WsClientSession>();
     session->session_id = static_cast<uint32_t>(client_num);
+    session->type = type;
 
     uint8_t prefix_buf[16] = {0};
     size_t prefix_len = encode_varint7(client_num, prefix_buf);
     session->script_sig_body.assign(prefix_buf, prefix_buf + prefix_len);
 
     std::fill(session->target.begin(), session->target.end(), 0x00);
-    session->target[30] = 0x01; // initial share target
+    session->target[30] = 0x01; // Initial share target
 
     uint32_t sid = session->session_id;
     {
@@ -117,12 +306,23 @@ kj::Promise<void> StratumWsServer::handleConnection(kj::Own<kj::WebSocket> ws, u
         kj::Promise<void> loop() {
             return ws->receive(65536).then([this](kj::WebSocket::Message msg) mutable -> kj::Promise<void> {
                 if (msg.is<kj::Array<kj::byte>>()) {
-                    auto& array = msg.get<kj::Array<kj::byte>>();
-                    return server->dispatchMessage(*ws, session, array.asPtr()).then([this]() {
-                        return loop();
-                    });
+                    if (session->type == SessionType::CAPNP) {
+                        auto& array = msg.get<kj::Array<kj::byte>>();
+                        return server->dispatchBinaryMessage(*ws, session, array.asPtr()).then([this]() {
+                            return loop();
+                        });
+                    } else {
+                        return ws->close(1003, "Binary frames unsupported on JSON endpoint; connect to /ws/capnp");
+                    }
                 } else if (msg.is<kj::String>()) {
-                    return ws->close(1003, "Text frames unsupported; use binary Cap'n Proto frames.");
+                    if (session->type == SessionType::JSON) {
+                        auto& text = msg.get<kj::String>();
+                        return server->dispatchJsonMessage(*ws, session, text).then([this]() {
+                            return loop();
+                        });
+                    } else {
+                        return ws->close(1003, "Text frames unsupported on binary endpoint; use binary Cap'n Proto frames or connect to /ws/json");
+                    }
                 } else if (msg.is<kj::WebSocket::Close>()) {
                     return kj::READY_NOW;
                 }
@@ -142,12 +342,11 @@ kj::Promise<void> StratumWsServer::handleConnection(kj::Own<kj::WebSocket> ws, u
     }).attach(kj::mv(state));
 }
 
-kj::Promise<void> StratumWsServer::dispatchMessage(
+kj::Promise<void> StratumWsServer::dispatchBinaryMessage(
     kj::WebSocket& ws,
     std::shared_ptr<WsClientSession> session,
     kj::ArrayPtr<const kj::byte> bytes) {
 
-    // Cap'n Proto requires word-aligned slices (8-byte boundary)
     if (bytes.size() % sizeof(capnp::word) != 0) {
         return ws.close(1002, "Message size must be a multiple of 8 bytes");
     }
@@ -164,11 +363,37 @@ kj::Promise<void> StratumWsServer::dispatchMessage(
             case stratum::capnp::StratumMessage::SUBMIT_SHARE:
                 return handleSubmitShare(ws, session, stratum_msg.getSubmitShare());
             default:
-                // Ignore unhandled messages for forward compatibility
                 return kj::READY_NOW;
         }
     } catch (const kj::Exception&) {
         return ws.close(1002, "Malformed Cap'n Proto message");
+    }
+}
+
+kj::Promise<void> StratumWsServer::dispatchJsonMessage(
+    kj::WebSocket& ws,
+    std::shared_ptr<WsClientSession> session,
+    kj::StringPtr text) {
+
+    ::capnp::MallocMessageBuilder msgBuilder;
+    auto root = msgBuilder.initRoot<stratum::capnp::StratumMessage>();
+
+    try {
+        m_json_transcoder.decodeMessage(kj::arrayPtr(text.cStr(), text.size()), root);
+    } catch (const kj::Exception&) {
+        return ws.close(1007, "Invalid JSON StratumMessage payload");
+    }
+
+    switch (root.asReader().which()) {
+        case stratum::capnp::StratumMessage::REGISTER_REQUEST:
+            return handleRegisterJson(ws, session, root.asReader().getRegisterRequest());
+        case stratum::capnp::StratumMessage::SUBMIT_SHARE:
+            if (!m_enable_json_mining) {
+                return ws.close(1008, "JSON mining disabled; use binary transport");
+            }
+            return handleSubmitShareJson(ws, session, root.asReader().getSubmitShare());
+        default:
+            return kj::READY_NOW;
     }
 }
 
@@ -181,7 +406,6 @@ kj::Promise<void> StratumWsServer::handleRegister(
     session->nominal_hash_rate = req.getNominalHashRate();
     session->vendor = req.getVendor().cStr();
 
-    // Construct RegisterResponse conforming to bip-stratum-local
     capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
     auto resp = root.initRegisterResponse();
@@ -196,7 +420,6 @@ kj::Promise<void> StratumWsServer::handleRegister(
     auto flat = capnp::messageToFlatArray(msg);
     auto send_resp = ws.send(flat.asBytes()).attach(kj::mv(flat));
 
-    // Deliver cached candidate template immediately upon registration
     std::vector<uint8_t> current_job;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -212,6 +435,47 @@ kj::Promise<void> StratumWsServer::handleRegister(
     return send_resp;
 }
 
+kj::Promise<void> StratumWsServer::handleRegisterJson(
+    kj::WebSocket& ws,
+    std::shared_ptr<WsClientSession> session,
+    const stratum::capnp::RegisterRequest::Reader& req) {
+
+    session->user_identity = req.getUserIdentity().cStr();
+    session->nominal_hash_rate = req.getNominalHashRate();
+    session->vendor = req.getVendor().cStr();
+
+    capnp::MallocMessageBuilder msg;
+    auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+    auto resp = root.initRegisterResponse();
+
+    resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
+    resp.setReason("Stratum Local JSON Companion v0.1.0");
+    resp.setSessionId(session->session_id);
+    resp.setScriptSigBody(capnp::Data::Reader(session->script_sig_body.data(), session->script_sig_body.size()));
+    resp.setInitialTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
+    resp.setMaxScriptSigLen(100);
+
+    kj::String base_json = m_json_transcoder.encodeMessage(root.asReader());
+    std::string enriched_json = m_meta_enricher.enrichMessage(root.asReader(), std::string(base_json.cStr(), base_json.size()));
+
+    kj::ArrayPtr<const char> json_slice(enriched_json.data(), enriched_json.size());
+    auto send_resp = ws.send(json_slice).attach(kj::mv(enriched_json));
+
+    std::string current_job_json;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        current_job_json = m_current_job_json;
+    }
+    if (!current_job_json.empty()) {
+        return send_resp.then([&ws, job = std::move(current_job_json)]() mutable {
+            kj::ArrayPtr<const char> slice(job.data(), job.size());
+            return ws.send(slice).attach(kj::mv(job));
+        });
+    }
+
+    return send_resp;
+}
+
 kj::Promise<void> StratumWsServer::handleSubmitShare(
     kj::WebSocket& ws,
     std::shared_ptr<WsClientSession> session,
@@ -220,11 +484,14 @@ kj::Promise<void> StratumWsServer::handleSubmitShare(
     bool accepted = true;
     bool block_found = false;
     if (m_share_callback) {
-        accepted = m_share_callback(share, session);
+        auto res = m_share_callback(share, session);
+        accepted = (res.status == stratum::capnp::ShareStatus::ACCEPTED);
+        block_found = res.block_found;
+    } else if (m_legacy_share_callback) {
+        accepted = m_legacy_share_callback(share, session);
         block_found = accepted;
     }
 
-    // Reconstruct response
     capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
     auto resp = root.initShareResponse();
@@ -239,9 +506,67 @@ kj::Promise<void> StratumWsServer::handleSubmitShare(
     return ws.send(flat.asBytes()).attach(kj::mv(flat));
 }
 
+kj::Promise<void> StratumWsServer::handleSubmitShareJson(
+    kj::WebSocket& ws,
+    std::shared_ptr<WsClientSession> session,
+    const stratum::capnp::SubmitShare::Reader& share) {
+
+    bool accepted = true;
+    bool block_found = false;
+    std::string share_hash_rpc;
+
+    if (m_share_callback) {
+        auto res = m_share_callback(share, session);
+        accepted = (res.status == stratum::capnp::ShareStatus::ACCEPTED);
+        block_found = res.block_found;
+        share_hash_rpc = res.share_hash_rpc;
+    } else if (m_legacy_share_callback) {
+        accepted = m_legacy_share_callback(share, session);
+        block_found = accepted;
+    }
+
+    capnp::MallocMessageBuilder msg;
+    auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+    auto resp = root.initShareResponse();
+
+    resp.setShareId(share.getShareId());
+    resp.setJobId(share.getJobId());
+    resp.setStatus(accepted ? stratum::capnp::ShareStatus::ACCEPTED : stratum::capnp::ShareStatus::LOW_DIFFICULTY);
+    resp.setReason(accepted ? "valid-share" : "low-difficulty");
+    resp.setBlockFound(block_found);
+
+    kj::String base_json = m_json_transcoder.encodeMessage(root.asReader());
+    std::string enriched_json = m_meta_enricher.enrichShareResponseJson(
+        resp,
+        std::string(base_json.cStr(), base_json.size()),
+        share_hash_rpc
+    );
+
+    kj::ArrayPtr<const char> slice(enriched_json.data(), enriched_json.size());
+    return ws.send(slice).attach(kj::mv(enriched_json));
+}
+
 void StratumWsServer::setCurrentJob(std::vector<uint8_t> job_bytes) {
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_current_job = std::move(job_bytes);
+    m_current_job = job_bytes;
+
+    if (job_bytes.size() % sizeof(capnp::word) == 0 && !job_bytes.empty()) {
+        kj::ArrayPtr<const capnp::word> words(
+            reinterpret_cast<const capnp::word*>(job_bytes.data()),
+            job_bytes.size() / sizeof(capnp::word)
+        );
+        try {
+            capnp::FlatArrayMessageReader reader(words);
+            auto stratum_msg = reader.getRoot<stratum::capnp::StratumMessage>();
+            if (stratum_msg.isMiningJob()) {
+                kj::String base_json = m_json_transcoder.encodeMessage(stratum_msg);
+                m_current_job_json = m_meta_enricher.enrichMiningJobJson(
+                    stratum_msg.getMiningJob(),
+                    std::string(base_json.cStr(), base_json.size())
+                );
+            }
+        } catch (...) {}
+    }
 }
 
 std::vector<uint8_t> StratumWsServer::getCurrentJob() const {
@@ -249,26 +574,65 @@ std::vector<uint8_t> StratumWsServer::getCurrentJob() const {
     return m_current_job;
 }
 
+void StratumWsServer::setCurrentJobJson(std::string job_json) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_current_job_json = std::move(job_json);
+}
+
+std::string StratumWsServer::getCurrentJobJson() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_current_job_json;
+}
+
 void StratumWsServer::queueBroadcast(std::vector<uint8_t> job_bytes) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_current_job = job_bytes;
-    m_pending_broadcasts.push_back(std::move(job_bytes));
+    m_pending_broadcasts.push_back(job_bytes);
+
+    if (job_bytes.size() % sizeof(capnp::word) == 0 && !job_bytes.empty()) {
+        kj::ArrayPtr<const capnp::word> words(
+            reinterpret_cast<const capnp::word*>(job_bytes.data()),
+            job_bytes.size() / sizeof(capnp::word)
+        );
+        try {
+            capnp::FlatArrayMessageReader reader(words);
+            auto stratum_msg = reader.getRoot<stratum::capnp::StratumMessage>();
+            if (stratum_msg.isMiningJob()) {
+                kj::String base_json = m_json_transcoder.encodeMessage(stratum_msg);
+                m_current_job_json = m_meta_enricher.enrichMiningJobJson(
+                    stratum_msg.getMiningJob(),
+                    std::string(base_json.cStr(), base_json.size())
+                );
+                m_pending_json_broadcasts.push_back(m_current_job_json);
+            }
+        } catch (...) {}
+    }
 }
 
 void StratumWsServer::processPendingBroadcasts() {
-    std::vector<std::vector<uint8_t>> pending;
+    std::vector<std::vector<uint8_t>> pending_capnp;
+    std::vector<std::string> pending_json;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_pending_broadcasts.empty()) return;
-        pending = std::move(m_pending_broadcasts);
+        if (m_pending_broadcasts.empty() && m_pending_json_broadcasts.empty()) return;
+        pending_capnp = std::move(m_pending_broadcasts);
         m_pending_broadcasts.clear();
+        pending_json = std::move(m_pending_json_broadcasts);
+        m_pending_json_broadcasts.clear();
     }
-    for (const auto& job : pending) {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        for (auto& [sid, session] : m_sessions) {
-            (void)sid;
-            if (session->ws != nullptr) {
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (auto& [sid, session] : m_sessions) {
+        (void)sid;
+        if (session->ws == nullptr) continue;
+        if (session->type == SessionType::CAPNP) {
+            for (const auto& job : pending_capnp) {
                 kj::ArrayPtr<const kj::byte> slice(reinterpret_cast<const kj::byte*>(job.data()), job.size());
+                session->ws->send(slice).detach([](kj::Exception&&) {});
+            }
+        } else if (session->type == SessionType::JSON) {
+            for (const auto& json_str : pending_json) {
+                kj::ArrayPtr<const char> slice(json_str.data(), json_str.size());
                 session->ws->send(slice).detach([](kj::Exception&&) {});
             }
         }
@@ -276,18 +640,33 @@ void StratumWsServer::processPendingBroadcasts() {
 }
 
 kj::Promise<void> StratumWsServer::broadcastMiningJob(const std::vector<uint8_t>& serialized_capnp_job) {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    m_current_job = serialized_capnp_job;
+    queueBroadcast(serialized_capnp_job);
+
+    std::vector<uint8_t> job_copy = serialized_capnp_job;
+    std::string json_copy;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        json_copy = m_current_job_json;
+    }
 
     kj::Vector<kj::Promise<void>> sends;
-    for (auto& [sid, session] : m_sessions) {
-        (void)sid;
-        if (session->ws != nullptr) {
-            kj::ArrayPtr<const kj::byte> slice(reinterpret_cast<const kj::byte*>(serialized_capnp_job.data()), serialized_capnp_job.size());
-            sends.add(session->ws->send(slice));
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (auto& [sid, session] : m_sessions) {
+            (void)sid;
+            if (session->ws != nullptr) {
+                if (session->type == SessionType::CAPNP) {
+                    kj::ArrayPtr<const kj::byte> slice(reinterpret_cast<const kj::byte*>(job_copy.data()), job_copy.size());
+                    sends.add(session->ws->send(slice));
+                } else if (session->type == SessionType::JSON && !json_copy.empty()) {
+                    kj::ArrayPtr<const char> slice(json_copy.data(), json_copy.size());
+                    sends.add(session->ws->send(slice));
+                }
+            }
         }
     }
-    return kj::joinPromises(sends.releaseAsArray());
+
+    return kj::joinPromises(sends.releaseAsArray()).attach(kj::mv(job_copy), kj::mv(json_copy));
 }
 
 size_t StratumWsServer::activeClientCount() const {
@@ -295,12 +674,40 @@ size_t StratumWsServer::activeClientCount() const {
     return m_sessions.size();
 }
 
+size_t StratumWsServer::activeCapnpClientCount() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    size_t count = 0;
+    for (const auto& [id, s] : m_sessions) {
+        (void)id;
+        if (s->type == SessionType::CAPNP) count++;
+    }
+    return count;
+}
+
+size_t StratumWsServer::activeJsonClientCount() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    size_t count = 0;
+    for (const auto& [id, s] : m_sessions) {
+        (void)id;
+        if (s->type == SessionType::JSON) count++;
+    }
+    return count;
+}
+
 std::string StratumWsServer::generatePrometheusMetrics() const {
-    size_t count = activeClientCount();
+    size_t total = activeClientCount();
+    size_t capnp = activeCapnpClientCount();
+    size_t json_c = activeJsonClientCount();
     std::ostringstream oss;
     oss << "# HELP stratum_local_connected_clients Number of active connected WebSocket miners\n"
         << "# TYPE stratum_local_connected_clients gauge\n"
-        << "stratum_local_connected_clients " << count << "\n";
+        << "stratum_local_connected_clients " << total << "\n"
+        << "# HELP stratum_local_connected_capnp_clients Number of active binary Cap'n Proto WebSocket miners\n"
+        << "# TYPE stratum_local_connected_capnp_clients gauge\n"
+        << "stratum_local_connected_capnp_clients " << capnp << "\n"
+        << "# HELP stratum_local_connected_json_clients Number of active JSON WebSocket observability clients\n"
+        << "# TYPE stratum_local_connected_json_clients gauge\n"
+        << "stratum_local_connected_json_clients " << json_c << "\n";
     return oss.str();
 }
 

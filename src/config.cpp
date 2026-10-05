@@ -344,6 +344,19 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                 } else if (key == "tls_key" || key == "tls_key_path") {
                     config.tls_key_path = val;
                     config.enable_tls = true;
+                } else if (key == "http_port") {
+                    config.http_port = static_cast<uint16_t>(std::stoi(val));
+                } else if (key == "enable_json_mining") {
+                    config.enable_json_mining = (val == "true" || val == "1" || val == "yes");
+                } else if (key == "allowed_origins") {
+                    std::stringstream ss(val);
+                    std::string item;
+                    while (std::getline(ss, item, ',')) {
+                        std::string trimmed_item = trim(item);
+                        if (!trimmed_item.empty()) {
+                            config.allowed_origins.push_back(trimmed_item);
+                        }
+                    }
                 } else if (key == "payout" || key == "payout_address") {
                     PayoutRule rule;
                     if (!parse_payout_rule(val, rule, err_msg)) {
@@ -454,6 +467,34 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                 return false;
             }
             config.payouts.push_back(std::move(rule));
+        } else if (arg == "--http-port" && i + 1 < argc) {
+            config.http_port = static_cast<uint16_t>(std::stoi(argv[++i]));
+        } else if (arg.rfind("--http-port=", 0) == 0) {
+            config.http_port = static_cast<uint16_t>(std::stoi(arg.substr(12)));
+        } else if (arg == "--enable-json-mining") {
+            config.enable_json_mining = true;
+        } else if (arg == "--no-json-mining" || arg == "--disable-json-mining") {
+            config.enable_json_mining = false;
+        } else if (arg == "--allowed-origins" && i + 1 < argc) {
+            std::string list = argv[++i];
+            std::stringstream ss(list);
+            std::string item;
+            while (std::getline(ss, item, ',')) {
+                std::string trimmed_item = trim(item);
+                if (!trimmed_item.empty()) {
+                    config.allowed_origins.push_back(trimmed_item);
+                }
+            }
+        } else if (arg.rfind("--allowed-origins=", 0) == 0) {
+            std::string list = arg.substr(18);
+            std::stringstream ss(list);
+            std::string item;
+            while (std::getline(ss, item, ',')) {
+                std::string trimmed_item = trim(item);
+                if (!trimmed_item.empty()) {
+                    config.allowed_origins.push_back(trimmed_item);
+                }
+            }
         }
     }
 

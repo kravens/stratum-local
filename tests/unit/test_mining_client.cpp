@@ -69,7 +69,14 @@ protected:
         cb.setBlockRewardRemaining(312500000LL);
 
         auto req_outs = cb.initRequiredOutputs(1);
-        std::vector<uint8_t> segwit_out(38, 0x55);
+        std::vector<uint8_t> segwit_out(38, 0x00); // 0 satoshis for SegWit commitment
+        segwit_out[8] = 0x26; // script length 38
+        segwit_out[9] = 0x6a; // OP_RETURN
+        segwit_out[10] = 0x24; // OP_PUSHBYTES_36
+        segwit_out[11] = 0xaa;
+        segwit_out[12] = 0x21;
+        segwit_out[13] = 0xa9;
+        segwit_out[14] = 0xed;
         req_outs.set(0, kj::arrayPtr(reinterpret_cast<const capnp::byte*>(segwit_out.data()), segwit_out.size()));
 
         return kj::READY_NOW;
@@ -183,6 +190,7 @@ void test_mining_client_ipc_flow() {
     assert(job.height == 840000);
     assert(job.version == 0x20000000);
     assert(job.block_reward_remaining == 312500000LL);
+    assert(job.total_reward_sats == 312500000ULL);
     assert(job.required_outputs.size() == 1);
     assert(job.required_outputs[0].size() == 38);
     assert(job.merkle_path.size() == 2);

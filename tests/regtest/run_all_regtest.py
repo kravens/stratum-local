@@ -14,6 +14,7 @@ TESTS = [
     "02_adversarial_and_policy_guards.py",
     "03_vardiff_retargeting.py",
     "04_tls_mining_regtest.py",
+    "05_json_observability_regtest.py",
 ]
 
 def main():
