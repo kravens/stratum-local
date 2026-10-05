@@ -450,6 +450,7 @@ Stratum Local accommodates both autonomous solo miners and centralized fleets wi
 * **Standard AsicBoost:** The daemon sets `versionRollingMask = 0x1fffe000` (BIP 320), restricting miners to rolling the 16 AsicBoost bits.
 * **Delegated Voting:** To delegate soft fork signaling to miners, the daemon unmasks additional version bits (e.g., BIP 8/9 signaling bits) in `versionRollingMask`.
 * **Mask Enforcement:** Downstream miners MUST NOT alter any version bits where the corresponding bit in `versionRollingMask` is 0. If a submitted share modifies version bits outside `versionRollingMask`, the daemon MUST reject the share with `ShareStatus.invalidVersion`.
+* **Policy Guidance:** Exposing signaling bits in `versionRollingMask` is an optional server policy choice. Companion daemons and pools SHOULD restrict `versionRollingMask` to BIP 320 AsicBoost (`0x1fffe000`) by default, managing consensus signaling centrally via the base `version` field, unless the operator intentionally delegates hashpower-weighted voting to downstream workers (such as in sovereign solo mining setups).
 
 #### 6.3 ScriptSig Graffiti
 * **Fleet Identifier:** The daemon controls and reserves the leading scriptSig bytes in `MiningJob.scriptSigHead` (enforcing the mandatory BIP 34 block height push and optional pool banner).
