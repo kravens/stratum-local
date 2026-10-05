@@ -84,29 +84,41 @@ std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
 int main(int argc, char* argv[]) {
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--help" || arg == "-h") {
-            std::cout << "Usage: stratum-locald [options]\n"
-                      << "  --conf <path>                Path to configuration file (default: stratum-local.conf)\n"
-                      << "  --ipc-sock <path>            Path to Bitcoin Core UNIX domain IPC socket (default: /run/bitcoind/mining.sock)\n"
-                      << "  --port <port>                Direct Framed TCP server port (default: 8336)\n"
-                      << "  --val-cache-size <count>     Maximum number of validated payout scripts to cache (default: 1000)\n"
-                      << "  --allow-unallocated-funds    Allow shares that leave unallocated block rewards (default: false)\n"
-                      << "  --disallow-unallocated-funds Disallow shares that leave unallocated block rewards (default: true)\n"
-                      << "  --graffiti <text>            Server graffiti text appended to scriptSig prefix\n"
-                      << "  --mcast                      Enable UDP multicast job distribution (BIP Section A.2)\n"
-                      << "  --no-mcast                   Disable UDP multicast job distribution (default)\n"
-                      << "  --mcast-group <ip[:port]>    Multicast group IP and optional port (default: 239.255.83.36:8336)\n"
-                      << "  --mcast-ttl <ttl>            Multicast TTL (default: 1)\n"
-                      << "  --tls                        Enable Direct Framed TCP over TLS (stratum+tcps://, default: false)\n"
-                      << "  --no-tls                     Disable Direct Framed TCP over TLS (default)\n"
-                      << "  --tls-port <port>            Direct Framed TCP TLS server port (default: 8337)\n"
-                      << "  --tls-cert <path>            Path to TLS certificate PEM file (optional, auto-generated if omitted)\n"
-                      << "  --tls-key <path>             Path to TLS private key PEM file (optional, auto-generated if omitted)\n"
-                      << "  --http-port <port>           Companion HTTP / WebSocket server port (default: 8338, 0 disables)\n"
-                      << "  --enable-json-mining         Permit share submissions over /ws/json (default: disabled/broadcast-only)\n"
-                      << "  --allowed-origins <domains>  Comma-separated whitelist of allowed CSWSH origins (e.g. umbrel.lan,example.com)\n"
-                      << "  --payout <address>[:spec]    Server payout rule (e.g. bc1q...:100bps, bc1q...:50000sat, bc1q...)\n"
-                      << "  --help                       Display this help\n";
+        if (arg == "--help" || arg == "-h" || arg == "-help") {
+            std::cout << "Usage: stratum-locald [options]\n\n"
+                      << "Configuration File (Bitcoin Core INI style):\n"
+                      << "  -c, -conf, --conf, --config <path>  Path to configuration file\n"
+                      << "                                      (default search: ./stratum-local.conf,\n"
+                      << "                                       ~/.stratum-local/stratum-local.conf,\n"
+                      << "                                       /etc/stratum-local/stratum-local.conf,\n"
+                      << "                                       /etc/stratum-local.conf)\n\n"
+                      << "Chain / Network Selection:\n"
+                      << "  -chain=<name>                Use network chain <name> (main, test, signet, regtest)\n"
+                      << "  -regtest, --regtest          Enter regression test mode (chain=regtest)\n"
+                      << "  -testnet, --testnet          Use the test chain (chain=test)\n"
+                      << "  -signet, --signet            Use the signet chain (chain=signet)\n\n"
+                      << "Options (support both -opt and --opt, = and space):\n"
+                      << "  -bind, --bind <address>      IP address to bind all listeners (default: 0.0.0.0)\n"
+                      << "  -ipc-sock <path>             Path to Bitcoin Core UNIX domain IPC socket (default: /run/bitcoind/mining.sock)\n"
+                      << "  -port <port>                 Direct Framed TCP server port (default: 8336)\n"
+                      << "  -val-cache-size <count>      Maximum number of validated payout scripts to cache (default: 1000)\n"
+                      << "  -allow-unallocated-funds     Allow shares that leave unallocated block rewards (default: false)\n"
+                      << "  -disallow-unallocated-funds  Disallow shares that leave unallocated block rewards (default: true)\n"
+                      << "  -graffiti <text>             Server graffiti text appended to scriptSig prefix\n"
+                      << "  -mcast, --mcast              Enable UDP multicast job distribution (BIP Section A.2)\n"
+                      << "  -no-mcast, --no-mcast        Disable UDP multicast job distribution (default)\n"
+                      << "  -mcast-group <ip[:port]>     Multicast group IP and optional port (default: 239.255.83.36:8336)\n"
+                      << "  -mcast-ttl <ttl>             Multicast TTL (default: 1)\n"
+                      << "  -tls, --tls                  Enable Direct Framed TCP over TLS (stratum+tcps://, default: false)\n"
+                      << "  -no-tls, --no-tls            Disable Direct Framed TCP over TLS (default)\n"
+                      << "  -tls-port <port>             Direct Framed TCP TLS server port (default: 8337)\n"
+                      << "  -tls-cert <path>             Path to TLS certificate PEM file (optional, auto-generated if omitted)\n"
+                      << "  -tls-key <path>              Path to TLS private key PEM file (optional, auto-generated if omitted)\n"
+                      << "  -http-port <port>            Companion HTTP / WebSocket server port (default: 8338, 0 disables)\n"
+                      << "  -enable-json-mining          Permit share submissions over /ws/json (default: disabled/broadcast-only)\n"
+                      << "  -allowed-origins <domains>   Comma-separated whitelist of allowed CSWSH origins (e.g. umbrel.lan,example.com)\n"
+                      << "  -payout <address>[:spec]     Server payout rule (e.g. bc1q...:100bps, bc1q...:50000sat, bc1q...)\n"
+                      << "  -help, --help                Display this help\n";
             return 0;
         }
     }
@@ -127,6 +139,8 @@ int main(int argc, char* argv[]) {
     if (!config.config_file_path.empty()) {
         std::cout << "  Config File               : " << config.config_file_path << std::endl;
     }
+    std::cout << "  Chain / Network           : " << config.chain << std::endl;
+    std::cout << "  Bind Address              : " << config.bind_address << std::endl;
     std::cout << "  Transport                 : Direct Framed TCP (stratum+tcp://)" << std::endl;
     std::cout << "  TCP Port                  : " << config.tcp_port << std::endl;
     if (config.enable_tls) {
@@ -490,7 +504,7 @@ int main(int argc, char* argv[]) {
         return {res.status, res.reason, res.block_found, res.new_target, s_diff, s_hash};
     });
 
-    auto addr = network.parseAddress("0.0.0.0", config.tcp_port).wait(waitScope);
+    auto addr = network.parseAddress(config.bind_address.c_str(), config.tcp_port).wait(waitScope);
     auto listener = addr->listen();
 
     // Asynchronous TCP accept loop
@@ -529,7 +543,7 @@ int main(int argc, char* argv[]) {
         }
 
         tlsContext = std::make_unique<stratum_local::StratumTlsServerContext>(creds);
-        auto tlsAddr = network.parseAddress("0.0.0.0", config.tls_port).wait(waitScope);
+        auto tlsAddr = network.parseAddress(config.bind_address.c_str(), config.tls_port).wait(waitScope);
         auto rawTlsListener = tlsAddr->listen();
         tlsReceiver = tlsContext->wrapPort(kj::mv(rawTlsListener));
 
@@ -538,23 +552,23 @@ int main(int argc, char* argv[]) {
             std::cerr << stratum_local::log_timestamp() << " [TLS ACCEPT ERROR] " << e.getDescription().cStr() << std::endl;
         }).attach(kj::mv(tlsAcceptLoop));
 
-        std::cout << stratum_local::log_timestamp() << " [NET] Direct Framed TCP+TLS server listening on port "
-                  << config.tls_port << " (stratum+tcps://). Ready for secure miners." << std::endl;
+        std::cout << stratum_local::log_timestamp() << " [NET] Direct Framed TCP+TLS server listening on "
+                  << config.bind_address << ":" << config.tls_port << " (stratum+tcps://). Ready for secure miners." << std::endl;
     }
 
     std::unique_ptr<kj::HttpServer> kjHttpServer;
     kj::Own<kj::ConnectionReceiver> httpReceiver;
     kj::Promise<void> httpListenPromise = kj::READY_NOW;
     if (config.http_port > 0) {
-        auto httpAddr = network.parseAddress("0.0.0.0", config.http_port).wait(waitScope);
+        auto httpAddr = network.parseAddress(config.bind_address.c_str(), config.http_port).wait(waitScope);
         httpReceiver = httpAddr->listen();
         kjHttpServer = std::make_unique<kj::HttpServer>(timer, httpServer.getHeaderTable(), httpServer);
         httpListenPromise = kjHttpServer->listenHttp(*httpReceiver).eagerlyEvaluate([](kj::Exception&& e) {
             std::cerr << stratum_local::log_timestamp() << " [HTTP ACCEPT ERROR] " << e.getDescription().cStr() << std::endl;
         });
 
-        std::cout << stratum_local::log_timestamp() << " [NET] Companion HTTP/WS server listening on port "
-                  << config.http_port << " (http://, ws://). Ready for web clients." << std::endl;
+        std::cout << stratum_local::log_timestamp() << " [NET] Companion HTTP/WS server listening on "
+                  << config.bind_address << ":" << config.http_port << " (http://, ws://). Ready for web clients." << std::endl;
     }
 
     // 1. Dedicated Consensus Pre-Validation IPC Thread (validationClient)
@@ -827,7 +841,8 @@ int main(int argc, char* argv[]) {
         templateClient.disconnect();
     });
 
-    std::cout << stratum_local::log_timestamp() << " [NET] Direct Framed TCP server listening on port " << config.tcp_port << ". Ready for miners." << std::endl;
+    std::cout << stratum_local::log_timestamp() << " [NET] Direct Framed TCP server listening on "
+              << config.bind_address << ":" << config.tcp_port << ". Ready for miners." << std::endl;
 
     while (g_running.load()) {
         tcpServer.processPendingBroadcasts();

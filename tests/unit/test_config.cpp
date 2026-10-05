@@ -193,6 +193,172 @@ void test_config_file_loader() {
     std::cout << "  [✓] Config file loading & CLI override precedence verified" << std::endl;
 }
 
+void test_sectioned_config_file_loader() {
+    std::cout << "[TEST] Running test_sectioned_config_file_loader..." << std::endl;
+
+    std::string test_conf = "test_sectioned.conf";
+    {
+        std::ofstream f(test_conf);
+        f << "# Stratum Local production sectioned config\n"
+          << "[server]\n"
+          << "bind = 192.168.1.50\n"
+          << "port = 8336\n"
+          << "graffiti = /ServerFarm/\n"
+          << "[http]\n"
+          << "port = 18338\n"
+          << "enable_json_mining = true\n"
+          << "allowed_origins = umbrel.lan, start9.local\n"
+          << "[tls]\n"
+          << "port = 18337\n"
+          << "enable = true\n"
+          << "cert = /etc/ssl/cert.pem\n"
+          << "key = /etc/ssl/key.pem\n"
+          << "[multicast]\n"
+          << "port = 18339\n"
+          << "group = 239.255.83.36\n"
+          << "ttl = 2\n"
+          << "enable = true\n"
+          << "[payouts]\n"
+          << "payout = bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq:10000bps\n";
+    }
+
+    stratum_local::ServerConfig config;
+    std::string err;
+    const char* argv[] = {"stratum-locald", "-c", test_conf.c_str()};
+    assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
+
+    assert(config.bind_address == "192.168.1.50");
+    assert(config.tcp_port == 8336);
+    assert(config.graffiti == "/ServerFarm/");
+    assert(config.http_port == 18338);
+    assert(config.enable_json_mining == true);
+    assert(config.allowed_origins.size() == 2);
+    assert(config.allowed_origins[0] == "umbrel.lan");
+    assert(config.allowed_origins[1] == "start9.local");
+    assert(config.tls_port == 18337);
+    assert(config.enable_tls == true);
+    assert(config.tls_cert_path == "/etc/ssl/cert.pem");
+    assert(config.tls_key_path == "/etc/ssl/key.pem");
+    assert(config.mcast_port == 18339);
+    assert(config.mcast_group == "239.255.83.36");
+    assert(config.mcast_ttl == 2);
+    assert(config.enable_multicast == true);
+    assert(config.payouts.size() == 1);
+
+    // Test --config= and --bind= CLI overrides
+    std::string config_arg = "--config=" + test_conf;
+    const char* argv_override[] = {
+        "stratum-locald",
+        config_arg.c_str(),
+        "--bind=127.0.0.1",
+        "--http-port=28338"
+    };
+    stratum_local::ServerConfig config2;
+    assert(stratum_local::load_server_config(4, const_cast<char**>(argv_override), config2, err));
+    assert(config2.bind_address == "127.0.0.1");
+    assert(config2.tcp_port == 8336);
+    assert(config2.http_port == 28338);
+
+    std::filesystem::remove(test_conf);
+    std::cout << "  [✓] Sectioned config loading with -c and --config= verified" << std::endl;
+}
+
+void test_bitcoin_core_style_config() {
+    std::cout << "[TEST] Running test_bitcoin_core_style_config..." << std::endl;
+
+    std::string test_conf = "test_bitcoin_core.conf";
+    {
+        std::ofstream f(test_conf);
+        f << "# Bitcoin Core INI style configuration\n"
+          << "bind=127.0.0.1\n"
+          << "port=8336\n"
+          << "ipcsocket=/var/run/default/mining.sock\n"
+          << "httpport=8338\n"
+          << "tls=1\n"
+          << "tlsport=8337\n"
+          << "disallowunallocated=1\n"
+          << "valcachesize=2500\n"
+          << "\n"
+          << "[main]\n"
+          << "ipcsocket=/var/run/mainnet/mining.sock\n"
+          << "payout=bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq:100%\n"
+          << "\n"
+          << "[test]\n"
+          << "ipcsocket=/var/run/testnet/mining.sock\n"
+          << "payout=tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx:100%\n"
+          << "\n"
+          << "[regtest]\n"
+          << "ipcsocket=/var/run/regtest/mining.sock\n"
+          << "payout=bcrt1qcqlva59wdfrywdr7t6n636uvt7cyxcl6sr9k4n:100%\n";
+    }
+
+    // 1. Default load without CLI network flag -> chain is main
+    {
+        stratum_local::ServerConfig config;
+        std::string err;
+        const char* argv[] = {"stratum-locald", "-conf", test_conf.c_str()};
+        assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
+        assert(config.chain == "main");
+        assert(config.bind_address == "127.0.0.1");
+        assert(config.tcp_port == 8336);
+        assert(config.socket_path == "/var/run/mainnet/mining.sock");
+        assert(config.http_port == 8338);
+        assert(config.enable_tls == true);
+        assert(config.tls_port == 8337);
+        assert(config.disallow_unallocated_funds == true);
+        assert(config.val_cache_size == 2500);
+        assert(config.payouts.size() == 1);
+        assert(config.payouts[0].address == "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq");
+    }
+
+    // 2. Load with -regtest CLI flag -> chain is regtest, uses [regtest] block
+    {
+        stratum_local::ServerConfig config;
+        std::string err;
+        const char* argv[] = {"stratum-locald", "-conf", test_conf.c_str(), "-regtest"};
+        assert(stratum_local::load_server_config(4, const_cast<char**>(argv), config, err));
+        assert(config.chain == "regtest");
+        assert(config.socket_path == "/var/run/regtest/mining.sock");
+        assert(config.payouts.size() == 1);
+        assert(config.payouts[0].address == "bcrt1qcqlva59wdfrywdr7t6n636uvt7cyxcl6sr9k4n");
+    }
+
+    // 3. Load with -testnet CLI flag -> chain is test, uses [test] block
+    {
+        stratum_local::ServerConfig config;
+        std::string err;
+        const char* argv[] = {"stratum-locald", "-conf", test_conf.c_str(), "-testnet"};
+        assert(stratum_local::load_server_config(4, const_cast<char**>(argv), config, err));
+        assert(config.chain == "test");
+        assert(config.socket_path == "/var/run/testnet/mining.sock");
+        assert(config.payouts.size() == 1);
+        assert(config.payouts[0].address == "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx");
+    }
+
+    // 4. Test bare boolean flags and negation (notls, nomcast)
+    std::string test_flags_conf = "test_flags.conf";
+    {
+        std::ofstream f(test_flags_conf);
+        f << "tls\n"
+          << "notls\n"
+          << "nomcast\n"
+          << "disallowunallocated=0\n";
+    }
+    {
+        stratum_local::ServerConfig config;
+        std::string err;
+        const char* argv[] = {"stratum-locald", "-conf", test_flags_conf.c_str()};
+        assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
+        assert(config.enable_tls == false);
+        assert(config.enable_multicast == false);
+        assert(config.disallow_unallocated_funds == false);
+    }
+
+    std::filesystem::remove(test_conf);
+    std::filesystem::remove(test_flags_conf);
+    std::cout << "  [✓] Bitcoin Core INI style config ([main], [test], [regtest], flags) verified" << std::endl;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Running Stratum Local Config Unit Tests" << std::endl;
@@ -202,6 +368,8 @@ int main() {
     test_payout_rule_parsing();
     test_payout_calculations();
     test_config_file_loader();
+    test_sectioned_config_file_loader();
+    test_bitcoin_core_style_config();
 
     std::cout << "========================================" << std::endl;
     std::cout << " All Config Unit Tests PASSED!          " << std::endl;

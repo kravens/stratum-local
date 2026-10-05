@@ -1,0 +1,109 @@
+##
+## stratum-local.conf - Bitcoin Core INI-style configuration for stratum-locald
+##
+## Configuration Search Hierarchy:
+##   1. CLI argument: -c, -conf, --conf, or --config (e.g. stratum-locald -c /etc/stratum-local/stratum-local.conf)
+##   2. Local directory: ./stratum-local.conf
+##   3. User directory: ~/.stratum-local/stratum-local.conf
+##   4. System directory: /etc/stratum-local/stratum-local.conf
+##   5. System root: /etc/stratum-local.conf
+##
+## Command-line arguments always override options specified in this file.
+## Syntax is identical to bitcoin.conf:
+##   - Lines starting with '#' or ';' are comments
+##   - Options are specified as key=value (whitespace around '=' is optional)
+##   - Boolean options can be specified as key=1 / key=0, or bare key / nokey
+##   - Network-specific options can be grouped under [main], [test], [signet], or [regtest]
+##
+
+# Bind to given address to listen for incoming miner connections
+# Use 0.0.0.0 for all interfaces, or 127.0.0.1 for localhost only
+bind=0.0.0.0
+
+# Stratum Local Direct Framed TCP listener port for miners (stratum+tcp://)
+port=8336
+
+# Path to Bitcoin Core multiprocess UNIX domain IPC socket (bitcoin-node -ipcbind)
+ipcsocket=/run/bitcoind/mining.sock
+
+# Payout destination rule. Can be specified multiple times for multi-party splits.
+# Syntax: <address>[:<spec>]
+#
+# Supported address types:
+#   - Bech32 / SegWit v0 (bc1q...)
+#   - Bech32m / Taproot v1 (bc1p...)
+#   - Base58Check Legacy P2PKH (1...) or P2SH (3...)
+#   - Regtest / Testnet addresses (bcrt1q..., tb1q..., m..., n..., 2...)
+#
+# Supported rule specs:
+#   - Omitted or "10000bps": 100% full solo block reward to cold storage
+#   - "<N>bps": Basis points (100 bps = 1.00%)
+#   - "<N>ppm": Parts per million (10000 ppm = 1.00%)
+#   - "<N>%": Floating percentage (e.g. 1.5% = 15000 ppm)
+#   - "<N>sat": Fixed amount in satoshis (e.g. 50000sat)
+#
+# Examples:
+#   payout=bc1qxxxxxx...:100%
+#   payout=bc1qdevfee...:100bps
+payout=bc1qxxxxxx...
+
+# Policy guard: disallow shares that leave unallocated block rewards (1 or 0)
+# When set to 1, miners cannot submit templates that burn block reward satoshis.
+disallowunallocated=1
+
+# Maximum number of consensus pre-validated payout scriptPubKeys to keep in LRU cache
+valcachesize=1000
+
+# Optional server/farm graffiti string prepended to coinbase scriptSig (e.g. /MySovereignFarm/)
+# graffiti=/MySovereignFarm/
+
+# Companion HTTP REST and WebSocket server port (BIP Appendix C). Set to 0 to disable.
+httpport=8338
+
+# Policy guard: permit mining share submissions over /ws/json (1 or 0)
+# Default is 0 (broadcast observability only; mining restricted to binary stratum+tcp / stratum+tcps).
+jsonmining=0
+
+# CSWSH (Cross-Site WebSocket Hijacking) Origin whitelist for /ws/json.
+# Localhost (localhost, 127.0.0.1, [::1]) and mDNS (*.local) are always permitted by default.
+# Add custom LAN hostnames, reverse proxies, or node dashboard domains here (comma-separated):
+# allowedorigins=umbrel.lan,start9.local,mynode.local
+
+# Direct Framed TCP over TLS (stratum+tcps://, BIP Section 4)
+tls=0
+tlsport=8337
+# Paths to TLS certificate and private key in PEM format.
+# If omitted, stratum-locald will automatically generate an ephemeral self-signed RSA-2048 certificate.
+# tlscert=/etc/stratum-local/cert.pem
+# tlskey=/etc/stratum-local/key.pem
+
+# UDP Multicast job distribution (BIP Section A.2)
+mcast=0
+mcastgroup=239.255.83.36:8336
+mcastttl=1
+
+# ==============================================================================
+# Network-specific options (Bitcoin Core INI style)
+# Options under [section] apply only when running on that network.
+# E.g. stratum-locald -regtest or stratum-locald -testnet
+# ==============================================================================
+
+[main]
+# Mainnet specific options
+# ipcsocket=/run/bitcoind/mining.sock
+# payout=bc1q...
+
+[test]
+# Testnet specific options
+# ipcsocket=/tmp/bitcoin-testnet/mining.sock
+# payout=tb1q...
+
+[signet]
+# Signet specific options
+# ipcsocket=/tmp/bitcoin-signet/mining.sock
+# payout=tb1q...
+
+[regtest]
+# Regtest specific options for local development and integration testing
+# ipcsocket=/tmp/bitcoin-regtest/mining.sock
+# payout=bcrt1q...

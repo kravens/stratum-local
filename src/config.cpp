@@ -22,6 +22,34 @@ std::string trim(const std::string& s) {
     return s.substr(start, end - start + 1);
 }
 
+std::string normalize_key(const std::string& s) {
+    std::string out;
+    size_t start = 0;
+    while (start < s.size() && s[start] == '-') {
+        start++;
+    }
+    for (size_t i = start; i < s.size(); ++i) {
+        char c = s[i];
+        if (c == '_' || c == '-') continue;
+        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    return out;
+}
+
+bool parse_bool_val(const std::string& val, bool& out) {
+    std::string v = trim(val);
+    for (auto& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (v == "1" || v == "true" || v == "yes" || v == "t" || v == "y") {
+        out = true;
+        return true;
+    }
+    if (v == "0" || v == "false" || v == "no" || v == "f" || v == "n") {
+        out = false;
+        return true;
+    }
+    return false;
+}
+
 } // anonymous namespace
 
 // ==============================================================================
@@ -250,37 +278,71 @@ bool calculate_server_payouts(
 }
 
 bool load_server_config(int argc, char* argv[], ServerConfig& config, std::string& err_msg) {
-    // 1. Locate explicit or default config file
+    // 1. Scan CLI arguments for explicit config file and active chain (Bitcoin Core style)
     std::string conf_path;
+    bool conf_explicit = false;
+    std::string cli_chain;
+
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--conf" && i + 1 < argc) {
+        if ((arg == "--conf" || arg == "-conf" || arg == "--config" || arg == "-config" || arg == "-c") && i + 1 < argc) {
             conf_path = argv[++i];
+            conf_explicit = true;
         } else if (arg.rfind("--conf=", 0) == 0) {
             conf_path = arg.substr(7);
+            conf_explicit = true;
+        } else if (arg.rfind("-conf=", 0) == 0) {
+            conf_path = arg.substr(6);
+            conf_explicit = true;
+        } else if (arg.rfind("--config=", 0) == 0) {
+            conf_path = arg.substr(9);
+            conf_explicit = true;
+        } else if (arg.rfind("-config=", 0) == 0) {
+            conf_path = arg.substr(8);
+            conf_explicit = true;
+        } else if (arg == "--regtest" || arg == "-regtest") {
+            cli_chain = "regtest";
+        } else if (arg == "--testnet" || arg == "-testnet" || arg == "--testnet4" || arg == "-testnet4" || arg == "-test" || arg == "--test") {
+            cli_chain = "test";
+        } else if (arg == "--signet" || arg == "-signet") {
+            cli_chain = "signet";
+        } else if (arg.rfind("--chain=", 0) == 0) {
+            cli_chain = arg.substr(8);
+        } else if (arg.rfind("-chain=", 0) == 0) {
+            cli_chain = arg.substr(7);
+        } else if ((arg == "--chain" || arg == "-chain") && i + 1 < argc) {
+            cli_chain = argv[++i];
         }
     }
 
-    bool conf_explicit = !conf_path.empty();
+    if (!cli_chain.empty()) {
+        config.chain = cli_chain;
+    }
+
     if (!conf_explicit) {
-        // Try current working directory ./stratum-local.conf
-        std::ifstream test_local("stratum-local.conf");
-        if (test_local.good()) {
-            conf_path = "stratum-local.conf";
-        } else {
-            // Try ~/.stratum-local/stratum-local.conf
-            const char* home = std::getenv("HOME");
-            if (home) {
-                std::string home_conf = std::string(home) + "/.stratum-local/stratum-local.conf";
-                std::ifstream test_home(home_conf);
-                if (test_home.good()) {
-                    conf_path = home_conf;
-                }
+        // Search default hierarchy:
+        // 1. Current working directory ./stratum-local.conf
+        // 2. ~/.stratum-local/stratum-local.conf
+        // 3. /etc/stratum-local/stratum-local.conf
+        // 4. /etc/stratum-local.conf
+        std::vector<std::string> candidates = {"stratum-local.conf"};
+        const char* home = std::getenv("HOME");
+        if (home) {
+            candidates.push_back(std::string(home) + "/.stratum-local/stratum-local.conf");
+        }
+        candidates.push_back("/etc/stratum-local/stratum-local.conf");
+        candidates.push_back("/etc/stratum-local.conf");
+
+        for (const auto& candidate : candidates) {
+            std::ifstream test(candidate);
+            if (test.good()) {
+                conf_path = candidate;
+                break;
             }
         }
     }
 
-    // 2. Parse config file if present
+    // 2. Parse config file if present (Bitcoin Core INI style)
     if (!conf_path.empty()) {
         std::ifstream file(conf_path);
         if (!file.is_open()) {
@@ -290,66 +352,273 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
             }
         } else {
             config.config_file_path = conf_path;
+
+            // If chain wasn't set explicitly via CLI, check top-level of config file
+            if (cli_chain.empty()) {
+                std::string line;
+                while (std::getline(file, line)) {
+                    std::string t = trim(line);
+                    if (t.empty() || t[0] == '#' || t[0] == ';') continue;
+                    if (t.front() == '[' && t.back() == ']') break; // reached first section
+                    while (!t.empty() && t[0] == '-') t = t.substr(1);
+                    size_t eq_pos = t.find('=');
+                    std::string k, v;
+                    if (eq_pos != std::string::npos) {
+                        k = normalize_key(t.substr(0, eq_pos));
+                        v = trim(t.substr(eq_pos + 1));
+                    } else {
+                        k = normalize_key(t);
+                        v = "1";
+                    }
+                    if (k == "chain") {
+                        config.chain = v;
+                    } else if (k == "regtest") {
+                        bool b = false;
+                        if (parse_bool_val(v, b) && b) config.chain = "regtest";
+                    } else if (k == "testnet" || k == "testnet4" || k == "test") {
+                        bool b = false;
+                        if (parse_bool_val(v, b) && b) config.chain = "test";
+                    } else if (k == "signet") {
+                        bool b = false;
+                        if (parse_bool_val(v, b) && b) config.chain = "signet";
+                    }
+                }
+                file.clear();
+                file.seekg(0, std::ios::beg);
+            }
+
             std::string line;
+            std::string current_section;
+            bool current_section_active = true;
+            bool current_section_is_subsystem = false;
             int lineno = 0;
+
             while (std::getline(file, line)) {
                 lineno++;
                 std::string t = trim(line);
                 if (t.empty() || t[0] == '#' || t[0] == ';') continue;
-                if (t.front() == '[' && t.back() == ']') continue; // ignore section headers
 
-                size_t eq_pos = t.find('=');
-                if (eq_pos == std::string::npos) continue;
+                // Section header: [section]
+                if (t.front() == '[' && t.back() == ']') {
+                    current_section = trim(t.substr(1, t.size() - 2));
+                    for (auto& c : current_section) {
+                        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    }
 
-                std::string key = trim(t.substr(0, eq_pos));
-                std::string val = trim(t.substr(eq_pos + 1));
-                // Strip optional surrounding quotes
-                if (val.size() >= 2 && ((val.front() == '"' && val.back() == '"') || (val.front() == '\'' && val.back() == '\''))) {
-                    val = val.substr(1, val.size() - 2);
+                    // Check if network section (Bitcoin Core idiom)
+                    bool is_net_sec = (current_section == "main" ||
+                                       current_section == "test" ||
+                                       current_section == "testnet" ||
+                                       current_section == "testnet4" ||
+                                       current_section == "signet" ||
+                                       current_section == "regtest");
+                    if (is_net_sec) {
+                        if (config.chain == "test") {
+                            current_section_active = (current_section == "test" || current_section == "testnet" || current_section == "testnet4");
+                        } else {
+                            current_section_active = (current_section == config.chain);
+                        }
+                        current_section_is_subsystem = false;
+                    } else {
+                        // Subsystem section (server, http, tls, multicast, ipc, payouts)
+                        current_section_active = true;
+                        current_section_is_subsystem = true;
+                    }
+                    continue;
                 }
 
-                if (key == "ipc_sock" || key == "socket_path") {
-                    config.socket_path = val;
-                } else if (key == "port" || key == "tcp_port" || key == "listen_port") {
-                    config.tcp_port = static_cast<uint16_t>(std::stoi(val));
-                } else if (key == "val_cache_size") {
-                    config.val_cache_size = static_cast<size_t>(std::stoul(val));
-                } else if (key == "allow_unallocated_funds") {
-                    config.disallow_unallocated_funds = !(val == "true" || val == "1");
-                } else if (key == "disallow_unallocated_funds") {
-                    config.disallow_unallocated_funds = (val == "true" || val == "1");
-                } else if (key == "graffiti") {
-                    config.graffiti = val;
-                } else if (key == "mcast" || key == "enable_multicast") {
-                    config.enable_multicast = (val == "true" || val == "1" || val == "yes");
-                } else if (key == "mcast_group") {
-                    auto c_pos = val.rfind(':');
-                    if (c_pos != std::string::npos) {
-                        config.mcast_group = val.substr(0, c_pos);
-                        config.mcast_port = static_cast<uint16_t>(std::stoi(val.substr(c_pos + 1)));
+                if (!current_section_active) {
+                    continue; // Skip lines in other network sections
+                }
+
+                // Strip optional leading '-' in conf file (Bitcoin Core compatibility)
+                while (!t.empty() && t[0] == '-') {
+                    t = t.substr(1);
+                }
+                t = trim(t);
+                if (t.empty()) continue;
+
+                size_t eq_pos = t.find('=');
+                std::string raw_key;
+                std::string raw_val;
+
+                if (eq_pos != std::string::npos) {
+                    raw_key = trim(t.substr(0, eq_pos));
+                    raw_val = trim(t.substr(eq_pos + 1));
+                } else {
+                    // Bare flag without value
+                    std::string lk = t;
+                    for (auto& c : lk) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if (lk.rfind("no-", 0) == 0 || lk.rfind("no_", 0) == 0) {
+                        raw_key = t.substr(3);
+                        raw_val = "0";
+                    } else if (lk.rfind("no", 0) == 0 && lk.size() > 2) {
+                        raw_key = t.substr(2);
+                        raw_val = "0";
                     } else {
-                        config.mcast_group = val;
+                        raw_key = t;
+                        raw_val = "1";
                     }
-                } else if (key == "mcast_port") {
-                    config.mcast_port = static_cast<uint16_t>(std::stoi(val));
-                } else if (key == "mcast_ttl") {
-                    config.mcast_ttl = static_cast<uint8_t>(std::stoi(val));
-                } else if (key == "tls" || key == "enable_tls") {
-                    config.enable_tls = (val == "true" || val == "1" || val == "yes");
-                } else if (key == "tls_port") {
-                    config.tls_port = static_cast<uint16_t>(std::stoi(val));
-                } else if (key == "tls_cert" || key == "tls_cert_path") {
-                    config.tls_cert_path = val;
+                }
+
+                // Strip optional surrounding quotes
+                if (raw_val.size() >= 2 && ((raw_val.front() == '"' && raw_val.back() == '"') || (raw_val.front() == '\'' && raw_val.back() == '\''))) {
+                    raw_val = raw_val.substr(1, raw_val.size() - 2);
+                }
+
+                std::string norm = normalize_key(raw_key);
+
+                // Section-specific mappings for subsystem sections
+                if (current_section_is_subsystem) {
+                    if (current_section == "server") {
+                        if (norm == "port" || norm == "tcpport" || norm == "listenport") {
+                            config.tcp_port = static_cast<uint16_t>(std::stoi(raw_val));
+                            continue;
+                        } else if (norm == "bind" || norm == "bindaddress" || norm == "listenaddress") {
+                            config.bind_address = raw_val;
+                            continue;
+                        }
+                    } else if (current_section == "http" || current_section == "companion" || current_section == "ws") {
+                        if (norm == "port" || norm == "httpport") {
+                            config.http_port = static_cast<uint16_t>(std::stoi(raw_val));
+                            continue;
+                        } else if (norm == "enablejsonmining" || norm == "jsonmining") {
+                            bool b = false;
+                            parse_bool_val(raw_val, b);
+                            config.enable_json_mining = b;
+                            continue;
+                        } else if (norm == "allowedorigins" || norm == "allowedorigin") {
+                            std::stringstream ss(raw_val);
+                            std::string item;
+                            while (std::getline(ss, item, ',')) {
+                                std::string trimmed_item = trim(item);
+                                if (!trimmed_item.empty()) config.allowed_origins.push_back(trimmed_item);
+                            }
+                            continue;
+                        }
+                    } else if (current_section == "tls") {
+                        if (norm == "port" || norm == "tlsport") {
+                            config.tls_port = static_cast<uint16_t>(std::stoi(raw_val));
+                            config.enable_tls = true;
+                            continue;
+                        } else if (norm == "enable" || norm == "enabletls" || norm == "tls") {
+                            bool b = false;
+                            parse_bool_val(raw_val, b);
+                            config.enable_tls = b;
+                            continue;
+                        } else if (norm == "cert" || norm == "tlscert" || norm == "tlscertpath") {
+                            config.tls_cert_path = raw_val;
+                            config.enable_tls = true;
+                            continue;
+                        } else if (norm == "key" || norm == "tlskey" || norm == "tlskeypath") {
+                            config.tls_key_path = raw_val;
+                            config.enable_tls = true;
+                            continue;
+                        }
+                    } else if (current_section == "multicast" || current_section == "mcast") {
+                        if (norm == "port" || norm == "mcastport") {
+                            config.mcast_port = static_cast<uint16_t>(std::stoi(raw_val));
+                            continue;
+                        } else if (norm == "group" || norm == "mcastgroup") {
+                            auto c_pos = raw_val.rfind(':');
+                            if (c_pos != std::string::npos) {
+                                config.mcast_group = raw_val.substr(0, c_pos);
+                                config.mcast_port = static_cast<uint16_t>(std::stoi(raw_val.substr(c_pos + 1)));
+                            } else {
+                                config.mcast_group = raw_val;
+                            }
+                            config.enable_multicast = true;
+                            continue;
+                        } else if (norm == "ttl" || norm == "mcastttl") {
+                            config.mcast_ttl = static_cast<uint8_t>(std::stoi(raw_val));
+                            continue;
+                        } else if (norm == "enable" || norm == "enablemulticast" || norm == "mcast") {
+                            bool b = false;
+                            parse_bool_val(raw_val, b);
+                            config.enable_multicast = b;
+                            continue;
+                        }
+                    } else if (current_section == "ipc" || current_section == "bitcoin") {
+                        if (norm == "socketpath" || norm == "ipcsock" || norm == "ipcsocket" || norm == "path" || norm == "ipcconnect") {
+                            config.socket_path = raw_val;
+                            continue;
+                        }
+                    } else if (current_section == "payouts" || current_section == "mining") {
+                        if (norm == "payout" || norm == "payoutaddress" || norm == "address") {
+                            PayoutRule rule;
+                            if (!parse_payout_rule(raw_val, rule, err_msg)) {
+                                err_msg = "config file line " + std::to_string(lineno) + ": " + err_msg;
+                                return false;
+                            }
+                            config.payouts.push_back(std::move(rule));
+                            continue;
+                        }
+                    }
+                }
+
+                // Global / flat key fallbacks (standard Bitcoin Core format)
+                if (norm == "ipcsock" || norm == "ipcsocket" || norm == "socketpath" || norm == "ipcconnect" || norm == "ipc") {
+                    config.socket_path = raw_val;
+                } else if (norm == "bind" || norm == "bindaddress" || norm == "listen" || norm == "listenaddress") {
+                    auto c_pos = raw_val.rfind(':');
+                    if (c_pos != std::string::npos && raw_val.find(':') == c_pos) {
+                        config.bind_address = raw_val.substr(0, c_pos);
+                        config.tcp_port = static_cast<uint16_t>(std::stoi(raw_val.substr(c_pos + 1)));
+                    } else {
+                        config.bind_address = raw_val;
+                    }
+                } else if (norm == "port" || norm == "tcpport" || norm == "listenport") {
+                    config.tcp_port = static_cast<uint16_t>(std::stoi(raw_val));
+                } else if (norm == "valcachesize") {
+                    config.val_cache_size = static_cast<size_t>(std::stoul(raw_val));
+                } else if (norm == "allowunallocated" || norm == "allowunallocatedfunds") {
+                    bool b = true;
+                    parse_bool_val(raw_val, b);
+                    config.disallow_unallocated_funds = !b;
+                } else if (norm == "disallowunallocated" || norm == "disallowunallocatedfunds") {
+                    bool b = true;
+                    parse_bool_val(raw_val, b);
+                    config.disallow_unallocated_funds = b;
+                } else if (norm == "graffiti") {
+                    config.graffiti = raw_val;
+                } else if (norm == "mcast" || norm == "multicast" || norm == "enablemulticast" || norm == "enablemcast") {
+                    bool b = false;
+                    parse_bool_val(raw_val, b);
+                    config.enable_multicast = b;
+                } else if (norm == "mcastgroup") {
+                    auto c_pos = raw_val.rfind(':');
+                    if (c_pos != std::string::npos) {
+                        config.mcast_group = raw_val.substr(0, c_pos);
+                        config.mcast_port = static_cast<uint16_t>(std::stoi(raw_val.substr(c_pos + 1)));
+                    } else {
+                        config.mcast_group = raw_val;
+                    }
+                    config.enable_multicast = true;
+                } else if (norm == "mcastport") {
+                    config.mcast_port = static_cast<uint16_t>(std::stoi(raw_val));
+                } else if (norm == "mcastttl") {
+                    config.mcast_ttl = static_cast<uint8_t>(std::stoi(raw_val));
+                } else if (norm == "tls" || norm == "enabletls") {
+                    bool b = false;
+                    parse_bool_val(raw_val, b);
+                    config.enable_tls = b;
+                } else if (norm == "tlsport") {
+                    config.tls_port = static_cast<uint16_t>(std::stoi(raw_val));
                     config.enable_tls = true;
-                } else if (key == "tls_key" || key == "tls_key_path") {
-                    config.tls_key_path = val;
+                } else if (norm == "tlscert" || norm == "tlscertpath" || norm == "cert") {
+                    config.tls_cert_path = raw_val;
                     config.enable_tls = true;
-                } else if (key == "http_port") {
-                    config.http_port = static_cast<uint16_t>(std::stoi(val));
-                } else if (key == "enable_json_mining") {
-                    config.enable_json_mining = (val == "true" || val == "1" || val == "yes");
-                } else if (key == "allowed_origins") {
-                    std::stringstream ss(val);
+                } else if (norm == "tlskey" || norm == "tlskeypath" || norm == "key") {
+                    config.tls_key_path = raw_val;
+                    config.enable_tls = true;
+                } else if (norm == "httpport") {
+                    config.http_port = static_cast<uint16_t>(std::stoi(raw_val));
+                } else if (norm == "jsonmining" || norm == "enablejsonmining") {
+                    bool b = false;
+                    parse_bool_val(raw_val, b);
+                    config.enable_json_mining = b;
+                } else if (norm == "allowedorigins" || norm == "allowedorigin") {
+                    std::stringstream ss(raw_val);
                     std::string item;
                     while (std::getline(ss, item, ',')) {
                         std::string trimmed_item = trim(item);
@@ -357,9 +626,9 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                             config.allowed_origins.push_back(trimmed_item);
                         }
                     }
-                } else if (key == "payout" || key == "payout_address") {
+                } else if (norm == "payout" || norm == "payoutaddress") {
                     PayoutRule rule;
-                    if (!parse_payout_rule(val, rule, err_msg)) {
+                    if (!parse_payout_rule(raw_val, rule, err_msg)) {
                         err_msg = "config file line " + std::to_string(lineno) + ": " + err_msg;
                         return false;
                     }
@@ -369,131 +638,154 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
         }
     }
 
-    // 3. Parse and apply CLI argument overrides
+    // 3. Parse and apply CLI argument overrides (support -option and --option, = and space)
     bool payout_cli_specified = false;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--ipc-sock" && i + 1 < argc) {
-            config.socket_path = argv[++i];
-        } else if (arg.rfind("--ipc-sock=", 0) == 0) {
-            config.socket_path = arg.substr(11);
-        } else if ((arg == "--port" || arg == "--tcp-port" || arg == "--ws-port") && i + 1 < argc) {
-            config.tcp_port = static_cast<uint16_t>(std::stoi(argv[++i]));
-        } else if (arg.rfind("--port=", 0) == 0) {
-            config.tcp_port = static_cast<uint16_t>(std::stoi(arg.substr(7)));
-        } else if (arg.rfind("--tcp-port=", 0) == 0) {
-            config.tcp_port = static_cast<uint16_t>(std::stoi(arg.substr(11)));
-        } else if (arg.rfind("--ws-port=", 0) == 0) {
-            config.tcp_port = static_cast<uint16_t>(std::stoi(arg.substr(10)));
-        } else if (arg == "--val-cache-size" && i + 1 < argc) {
-            config.val_cache_size = static_cast<size_t>(std::stoul(argv[++i]));
-        } else if (arg.rfind("--val-cache-size=", 0) == 0) {
-            config.val_cache_size = static_cast<size_t>(std::stoul(arg.substr(17)));
-        } else if (arg == "--allow-unallocated-funds") {
+        if (arg.empty() || arg[0] != '-') continue;
+
+        // Skip config path and help flags
+        if (arg == "--help" || arg == "-help" || arg == "-h" || arg == "--conf" || arg == "-conf" ||
+            arg == "--config" || arg == "-config" || arg == "-c") {
+            if ((arg == "--conf" || arg == "-conf" || arg == "--config" || arg == "-config" || arg == "-c") && i + 1 < argc) {
+                i++;
+            }
+            continue;
+        }
+        if (arg.rfind("--conf=", 0) == 0 || arg.rfind("-conf=", 0) == 0 ||
+            arg.rfind("--config=", 0) == 0 || arg.rfind("-config=", 0) == 0) {
+            continue;
+        }
+
+        std::string opt = arg;
+        while (!opt.empty() && opt[0] == '-') {
+            opt = opt.substr(1);
+        }
+
+        size_t eq_pos = opt.find('=');
+        std::string raw_key, raw_val;
+        bool has_eq = (eq_pos != std::string::npos);
+
+        if (has_eq) {
+            raw_key = opt.substr(0, eq_pos);
+            raw_val = opt.substr(eq_pos + 1);
+        } else {
+            raw_key = opt;
+        }
+
+        std::string norm = normalize_key(raw_key);
+
+        // Helper to get value from '=' or next argv token
+        auto get_val = [&](std::string& out_val) -> bool {
+            if (has_eq) {
+                out_val = raw_val;
+                return true;
+            }
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                out_val = argv[++i];
+                return true;
+            }
+            return false;
+        };
+
+        if (norm == "chain") {
+            std::string val;
+            if (get_val(val)) config.chain = val;
+        } else if (norm == "regtest") {
+            config.chain = "regtest";
+        } else if (norm == "testnet" || norm == "testnet4" || norm == "test") {
+            config.chain = "test";
+        } else if (norm == "signet") {
+            config.chain = "signet";
+        } else if (norm == "ipcsock" || norm == "ipcsocket" || norm == "socketpath" || norm == "ipcconnect") {
+            std::string val;
+            if (get_val(val)) config.socket_path = val;
+        } else if (norm == "bind" || norm == "bindaddress") {
+            std::string val;
+            if (get_val(val)) config.bind_address = val;
+        } else if (norm == "port" || norm == "tcpport" || norm == "wsport") {
+            std::string val;
+            if (get_val(val)) config.tcp_port = static_cast<uint16_t>(std::stoi(val));
+        } else if (norm == "valcachesize") {
+            std::string val;
+            if (get_val(val)) config.val_cache_size = static_cast<size_t>(std::stoul(val));
+        } else if (norm == "allowunallocatedfunds" || norm == "allowunallocated") {
             config.disallow_unallocated_funds = false;
-        } else if (arg == "--disallow-unallocated-funds") {
+        } else if (norm == "disallowunallocatedfunds" || norm == "disallowunallocated") {
             config.disallow_unallocated_funds = true;
-        } else if (arg == "--graffiti" && i + 1 < argc) {
-            config.graffiti = argv[++i];
-        } else if (arg.rfind("--graffiti=", 0) == 0) {
-            config.graffiti = arg.substr(11);
-        } else if (arg == "--mcast" || arg == "--enable-mcast") {
+        } else if (norm == "graffiti") {
+            std::string val;
+            if (get_val(val)) config.graffiti = val;
+        } else if (norm == "mcast" || norm == "enablemcast" || norm == "multicast" || norm == "enablemulticast") {
             config.enable_multicast = true;
-        } else if (arg == "--no-mcast" || arg == "--disable-mcast") {
+        } else if (norm == "nomcast" || norm == "disablemcast") {
             config.enable_multicast = false;
-        } else if (arg == "--mcast-group" && i + 1 < argc) {
-            std::string mg = argv[++i];
-            auto c_pos = mg.rfind(':');
-            if (c_pos != std::string::npos) {
-                config.mcast_group = mg.substr(0, c_pos);
-                config.mcast_port = static_cast<uint16_t>(std::stoi(mg.substr(c_pos + 1)));
-            } else {
-                config.mcast_group = mg;
+        } else if (norm == "mcastgroup") {
+            std::string mg;
+            if (get_val(mg)) {
+                auto c_pos = mg.rfind(':');
+                if (c_pos != std::string::npos) {
+                    config.mcast_group = mg.substr(0, c_pos);
+                    config.mcast_port = static_cast<uint16_t>(std::stoi(mg.substr(c_pos + 1)));
+                } else {
+                    config.mcast_group = mg;
+                }
+                config.enable_multicast = true;
             }
-            config.enable_multicast = true;
-        } else if (arg.rfind("--mcast-group=", 0) == 0) {
-            std::string mg = arg.substr(14);
-            auto c_pos = mg.rfind(':');
-            if (c_pos != std::string::npos) {
-                config.mcast_group = mg.substr(0, c_pos);
-                config.mcast_port = static_cast<uint16_t>(std::stoi(mg.substr(c_pos + 1)));
-            } else {
-                config.mcast_group = mg;
-            }
-            config.enable_multicast = true;
-        } else if (arg == "--mcast-ttl" && i + 1 < argc) {
-            config.mcast_ttl = static_cast<uint8_t>(std::stoi(argv[++i]));
-        } else if (arg.rfind("--mcast-ttl=", 0) == 0) {
-            config.mcast_ttl = static_cast<uint8_t>(std::stoi(arg.substr(12)));
-        } else if (arg == "--tls" || arg == "--enable-tls") {
+        } else if (norm == "mcastttl") {
+            std::string val;
+            if (get_val(val)) config.mcast_ttl = static_cast<uint8_t>(std::stoi(val));
+        } else if (norm == "tls" || norm == "enabletls") {
             config.enable_tls = true;
-        } else if (arg == "--no-tls" || arg == "--disable-tls") {
+        } else if (norm == "notls" || norm == "disabletls") {
             config.enable_tls = false;
-        } else if (arg == "--tls-port" && i + 1 < argc) {
-            config.tls_port = static_cast<uint16_t>(std::stoi(argv[++i]));
-            config.enable_tls = true;
-        } else if (arg.rfind("--tls-port=", 0) == 0) {
-            config.tls_port = static_cast<uint16_t>(std::stoi(arg.substr(11)));
-            config.enable_tls = true;
-        } else if (arg == "--tls-cert" && i + 1 < argc) {
-            config.tls_cert_path = argv[++i];
-            config.enable_tls = true;
-        } else if (arg.rfind("--tls-cert=", 0) == 0) {
-            config.tls_cert_path = arg.substr(11);
-            config.enable_tls = true;
-        } else if (arg == "--tls-key" && i + 1 < argc) {
-            config.tls_key_path = argv[++i];
-            config.enable_tls = true;
-        } else if (arg.rfind("--tls-key=", 0) == 0) {
-            config.tls_key_path = arg.substr(10);
-            config.enable_tls = true;
-        } else if (arg == "--payout" && i + 1 < argc) {
-            if (!payout_cli_specified) {
-                config.payouts.clear(); // CLI overrides config file payouts
-                payout_cli_specified = true;
+        } else if (norm == "tlsport") {
+            std::string val;
+            if (get_val(val)) {
+                config.tls_port = static_cast<uint16_t>(std::stoi(val));
+                config.enable_tls = true;
             }
-            PayoutRule rule;
-            if (!parse_payout_rule(argv[++i], rule, err_msg)) {
-                return false;
+        } else if (norm == "tlscert" || norm == "tlscertpath") {
+            std::string val;
+            if (get_val(val)) {
+                config.tls_cert_path = val;
+                config.enable_tls = true;
             }
-            config.payouts.push_back(std::move(rule));
-        } else if (arg.rfind("--payout=", 0) == 0) {
-            if (!payout_cli_specified) {
-                config.payouts.clear();
-                payout_cli_specified = true;
+        } else if (norm == "tlskey" || norm == "tlskeypath") {
+            std::string val;
+            if (get_val(val)) {
+                config.tls_key_path = val;
+                config.enable_tls = true;
             }
-            PayoutRule rule;
-            if (!parse_payout_rule(arg.substr(9), rule, err_msg)) {
-                return false;
-            }
-            config.payouts.push_back(std::move(rule));
-        } else if (arg == "--http-port" && i + 1 < argc) {
-            config.http_port = static_cast<uint16_t>(std::stoi(argv[++i]));
-        } else if (arg.rfind("--http-port=", 0) == 0) {
-            config.http_port = static_cast<uint16_t>(std::stoi(arg.substr(12)));
-        } else if (arg == "--enable-json-mining") {
+        } else if (norm == "httpport") {
+            std::string val;
+            if (get_val(val)) config.http_port = static_cast<uint16_t>(std::stoi(val));
+        } else if (norm == "enablejsonmining" || norm == "jsonmining") {
             config.enable_json_mining = true;
-        } else if (arg == "--no-json-mining" || arg == "--disable-json-mining") {
+        } else if (norm == "nojsonmining" || norm == "disablejsonmining") {
             config.enable_json_mining = false;
-        } else if (arg == "--allowed-origins" && i + 1 < argc) {
-            std::string list = argv[++i];
-            std::stringstream ss(list);
-            std::string item;
-            while (std::getline(ss, item, ',')) {
-                std::string trimmed_item = trim(item);
-                if (!trimmed_item.empty()) {
-                    config.allowed_origins.push_back(trimmed_item);
+        } else if (norm == "allowedorigins" || norm == "allowedorigin") {
+            std::string list;
+            if (get_val(list)) {
+                std::stringstream ss(list);
+                std::string item;
+                while (std::getline(ss, item, ',')) {
+                    std::string trimmed_item = trim(item);
+                    if (!trimmed_item.empty()) config.allowed_origins.push_back(trimmed_item);
                 }
             }
-        } else if (arg.rfind("--allowed-origins=", 0) == 0) {
-            std::string list = arg.substr(18);
-            std::stringstream ss(list);
-            std::string item;
-            while (std::getline(ss, item, ',')) {
-                std::string trimmed_item = trim(item);
-                if (!trimmed_item.empty()) {
-                    config.allowed_origins.push_back(trimmed_item);
+        } else if (norm == "payout" || norm == "payoutaddress") {
+            std::string pstr;
+            if (get_val(pstr)) {
+                if (!payout_cli_specified) {
+                    config.payouts.clear(); // CLI overrides config file payouts
+                    payout_cli_specified = true;
                 }
+                PayoutRule rule;
+                if (!parse_payout_rule(pstr, rule, err_msg)) {
+                    return false;
+                }
+                config.payouts.push_back(std::move(rule));
             }
         }
     }

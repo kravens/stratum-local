@@ -27,6 +27,8 @@ struct ServerPayoutPlan {
 };
 
 struct ServerConfig {
+    std::string chain = "main"; // "main", "test", "signet", "regtest"
+    std::string bind_address = "0.0.0.0";
     std::string socket_path = "/run/bitcoind/mining.sock";
     uint16_t tcp_port = 8336;
     size_t val_cache_size = 1000;
