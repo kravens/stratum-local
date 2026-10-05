@@ -28,7 +28,7 @@ struct StratumMessage {
 
 struct RegisterRequest {
     userIdentity      @0 :Text;     # Application-defined worker or account identifier (e.g. "axe01")
-    nominalHashRate   @1 :Float32;  # Estimated device hashrate in Hashes/sec (for initial vardiff)
+    nominalHashRate   @1 :UInt64;   # Declared physical device hashrate in Hashes/sec (0 for proxies/concentrators)
     userAgent         @2 :Text;     # Client firmware/hardware model identifier (BIP 14 format recommended, e.g. "ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)")
 }
 
@@ -67,21 +67,21 @@ struct MiningJob {
     minNtime              @6 :UInt32;   # Minimum allowable block timestamp (unix seconds)
     height                @7 :UInt32;   # Block height being mined
 
-    # --- Block Template Telemetry ---
+    # --- Block Template Telemetry & Reward Accounting ---
     txCount               @8 :UInt32;   # Total transactions included in candidate block
-    feesSats              @9 :UInt64;   # Total transaction fees in satoshis
+    totalRewardSats       @9 :UInt64;   # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
+    feesSats              @10 :UInt64;  # Total transaction fees in satoshis
+    unallocatedRewardSats @11 :UInt64;  # Remaining unallocated satoshis available for miner's payoutOutputs
+                                        # (Invariant: unallocatedRewardSats = totalRewardSats - sum(requiredOutputs[i].nValue))
+                                        # If 0: server manages payouts; miner submits empty payoutOutputs
+                                        # If > 0: miner specifies payoutOutputs up to this budget
 
     # --- Merkle Path ---
-    merklePath            @10 :List(Data);
+    merklePath            @12 :List(Data);
                                         # Array of 32-byte intermediate transaction hashes in internal SHA256d order
                                         # (Ordered from deepest leaf to Merkle root)
 
     # --- Candidate Consensus Coinbase Assembly & Constraints ---
-    totalRewardSats       @11 :UInt64;  # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
-    unallocatedRewardSats @12 :UInt64;  # Remaining unallocated satoshis available for miner's payoutOutputs
-                                        # (Invariant: unallocatedRewardSats = totalRewardSats - sum(requiredOutputs[i].nValue))
-                                        # If 0: server manages payouts; miner submits empty payoutOutputs
-                                        # If > 0: miner specifies payoutOutputs up to this budget
     scriptSigHead         @13 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
     coinbaseSequence      @14 :UInt32;  # Coinbase input nSequence in consensus wire order (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
     requiredOutputs       @15 :List(Data);

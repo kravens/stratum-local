@@ -47,10 +47,17 @@ Modern Bitcoin Core releases expose local multiprocess IPC interfaces (`interfac
 
 Stratum Local is designed primarily for local area networks and mining daemons, but MAY be used over TLS (`stratum-local+tls://`) on public networks.
 
+### Goals
+
+1. **Direct Memory Access:** Provide in-place access to all block header, Merkle, and coinbase fields directly from receive buffers without decoding passes or dynamic memory allocation.
+2. **Unified Open and Delegated Mining:** Support custom miner payouts, scriptSig tagging, and version voting alongside zero-configuration delegated fleets over a single connection and port.
+3. **Mining IPC Integration:** Connect mining hardware to Bitcoin Core's multiprocess Mining IPC (`interfaces::Mining`) through a dedicated daemon, insulating hardware from internal node IPC revisions.
+4. **Low-Latency Farm Distribution:** Minimize template propagation delay across local mining subnets via optional UDP multicast.
+
 ### Non-Goals
 
 The following domains are explicitly out of scope for Stratum Local:
-1. **Pool Accounting and Payout Schemes:** Stratum Local specifies candidate work distribution, fee output injection, and proof-of-work share verification; it intentionally does not specify pool accounting models (e.g., PPLNS, FPPS) or miner balance tracking.
+1. **Pool Accounting and Financial Settlement:** The protocol does not specify pool accounting models (e.g., PPLNS, FPPS), credit ledgers, or payment settlement between pools and workers.
 2. **Wide-Area Noise-Encrypted Overlay Networks:** Stratum Local is optimized for local networks, on-premise farms, and mining daemons. Multi-hop encrypted routing overlays on untrusted public WANs are addressed by protocols such as Stratum V2.
 3. **In-Tree Bitcoin Core Mining Servers:** Bitcoin Core transitions mining server logic outside the node process; Stratum Local does not propose re-introducing network mining servers into Bitcoin Core.
 4. **Consensus Rule Changes:** Stratum Local introduces no soft forks, hard forks, or consensus rule changes.
@@ -102,7 +109,7 @@ struct StratumMessage {
 # 1. Registration (Worker Handshake & ScriptSig Partition Negotiation)
 struct RegisterRequest {
     userIdentity      @0 :Text;     # Application-defined worker or account identifier (e.g. "axe01")
-    nominalHashRate   @1 :Float32;  # Estimated device hashrate in Hashes/sec (for initial vardiff)
+    nominalHashRate   @1 :UInt64;   # Declared physical device hashrate in Hashes/sec (0 for proxies/concentrators)
     userAgent         @2 :Text;     # Client firmware/hardware model identifier (e.g. "ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)")
 }
 
@@ -136,20 +143,20 @@ struct MiningJob {
     minNtime              @6 :UInt32;   # Minimum allowable block timestamp (unix seconds)
     height                @7 :UInt32;   # Block height being mined
 
-    # Block Template Telemetry
+    # Block Template Telemetry & Reward Accounting
     txCount               @8 :UInt32;   # Total transactions included in candidate block
-    feesSats              @9 :UInt64;   # Total transaction fees in satoshis
-
-    # Merkle Root Construction
-    merklePath            @10 :List(Data);
-                                        # Ordered intermediate Merkle branch hashes (deepest to root, internal SHA256d order)
-
-    # Candidate Consensus Coinbase Constraints
-    totalRewardSats       @11 :UInt64;  # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
-    unallocatedRewardSats @12 :UInt64;  # Remaining unallocated satoshis available for miner's payoutOutputs
+    totalRewardSats       @9 :UInt64;   # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
+    feesSats              @10 :UInt64;  # Total transaction fees in satoshis
+    unallocatedRewardSats @11 :UInt64;  # Remaining unallocated satoshis available for miner's payoutOutputs
                                         # (Invariant: unallocatedRewardSats = totalRewardSats - sum(requiredOutputs[i].nValue))
                                         # If 0: server manages payouts; miner submits empty payoutOutputs
                                         # If > 0: miner specifies payoutOutputs up to this budget
+
+    # Merkle Root Construction
+    merklePath            @12 :List(Data);
+                                        # Ordered intermediate Merkle branch hashes (deepest to root, internal SHA256d order)
+
+    # Candidate Consensus Coinbase Constraints
     scriptSigHead         @13 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
     coinbaseSequence      @14 :UInt32;  # Coinbase input nSequence in consensus wire order (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
     requiredOutputs       @15 :List(Data);
@@ -204,7 +211,7 @@ struct SetTarget {
 
 To prevent inter-platform inconsistencies and byte-swapping errors, all numerical values, cryptographic hashes, and difficulty targets adhere to the following byte-order specifications:
 
-* **Numerical Scalar Fields (`UInt16`, `UInt32`, `UInt64`, `Float32`):** Serialized in little-endian byte order per Cap'n Proto unpacked segment rules.
+* **Numerical Scalar Fields (`UInt8`, `UInt16`, `UInt32`, `UInt64`):** Serialized in little-endian byte order per Cap'n Proto unpacked segment rules.
 * **Block Header Consensus Fields (`version`, `nbits`, `minNtime`, `height`, `nonce`):** Serialized in standard 32-bit little-endian byte order matching the 80-byte Bitcoin block header wire serialization.
 * **`prevHash` (32 bytes):** Encoded in Bitcoin consensus internal byte order (little-endian byte array, matching the raw digest output of `SHA256d` and bytes 4..35 of the 80-byte block header).
 * **`target` (32 bytes):** Encoded in 256-bit little-endian byte order. A proof-of-work share satisfies difficulty if and only if:
@@ -270,7 +277,7 @@ sequenceDiagram
 ```
 
 #### 2.1 Registration Handshake
-1. Upon connecting, the client MUST transmit `RegisterRequest` with device metadata (`userIdentity`, `nominalHashRate`, `userAgent`).
+1. Upon connecting, the client MUST transmit `RegisterRequest` with device metadata (`userIdentity`, `nominalHashRate`, `userAgent`). Only physical mining devices transmit `nominalHashRate > 0`; proxies and aggregators MUST set `nominalHashRate = 0`.
 2. The server responds with `RegisterResponse`:
    * `status`: `RegisterStatus.accepted` on success, or a specific rejection code (`unauthorized`, `rejected`).
    * `serverAgent`: Server software/version banner (e.g. `"stratum-locald/0.1.0"`).
@@ -288,9 +295,10 @@ When the chain tip advances or mempool transaction fees update, the server trans
 * `minNtime`: Minimum allowable block timestamp. Miners SHOULD initialize their candidate block header timestamp as $\text{ntime}_0 = \max(\text{systemTime}, \text{minNtime})$.
 * `height`: Block height being mined (enabling dashboard display and validation of BIP 34 height in `scriptSigHead`).
 * `txCount`: Total number of transactions included in the candidate block template (providing screen and dashboard displays with exact transaction counts without requiring full block parsing).
+* `totalRewardSats`: Total candidate block reward in satoshis (subsidy + transaction fees = `coinbasevalue`).
 * `feesSats`: Total transaction fees in satoshis included in the candidate block template.
-* `totalRewardSats`: Total candidate block reward in satoshis (subsidy + transaction fees).
 * `unallocatedRewardSats`: Remaining unallocated satoshi budget available for miner payouts ($\text{unallocatedRewardSats} = \text{totalRewardSats} - \sum \text{requiredOutputs}[i].nValue$). When set to `0`, all payouts are managed by the server in `requiredOutputs`.
+* `merklePath`: Ordered intermediate Merkle branch hashes (from deepest leaf to Merkle root, in internal SHA256d order).
 * `scriptSigHead`: Mandatory scriptSig bytes (BIP 34 height push + optional server banner).
 * `coinbaseSequence`: Candidate coinbase transaction input `nSequence` in consensus wire order (e.g., `0xFFFFFFFF` for legacy blocks; set to non-final sequence e.g. `0xFFFFFFFE` under consensus rules like BIP 54).
 * `requiredOutputs`: Mandatory serialized `TxOut` outputs (SegWit commitment, pool fees, server-managed payouts).
@@ -512,10 +520,11 @@ Stratum Local uses an exact 32-byte difficulty boundary `target` (little-endian 
 $$\text{SHA256d}(\text{header}) \le \text{target}$$
 Both the candidate header double-SHA256 hash and `target` are evaluated as 256-bit little-endian unsigned integers.
 
-1. The initial target is communicated in `RegisterResponse.initialTarget`, computed from the worker's reported `nominalHashRate` to target standard share submission intervals (typically 10 to 20 seconds).
-2. The server MAY adjust worker targets dynamically using `SetTarget`.
-3. The client MUST update its comparison target upon receipt of `SetTarget`. Shares generated under a previous target during propagation SHOULD be evaluated gracefully for up to 30 seconds.
-4. **Session Scope:** `SetTarget` operates on a **per-connection / per-session** basis. Once received, the target applies immediately to all subsequent shares evaluated across that transport connection until another `SetTarget` is received. It is completely decoupled from individual `MiningJob` template updates.
+1. **Vardiff Hierarchy:** Variable difficulty retargeting (`SetTarget`) MUST only be performed by the layer directly adjacent to physical mining hardware. Intermediary farm proxies and aggregators MUST set `nominalHashRate = 0` during registration and manage downstream difficulty locally.
+2. **Initial Target:** `RegisterResponse.initialTarget` is derived from the physical worker's reported `nominalHashRate` to target standard 10–20 second share intervals. For sessions with `nominalHashRate == 0`, the server assigns a static network default target.
+3. **Dynamic Retargeting:** The server MAY adjust targets dynamically via `SetTarget` only for active sessions reporting `nominalHashRate > 0`. Upstream servers MUST NOT vardiff sessions with `nominalHashRate == 0`.
+4. **Grace Window:** The client MUST update its comparison target upon receipt of `SetTarget`. Shares generated under a previous target during propagation SHOULD be evaluated gracefully for up to 30 seconds.
+5. **Session Scope:** `SetTarget` operates on a **per-connection / per-session** basis. Once received, the target applies immediately to all subsequent shares evaluated across that transport connection until another `SetTarget` is received. It is completely decoupled from individual `MiningJob` template updates.
 
 ---
 
@@ -680,12 +689,14 @@ When operating in delegated fleet mode (`unallocatedRewardSats == 0`), an embedd
 | `minNtime` | `UInt32` | Parse | Minimum allowable block timestamp; candidate header timestamp initialized as $\max(\text{systemTime}, \text{minNtime})$. |
 | `height` | `UInt32` | Ignore / Display | Informational display only; BIP 34 block height is already committed inside `scriptSigHead`. |
 | `txCount` | `UInt32` | Ignore / Display | Candidate block transaction count for OLED/dashboard displays. |
-| `feesSats` | `UInt64` | Ignore / Display | Total candidate transaction fees in satoshis; enables fee breakdown display. |
 | `totalRewardSats` | `UInt64` | Parse / Display | Total block reward in satoshis (subsidy + fees = coinbasevalue). Enables percentage splits, fee auditing, and UI display without TxOut parsing. |
+| `feesSats` | `UInt64` | Ignore / Display | Total candidate transaction fees in satoshis; enables fee breakdown display. |
 | `unallocatedRewardSats` | `UInt64` | Verify | MUST be `0`. If `> 0`, delegated client lacks configured payout output scripts and SHOULD NOT hash. |
-| `scriptSigHead` | `Data` | Parse | Serialized scriptSig head (BIP 34 height push + optional banner); injected into coinbase vin 0 before `scriptSigBody`. |
-| `requiredOutputs` | `List(Data)` | Pass-Through | Opaque byte slice. Concatenated directly into coinbase `vout` array without parsing individual `TxOut`s. |
 | `merklePath` | `List(Data)` | Parse | Array of 32-byte intermediate branch hashes; folded with Leaf 0 (`hash0`) to compute `merkleRoot`. |
+| `scriptSigHead` | `Data` | Parse | Serialized scriptSig head (BIP 34 height push + optional banner); injected into coinbase vin 0 before `scriptSigBody`. |
+| `coinbaseSequence` | `UInt32` | Parse / Copy | Candidate coinbase input `nSequence` (e.g., `0xFFFFFFFF`, or `0xFFFFFFFE` for BIP 54); copied to coinbase vin 0. |
+| `requiredOutputs` | `List(Data)` | Pass-Through | Opaque byte slice. Concatenated directly into coinbase `vout` array without parsing individual `TxOut`s. |
+| `coinbaseLockTime` | `UInt32` | Parse / Copy | Candidate coinbase transaction `nLockTime` (e.g., `0`, or `height - 1` for BIP 54); copied to coinbase transaction locktime. |
 
 ### B.3 Cap'n Proto Micro-Reader Outline (Informative)
 
