@@ -31,13 +31,13 @@ struct RegisterRequest {
                                     # (SV2: user_identity)
     nominalHashRate   @1 :Float32;  # Estimated device hashrate in Hashes/sec (for initial vardiff)
                                     # (SV2: nominal_hash_rate)
-    vendor            @2 :Text;     # Hardware model identifier (e.g. "Bitaxe Ultra", "BM1366")
+    userAgent         @2 :Text;     # Client firmware/hardware model identifier (e.g. "AxeOS/2.3.0 (BM1366)")
                                     # (SV2: vendor)
 }
 
 struct RegisterResponse {
     status            @0 :RegisterStatus;
-    reason            @1 :Text;     # Server banner on success or error explanation on failure
+    serverAgent       @1 :Text;     # Server software/version banner (e.g. "stratum-locald/0.1.0")
     sessionId         @2 :UInt32;   # Monotonic connection session identifier (valid if status == accepted)
     scriptSigBody     @3 :Data;     # Unique session scriptSig body/partition assigned to device (valid if status == accepted)
                                     # (Opaque binary; guarantees zero work collision across fleet)
@@ -45,15 +45,14 @@ struct RegisterResponse {
     initialTarget     @4 :Data;     # 32-byte initial difficulty target (LE) (valid if status == accepted)
                                     # (SV2: target)
     maxScriptSigLen   @5 :UInt8 = 100; # Total scriptSig budget ceiling (BIP 34 standardness)
-    networkMagic      @6 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
+    rejectReason      @6 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
+    networkMagic      @7 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
 }
 
 enum RegisterStatus {
-    accepted          @0;           # Registration accepted; session active
-    rejected          @1;           # Generic registration rejection
-    unauthorized      @2;           # Invalid worker credentials or unrecognized user
-    capacityExceeded  @3;           # Partition space or maximum worker capacity exhausted
-    otherError        @4;
+    accepted          @0;           # Handshake accepted; session active
+    unauthorized      @1;           # Authentication failed (miner should NOT retry with same credentials)
+    rejected          @2;           # Generic or policy rejection (miner inspects rejectReason)
 }
 
 # ==============================================================================

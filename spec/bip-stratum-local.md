@@ -104,25 +104,24 @@ struct StratumMessage {
 struct RegisterRequest {
     userIdentity      @0 :Text;     # Application-defined worker or account identifier (e.g. "axe01")
     nominalHashRate   @1 :Float32;  # Estimated device hashrate in Hashes/sec (for initial vardiff)
-    vendor            @2 :Text;     # Hardware model identifier (e.g. "Bitaxe Ultra", "BM1366")
+    userAgent         @2 :Text;     # Client firmware/hardware model identifier (e.g. "AxeOS/2.3.0 (BM1366)")
 }
 
 struct RegisterResponse {
     status            @0 :RegisterStatus;
-    reason            @1 :Text;     # Server banner on success or error explanation on failure
+    serverAgent       @1 :Text;     # Server software/version banner (e.g. "stratum-locald/0.1.0")
     sessionId         @2 :UInt32;   # Monotonic connection session identifier (valid if status == accepted)
     scriptSigBody     @3 :Data;     # Unique session partition assigned to device (valid if status == accepted)
     initialTarget     @4 :Data;     # 32-byte initial difficulty target (LE) (valid if status == accepted)
     maxScriptSigLen   @5 :UInt8 = 100; # Total scriptSig budget ceiling (BIP 34 standardness)
-    networkMagic      @6 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
+    rejectReason      @6 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
+    networkMagic      @7 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
 }
 
 enum RegisterStatus {
-    accepted          @0;           # Registration accepted; session active
-    rejected          @1;           # Generic registration rejection
-    unauthorized      @2;           # Invalid worker credentials or unrecognized user
-    capacityExceeded  @3;           # Partition space or maximum worker capacity exhausted
-    otherError        @4;
+    accepted          @0;           # Handshake accepted; session active
+    unauthorized      @1;           # Authentication failed (miner should NOT retry with same credentials)
+    rejected          @2;           # Generic or policy rejection (miner inspects rejectReason)
 }
 
 # 2. Candidate Job Distribution
@@ -239,8 +238,8 @@ sequenceDiagram
     participant N as Bitcoin Core (Node)
 
     Note over M,S: 1. TCP Connection (Default Port 8336)
-    M->>S: RegisterRequest(userIdentity, nominalHashRate, vendor)
-    S-->>M: RegisterResponse(status=accepted, sessionId, scriptSigBody, initialTarget, networkMagic)
+    M->>S: RegisterRequest(userIdentity, nominalHashRate, userAgent)
+    S-->>M: RegisterResponse(status=accepted, serverAgent, sessionId, scriptSigBody, initialTarget, networkMagic)
 
     Note over S,N: 2. Template Streaming
     N->>S: IPC waitNext() -> New Block Template
@@ -270,12 +269,14 @@ sequenceDiagram
 ```
 
 #### 2.1 Registration Handshake
-1. Upon connecting, the client MUST transmit `RegisterRequest` with device metadata (`userIdentity`, `nominalHashRate`, `vendor`).
+1. Upon connecting, the client MUST transmit `RegisterRequest` with device metadata (`userIdentity`, `nominalHashRate`, `userAgent`).
 2. The server responds with `RegisterResponse`:
-   * `status`: `RegisterStatus.accepted` on success, or a specific failure code (`rejected`, `unauthorized`, `capacityExceeded`, `otherError`).
-   * `reason`: Server banner on success, or error diagnostic on rejection.
+   * `status`: `RegisterStatus.accepted` on success, or a specific rejection code (`unauthorized`, `rejected`).
+   * `serverAgent`: Server software/version banner (e.g. `"stratum-locald/0.1.0"`).
+   * `rejectReason`: Diagnostic explanation if `status != accepted` (empty on `accepted`).
    * If `status == accepted`: establishes `sessionId`, `scriptSigBody`, `initialTarget`, `maxScriptSigLen`, and `networkMagic` (4-byte Bitcoin P2P message start in consensus wire order: `0xD9B4BEF9` for mainnet, `0x283F161C` for testnet4, `0x40CF030A` for signet, `0xDAB5BFFA` for regtest).
-   * If `status != accepted`: the client MUST disconnect or back off before reconnecting.
+   * If `status == unauthorized`: authentication failed; the miner SHOULD NOT retry with the same credentials.
+   * If `status == rejected`: generic or policy rejection; the miner inspects `rejectReason` and MUST disconnect or back off before reconnecting.
 3. **Registration Lifecycle:** The client MUST transmit `RegisterRequest` exactly once per transport connection immediately after establishing the link. Clients MUST NOT transmit `RegisterRequest` mid-session. If registration fails or the client needs to re-negotiate worker identity, credentials, or target capabilities, it MUST disconnect and establish a new session. (See [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for the canonical data packing of `status`, `sessionId`, `maxScriptSigLen`, and `networkMagic`).
 
 #### 2.2 Job Distribution
