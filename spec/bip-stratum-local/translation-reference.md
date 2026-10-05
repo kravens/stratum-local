@@ -61,7 +61,7 @@ This document provides a translation reference for developers implementing proxy
 | `cleanJobs` | `Bool` | `params[8]` (`clean_jobs` bool) in `mining.notify` | `clean_jobs` flag | `true` = new chain tip; flush queue immediately. `false` = fee update; finish current nonce slice. |
 | `versionRollingMask` | `UInt32` | `version_rolling.mask` in `mining.configure` | `version_rolling_allowed_bits` | Permitted version roll bits (default `0x1fffe000` for BIP 320 Overt AsicBoost). |
 | `version` | `UInt32` | `params[5]` (`version` hex) in `mining.notify` | `version` | Base block header version (4 bytes, little-endian). |
-| `prevHash` | `Data` (32B LE) | `params[1]` (`prevhash` hex) in `mining.notify` | `prev_hash` (32 bytes) | Consensus wire order (LE). In SV1, pools transmit 8 32-bit big-endian words (see [Section 4.1](#41-byte-ordering--hash-reversal)). |
+| `prevHash` | `Data` (32B LE) | `params[1]` (`prevhash` hex) in `mining.notify` | `prev_hash` (32 bytes) | Consensus wire order (LE). In SV1, pools transmit 8 32-bit big-endian words (see [Section 4.1](#41-byte-ordering-hash-reversal)). |
 | `nbits` | `UInt32` | `params[6]` (`nbits` hex) in `mining.notify` | `nbits` | Network difficulty target in compact format (4 bytes, little-endian). |
 | `minNtime` | `UInt32` | `params[7]` (`ntime` hex) in `mining.notify` | `min_ntime` | Minimum allowable timestamp (unix epoch seconds). |
 | `height` | `UInt32` | *None* (embedded in `coinb1`) | *None* / out-of-band | Candidate block height being mined. |
@@ -70,7 +70,7 @@ This document provides a translation reference for developers implementing proxy
 | `merklePath` | `List(Data)` | `params[4]` (`merkle_branch` hex array) | `merkle_path` | Array of 32-byte intermediate transaction hashes in internal SHA256d order. |
 | `totalRewardSats` | `UInt64` | `coinbasevalue` in GBT RPC | `total_reward` | Total candidate block reward (subsidy + fees). |
 | `unallocatedRewardSats` | `UInt64` | *None* (SV1 templates are closed) | *None* (SV2 JDP allocates separately) | Satoshi budget available for miner's `payoutOutputs`. If `0`, server manages payouts in `requiredOutputs`. |
-| `scriptSigHead` | `Data` | Head of `coinb1` | Head of `coinbase_tx_prefix` | BIP 34 block height push + server/pool graffiti (see [Section 4.3](#43-coinbase-splitting--reconstruction)). |
+| `scriptSigHead` | `Data` | Head of `coinb1` | Head of `coinbase_tx_prefix` | BIP 34 block height push + server/pool graffiti (see [Section 4.3](#43-coinbase-splitting-reconstruction)). |
 | `requiredOutputs` | `List(Data)` | Tail of `coinb1` + `coinb2` outputs | Tail of prefix + suffix outputs | Mandatory consensus outputs serialized verbatim (SegWit commitment, pool fee cut, cold storage). |
 
 ---

@@ -291,7 +291,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb0320a1070000000001000000
 
 ## 8. JSON Companion Test Vectors (Informative)
 
-This section provides canonical JSON representations and annotated downstream `_meta` payloads corresponding to the binary test vectors above, conforming to [Appendix C of the BIP](../bip-stratum-local.md#appendix-c-companion-http--json-observability-stream).
+This section provides canonical JSON representations and annotated downstream `_meta` payloads corresponding to the binary test vectors above, conforming to [Appendix C of the BIP](../bip-stratum-local.md#appendix-c-companion-http-json-observability-stream-informative).
 
 ### 8.1 MiningJob JSON (Corresponds to Binary Test Vector 3)
 

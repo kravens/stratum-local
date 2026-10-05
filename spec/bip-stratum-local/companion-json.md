@@ -2,7 +2,7 @@
 
 This document specifies the companion HTTP and JSON observability interface for the **Stratum Local** protocol ([BIP Stratum Local](../bip-stratum-local.md)).
 
-While production mining hardware communicates strictly via unpacked binary Cap'n Proto over Direct Framed TCP ([Appendix A](../bip-stratum-local.md#appendix-a-transport-bindings--network-framing)), companion daemons optionally expose a companion JSON streaming and polling interface. This interface enables web dashboards (such as Umbrel, Start9, Bitaxe WebUI), mobile applications, and monitoring collectors to consume live telemetry without requiring native binary Cap'n Proto libraries.
+While production mining hardware communicates strictly via unpacked binary Cap'n Proto over Direct Framed TCP ([Appendix A](../bip-stratum-local.md#appendix-a-transport-bindings-network-framing)), companion daemons optionally expose a companion JSON streaming and polling interface. This interface enables web dashboards (such as Umbrel, Start9, Bitaxe WebUI), mobile applications, and monitoring collectors to consume live telemetry without requiring native binary Cap'n Proto libraries.
 
 ---
 

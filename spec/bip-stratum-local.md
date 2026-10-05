@@ -24,14 +24,14 @@ This specification defines **Stratum Local**, a transport-agnostic binary mining
 
 Stratum Local separates message serialization from transport framing:
 * **Message Layer:** All messages use unpacked Cap'n Proto binary serialization (`stratum.capnp`), decoupled from Bitcoin Core's internal node IPC.
-* **Transport Bindings ([Appendix A](#appendix-a-transport-bindings--network-framing)):** Direct Framed TCP (`stratum+tcp://`) on port `8336` is the default. UDP Multicast (`stratum+mcast://`) provides one-way template distribution to many receivers on local farm subnets. Binary WebSockets (`stratum+ws://`, `stratum+wss://`) are optionally supported for browser environments.
-* **Companion Observability ([Appendix C](#appendix-c-companion-http--json-observability-stream)):** An optional informative JSON stream and REST endpoint providing human-readable transcoding for web dashboards and monitoring tools.
+* **Transport Bindings ([Appendix A](#appendix-a-transport-bindings-network-framing)):** Direct Framed TCP (`stratum+tcp://`) on port `8336` is the default. UDP Multicast (`stratum+mcast://`) provides one-way template distribution to many receivers on local farm subnets. Binary WebSockets (`stratum+ws://`, `stratum+wss://`) are optionally supported for browser environments.
+* **Companion Observability ([Appendix C](#appendix-c-companion-http-json-observability-stream-informative)):** An optional informative JSON stream and REST endpoint providing human-readable transcoding for web dashboards and monitoring tools.
 
 Stratum Local specifies:
 1. **Autonomous and Delegated Templates:** Work distribution supports custom miner payout outputs and soft-fork version signaling, or delegated payouts so devices need no wallet configuration.
 2. **Disjoint ScriptSig Partitions:** Opaque per-session scriptSig middle segments assigned during registration prevent proof-of-work search collisions across workers.
 3. **Consensus Pre-Validation:** Intermediary daemons validate candidate coinbases on initial shares via Bitcoin Core's non-PoW validation interface (`checkBlock`), caching results to avoid repeated validation IPC calls.
-4. **Constrained Device Profile:** Fixed-offset binary fields and byte-concatenated coinbases allow operation on constrained microcontrollers without dynamic memory allocation ([Appendix B](#appendix-b-minimal-embedded-profile--buffer-sizing)).
+4. **Constrained Device Profile:** Fixed-offset binary fields and byte-concatenated coinbases allow operation on constrained microcontrollers without dynamic memory allocation ([Appendix B](#appendix-b-minimal-embedded-profile-buffer-sizing)).
 
 ---
 
@@ -77,7 +77,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 All Stratum Local messages are serialized using the Cap'n Proto binary encoding specification. Structs are serialized in unpacked segment form using little-endian byte ordering for numerical values.
 
-The canonical schema is defined in [`bip-stratum-local/stratum.capnp`](file:///home/mutatrum/workspace-mut/bips/bip-stratum-local/stratum.capnp):
+The canonical schema is defined in [`bip-stratum-local/stratum.capnp`](bip-stratum-local/stratum.capnp):
 
 ```capnp
 # Copyright (c) 2026 The Stratum Local Authors
@@ -306,11 +306,11 @@ When a miner finds a header meeting its assigned difficulty target ($\text{SHA25
 
 #### 2.4 Delegated Template Operation
 When a client connects to a server managing payouts (`unallocatedRewardSats = 0`), the client does not construct custom payout outputs:
-1. **Output Pass-Through:** The client treats `requiredOutputs` as an opaque byte slice, including them verbatim in the candidate legacy coinbase transaction ([Section 3.1](#31-candidate-legacy-coinbase-miner-hashing--merkle-root-derivation)) without deserializing individual `TxOut` records.
+1. **Output Pass-Through:** The client treats `requiredOutputs` as an opaque byte slice, including them verbatim in the candidate legacy coinbase transaction ([Section 3.1](#31-candidate-legacy-coinbase-miner-hashing-merkle-root-derivation)) without deserializing individual `TxOut` records.
 2. **Empty Submissions:** The client submits `SubmitShare` with an empty `payoutOutputs` list (`[]`), minimizing upstream wire overhead (typically under 40 bytes).
 3. **Autonomous Guard Policy:** It is **RECOMMENDED** that constrained clients configured for delegated operation refrain from hashing jobs where `unallocatedRewardSats > 0`, as the client lacks configured wallet output scripts to claim the reward.
 
-For constrained hardware implementations (such as embedded microcontrollers and ASIC control boards), detailed buffer sizing, memory constraints, and zero-allocation parsing guidelines are provided in [Appendix B](#appendix-b-minimal-embedded-profile--buffer-sizing).
+For constrained hardware implementations (such as embedded microcontrollers and ASIC control boards), detailed buffer sizing, memory constraints, and zero-allocation parsing guidelines are provided in [Appendix B](#appendix-b-minimal-embedded-profile-buffer-sizing).
 
 ---
 
@@ -509,9 +509,9 @@ Both the candidate header double-SHA256 hash and `target` are evaluated as 256-b
 
 Stratum Local strictly decouples application-layer message serialization from network transport framing. Direct Framed TCP (`stratum+tcp://`) on port `8336` is the normative default transport for mining hardware and companion daemons.
 
-Full framing profiles and network bindings—including Direct Framed TCP, UDP Multicast for high-density mining farms, and Binary WebSockets for web applications—are specified in [Appendix A: Transport Bindings & Network Framing](#appendix-a-transport-bindings--network-framing).
+Full framing profiles and network bindings—including Direct Framed TCP, UDP Multicast for high-density mining farms, and Binary WebSockets for web applications—are specified in [Appendix A: Transport Bindings & Network Framing](#appendix-a-transport-bindings-network-framing).
 
-For web dashboards, mobile applications, and local monitoring utilities, an informative JSON companion stream and REST polling endpoint are specified in [Appendix C: Companion HTTP & JSON Observability Stream](#appendix-c-companion-http--json-observability-stream).
+For web dashboards, mobile applications, and local monitoring utilities, an informative JSON companion stream and REST polling endpoint are specified in [Appendix C: Companion HTTP & JSON Observability Stream](#appendix-c-companion-http-json-observability-stream-informative).
 
 ---
 
@@ -519,7 +519,7 @@ For web dashboards, mobile applications, and local monitoring utilities, an info
 
 | Metric / Feature | Stratum V1 | Stratum V2 (SV2) | Stratum Local |
 | :--- | :--- | :--- | :--- |
-| **Transport Protocol** | Raw TCP Stream | TCP with Noise encryption | Framed TCP (Default), UDP, or WebSockets ([Appendix A](#appendix-a-transport-bindings--network-framing)) |
+| **Transport Protocol** | Raw TCP Stream | TCP with Noise encryption | Framed TCP (Default), UDP, or WebSockets ([Appendix A](#appendix-a-transport-bindings-network-framing)) |
 | **Ports for Open Templates** | N/A (Closed) | 3 ports (Mining, JDP, TDP) | 1 single port (TCP default; optional multicast on LAN) |
 | **Serialization** | ASCII JSON-RPC | Binary frames | Cap'n Proto (Unpacked) |
 | **Transaction List Overhead** | None (Closed) | Full `wtxid` list (~96 KB) | Merkle Path only (~384 bytes) |
@@ -554,9 +554,15 @@ Stratum Local is an application-layer mining protocol and introduces no consensu
 
 ## Reference Implementation
 
-* **Wire Schema:** Canonical Cap'n Proto schema: [bip-stratum-local/stratum.capnp](bip-stratum-local/stratum.capnp).
 * **Reference Companion Daemon:** Reference daemon implementation (`stratum-locald`) interfacing Bitcoin Core with local mining hardware: <https://github.com/mutatrum/stratum-local>.
-* **Field Translation Reference:** Informative mapping guide for Stratum V1 and Stratum V2 shims: [bip-stratum-local/translation-reference.md](bip-stratum-local/translation-reference.md).
+
+### Auxiliary Files
+
+The following auxiliary files accompany this specification in the [`bip-stratum-local/`](bip-stratum-local/) directory:
+* **Canonical Wire Schema:** Cap'n Proto schema: [`bip-stratum-local/stratum.capnp`](bip-stratum-local/stratum.capnp).
+* **Protocol Test Vectors:** Comprehensive normative binary and annotated JSON test vectors: [`bip-stratum-local/test-vectors.md`](bip-stratum-local/test-vectors.md).
+* **Field Translation Reference:** Informative mapping guide for Stratum V1 and Stratum V2 shims: [`bip-stratum-local/translation-reference.md`](bip-stratum-local/translation-reference.md).
+* **Companion JSON Specification:** Informative companion JSON stream and REST telemetry specification: [`bip-stratum-local/companion-json.md`](bip-stratum-local/companion-json.md).
 
 ---
 
@@ -577,6 +583,7 @@ Normative wire test vectors for all protocol messages (including 4-byte BE lengt
 
 ---
 
+<a id="appendix-a"></a>
 ## Appendix A: Transport Bindings & Network Framing
 
 Stratum Local supports multiple network transport bindings to accommodate bare-metal microcontrollers, high-density industrial farms, and browser-based monitoring dashboards. All bindings encapsulate identical unpacked Cap'n Proto `StratumMessage` payloads.
@@ -592,8 +599,8 @@ Mining endpoints and hardware configurations MUST use the following canonical UR
 | `stratum+mcast://group_ip[:port]` | UDP Multicast | `8336` | One-way candidate job distribution across local farm subnets. |
 | `stratum+ws://[user@]host[:port][/path]` | Binary WebSocket | `8336` | Cleartext WebSocket transport for local dashboards and proxies. |
 | `stratum+wss://[user@]host[:port][/path]` | Binary WebSocket (TLS) | `8337` | Secure WebSocket transport for remote dashboards and WAN proxies. |
-| `ws://host[:port]/ws/json` | JSON WebSocket (Informative) | `8338` / `8336` | Cleartext UTF-8 JSON telemetry stream with `_meta` helpers ([Appendix C](#appendix-c-companion-http--json-observability-stream)). |
-| `wss://host[:port]/ws/json` | JSON WebSocket (TLS, Informative) | `8337` | TLS-secured UTF-8 JSON telemetry stream with `_meta` helpers ([Appendix C](#appendix-c-companion-http--json-observability-stream)). |
+| `ws://host[:port]/ws/json` | JSON WebSocket (Informative) | `8338` / `8336` | Cleartext UTF-8 JSON telemetry stream with `_meta` helpers ([Appendix C](#appendix-c-companion-http-json-observability-stream-informative)). |
+| `wss://host[:port]/ws/json` | JSON WebSocket (TLS, Informative) | `8337` | TLS-secured UTF-8 JSON telemetry stream with `_meta` helpers ([Appendix C](#appendix-c-companion-http-json-observability-stream-informative)). |
 
 If the port is omitted from the URI, the client MUST assume the default port specified in the table above.
 
@@ -635,12 +642,13 @@ For web browsers, monitoring dashboards, proxy gateways, and environments where 
   ```http
   Sec-WebSocket-Protocol: stratum-local.capnp.v1
   ```
-* **Framing:** Unpacked Cap'n Proto binary messages MUST be transmitted as **Binary Data Frames** (WebSocket opcode `0x2`). Each binary frame encapsulates exactly one **unpacked** Cap'n Proto `StratumMessage`. Frame length demarcations are provided natively by WebSocket frame headers; the 4-byte length prefix used in Direct Framed TCP MUST NOT be included inside WebSocket frames. Binary miner sessions negotiated with `stratum-local.capnp.v1` SHOULD reject Text frames (opcode `0x1`) with close code `1003` (Unsupported Data), unless the server supports dual-opcode auto-detection ([`companion-json.md#32-dual-opcode-policy--auto-detection`](bip-stratum-local/companion-json.md#32-dual-opcode-policy--auto-detection)).
+* **Framing:** Unpacked Cap'n Proto binary messages MUST be transmitted as **Binary Data Frames** (WebSocket opcode `0x2`). Each binary frame encapsulates exactly one **unpacked** Cap'n Proto `StratumMessage`. Frame length demarcations are provided natively by WebSocket frame headers; the 4-byte length prefix used in Direct Framed TCP MUST NOT be included inside WebSocket frames. Binary miner sessions negotiated with `stratum-local.capnp.v1` SHOULD reject Text frames (opcode `0x1`) with close code `1003` (Unsupported Data), unless the server supports dual-opcode auto-detection ([`companion-json.md#32-dual-opcode-policy-auto-detection`](bip-stratum-local/companion-json.md#32-dual-opcode-policy-auto-detection)).
 * **Keepalives:** Standard WebSocket Ping (`0x9`) and Pong (`0xA`) control frames MUST be supported.
 * **Security:** WebSocket connections routed across untrusted networks or the public internet MUST use TLS (`stratum+wss://`) on port `8337`.
 
 ---
 
+<a id="appendix-b"></a>
 ## Appendix B: Minimal Embedded Profile & Buffer Sizing
 
 This appendix provides non-normative implementation guidance for deeply constrained microcontrollers (such as ESP32, ARM Cortex-M, and bare-metal ASIC control boards) with limited SRAM ($\le 64\text{ KiB}$) and no dynamic heap allocator.
@@ -741,13 +749,14 @@ Under BIP 141, the coinbase transaction ID (`txid`) committed to Leaf 0 of the b
 
 ---
 
+<a id="appendix-c"></a>
 ## Appendix C: Companion HTTP & JSON Observability Stream (Informative)
 
 This appendix specifies an optional JSON companion interface for web dashboards, monitoring collectors, and development scripts.
 
 ### C.1 Motivation & Scope Boundary
 
-Hardware miners strictly use unpacked binary Cap'n Proto ([Appendix A](#appendix-a-transport-bindings--network-framing)). To eliminate client-side Cap'n Proto decoding dependencies for web dashboards (such as Umbrel, Start9, Bitaxe WebUI) and monitoring tools, companion daemons optionally expose a companion JSON streaming and polling interface.
+Hardware miners strictly use unpacked binary Cap'n Proto ([Appendix A](#appendix-a-transport-bindings-network-framing)). To eliminate client-side Cap'n Proto decoding dependencies for web dashboards (such as Umbrel, Start9, Bitaxe WebUI) and monitoring tools, companion daemons optionally expose a companion JSON streaming and polling interface.
 
 ### C.2 Transcoding & Hex Data Rule
 
