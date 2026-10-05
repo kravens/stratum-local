@@ -145,12 +145,13 @@ struct MiningJob {
                                         # Ordered intermediate Merkle branch hashes (deepest to root, internal SHA256d order)
 
     # Decomposed Consensus Coinbase Constraints
-    unallocatedRewardSats @9 :UInt64;   # Remaining unallocated satoshis available for miner's payoutOutputs
+    totalRewardSats       @9 :UInt64;   # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
+    unallocatedRewardSats @10 :UInt64;  # Remaining unallocated satoshis available for miner's payoutOutputs
                                         # If 0: server manages payouts; miner submits empty payoutOutputs
                                         # If > 0: miner specifies payoutOutputs up to this budget
-    scriptSigHead         @10 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
-    witnessReserved       @11 :Data;    # Mandatory BIP 141 32-byte witness commitment reserved value
-    requiredOutputs       @12 :List(Data);
+    scriptSigHead         @11 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
+    witnessReserved       @12 :Data;    # Mandatory BIP 141 32-byte witness commitment reserved value
+    requiredOutputs       @13 :List(Data);
                                         # Mandatory serialized TxOuts (SegWit commitment, pool fees, server payouts)
 }
 
@@ -382,7 +383,7 @@ Stratum Local enables pools and intermediary proxies to inject coordination fee 
 
 1. **Fee Calculation:** For a fee rate $f$ on block reward $R_{\text{total}}$:
    $$V_{\text{fee}} = \lfloor R_{\text{total}} \times f \rfloor, \quad R_{\text{miner}} = R_{\text{total}} - V_{\text{fee}}$$
-2. **Template Construction:** The server adds a `TxOut` paying $V_{\text{fee}}$ into `requiredOutputs` and sets `unallocatedRewardSats = R_miner`.
+2. **Template Construction:** The server sets `totalRewardSats = R_total`, adds a `TxOut` paying $V_{\text{fee}}$ into `requiredOutputs`, and sets `unallocatedRewardSats = R_miner`.
 3. **Miner Output Construction:** The miner adds custom `payoutOutputs` satisfying $\sum \text{payoutOutputs}[j].nValue \le \text{unallocatedRewardSats}$.
 4. **Consensus Invariance:**
    * **Witness Commitment Invariance (BIP 141):** The coinbase `wtxid` is defined as 32 zero bytes. Modifying coinbase outputs does not alter the witness root (`witnessRoot`).
@@ -647,7 +648,7 @@ Because Stratum Local frames are self-delimiting and bounded in size, embedded f
 #### Message Size Breakdown (`MiningJob`)
 A canonical `MiningJob` with 12 to 14 Merkle branches and 1 to 3 required outputs serializes to approximately 800 to 850 bytes:
 * **Cap'n Proto Framing & Envelope:** ~96 bytes
-* **Scalar Header Fields & Job Metadata:** 40 bytes
+* **Scalar Header Fields & Job Metadata:** 48 bytes
 * **PrevHash & WitnessReserved:** 64 bytes
 * **ScriptSigHead:** ~8 to 40 bytes (BIP 34 height push + optional banner)
 * **MerklePath (12–14 branches $\times$ 32 bytes + list pointers):** ~450 to 560 bytes
@@ -669,6 +670,7 @@ When operating in delegated fleet mode (`unallocatedRewardSats == 0`), an embedd
 | `nbits` | `UInt32` | Parse | Network difficulty target in compact format; copied to bytes 72..75 of candidate header. |
 | `minNtime` | `UInt32` | Parse | Minimum allowable block timestamp; candidate header timestamp initialized as $\max(\text{systemTime}, \text{minNtime})$. |
 | `height` | `UInt32` | Ignore | Informational display only; BIP 34 block height is already committed inside `scriptSigHead`. |
+| `totalRewardSats` | `UInt64` | Parse / Display | Total block reward in satoshis (subsidy + fees = coinbasevalue). Enables percentage splits, fee auditing, and UI display without TxOut parsing. |
 | `unallocatedRewardSats` | `UInt64` | Verify | MUST be `0`. If `> 0`, delegated client lacks configured wallet output scripts and SHOULD NOT hash. |
 | `scriptSigHead` | `Data` | Parse | Serialized scriptSig head (BIP 34 height push + optional banner); injected into coinbase vin 0 before `scriptSigBody`. |
 | `witnessReserved` | `Data` (32B) | Verify | MUST be present and exactly 32 bytes in length. If absent or length $\ne 32$, client MUST reject the job. |
@@ -710,18 +712,19 @@ The `MiningJob` struct body is located at Word index:
 $$\text{job\_word} = 2 + 1 + (\text{int32\_t})(\text{ptr\_word} \gg 2)$$
 
 Within the `MiningJob` struct body:
-* **Data Section (5 words):**
+* **Data Section (6 words):**
   - **Word 0:** `jobId` (`UInt64`, bytes 0..7)
   - **Word 1:** `cleanJobs` (`Bool`, bit 0 of byte 0); `versionRollingMask` (`UInt32`, bytes 4..7)
   - **Word 2:** `version` (`UInt32`, bytes 0..3); `nbits` (`UInt32`, bytes 4..7)
   - **Word 3:** `minNtime` (`UInt32`, bytes 0..3); `height` (`UInt32`, bytes 4..7)
-  - **Word 4:** `unallocatedRewardSats` (`UInt64`, bytes 0..7)
-* **Pointer Section (5 words, starting at `job_word + 5`):**
-  - **Word 5 (Pointer 0):** `prevHash` (`Data` pointer)
-  - **Word 6 (Pointer 1):** `merklePath` (`List(Data)` pointer)
-  - **Word 7 (Pointer 2):** `scriptSigHead` (`Data` pointer)
-  - **Word 8 (Pointer 3):** `witnessReserved` (`Data` pointer)
-  - **Word 9 (Pointer 4):** `requiredOutputs` (`List(Data)` pointer)
+  - **Word 4:** `totalRewardSats` (`UInt64`, bytes 0..7)
+  - **Word 5:** `unallocatedRewardSats` (`UInt64`, bytes 0..7)
+* **Pointer Section (5 words, starting at `job_word + 6`):**
+  - **Word 6 (Pointer 0):** `prevHash` (`Data` pointer)
+  - **Word 7 (Pointer 1):** `merklePath` (`List(Data)` pointer)
+  - **Word 8 (Pointer 2):** `scriptSigHead` (`Data` pointer)
+  - **Word 9 (Pointer 3):** `witnessReserved` (`Data` pointer)
+  - **Word 10 (Pointer 4):** `requiredOutputs` (`List(Data)` pointer)
 
 #### 5. Dereferencing Data and List Pointers
 * **`Data` Pointer Dereferencing:**
@@ -729,7 +732,7 @@ Within the `MiningJob` struct body:
   - Bits 32..34: Element size `010b` (1 byte per element)
   - Bits 35..63: Byte length $N$
   - The byte payload begins at word $\text{ptr\_word\_index} + 1 + (\text{int32\_t})(\text{ptr\_word} \gg 2)$.
-  - **Witness Length:** The client verifies $N == 32$ for `witnessReserved` (Word 8) as required by [Section 1.1](#11-normative-byte-order-and-cryptographic-encodings).
+  - **Witness Length:** The client verifies $N == 32$ for `witnessReserved` (Word 9) as required by [Section 1.1](#11-normative-byte-order-and-cryptographic-encodings).
 * **`List(Data)` Pointer Dereferencing:**
   - Bits 0..1: `01b` (List pointer type)
   - Bits 32..34: Element size `110b` (64-bit pointer elements)
@@ -780,6 +783,7 @@ To provide human-readable representations (byte-reversed block hashes, difficult
 | `MiningJob` | `versionHex` | String (Hex) | Hexadecimal representation of base `version` (e.g., `"0x20000000"`). |
 | `MiningJob` | `versionRollingMaskHex` | String (Hex) | Hexadecimal representation of BIP 320 rollable mask (e.g., `"0x1fffe000"`). |
 | `MiningJob` | `minNtimeIso` | String (ISO 8601) | UTC timestamp string of `minNtime` (e.g., `"2026-10-04T12:00:00Z"`). |
+| `MiningJob` | `totalRewardBtc` | String (Decimal) | Decimal string of total candidate block reward formatted in BTC (e.g., `"3.12500000"`). |
 | `MiningJob` | `unallocatedRewardBtc` | String (Decimal) | Decimal string of unallocated satoshis formatted in BTC (e.g., `"3.12500000"`). |
 | `MiningJob` | `poolGraffiti` | String (UTF-8) | Printable ASCII/UTF-8 string extracted from `scriptSigHead` (if present). |
 | `MiningJob` | `decodedOutputs` | List(Object) | Decomposed array of `requiredOutputs`: `{ "type", "valueSats", "valueBtc", "address" (Bech32/Base58), "commitment" }`. |
