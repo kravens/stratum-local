@@ -45,6 +45,7 @@ struct RegisterResponse {
     initialTarget     @4 :Data;     # 32-byte initial difficulty target (LE) (valid if status == accepted)
                                     # (SV2: target)
     maxScriptSigLen   @5 :UInt8 = 100; # Total scriptSig budget ceiling (BIP 34 standardness)
+    networkMagic      @6 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
 }
 
 enum RegisterStatus {
@@ -74,20 +75,24 @@ struct MiningJob {
     minNtime              @6 :UInt32;   # Minimum allowable block timestamp (unix seconds) (SV2: min_ntime)
     height                @7 :UInt32;   # Block height being mined
 
+    # --- Block Template Telemetry ---
+    txCount               @8 :UInt32;   # Total transactions included in candidate block
+    feesSats              @9 :UInt64;   # Total transaction fees in satoshis
+
     # --- Merkle Path ---
-    merklePath            @8 :List(Data);
+    merklePath            @10 :List(Data);
                                         # Array of 32-byte intermediate transaction hashes in internal SHA256d order
                                         # (Ordered from deepest leaf to Merkle root)
                                         # (SV1: merkle_branch, SV2: merkle_path)
 
     # --- Candidate Consensus Coinbase Constraints ---
-    totalRewardSats       @9 :UInt64;   # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
-    unallocatedRewardSats @10 :UInt64;  # Remaining unallocated satoshis available for miner's payoutOutputs
+    totalRewardSats       @11 :UInt64;  # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
+    unallocatedRewardSats @12 :UInt64;  # Remaining unallocated satoshis available for miner's payoutOutputs
                                         # (Invariant: unallocatedRewardSats = totalRewardSats - sum(requiredOutputs[i].nValue))
                                         # If 0: server manages payouts; miner submits empty payoutOutputs
                                         # If > 0: miner specifies payoutOutputs up to this budget
-    scriptSigHead         @11 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
-    requiredOutputs       @12 :List(Data);
+    scriptSigHead         @13 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
+    requiredOutputs       @14 :List(Data);
                                         # Mandatory consensus outputs serialized verbatim
                                         # (Contains SegWit commitment: OP_RETURN 0xaa21a9ed..., pool fees, server payouts)
 }

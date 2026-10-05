@@ -114,6 +114,7 @@ struct RegisterResponse {
     scriptSigBody     @3 :Data;     # Unique session partition assigned to device (valid if status == accepted)
     initialTarget     @4 :Data;     # 32-byte initial difficulty target (LE) (valid if status == accepted)
     maxScriptSigLen   @5 :UInt8 = 100; # Total scriptSig budget ceiling (BIP 34 standardness)
+    networkMagic      @6 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
 }
 
 enum RegisterStatus {
@@ -137,18 +138,22 @@ struct MiningJob {
     minNtime              @6 :UInt32;   # Minimum allowable block timestamp (unix seconds)
     height                @7 :UInt32;   # Block height being mined
 
+    # Block Template Telemetry
+    txCount               @8 :UInt32;   # Total transactions included in candidate block
+    feesSats              @9 :UInt64;   # Total transaction fees in satoshis
+
     # Merkle Root Construction
-    merklePath            @8 :List(Data);
+    merklePath            @10 :List(Data);
                                         # Ordered intermediate Merkle branch hashes (deepest to root, internal SHA256d order)
 
     # Candidate Consensus Coinbase Constraints
-    totalRewardSats       @9 :UInt64;   # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
-    unallocatedRewardSats @10 :UInt64;  # Remaining unallocated satoshis available for miner's payoutOutputs
+    totalRewardSats       @11 :UInt64;  # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
+    unallocatedRewardSats @12 :UInt64;  # Remaining unallocated satoshis available for miner's payoutOutputs
                                         # (Invariant: unallocatedRewardSats = totalRewardSats - sum(requiredOutputs[i].nValue))
                                         # If 0: server manages payouts; miner submits empty payoutOutputs
                                         # If > 0: miner specifies payoutOutputs up to this budget
-    scriptSigHead         @11 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
-    requiredOutputs       @12 :List(Data);
+    scriptSigHead         @13 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
+    requiredOutputs       @14 :List(Data);
                                         # Mandatory serialized TxOuts (SegWit commitment, pool fees, server payouts)
 }
 
@@ -235,7 +240,7 @@ sequenceDiagram
 
     Note over M,S: 1. TCP Connection (Default Port 8336)
     M->>S: RegisterRequest(userIdentity, nominalHashRate, vendor)
-    S-->>M: RegisterResponse(status=accepted, sessionId, scriptSigBody, initialTarget)
+    S-->>M: RegisterResponse(status=accepted, sessionId, scriptSigBody, initialTarget, networkMagic)
 
     Note over S,N: 2. Template Streaming
     N->>S: IPC waitNext() -> New Block Template
@@ -269,15 +274,18 @@ sequenceDiagram
 2. The server responds with `RegisterResponse`:
    * `status`: `RegisterStatus.accepted` on success, or a specific failure code (`rejected`, `unauthorized`, `capacityExceeded`, `otherError`).
    * `reason`: Server banner on success, or error diagnostic on rejection.
-   * If `status == accepted`: establishes `sessionId`, `scriptSigBody`, `initialTarget`, and `maxScriptSigLen`.
+   * If `status == accepted`: establishes `sessionId`, `scriptSigBody`, `initialTarget`, `maxScriptSigLen`, and `networkMagic` (4-byte Bitcoin P2P message start in consensus wire order: `0xD9B4BEF9` for mainnet, `0x283F161C` for testnet4, `0x40CF030A` for signet, `0xDAB5BFFA` for regtest).
    * If `status != accepted`: the client MUST disconnect or back off before reconnecting.
-3. **Registration Lifecycle:** The client MUST transmit `RegisterRequest` exactly once per transport connection immediately after establishing the link. Clients MUST NOT transmit `RegisterRequest` mid-session. If registration fails or the client needs to re-negotiate worker identity, credentials, or target capabilities, it MUST disconnect and establish a new session. (See [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for the canonical data packing of `status`, `sessionId`, and `maxScriptSigLen`).
+3. **Registration Lifecycle:** The client MUST transmit `RegisterRequest` exactly once per transport connection immediately after establishing the link. Clients MUST NOT transmit `RegisterRequest` mid-session. If registration fails or the client needs to re-negotiate worker identity, credentials, or target capabilities, it MUST disconnect and establish a new session. (See [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for the canonical data packing of `status`, `sessionId`, `maxScriptSigLen`, and `networkMagic`).
 
 #### 2.2 Job Distribution
 When the chain tip advances or mempool transaction fees update, the server transmits `MiningJob`:
 * `cleanJobs`: If `true`, the miner MUST immediately drop its active hashing queue and restart on this new template. If `false`, the miner MAY complete its active hardware roll or switch immediately to maximize transaction fee yields.
 * `versionRollingMask`: Allowed rollable version bits (BIP 320 Overt AsicBoost + voting bits).
 * `minNtime`: Minimum allowable block timestamp. Miners SHOULD initialize their candidate block header timestamp as $\text{ntime}_0 = \max(\text{systemTime}, \text{minNtime})$.
+* `height`: Block height being mined (enabling dashboard display and validation of BIP 34 height in `scriptSigHead`).
+* `txCount`: Total number of transactions included in the candidate block template (providing screen and dashboard displays with exact transaction counts without requiring full block parsing).
+* `feesSats`: Total transaction fees in satoshis included in the candidate block template.
 * `totalRewardSats`: Total candidate block reward in satoshis (subsidy + transaction fees).
 * `unallocatedRewardSats`: Remaining unallocated satoshi budget available for miner payouts ($\text{unallocatedRewardSats} = \text{totalRewardSats} - \sum \text{requiredOutputs}[i].nValue$). When set to `0`, all payouts are managed by the server in `requiredOutputs`.
 * `scriptSigHead`: Mandatory scriptSig bytes (BIP 34 height push + optional server banner).
@@ -445,6 +453,7 @@ Stratum Local accommodates both autonomous solo miners and centralized fleets wi
 #### 6.1 Payout Configuration
 * **Delegated Fleet Mode:** The operator configures a payout address on the companion daemon. In each `MiningJob`, the daemon inserts the payout `TxOut` into `requiredOutputs` and sets `unallocatedRewardSats = 0`. Miners include `requiredOutputs` verbatim and submit `payoutOutputs = []`.
 * **Autonomous Mode:** The daemon leaves reward satoshis unallocated (`unallocatedRewardSats > 0`). The miner constructs its own `payoutOutputs` up to this satoshi budget.
+* **Reward & Fee Accounting Triad:** Each `MiningJob` communicates the exact economic and allocation structure of the block through three scalar fields: `totalRewardSats` (total candidate block reward ceiling = subsidy + transaction fees), `feesSats` (total transaction fees in satoshis), and `unallocatedRewardSats` (the portion available for the miner). Clients derive block subsidy without hardcoded halving arithmetic ($\text{subsidy} = \text{totalRewardSats} - \text{feesSats}$) and calculate the server/pool fee retention ($\text{poolTake} = \text{totalRewardSats} - \text{unallocatedRewardSats}$).
 
 #### 6.2 Version Rolling & Soft Fork Voting
 * **Standard AsicBoost:** The daemon sets `versionRollingMask = 0x1fffe000` (BIP 320), restricting miners to rolling the 16 AsicBoost bits.
@@ -643,9 +652,9 @@ Because Stratum Local frames are self-delimiting and bounded in size, embedded f
 | **Transmit (TX)** | **256 bytes** | **512 bytes** | Holds serialized `RegisterRequest` and `SubmitShare` payloads. |
 
 #### Message Size Breakdown (`MiningJob`)
-A canonical `MiningJob` with 12 to 14 Merkle branches and 1 to 3 required outputs serializes to approximately 760 to 810 bytes:
+A canonical `MiningJob` with 12 to 14 Merkle branches and 1 to 3 required outputs serializes to approximately 780 to 830 bytes:
 * **Cap'n Proto Framing & Envelope:** ~88 bytes
-* **Scalar Header Fields & Job Metadata:** 48 bytes
+* **Scalar Header Fields & Job Metadata:** 64 bytes (8 words)
 * **PrevHash:** 32 bytes
 * **ScriptSigHead:** ~8 to 40 bytes (BIP 34 height push + optional banner)
 * **MerklePath (12–14 branches $\times$ 32 bytes + list pointers):** ~450 to 560 bytes
@@ -666,7 +675,9 @@ When operating in delegated fleet mode (`unallocatedRewardSats == 0`), an embedd
 | `prevHash` | `Data` (32B) | Parse | Previous block hash; copied to bytes 4..35 of the 80-byte candidate header. |
 | `nbits` | `UInt32` | Parse | Network difficulty target in compact format; copied to bytes 72..75 of candidate header. |
 | `minNtime` | `UInt32` | Parse | Minimum allowable block timestamp; candidate header timestamp initialized as $\max(\text{systemTime}, \text{minNtime})$. |
-| `height` | `UInt32` | Ignore | Informational display only; BIP 34 block height is already committed inside `scriptSigHead`. |
+| `height` | `UInt32` | Ignore / Display | Informational display only; BIP 34 block height is already committed inside `scriptSigHead`. |
+| `txCount` | `UInt32` | Ignore / Display | Candidate block transaction count for OLED/dashboard displays. |
+| `feesSats` | `UInt64` | Ignore / Display | Total candidate transaction fees in satoshis; enables fee breakdown display. |
 | `totalRewardSats` | `UInt64` | Parse / Display | Total block reward in satoshis (subsidy + fees = coinbasevalue). Enables percentage splits, fee auditing, and UI display without TxOut parsing. |
 | `unallocatedRewardSats` | `UInt64` | Verify | MUST be `0`. If `> 0`, delegated client lacks configured wallet output scripts and SHOULD NOT hash. |
 | `scriptSigHead` | `Data` | Parse | Serialized scriptSig head (BIP 34 height push + optional banner); injected into coinbase vin 0 before `scriptSigBody`. |
@@ -704,7 +715,7 @@ The `StratumMessage` struct body begins at Word 1:
 * **Payload Pointer:** Pointer 0 of `StratumMessage` is located at Word $1 + D$ (Word 2) and references the `MiningJob` struct body.
 
 #### 4. Field Access and Struct Traversal
-Exact word and bit offsets are determined by the compiled schema (`stratum.capnp`) and the official Cap'n Proto binary encoding specification; the outline below is illustrative only. Implementers SHOULD consult the normative test vectors ([Test Vectors](#test-vectors)) as the golden reference for wire packing—specifically [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for `RegisterResponse` scalar packing (`status`, `sessionId`, and `maxScriptSigLen`) and [Test Vector 3](bip-stratum-local/test-vectors.md#3-miningjob) for `MiningJob`.
+Exact word and bit offsets are determined by the compiled schema (`stratum.capnp`) and the official Cap'n Proto binary encoding specification; the outline below is illustrative only. Implementers SHOULD consult the normative test vectors ([Test Vectors](#test-vectors)) as the golden reference for wire packing—specifically [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for `RegisterResponse` scalar packing (`status`, `sessionId`, `maxScriptSigLen`, and `networkMagic`) and [Test Vector 3](bip-stratum-local/test-vectors.md#3-miningjob) for `MiningJob` (`dataWordCount = 8`).
 
 * **Scalar Fields:** Scalar values reside in the struct's data section and are read directly as little-endian words (for example, `jobId` at Word 0 of the `MiningJob` data section).
 * **Pointer Fields:** References to variable-length elements (e.g., `prevHash`, `scriptSigHead`, `merklePath`, `requiredOutputs`) reside in the struct's pointer section. A pointer at word index $W$ targeting offset $A$ resolves to:
