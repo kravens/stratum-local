@@ -41,10 +41,6 @@ void test_mining_job_wire_size_and_mtu() {
     auto bip34 = stratum_local::encode_bip34_height(840000);
     job.setScriptSigHead(::capnp::Data::Reader(bip34.data(), bip34.size()));
 
-    // BIP 141 witness reserved
-    std::array<uint8_t, 32> witness_reserved = {0};
-    job.setWitnessReserved(::capnp::Data::Reader(witness_reserved.data(), witness_reserved.size()));
-
     // Mandatory SegWit commitment output in requiredOutputs (38 bytes)
     auto req_outs = job.initRequiredOutputs(1);
     std::vector<uint8_t> segwit_out = {

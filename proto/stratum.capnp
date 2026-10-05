@@ -87,8 +87,7 @@ struct MiningJob {
                                         # If 0: server manages payouts; miner submits empty payoutOutputs
                                         # If > 0: miner specifies payoutOutputs up to this budget
     scriptSigHead         @11 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
-    witnessReserved       @12 :Data;    # Mandatory BIP 141 32-byte witness commitment reserved value
-    requiredOutputs       @13 :List(Data);
+    requiredOutputs       @12 :List(Data);
                                         # Mandatory consensus outputs serialized verbatim
                                         # (Contains SegWit commitment: OP_RETURN 0xaa21a9ed..., pool fees, server payouts)
 }

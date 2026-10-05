@@ -62,7 +62,6 @@ std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
     mjob.setUnallocatedRewardSats(static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0));
 
     mjob.setScriptSigHead(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.script_sig_head.data()), job.script_sig_head.size()));
-    mjob.setWitnessReserved(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.witness_reserved.data()), job.witness_reserved.size()));
 
     auto req_outs = mjob.initRequiredOutputs(static_cast<uint32_t>(job.required_outputs.size()));
     for (size_t i = 0; i < job.required_outputs.size(); ++i) {

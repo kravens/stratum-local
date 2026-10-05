@@ -100,7 +100,6 @@ def main():
         "totalRewardSats": str(gbt["coinbasevalue"]),
         "unallocatedRewardSats": str(gbt["coinbasevalue"]),
         "scriptSigHead": bip34_height_script(gbt["height"]),
-        "witnessReserved": "00" * 32,
         "requiredOutputs": req_outputs
     }
 

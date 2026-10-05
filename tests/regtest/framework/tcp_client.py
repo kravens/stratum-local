@@ -181,7 +181,6 @@ class StratumLocalTcpClient:
                 "unallocatedRewardSats": job.unallocatedRewardSats,
                 "scriptSigHead": head,
                 "scriptSigPrefix": head,
-                "witnessReserved": bytes(job.witnessReserved),
                 "requiredOutputs": [bytes(ro) for ro in job.requiredOutputs],
             }
 
@@ -244,7 +243,6 @@ class StratumLocalTcpClient:
                         "unallocatedRewardSats": job.unallocatedRewardSats,
                         "scriptSigHead": head,
                         "scriptSigPrefix": head,
-                        "witnessReserved": bytes(job.witnessReserved),
                         "requiredOutputs": [bytes(o) for o in job.requiredOutputs],
                     }
                     continue
