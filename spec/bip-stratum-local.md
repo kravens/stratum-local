@@ -24,8 +24,8 @@ This specification defines **Stratum Local**, a transport-agnostic binary mining
 
 Stratum Local separates message serialization from transport framing:
 * **Message Layer:** All messages use unpacked Cap'n Proto binary serialization (`stratum.capnp`), decoupled from Bitcoin Core's internal node IPC.
-* **Transport Bindings ([Appendix A](#appendix-a-transport-bindings-network-framing)):** Direct Framed TCP (`stratum+tcp://`) on port `8336` is the default. UDP Multicast (`stratum+mcast://`) provides one-way template distribution to many receivers on local farm subnets. Binary WebSockets (`stratum+ws://`, `stratum+wss://`) are optionally supported for browser environments.
-* **Companion Observability ([Appendix C](#appendix-c-companion-http-json-observability-stream-informative)):** An optional informative JSON stream and REST endpoint providing human-readable transcoding for web dashboards and monitoring tools.
+* **Transport Bindings:** Direct Framed TCP (`stratum+tcp://`, `stratum+tcps://`) on ports `8336` / `8337` is the normative default, with additional farm multicast and web bindings specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
+* **Companion Observability:** An optional informative JSON stream and REST interface providing human-readable transcoding for web dashboards and monitoring tools ([Appendix C](#appendix-c-companion-http-json-observability-stream-informative)).
 
 Stratum Local specifies:
 1. **Autonomous and Delegated Templates:** Work distribution supports custom miner payout outputs and soft-fork version signaling, or delegated payouts so devices need no wallet configuration.
