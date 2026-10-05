@@ -20,7 +20,7 @@ This BIP is dual-licensed under the Open Source Initiative BSD 2-Clause License 
 
 ## Abstract
 
-This specification defines **Stratum Local**, a transport-agnostic binary mining protocol for local network miners, microcontrollers, and companion daemons interfacing with Bitcoin Core's Mining IPC.
+This specification defines **Stratum Local**, a transport-agnostic binary mining protocol for local network miners, microcontrollers, and mining daemons interfacing with Bitcoin Core's Mining IPC.
 
 Stratum Local separates message serialization from transport framing:
 * **Message Layer:** All messages use unpacked Cap'n Proto binary serialization (`stratum.capnp`), decoupled from Bitcoin Core's internal node IPC.
@@ -43,15 +43,15 @@ Stratum Local specifies:
 
 ### Full Node Architecture Evolution
 
-Modern Bitcoin Core releases expose local multiprocess IPC interfaces (`interfaces::Mining`) rather than hosting network mining servers in-tree, necessitating a dedicated protocol between companion daemons and mining hardware.
+Modern Bitcoin Core releases expose local multiprocess IPC interfaces (`interfaces::Mining`) rather than hosting network mining servers in-tree, necessitating a dedicated protocol between mining daemons and mining hardware.
 
-Stratum Local is designed primarily for local area networks and companion daemons, but MAY be used over TLS (`stratum-local+tls://`) on public networks.
+Stratum Local is designed primarily for local area networks and mining daemons, but MAY be used over TLS (`stratum-local+tls://`) on public networks.
 
 ### Non-Goals
 
 The following domains are explicitly out of scope for Stratum Local:
 1. **Pool Accounting and Payout Schemes:** Stratum Local specifies candidate work distribution, fee output injection, and proof-of-work share verification; it intentionally does not specify pool accounting models (e.g., PPLNS, FPPS) or miner balance tracking.
-2. **Wide-Area Noise-Encrypted Overlay Networks:** Stratum Local is optimized for local networks, on-premise farms, and companion daemons. Multi-hop encrypted routing overlays on untrusted public WANs are addressed by protocols such as Stratum V2.
+2. **Wide-Area Noise-Encrypted Overlay Networks:** Stratum Local is optimized for local networks, on-premise farms, and mining daemons. Multi-hop encrypted routing overlays on untrusted public WANs are addressed by protocols such as Stratum V2.
 3. **In-Tree Bitcoin Core Mining Servers:** Bitcoin Core transitions mining server logic outside the node process; Stratum Local does not propose re-introducing network mining servers into Bitcoin Core.
 4. **Consensus Rule Changes:** Stratum Local introduces no soft forks, hard forks, or consensus rule changes.
 
@@ -59,7 +59,7 @@ The following domains are explicitly out of scope for Stratum Local:
 
 ## Definitions and Conventions
 
-* **Server / Companion Daemon:** The upstream endpoint providing block templates and ingesting proof-of-work shares. Typically a local companion daemon (`stratum-locald`) interfacing with Bitcoin Core, a pool, or an intermediary proxy.
+* **Server / Mining Daemon:** The upstream endpoint providing block templates and ingesting proof-of-work shares. Typically a local mining daemon (`stratum-locald`) interfacing with Bitcoin Core, a pool, or an intermediary proxy.
 * **Client / Miner:** The downstream endpoint executing proof-of-work (e.g., an ASIC control board, microcontroller, or mining software).
 * **Open Template:** A candidate block template where header parameters and the Merkle branch are fixed by the server, but the miner constructs the coinbase outputs and rolls the `scriptSigTail`.
 * **Delegated Template:** An operational mode where the server defines all coinbase outputs (`unallocatedRewardSats = 0`), allowing miners to hash without configuring wallet addresses.
@@ -233,7 +233,7 @@ To prevent inter-platform inconsistencies and byte-swapping errors, all numerica
 sequenceDiagram
     autonumber
     participant M as Miner (Client)
-    participant S as Companion Daemon (Server)
+    participant S as Mining Daemon (Server)
     participant N as Bitcoin Core (Node)
 
     Note over M,S: 1. TCP Connection (Default Port 8336)
@@ -340,7 +340,7 @@ $$\text{TxOut}_{\text{total}} = \text{payoutOutputs} \,||\, \text{requiredOutput
 All transaction length demarcations (`vin count`, `scriptSig length`, `vout count`, and individual `TxOut.scriptPubKey length`) MUST be serialized using standard Bitcoin **CompactSize** encoding (1 byte for values $< 253$; 3 bytes LE for values up to $65,535$).
 
 #### 3.2 Extended Witness Coinbase Assembly (Server Solution Relay)
-When a winning share meeting the network target is submitted via `SubmitShare`, the companion daemon reconstructs the full BIP 141 extended witness transaction for submission to Bitcoin Core (`submitSolution`):
+When a winning share meeting the network target is submitted via `SubmitShare`, the server reconstructs the full BIP 141 extended witness transaction for submission to Bitcoin Core (`submitSolution`):
 
 ```
 [4 bytes: nVersion = 2]
@@ -360,9 +360,9 @@ When a winning share meeting the network target is submitted via `SubmitShare`, 
 [4 bytes: nLockTime = 0 (or height - 1 if BIP 54 active)]
 ```
 
-The companion daemon populates the BIP 141 witness reserved value directly from the node's block template (retained in its local template cache). Downstream miners only transmit `scriptSigTail` and `payoutOutputs`, leaving witness assembly entirely to the companion daemon.
+The server populates the BIP 141 witness reserved value directly from the node's block template (retained in its local template cache). Downstream miners only transmit `scriptSigTail` and `payoutOutputs`, leaving witness assembly entirely to the server.
 
-* **Consensus Coinbase Invariants (BIP 54 & Locktime):** Under standard Bitcoin consensus rules, the candidate coinbase specifies `nSequence = 0xFFFFFFFF` and `nLockTime = 0`. However, if consensus soft-fork rules (such as BIP 54 Timewarp grace period rules) require height-locked coinbases, the companion daemon MUST set `nLockTime = height - 1` and a non-final sequence value (e.g., `0xFFFFFFFE`) when constructing the extended witness coinbase for `submitSolution`. This ensures that solo mining templates remain fully consensus-compliant under active soft forks without requiring firmware changes on downstream hashing hardware.
+* **Consensus Coinbase Invariants (BIP 54 & Locktime):** Under standard Bitcoin consensus rules, the candidate coinbase specifies `nSequence = 0xFFFFFFFF` and `nLockTime = 0`. However, if consensus soft-fork rules (such as BIP 54 Timewarp grace period rules) require height-locked coinbases, the server MUST set `nLockTime = height - 1` and a non-final sequence value (e.g., `0xFFFFFFFE`) when constructing the extended witness coinbase for `submitSolution`. This ensures that solo mining templates remain fully consensus-compliant under active soft forks without requiring firmware changes on downstream hashing hardware.
 
 #### 3.3 SegWit Witness Commitment Verification
 Under BIP 141, the coinbase transaction must commit to the witness root:
@@ -401,23 +401,23 @@ Stratum Local enables pools and intermediary proxies to inject coordination fee 
 
 ### 5. Consensus Pre-Validation via Node IPC
 
-To detect coinbase formatting errors before solving a block, companion daemons pre-validate candidate blocks using Bitcoin Core's `Mining.checkBlock(checkPow = false)` IPC interface.
+To detect coinbase formatting errors before solving a block, mining daemons pre-validate candidate blocks using Bitcoin Core's `Mining.checkBlock(checkPow = false)` IPC interface.
 
 #### 5.1 Verification Flow & Rate-Limiting
-To prevent full node validation bottlenecks, companion daemons MUST enforce caching:
+To prevent full node validation bottlenecks, servers MUST enforce caching:
 
 1. **Validation Caching Key:**
-   The daemon caches validation results keyed by:
+   The server caches validation results keyed by:
    $$\text{ValidationKey} = \text{SHA256}(\text{jobId} \,||\, \text{sessionId} \,||\, \text{payoutOutputs})$$
-   In delegated fleet mode (`unallocatedRewardSats == 0`), `payoutOutputs` is empty, collapsing the key to $\text{ValidationKey} = \text{SHA256}(\text{jobId} \,||\, \text{sessionId})$. Furthermore, since all workers under delegated fleet operation share identical server-defined outputs, the companion daemon MAY cache pre-validation across the entire fleet keyed simply by $\text{SHA256}(\text{jobId})$.
+   In delegated fleet mode (`unallocatedRewardSats == 0`), `payoutOutputs` is empty, collapsing the key to $\text{ValidationKey} = \text{SHA256}(\text{jobId} \,||\, \text{sessionId})$. Furthermore, since all workers under delegated fleet operation share identical server-defined outputs, the server MAY cache pre-validation across the entire fleet keyed simply by $\text{SHA256}(\text{jobId})$.
 
 2. **First-Share Validation (Synchronous Verification):**
-   Upon receiving the first share for a given `ValidationKey`, the daemon reconstructs the candidate block and submits it to Bitcoin Core for consensus validation with PoW checking disabled (`checkPow = false`). Core verifies transaction structure, BIP 34 height encoding, BIP 141 commitments, and subsidy bounds (see Bitcoin Core block validation rules).
+   Upon receiving the first share for a given `ValidationKey`, the server reconstructs the candidate block and submits it to Bitcoin Core for consensus validation with PoW checking disabled (`checkPow = false`). Core verifies transaction structure, BIP 34 height encoding, BIP 141 commitments, and subsidy bounds (see Bitcoin Core block validation rules).
 
-   The daemon completes this verification synchronously before transmitting `ShareResponse`. Servers MUST NOT emit multiple `ShareResponse` acknowledgments for the same `shareId`. If valid, `ValidationKey` is cached as valid and the share is accepted. If invalid, `ValidationKey` is cached as invalid and the share is rejected with `ShareStatus.invalidCoinbase`.
+   The server completes this verification synchronously before transmitting `ShareResponse`. Servers MUST NOT emit multiple `ShareResponse` acknowledgments for the same `shareId`. If valid, `ValidationKey` is cached as valid and the share is accepted. If invalid, `ValidationKey` is cached as invalid and the share is rejected with `ShareStatus.invalidCoinbase`.
 
 3. **Subsequent Share Verification (Fast Path):**
-   Subsequent shares matching an already-validated `ValidationKey` MUST NOT trigger node IPC calls. The daemon verifies the share locally:
+   Subsequent shares matching an already-validated `ValidationKey` MUST NOT trigger node IPC calls. The server verifies the share locally:
    * **PoW Check:** $\text{SHA256d}(\text{header}) \le \text{workerTarget}$ (rejection: `lowDifficulty`)
    * **ScriptSig Bounds:** $\text{len}(\text{scriptSigHead}) + \text{len}(\text{scriptSigBody}) + \text{len}(\text{scriptSigTail}) \le \text{maxScriptSigLen}$ (rejection: `invalidCoinbase`)
    * **Version Roll Check:** $(\text{version} \oplus \text{job.version}) \ \& \ \sim\text{versionRollingMask} == 0$ (rejection: `invalidVersion`)
@@ -425,20 +425,20 @@ To prevent full node validation bottlenecks, companion daemons MUST enforce cach
    If `ValidationKey` is marked invalid in the cache, subsequent shares are rejected immediately on the local path with `ShareStatus.invalidCoinbase`.
 
 4. **Local Structural Checks Before IPC:**
-   Before transmitting candidate blocks across IPC via `checkBlock`, the companion daemon MUST perform local structural validation (verifying CompactSize lengths, confirming $\sum \text{payoutOutputs} \le \text{unallocatedRewardSats}$, and asserting that total scriptSig length does not exceed `maxScriptSigLen`). Client submissions that fail local structural checks MUST be rejected immediately without invoking node IPC.
+   Before transmitting candidate blocks across IPC via `checkBlock`, the server MUST perform local structural validation (verifying CompactSize lengths, confirming $\sum \text{payoutOutputs} \le \text{unallocatedRewardSats}$, and asserting that total scriptSig length does not exceed `maxScriptSigLen`). Client submissions that fail local structural checks MUST be rejected immediately without invoking node IPC.
 
 5. **Verification Pipeline and IPC Resilience:**
    Share processing MUST follow a strict ordered pipeline:
    1. *Local Structural & PoW Verification:* Verify basic wire limits, target difficulty, scriptSig length, version roll mask, and timestamps.
    2. *Cache Query:* If `ValidationKey` is already cached as valid, transmit `ShareResponse(status = accepted)` immediately on the fast path. If cached as invalid, reject with `ShareStatus.invalidCoinbase`.
    3. *Synchronous Node IPC Verification:* On a cache miss, invoke Bitcoin Core's `checkBlock(checkPow = false)` before transmitting `ShareResponse`. Caching the result ensures that node IPC latency (~1–3 ms) is incurred at most once per unique template.
-   4. *IPC Unavailability Fallback:* If Bitcoin Core's IPC interface is temporarily unreachable or reconnecting, the companion daemon SHOULD NOT drop or reject valid worker shares. The daemon SHOULD evaluate the share on local structural checks alone and accept it provisionally for accounting (or MAY reject with `ShareStatus.otherError` if strict node validation is mandated by server policy), while buffering any candidate solution blocks ($\text{hash} \le \text{nbits}$) for submission immediately upon IPC reconnection.
+   4. *IPC Unavailability Fallback:* If Bitcoin Core's IPC interface is temporarily unreachable or reconnecting, the server SHOULD NOT drop or reject valid worker shares. The server SHOULD evaluate the share on local structural checks alone and accept it provisionally for accounting (or MAY reject with `ShareStatus.otherError` if strict node validation is mandated by server policy), while buffering any candidate solution blocks ($\text{hash} \le \text{nbits}$) for submission immediately upon IPC reconnection.
 
 #### 5.2 Solution Submission
 When a share satisfies the network target ($\text{hash} \le \text{nbits}$):
-1. The daemon submits the solved block to Bitcoin Core via `submitSolution()`.
+1. The server submits the solved block to Bitcoin Core via `submitSolution()`.
 2. Bitcoin Core validates consensus and relays the block across the P2P network.
-3. The daemon returns `ShareResponse` with `blockFound = true`.
+3. The server returns `ShareResponse` with `blockFound = true`.
 
 ---
 
@@ -452,20 +452,20 @@ Stratum Local accommodates both autonomous solo miners and centralized fleets wi
 | **Soft Fork Signaling** | Downstream miners roll permitted version bits in `SubmitShare.version`. | Server fixes base `version`; miners restricted to BIP 320 Overt AsicBoost. | `versionRollingMask` |
 
 #### 6.1 Payout Configuration
-* **Delegated Fleet Mode:** The operator configures a payout address on the companion daemon. In each `MiningJob`, the daemon inserts the payout `TxOut` into `requiredOutputs` and sets `unallocatedRewardSats = 0`. Miners include `requiredOutputs` verbatim and submit `payoutOutputs = []`.
-* **Autonomous Mode:** The daemon leaves reward satoshis unallocated (`unallocatedRewardSats > 0`). The miner constructs its own `payoutOutputs` up to this satoshi budget.
+* **Delegated Fleet Mode:** The operator configures a payout address on the mining daemon. In each `MiningJob`, the server inserts the payout `TxOut` into `requiredOutputs` and sets `unallocatedRewardSats = 0`. Miners include `requiredOutputs` verbatim and submit `payoutOutputs = []`.
+* **Autonomous Mode:** The server leaves reward satoshis unallocated (`unallocatedRewardSats > 0`). The miner constructs its own `payoutOutputs` up to this satoshi budget.
 * **Reward & Fee Accounting Triad:** Each `MiningJob` communicates the exact economic and allocation structure of the block through three scalar fields: `totalRewardSats` (total candidate block reward ceiling = subsidy + transaction fees), `feesSats` (total transaction fees in satoshis), and `unallocatedRewardSats` (the portion available for the miner). Clients derive block subsidy without hardcoded halving arithmetic ($\text{subsidy} = \text{totalRewardSats} - \text{feesSats}$) and calculate the server/pool fee retention ($\text{poolTake} = \text{totalRewardSats} - \text{unallocatedRewardSats}$).
 
 #### 6.2 Version Rolling & Soft Fork Voting
-* **Standard AsicBoost:** The daemon sets `versionRollingMask = 0x1fffe000` (BIP 320), restricting miners to rolling the 16 AsicBoost bits.
-* **Delegated Voting:** To delegate soft fork signaling to miners, the daemon unmasks additional version bits (e.g., BIP 8/9 signaling bits) in `versionRollingMask`.
-* **Mask Enforcement:** Downstream miners MUST NOT alter any version bits where the corresponding bit in `versionRollingMask` is 0. If a submitted share modifies version bits outside `versionRollingMask`, the daemon MUST reject the share with `ShareStatus.invalidVersion`.
-* **Policy Guidance:** Exposing signaling bits in `versionRollingMask` is an optional server policy choice. Companion daemons and pools SHOULD restrict `versionRollingMask` to BIP 320 AsicBoost (`0x1fffe000`) by default, managing consensus signaling centrally via the base `version` field, unless the operator intentionally delegates hashpower-weighted voting to downstream workers (such as in sovereign solo mining setups).
+* **Standard AsicBoost:** The server sets `versionRollingMask = 0x1fffe000` (BIP 320), restricting miners to rolling the 16 AsicBoost bits.
+* **Delegated Voting:** To delegate soft fork signaling to miners, the server unmasks additional version bits (e.g., BIP 8/9 signaling bits) in `versionRollingMask`.
+* **Mask Enforcement:** Downstream miners MUST NOT alter any version bits where the corresponding bit in `versionRollingMask` is 0. If a submitted share modifies version bits outside `versionRollingMask`, the server MUST reject the share with `ShareStatus.invalidVersion`.
+* **Policy Guidance:** Exposing signaling bits in `versionRollingMask` is an optional server policy choice. Servers and mining daemons SHOULD restrict `versionRollingMask` to BIP 320 AsicBoost (`0x1fffe000`) by default, managing consensus signaling centrally via the base `version` field, unless the operator intentionally delegates hashpower-weighted voting to downstream workers (such as in sovereign solo mining setups).
 
 #### 6.3 ScriptSig Graffiti
-* **Fleet Identifier:** The daemon controls and reserves the leading scriptSig bytes in `MiningJob.scriptSigHead` (enforcing the mandatory BIP 34 block height push and optional pool banner).
+* **Fleet Identifier:** The server controls and reserves the leading scriptSig bytes in `MiningJob.scriptSigHead` (enforcing the mandatory BIP 34 block height push and optional pool banner).
 * **Worker Tagging:** The miner controls the trailing bytes inside `SubmitShare.scriptSigTail` (local rolled nonce counter + optional miner graffiti), subject to `maxScriptSigLen`.
-* **Graffiti Budget Control:** A companion daemon or pool wishing to restrict or forbid miner graffiti MAY constrain `maxScriptSigLen` during registration to the exact byte budget needed for the required height, partitions, and minimal 4-byte rolled counter ($\text{maxScriptSigLen} = \text{len}(\text{scriptSigHead}) + \text{len}(\text{scriptSigBody}) + 4$).
+* **Graffiti Budget Control:** A server or pool wishing to restrict or forbid miner graffiti MAY constrain `maxScriptSigLen` during registration to the exact byte budget needed for the required height, partitions, and minimal 4-byte rolled counter ($\text{maxScriptSigLen} = \text{len}(\text{scriptSigHead}) + \text{len}(\text{scriptSigBody}) + 4$).
 
 ---
 
@@ -506,7 +506,7 @@ Both the candidate header double-SHA256 hash and `target` are evaluated as 256-b
 
 ### 9. Transport Layer
 
-Stratum Local strictly decouples application-layer message serialization from network transport framing. Direct Framed TCP (`stratum-local://`) on port `8336` is the normative default transport for mining hardware and companion daemons.
+Stratum Local strictly decouples application-layer message serialization from network transport framing. Direct Framed TCP (`stratum-local://`) on port `8336` is the normative default transport for mining hardware and mining daemons.
 
 Full framing profiles and network bindings—including Direct Framed TCP and UDP Multicast for high-density mining farms—are specified in [Appendix A: Transport Bindings & Network Framing](#appendix-a-transport-bindings-network-framing).
 
@@ -539,19 +539,19 @@ Stratum Local defines its own schema (`stratum.capnp`) rather than exposing Bitc
 Transmitting template updates sequentially over large numbers of unicast TCP connections introduces propagation delay during chain tip updates. Multicasting `MiningJob` datagrams delivers templates to farm subnets simultaneously, minimizing stale work.
 
 ### 4. Public Network Operation
-While optimized for local networks and companion daemons, Stratum Local MAY be used across public networks by encapsulating connections in TLS (`stratum-local+tls://`) on port `8337`, providing confidentiality and authentication without protocol-level changes.
+While optimized for local networks and mining daemons, Stratum Local MAY be used across public networks by encapsulating connections in TLS (`stratum-local+tls://`) on port `8337`, providing confidentiality and authentication without protocol-level changes.
 
 ---
 
 ## Backwards Compatibility
 
-Stratum Local is an application-layer mining protocol and introduces no consensus changes. It operates independently of existing Stratum V1 and Stratum V2 deployments. Intermediary translation shims can bridge Stratum Local to legacy pools or mining software. For implementers constructing translation bridges, see the companion daemon documentation (<https://git.mutatrum.com/mutatrum/stratum-local/src/branch/master/docs/translation-reference.md>).
+Stratum Local is an application-layer mining protocol and introduces no consensus changes. It operates independently of existing Stratum V1 and Stratum V2 deployments. For a conceptual comparison and field mapping glossary between Stratum V1, Stratum V2, and Stratum Local, see the reference documentation (<https://git.mutatrum.com/mutatrum/stratum-local/src/branch/master/docs/translation-reference.md>).
 
 ---
 
 ## Reference Implementation
 
-* **Reference Companion Daemon:** Reference daemon implementation (`stratum-locald`) interfacing Bitcoin Core with local mining hardware, proxy translation shims (SV1/SV2), and web dashboard telemetry: <https://git.mutatrum.com/mutatrum/stratum-local>.
+* **Reference Implementation:** Reference mining daemon (`stratum-locald`) interfacing Bitcoin Core with local mining hardware: <https://git.mutatrum.com/mutatrum/stratum-local>.
 
 ### Auxiliary Files
 
@@ -571,10 +571,10 @@ Normative wire test vectors for all protocol messages (including 4-byte BE lengt
 ## Security Considerations
 
 1. **Local Network Scope & WAN Security:** Cleartext framed TCP (`stratum-local://`) and UDP Multicast (`stratum-local+mcast://`) are intended strictly for trusted local area networks. For wide-area or internet routing, TLS encryption (TLS-encapsulated TCP `stratum-local+tls://` on port `8337`) MUST be enforced.
-2. **Denial-of-Service Limits:** Companion daemons SHOULD enforce a maximum frame size of 64 KiB to prevent malicious clients from exhausting server memory.
+2. **Denial-of-Service Limits:** Servers SHOULD enforce a maximum frame size of 64 KiB to prevent malicious clients from exhausting server memory.
 3. **Reward Bounds:** Servers MUST verify that $\sum \text{payoutOutputs} \le \text{unallocatedRewardSats}$. Submissions exceeding available reward satoshis MUST be rejected with `ShareStatus.invalidCoinbase`.
-4. **Version Rolling:** Daemons MUST verify that rolled version bits conform to `MiningJob.versionRollingMask`. Submissions altering disallowed consensus version bits MUST be rejected with `ShareStatus.invalidVersion`.
-5. **Partition Uniqueness:** Daemons MUST ensure that `scriptSigBody` values are unique among all active connected workers. If a daemon restarts, it MUST regenerate session identifiers to prevent duplicate share collisions.
+4. **Version Rolling:** Servers MUST verify that rolled version bits conform to `MiningJob.versionRollingMask`. Submissions altering disallowed consensus version bits MUST be rejected with `ShareStatus.invalidVersion`.
+5. **Partition Uniqueness:** Servers MUST ensure that `scriptSigBody` values are unique among all active connected workers. If a server restarts, it MUST regenerate session identifiers to prevent duplicate share collisions.
 
 ---
 
@@ -597,7 +597,7 @@ If the port is omitted from the URI, the client MUST assume the default port spe
 
 ### A.1 Direct Framed TCP (`stratum-local://`, `stratum-local+tls://`) (Normative Default)
 
-Direct Framed TCP is the primary transport for Stratum Local, optimized for resource-constrained microcontrollers, ASIC control boards, and local companion daemons:
+Direct Framed TCP is the primary transport for Stratum Local, optimized for resource-constrained microcontrollers, ASIC control boards, and local mining daemons:
 
 * **Default Ports:** `8336` (cleartext on local area networks); `8337` (TLS-encapsulated TCP).
 * **Framing:** Every message is framed with a **4-byte big-endian length prefix** (standard network byte order) denoting the byte length $L$ of the payload:
@@ -619,7 +619,7 @@ On local networks with many workers, servers MAY broadcast `MiningJob` messages 
 * **Multicast Group:** Administratively scoped IPv4 multicast (RFC 2365, e.g., `239.255.83.36:8336`) or IPv6 site-local multicast (e.g., `ff05::8336`).
 * **Datagram Framing:** Each UDP datagram encapsulates exactly one **unpacked** Cap'n Proto `StratumMessage` envelope containing a `MiningJob`. The message MUST fit within a single unfragmented Ethernet MTU (1,500 bytes). No length prefix is required as UDP preserves datagram boundaries natively.
 * **Unicast Operations:** Handshake registration (`RegisterRequest` / `RegisterResponse`), share submissions (`SubmitShare`), feedback (`ShareResponse`), and difficulty adjustments (`SetTarget`) remain on the bidirectional unicast TCP connection (`stratum-local://`).
-* **Dual Unicast Stream & Loss Resilience:** Because UDP multicast is unacknowledged and subject to packet loss, companion daemons broadcasting jobs over UDP multicast MUST concurrently transmit candidate `MiningJob` messages over each connected worker's unicast TCP stream. The unicast TCP stream serves as an authoritative, reliable fallback.
+* **Dual Unicast Stream & Loss Resilience:** Because UDP multicast is unacknowledged and subject to packet loss, servers broadcasting jobs over UDP multicast MUST concurrently transmit candidate `MiningJob` messages over each connected worker's unicast TCP stream. The unicast TCP stream serves as an authoritative, reliable fallback.
 * **Normative Deduplication:** Workers listening on both the multicast group and unicast TCP stream MUST deduplicate incoming jobs by `jobId`. If a worker receives a `MiningJob` whose `jobId` is less than or equal to its currently active `jobId`, it MUST discard the message immediately without resetting or disrupting hardware hashing state.
 * **Multicast Trust Model & Security:** UDP multicast distribution operates without transport-level authentication or encryption. Any host attached to the local broadcast domain or VLAN can inject forged `MiningJob` datagrams. Multicast distribution MUST be restricted to physically isolated or VLAN-segmented mining networks.
 
