@@ -1,6 +1,6 @@
 # Stratum Local Wire Test Vectors
 
-This document provides canonical, normative wire test vectors for the **Stratum Local** protocol specification ([BIP Stratum Local](../bip-stratum-local.md)), serialized with Cap'n Proto per [`stratum.capnp`](stratum.capnp). For informative JSON companion test vectors, see [`web-bindings.md#6-json-companion-test-vectors-informative`](web-bindings.md#6-json-companion-test-vectors-informative).
+This document provides canonical, normative wire test vectors for the **Stratum Local** protocol specification ([BIP Stratum Local](../bip-stratum-local.md)), serialized with Cap'n Proto per [`stratum.capnp`](stratum.capnp).
 
 ## Transport Framing Specification
 

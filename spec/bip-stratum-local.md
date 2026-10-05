@@ -25,7 +25,6 @@ This specification defines **Stratum Local**, a transport-agnostic binary mining
 Stratum Local separates message serialization from transport framing:
 * **Message Layer:** All messages use unpacked Cap'n Proto binary serialization (`stratum.capnp`), decoupled from Bitcoin Core's internal node IPC.
 * **Transport Bindings:** Direct Framed TCP (`stratum-local://`, `stratum-local+tls://`) on ports `8336` / `8337` is the normative default, with an optional farm multicast binding (`stratum-local+mcast://`) specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
-* **Web & Monitoring Bindings:** Optional browser WebSocket, JSON streaming, and REST telemetry specifications for web dashboards and companion apps are documented in [`bip-stratum-local/web-bindings.md`](bip-stratum-local/web-bindings.md).
 
 Stratum Local specifies:
 1. **Autonomous and Delegated Templates:** Work distribution supports custom miner payout outputs and soft-fork version signaling, or delegated payouts so devices need no wallet configuration.
@@ -511,8 +510,6 @@ Stratum Local strictly decouples application-layer message serialization from ne
 
 Full framing profiles and network bindings—including Direct Framed TCP and UDP Multicast for high-density mining farms—are specified in [Appendix A: Transport Bindings & Network Framing](#appendix-a-transport-bindings-network-framing).
 
-For web dashboards, mobile applications, and local monitoring utilities, an informative web transport and JSON companion specification is provided in [`bip-stratum-local/web-bindings.md`](bip-stratum-local/web-bindings.md).
-
 ---
 
 ## Protocol Comparison
@@ -548,21 +545,19 @@ While optimized for local networks and companion daemons, Stratum Local MAY be u
 
 ## Backwards Compatibility
 
-Stratum Local is an application-layer mining protocol and introduces no consensus changes. It operates independently of existing Stratum V1 and Stratum V2 deployments. Intermediary translation shims can bridge Stratum Local to legacy pools or mining software. For implementers constructing translation bridges, see the informative [Field Translation Reference](bip-stratum-local/translation-reference.md).
+Stratum Local is an application-layer mining protocol and introduces no consensus changes. It operates independently of existing Stratum V1 and Stratum V2 deployments. Intermediary translation shims can bridge Stratum Local to legacy pools or mining software. For implementers constructing translation bridges, see the companion daemon documentation (<https://git.mutatrum.com/mutatrum/stratum-local/src/branch/master/docs/translation-reference.md>).
 
 ---
 
 ## Reference Implementation
 
-* **Reference Companion Daemon:** Reference daemon implementation (`stratum-locald`) interfacing Bitcoin Core with local mining hardware: <https://github.com/mutatrum/stratum-local>.
+* **Reference Companion Daemon:** Reference daemon implementation (`stratum-locald`) interfacing Bitcoin Core with local mining hardware, proxy translation shims (SV1/SV2), and web dashboard telemetry: <https://git.mutatrum.com/mutatrum/stratum-local>.
 
 ### Auxiliary Files
 
 The following auxiliary files accompany this specification in the [`bip-stratum-local/`](bip-stratum-local/) directory:
 * **Canonical Wire Schema:** Cap'n Proto schema: [`bip-stratum-local/stratum.capnp`](bip-stratum-local/stratum.capnp).
 * **Protocol Test Vectors:** Comprehensive normative binary test vectors: [`bip-stratum-local/test-vectors.md`](bip-stratum-local/test-vectors.md).
-* **Field Translation Reference:** Informative mapping guide for Stratum V1 and Stratum V2 shims: [`bip-stratum-local/translation-reference.md`](bip-stratum-local/translation-reference.md).
-* **Web & Monitoring Bindings:** Informative specification for browser WebSockets, JSON streaming, and REST telemetry: [`bip-stratum-local/web-bindings.md`](bip-stratum-local/web-bindings.md).
 
 ---
 
@@ -586,7 +581,7 @@ Normative wire test vectors for all protocol messages (including 4-byte BE lengt
 <a id="appendix-a"></a>
 ## Appendix A: Transport Bindings & Network Framing
 
-Stratum Local supports Direct Framed TCP and UDP Multicast network transport bindings. Both bindings encapsulate identical unpacked Cap'n Proto `StratumMessage` payloads. For browser environments and web dashboards, see [`bip-stratum-local/web-bindings.md`](bip-stratum-local/web-bindings.md).
+Stratum Local supports Direct Framed TCP and UDP Multicast network transport bindings. Both bindings encapsulate identical unpacked Cap'n Proto `StratumMessage` payloads.
 
 ### A.0 URI Schemes & Transport Identification
 
@@ -598,7 +593,7 @@ Mining endpoints and hardware configurations MUST use the following canonical UR
 | `stratum-local+tls://[user@]host[:port]` | Direct Framed TCP (TLS) | `8337` | TLS-encapsulated framed TCP for wide-area routing (`stratum-local+tcps://` accepted as alias). |
 | `stratum-local+mcast://group_ip[:port]` | UDP Multicast | `8336` | One-way candidate job distribution across local farm subnets. |
 
-If the port is omitted from the URI, the client MUST assume the default port specified in the table above. For browser environments and web dashboards, see [Web & Monitoring Bindings](bip-stratum-local/web-bindings.md) for `stratum-local+ws://` and `stratum-local+wss://`.
+If the port is omitted from the URI, the client MUST assume the default port specified in the table above.
 
 ### A.1 Direct Framed TCP (`stratum-local://`, `stratum-local+tls://`) (Normative Default)
 
@@ -728,5 +723,4 @@ In delegated mode (`unallocatedRewardSats = 0`), the client constructs the candi
 ```
 
 Under BIP 141, the coinbase transaction ID (`txid`) committed to Leaf 0 of the block Merkle tree is computed from the legacy transaction serialization (which strictly omits the witness marker, flag, and witness stack). Microcontrollers do not parse, assemble, or hash witness stacks.
-
 
