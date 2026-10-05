@@ -76,16 +76,20 @@ struct MiningJob {
                                         # Array of 32-byte intermediate transaction hashes in internal SHA256d order
                                         # (Ordered from deepest leaf to Merkle root)
 
-    # --- Candidate Consensus Coinbase Constraints ---
+    # --- Candidate Consensus Coinbase Assembly & Constraints ---
     totalRewardSats       @11 :UInt64;  # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
     unallocatedRewardSats @12 :UInt64;  # Remaining unallocated satoshis available for miner's payoutOutputs
                                         # (Invariant: unallocatedRewardSats = totalRewardSats - sum(requiredOutputs[i].nValue))
                                         # If 0: server manages payouts; miner submits empty payoutOutputs
                                         # If > 0: miner specifies payoutOutputs up to this budget
     scriptSigHead         @13 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
-    requiredOutputs       @14 :List(Data);
+    coinbaseSequence      @14 :UInt32 = 0xFFFFFFFF;
+                                        # Coinbase input nSequence (LE; default 0xFFFFFFFF; overridden for e.g. BIP 54)
+    requiredOutputs       @15 :List(Data);
                                         # Mandatory consensus outputs serialized verbatim
                                         # (Contains SegWit commitment: OP_RETURN 0xaa21a9ed..., pool fees, server payouts)
+    coinbaseLockTime      @16 :UInt32 = 0;
+                                        # Coinbase transaction nLockTime (LE; default 0; overridden to height - 1 for BIP 54)
 }
 
 # ==============================================================================

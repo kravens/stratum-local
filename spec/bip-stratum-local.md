@@ -290,7 +290,9 @@ When the chain tip advances or mempool transaction fees update, the server trans
 * `totalRewardSats`: Total candidate block reward in satoshis (subsidy + transaction fees).
 * `unallocatedRewardSats`: Remaining unallocated satoshi budget available for miner payouts ($\text{unallocatedRewardSats} = \text{totalRewardSats} - \sum \text{requiredOutputs}[i].nValue$). When set to `0`, all payouts are managed by the server in `requiredOutputs`.
 * `scriptSigHead`: Mandatory scriptSig bytes (BIP 34 height push + optional server banner).
+* `coinbaseSequence`: Candidate coinbase transaction input `nSequence` (defaults to `0xFFFFFFFF`; set to non-final sequence e.g. `0xFFFFFFFE` under consensus rules like BIP 54).
 * `requiredOutputs`: Mandatory serialized `TxOut` outputs (SegWit commitment, pool fees, server-managed payouts).
+* `coinbaseLockTime`: Candidate coinbase transaction `nLockTime` (defaults to `0`; set to `height - 1` under consensus rules like BIP 54).
 
 #### 2.3 Share Submission
 When a miner finds a header meeting its assigned difficulty target ($\text{SHA256d}(\text{header}) \le \text{target}$):
@@ -308,6 +310,15 @@ When a client connects to a server managing payouts (`unallocatedRewardSats = 0`
 1. **Output Pass-Through:** The client treats `requiredOutputs` as an opaque byte slice, including them verbatim in the candidate legacy coinbase transaction ([Section 3.1](#31-candidate-legacy-coinbase-miner-hashing-merkle-root-derivation)) without deserializing individual `TxOut` records.
 2. **Empty Submissions:** The client submits `SubmitShare` with an empty `payoutOutputs` list (`[]`), minimizing upstream wire overhead (typically under 40 bytes).
 3. **Autonomous Guard Policy:** It is **RECOMMENDED** that constrained clients configured for delegated operation refrain from hashing jobs where `unallocatedRewardSats > 0`, as the client lacks configured wallet output scripts to claim the reward.
+
+#### 2.5 Version Rolling & Soft-Fork Policy
+`versionRollingMask` is set by the server and defines the only bits the client may change in `SubmitShare.version`. Clients MUST NOT set any bit outside the mask; servers MUST reject such shares with `ShareStatus.invalidVersion`.
+
+Exposing soft-fork signaling bits (beyond BIP 320 Overt AsicBoost) is a **server policy choice**:
+* **Solo / owner-operated daemons** MAY set a mask that includes signaling bits so local hardware can express the operator’s preference.
+* **Pools and multi-tenant fleets** SHOULD restrict the mask to BIP 320 AsicBoost bits (`0x1fffe000`) unless they explicitly intend miner-driven signaling. Signaling policy for shared hashpower SHOULD be applied by fixing those bits in `MiningJob.version`, not by widening the mask.
+
+The protocol does not define which soft forks exist or how bits are interpreted; it only constrains which bits the miner may roll. See [Section 6.2](#62-version-rolling--soft-fork-voting) for operational mode interactions.
 
 For constrained hardware implementations (such as embedded microcontrollers and ASIC control boards), detailed buffer sizing, memory constraints, and zero-allocation parsing guidelines are provided in [Appendix B](#appendix-b-minimal-embedded-profile-buffer-sizing).
 
@@ -327,17 +338,19 @@ To compute the coinbase transaction ID ($\text{hash}_0 = \text{txid}$) committed
     [Data:   scriptSigHead (BIP 34 height + optional server graffiti)]
     [Data:   scriptSigBody (unique session partition)]
     [Data:   scriptSigTail (miner rolled counter + optional local graffiti)]
-  [4 bytes:  nSequence = 0xFFFFFFFF]
+  [4 bytes:  nSequence = coinbaseSequence (LE)]
 [CompactSize: vout count = len(payoutOutputs) + len(requiredOutputs)]
   [TxOuts:   payoutOutputs... (Miner's payout addresses; empty if unallocatedRewardSats == 0)]
   [TxOuts:   requiredOutputs... (SegWit commitment, pool fees, server payouts)]
-[4 bytes: nLockTime = 0]
+[4 bytes: nLockTime = coinbaseLockTime (LE)]
 ```
 
 Outputs MUST be concatenated in deterministic order:
 $$\text{TxOut}_{\text{total}} = \text{payoutOutputs} \,||\, \text{requiredOutputs}$$
 
 All transaction length demarcations (`vin count`, `scriptSig length`, `vout count`, and individual `TxOut.scriptPubKey length`) MUST be serialized using standard Bitcoin **CompactSize** encoding (1 byte for values $< 253$; 3 bytes LE for values up to $65,535$).
+
+* **Sequence and Locktime Semantics:** Clients MUST set coinbase input `nSequence` to `MiningJob.coinbaseSequence` and transaction `nLockTime` to `MiningJob.coinbaseLockTime` when assembling the candidate legacy coinbase used for Merkle root derivation. Servers MUST populate these fields such that candidate blocks satisfy active consensus rules on the target network (e.g., setting `coinbaseSequence = 0xFFFFFFFE` and `coinbaseLockTime = height - 1` when BIP 54 consensus cleanup rules are enforced). Default values (`0xFFFFFFFF` and `0`) preserve legacy consensus behavior when no height-locking rules apply. Constrained miners copy these values directly without requiring local knowledge or heuristics of active soft-fork activations.
 
 #### 3.2 Extended Witness Coinbase Assembly (Server Solution Relay)
 When a winning share meeting the network target is submitted via `SubmitShare`, the server reconstructs the full BIP 141 extended witness transaction for submission to Bitcoin Core (`submitSolution`):
@@ -351,18 +364,18 @@ When a winning share meeting the network target is submitted via `SubmitShare`, 
   [4 bytes:  prevout index = 0xFFFFFFFF]
   [CompactSize: scriptSig length]
     [scriptSigHead || scriptSigBody || scriptSigTail]
-  [4 bytes:  nSequence = 0xFFFFFFFF (or non-final sequence if BIP 54 active)]
+  [4 bytes:  nSequence = coinbaseSequence (LE)]
 [CompactSize: vout count = len(payoutOutputs) + len(requiredOutputs)]
   [TxOuts:   payoutOutputs || requiredOutputs]
 [1 byte:  witness count = 1]
   [VarInt:   witness stack items = 1]
     [32 bytes: witness reserved value (BIP 141)]
-[4 bytes: nLockTime = 0 (or height - 1 if BIP 54 active)]
+[4 bytes: nLockTime = coinbaseLockTime (LE)]
 ```
 
 The server populates the BIP 141 witness reserved value directly from the node's block template (retained in its local template cache). Downstream miners only transmit `scriptSigTail` and `payoutOutputs`, leaving witness assembly entirely to the server.
 
-* **Consensus Coinbase Invariants (BIP 54 & Locktime):** Under standard Bitcoin consensus rules, the candidate coinbase specifies `nSequence = 0xFFFFFFFF` and `nLockTime = 0`. However, if consensus soft-fork rules (such as BIP 54 Timewarp grace period rules) require height-locked coinbases, the server MUST set `nLockTime = height - 1` and a non-final sequence value (e.g., `0xFFFFFFFE`) when constructing the extended witness coinbase for `submitSolution`. This ensures that solo mining templates remain fully consensus-compliant under active soft forks without requiring firmware changes on downstream hashing hardware.
+* **Consensus Invariant Preservation:** Because `nSequence` and `nLockTime` are hashed into the legacy transaction serialization that determines the Leaf 0 $\text{txid}$ and block header $\text{hashMerkleRoot}$, the server MUST construct the final block coinbase using the exact `coinbaseSequence` and `coinbaseLockTime` values provided in the corresponding `MiningJob`. The server MUST NOT alter sequence or locktime values post-solve, as any discrepancy mutates $\text{txid}$ and causes the node to reject the block with `bad-txnmrklroot`. Similarly, server-side pre-validation (`checkBlock(checkPow=false)`) MUST evaluate the exact coinbase shape defined by the job so that the template cache remains valid.
 
 #### 3.3 SegWit Witness Commitment Verification
 Under BIP 141, the coinbase transaction must commit to the witness root:
@@ -460,7 +473,7 @@ Stratum Local accommodates both autonomous solo miners and centralized fleets wi
 * **Standard AsicBoost:** The server sets `versionRollingMask = 0x1fffe000` (BIP 320), restricting miners to rolling the 16 AsicBoost bits.
 * **Delegated Voting:** To delegate soft fork signaling to miners, the server unmasks additional version bits (e.g., BIP 8/9 signaling bits) in `versionRollingMask`.
 * **Mask Enforcement:** Downstream miners MUST NOT alter any version bits where the corresponding bit in `versionRollingMask` is 0. If a submitted share modifies version bits outside `versionRollingMask`, the server MUST reject the share with `ShareStatus.invalidVersion`.
-* **Policy Guidance:** Exposing signaling bits in `versionRollingMask` is an optional server policy choice. Servers and mining daemons SHOULD restrict `versionRollingMask` to BIP 320 AsicBoost (`0x1fffe000`) by default, managing consensus signaling centrally via the base `version` field, unless the operator intentionally delegates hashpower-weighted voting to downstream workers (such as in sovereign solo mining setups).
+* **Policy Guidance:** Exposing signaling bits in `versionRollingMask` is an optional server policy choice (see [Section 2.5](#25-version-rolling-soft-fork-policy)). Servers and mining daemons SHOULD restrict `versionRollingMask` to BIP 320 AsicBoost (`0x1fffe000`) by default, managing consensus signaling centrally via the base `version` field, unless the operator intentionally delegates hashpower-weighted voting to downstream workers (such as in sovereign solo mining setups).
 
 #### 6.3 ScriptSig Graffiti
 * **Fleet Identifier:** The server controls and reserves the leading scriptSig bytes in `MiningJob.scriptSigHead` (enforcing the mandatory BIP 34 block height push and optional pool banner).
@@ -703,7 +716,7 @@ The `StratumMessage` struct body begins at Word 1:
 * **Payload Pointer:** Pointer 0 of `StratumMessage` is located at Word $1 + D$ (Word 2) and references the `MiningJob` struct body.
 
 #### 4. Field Access and Struct Traversal
-Exact word and bit offsets are determined by the compiled schema (`stratum.capnp`) and the official Cap'n Proto binary encoding specification; the outline below is illustrative only. Implementers SHOULD consult the normative test vectors ([Test Vectors](#test-vectors)) as the golden reference for wire packing—specifically [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for `RegisterResponse` scalar packing (`status`, `sessionId`, `maxScriptSigLen`, and `networkMagic`) and [Test Vector 3](bip-stratum-local/test-vectors.md#3-miningjob) for `MiningJob` (`dataWordCount = 8`).
+Exact word and bit offsets are determined by the compiled schema (`stratum.capnp`) and the official Cap'n Proto binary encoding specification; the outline below is illustrative only. Implementers SHOULD consult the normative test vectors ([Test Vectors](#test-vectors)) as the golden reference for wire packing—specifically [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for `RegisterResponse` scalar packing (`status`, `sessionId`, `maxScriptSigLen`, and `networkMagic`) and [Test Vector 3](bip-stratum-local/test-vectors.md#3-miningjob) for `MiningJob` (`dataWordCount = 9`).
 
 * **Scalar Fields:** Scalar values reside in the struct's data section and are read directly as little-endian words (for example, `jobId` at Word 0 of the `MiningJob` data section).
 * **Pointer Fields:** References to variable-length elements (e.g., `prevHash`, `scriptSigHead`, `merklePath`, `requiredOutputs`) reside in the struct's pointer section. A pointer at word index $W$ targeting offset $A$ resolves to:
@@ -717,9 +730,9 @@ In delegated mode (`unallocatedRewardSats = 0`), the client constructs the candi
 ```
 [4B nVersion=2] || [1B vinCount=1] || [36B prevout (0x00...00, 0xFFFFFFFF)] ||
 [CompactSize scriptSigLen] || [scriptSigHead] || [scriptSigBody] || [scriptSigTail] ||
-[4B nSequence=0xFFFFFFFF] ||
+[4B coinbaseSequence] ||
 [CompactSize voutCount = count(requiredOutputs)] || [requiredOutputs (concatenated TxOuts)] ||
-[4B nLockTime=0]
+[4B coinbaseLockTime]
 ```
 
 Under BIP 141, the coinbase transaction ID (`txid`) committed to Leaf 0 of the block Merkle tree is computed from the legacy transaction serialization (which strictly omits the witness marker, flag, and witness stack). Microcontrollers do not parse, assemble, or hash witness stacks.
