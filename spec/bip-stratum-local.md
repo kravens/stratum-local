@@ -148,8 +148,7 @@ struct MiningJob {
                                         # If 0: server manages payouts; miner submits empty payoutOutputs
                                         # If > 0: miner specifies payoutOutputs up to this budget
     scriptSigHead         @11 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
-    witnessReserved       @12 :Data;    # Mandatory BIP 141 32-byte witness commitment reserved value
-    requiredOutputs       @13 :List(Data);
+    requiredOutputs       @12 :List(Data);
                                         # Mandatory serialized TxOuts (SegWit commitment, pool fees, server payouts)
 }
 
@@ -206,7 +205,6 @@ To prevent inter-platform inconsistencies and byte-swapping errors, all numerica
 * **`target` (32 bytes):** Encoded in 256-bit little-endian byte order. A proof-of-work share satisfies difficulty if and only if:
   $$\text{SHA256d}(\text{header}) \le \text{target}$$
   where both $\text{SHA256d}(\text{header})$ and $\text{target}$ are evaluated as 256-bit little-endian unsigned integers.
-* **`witnessReserved` (32 bytes):** Encoded in consensus wire byte order (BIP 141). When present, it MUST be exactly 32 bytes in length; otherwise, the client MUST reject the job.
 * **`merklePath`:** An ordered array of 32-byte intermediate Merkle branch hashes provided in internal SHA256d byte order (little-endian, matching the direct digest output of pairwise SHA256d hashing without byte reversal).
 
 #### 1.2 Wire Precision and Field Invariants
@@ -218,7 +216,6 @@ To prevent inter-platform inconsistencies and byte-swapping errors, all numerica
   $$\text{TxOut} = [8\text{ bytes: } nValue \text{ (UInt64 LE)}] \,||\, [\text{CompactSize: } scriptPubKey\text{ length}] \,||\, [scriptPubKey\text{ bytes}]$$
 * **Handling of Null vs. Empty Data Fields:** Cap'n Proto differentiates between null and zero-length `Data` pointers. In Stratum Local, implementations MUST treat null `Data` fields identically to empty byte slices (`[]`). Specifically:
   - `scriptSigHead`: MUST NOT be null or empty. The BIP 34 block height serialization MUST appear at the start of the assembled `scriptSig` as supplied by the server in `scriptSigHead`. Clients MUST NOT attempt to synthesize or alter BIP 34 height pushes independently.
-  - `witnessReserved`: MUST NOT be null and MUST be exactly 32 bytes.
   - `scriptSigBody`: When `RegisterResponse.status == accepted`, MUST NOT be null or empty.
 * **`RegisterResponse` on Rejection:** When `RegisterResponse.status != accepted`, the server MUST omit or set `sessionId` to `0`, and set `scriptSigBody` and `initialTarget` to null/empty. Clients MUST NOT read or assume validity of session fields if `status != accepted`.
 * **Maximum Message and Job Size Bounds:** 
@@ -284,7 +281,6 @@ When the chain tip advances or mempool transaction fees update, the server trans
 * `totalRewardSats`: Total candidate block reward in satoshis (subsidy + transaction fees).
 * `unallocatedRewardSats`: Remaining unallocated satoshi budget available for miner payouts ($\text{unallocatedRewardSats} = \text{totalRewardSats} - \sum \text{requiredOutputs}[i].nValue$). When set to `0`, all payouts are managed by the server in `requiredOutputs`.
 * `scriptSigHead`: Mandatory scriptSig bytes (BIP 34 height push + optional server banner).
-* `witnessReserved`: 32-byte BIP 141 witness reserved value.
 * `requiredOutputs`: Mandatory serialized `TxOut` outputs (SegWit commitment, pool fees, server-managed payouts).
 
 #### 2.3 Share Submission
@@ -351,11 +347,11 @@ When a winning share meeting the network target is submitted via `SubmitShare`, 
   [TxOuts:   payoutOutputs || requiredOutputs]
 [1 byte:  witness count = 1]
   [VarInt:   witness stack items = 1]
-    [32 bytes: witnessReserved (BIP 141)]
+    [32 bytes: witness reserved value (BIP 141)]
 [4 bytes: nLockTime = 0 (or height - 1 if BIP 54 active)]
 ```
 
-The companion daemon populates `witnessReserved` directly from the active template. Downstream miners only transmit `scriptSigTail` and `payoutOutputs`, leaving witness assembly entirely to the companion daemon.
+The companion daemon populates the BIP 141 witness reserved value directly from the node's block template (retained in its local template cache). Downstream miners only transmit `scriptSigTail` and `payoutOutputs`, leaving witness assembly entirely to the companion daemon.
 
 * **Consensus Coinbase Invariants (BIP 54 & Locktime):** Under standard Bitcoin consensus rules, the candidate coinbase specifies `nSequence = 0xFFFFFFFF` and `nLockTime = 0`. However, if consensus soft-fork rules (such as BIP 54 Timewarp grace period rules) require height-locked coinbases, the companion daemon MUST set `nLockTime = height - 1` and a non-final sequence value (e.g., `0xFFFFFFFE`) when constructing the extended witness coinbase for `submitSolution`. This ensures that solo mining templates remain fully consensus-compliant under active soft forks without requiring firmware changes on downstream hashing hardware.
 
@@ -363,7 +359,7 @@ The companion daemon populates `witnessReserved` directly from the active templa
 Under BIP 141, the coinbase transaction must commit to the witness root:
 $$\text{witnessCommitment} = \text{SHA256d}(\text{witnessRoot} \,||\, \text{witnessReserved})$$
 
-The server computes this commitment from candidate mempool transactions and places the fully serialized `TxOut` into `requiredOutputs`:
+The server computes this commitment from candidate mempool transactions and the node's 32-byte witness reserved value, placing the fully serialized `TxOut` into `requiredOutputs`:
 ```
 scriptPubKey: OP_RETURN 0xaa21a9ed <32-byte witnessCommitment>
 ```
@@ -646,10 +642,10 @@ Because Stratum Local frames are self-delimiting and bounded in size, embedded f
 | **Transmit (TX)** | **256 bytes** | **512 bytes** | Holds serialized `RegisterRequest` and `SubmitShare` payloads. |
 
 #### Message Size Breakdown (`MiningJob`)
-A canonical `MiningJob` with 12 to 14 Merkle branches and 1 to 3 required outputs serializes to approximately 800 to 850 bytes:
-* **Cap'n Proto Framing & Envelope:** ~96 bytes
+A canonical `MiningJob` with 12 to 14 Merkle branches and 1 to 3 required outputs serializes to approximately 760 to 810 bytes:
+* **Cap'n Proto Framing & Envelope:** ~88 bytes
 * **Scalar Header Fields & Job Metadata:** 48 bytes
-* **PrevHash & WitnessReserved:** 64 bytes
+* **PrevHash:** 32 bytes
 * **ScriptSigHead:** ~8 to 40 bytes (BIP 34 height push + optional banner)
 * **MerklePath (12–14 branches $\times$ 32 bytes + list pointers):** ~450 to 560 bytes
 * **RequiredOutputs (SegWit commitment + fee outputs):** ~100 to 200 bytes
@@ -673,7 +669,6 @@ When operating in delegated fleet mode (`unallocatedRewardSats == 0`), an embedd
 | `totalRewardSats` | `UInt64` | Parse / Display | Total block reward in satoshis (subsidy + fees = coinbasevalue). Enables percentage splits, fee auditing, and UI display without TxOut parsing. |
 | `unallocatedRewardSats` | `UInt64` | Verify | MUST be `0`. If `> 0`, delegated client lacks configured wallet output scripts and SHOULD NOT hash. |
 | `scriptSigHead` | `Data` | Parse | Serialized scriptSig head (BIP 34 height push + optional banner); injected into coinbase vin 0 before `scriptSigBody`. |
-| `witnessReserved` | `Data` (32B) | Verify | MUST be present and exactly 32 bytes in length. If absent or length $\ne 32$, client MUST reject the job. |
 | `requiredOutputs` | `List(Data)` | Pass-Through | Opaque byte slice. Concatenated directly into coinbase `vout` array without parsing individual `TxOut`s. |
 | `merklePath` | `List(Data)` | Parse | Array of 32-byte intermediate branch hashes; folded with Leaf 0 (`hash0`) to compute `merkleRoot`. |
 
@@ -711,9 +706,9 @@ The `StratumMessage` struct body begins at Word 1:
 Exact word and bit offsets are determined by the compiled schema (`stratum.capnp`) and the official Cap'n Proto binary encoding specification; the outline below is illustrative only. Implementers SHOULD consult the normative test vectors ([Test Vectors](#test-vectors)) as the golden reference for wire packing—specifically [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for `RegisterResponse` scalar packing (`status`, `sessionId`, and `maxScriptSigLen`) and [Test Vector 3](bip-stratum-local/test-vectors.md#3-miningjob) for `MiningJob`.
 
 * **Scalar Fields:** Scalar values reside in the struct's data section and are read directly as little-endian words (for example, `jobId` at Word 0 of the `MiningJob` data section).
-* **Pointer Fields:** References to variable-length elements (e.g., `prevHash`, `scriptSigHead`, `witnessReserved`, `merklePath`) reside in the struct's pointer section. A pointer at word index $W$ targeting offset $A$ resolves to:
+* **Pointer Fields:** References to variable-length elements (e.g., `prevHash`, `scriptSigHead`, `merklePath`, `requiredOutputs`) reside in the struct's pointer section. A pointer at word index $W$ targeting offset $A$ resolves to:
   $$\text{target\_word} = W + 1 + A$$
-* **Blob Data Length:** For 1-byte element list pointers (`Data`), bits 35..63 indicate the byte length $N$, allowing verification without deserialization (e.g., asserting $N == 32$ for `witnessReserved`).
+* **Blob Data Length:** For 1-byte element list pointers (`Data`), bits 35..63 indicate the byte length $N$, allowing verification without deserialization (e.g., asserting $N == 32$ for `prevHash`).
 
 ### B.4 Simplified Legacy Coinbase Concatenation
 
