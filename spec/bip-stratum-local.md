@@ -104,7 +104,7 @@ struct StratumMessage {
 struct RegisterRequest {
     userIdentity      @0 :Text;     # Application-defined worker or account identifier (e.g. "axe01")
     nominalHashRate   @1 :Float32;  # Estimated device hashrate in Hashes/sec (for initial vardiff)
-    userAgent         @2 :Text;     # Client firmware/hardware model identifier (e.g. "AxeOS/2.3.0 (BM1366)")
+    userAgent         @2 :Text;     # Client firmware/hardware model identifier (e.g. "ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)")
 }
 
 struct RegisterResponse {
@@ -278,7 +278,7 @@ sequenceDiagram
    * If `status == unauthorized`: authentication failed; the miner SHOULD NOT retry with the same credentials.
    * If `status == rejected`: generic or policy rejection; the miner inspects `rejectReason` and MUST disconnect or back off before reconnecting.
 3. **Registration Lifecycle:** The client MUST transmit `RegisterRequest` exactly once per transport connection immediately after establishing the link. Clients MUST NOT transmit `RegisterRequest` mid-session. If registration fails or the client needs to re-negotiate worker identity, credentials, or target capabilities, it MUST disconnect and establish a new session. (See [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for the canonical data packing of `status`, `sessionId`, `maxScriptSigLen`, and `networkMagic`).
-4. **Agent Formatting (BIP 14):** In line with Bitcoin P2P's `subver` convention ([BIP 14](https://github.com/bitcoin/bips/blob/master/bip-0014.mediawiki)), implementations SHOULD format `userAgent` and `serverAgent` strings using standard slash-delimited naming (`Name/Version (Comments)`), e.g., `"AxeOS/2.3.0 (Bitaxe; BM1366)"` or `"stratum-locald/0.1.0"`. Receivers MUST NOT reject connections solely due to unstructured or non-conforming agent strings.
+4. **Agent Formatting (BIP 14):** In line with Bitcoin P2P's `subver` convention ([BIP 14](https://github.com/bitcoin/bips/blob/master/bip-0014.mediawiki)), implementations SHOULD format `userAgent` and `serverAgent` strings using standard slash-delimited naming (`Name/Version (Comments)`), e.g., `"ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)"` or `"stratum-locald/0.1.0"`. Receivers MUST NOT reject connections solely due to unstructured or non-conforming agent strings.
 
 #### 2.2 Job Distribution
 When the chain tip advances or mempool transaction fees update, the server transmits `MiningJob`:
@@ -367,7 +367,7 @@ The companion daemon populates the BIP 141 witness reserved value directly from 
 
 #### 3.3 SegWit Witness Commitment Verification
 Under BIP 141, the coinbase transaction must commit to the witness root:
-$$\text{witnessCommitment} = \text{SHA256d}(\text{witnessRoot} \,||\, \text{witnessReserved})$$
+$$\text{witnessCommitment} = \text{SHA256d}(\text{witnessRoot} \,||\, \text{witnessReservedValue})$$
 
 The server computes this commitment from candidate mempool transactions and the node's 32-byte witness reserved value, placing the fully serialized `TxOut` into `requiredOutputs`:
 ```
@@ -548,7 +548,7 @@ While optimized for local networks and companion daemons, Stratum Local MAY be u
 
 ## Backwards Compatibility
 
-Stratum Local is an application-layer mining protocol and introduces no consensus changes. It operates independently of existing Stratum V1 and Stratum V2 deployments. Intermediary translation shims can bridge Stratum Local to legacy pools or mining software.
+Stratum Local is an application-layer mining protocol and introduces no consensus changes. It operates independently of existing Stratum V1 and Stratum V2 deployments. Intermediary translation shims can bridge Stratum Local to legacy pools or mining software. For implementers constructing translation bridges, see the informative [Field Translation Reference](bip-stratum-local/translation-reference.md).
 
 ---
 
@@ -556,6 +556,7 @@ Stratum Local is an application-layer mining protocol and introduces no consensu
 
 * **Wire Schema:** Canonical Cap'n Proto schema: [bip-stratum-local/stratum.capnp](bip-stratum-local/stratum.capnp).
 * **Reference Companion Daemon:** Reference daemon implementation (`stratum-locald`) interfacing Bitcoin Core with local mining hardware: <https://github.com/mutatrum/stratum-local>.
+* **Field Translation Reference:** Informative mapping guide for Stratum V1 and Stratum V2 shims: [bip-stratum-local/translation-reference.md](bip-stratum-local/translation-reference.md).
 
 ---
 
