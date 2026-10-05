@@ -15,6 +15,7 @@ TESTS = [
     "03_vardiff_retargeting.py",
     "04_tls_mining_regtest.py",
     "05_json_observability_regtest.py",
+    "06_inconclusive_handling_regtest.py",
 ]
 
 def main():

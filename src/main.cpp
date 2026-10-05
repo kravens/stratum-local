@@ -17,6 +17,7 @@
 #include <csignal>
 #include <chrono>
 #include <vector>
+#include <deque>
 #include <future>
 #include <mutex>
 #include <condition_variable>
@@ -38,11 +39,15 @@ struct ValidationTask {
 };
 
 struct SubmissionTask {
+    uint32_t height{0};
     uint32_t version{0};
     uint32_t timestamp{0};
     uint32_t nonce{0};
     std::vector<uint8_t> coinbase;
     std::shared_ptr<std::promise<bool>> promise;
+    uint32_t attempts{0};
+    std::chrono::steady_clock::time_point first_attempt{};
+    std::chrono::steady_clock::time_point next_attempt{};
 };
 
 std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
@@ -396,7 +401,7 @@ int main(int argc, char* argv[]) {
             std::lock_guard<std::mutex> lock(val_mutex);
             stratum_local::ScriptValidationEntry cached_entry;
             if (val_cache.get(val_key_hex, cached_entry)) {
-                if (!cached_entry.valid) {
+                if (!cached_entry.valid || cached_entry.status == stratum_local::ScriptValidationStatus::INVALID) {
                     std::cout << stratum_local::log_timestamp() << " [PRE-VALIDATION REJECT] " << cached_entry.reason << std::endl;
                     return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "consensus-invalid: " + cached_entry.reason);
                 }
@@ -427,22 +432,6 @@ int main(int argc, char* argv[]) {
                 session_target = *new_target_opt;
                 std::cout << stratum_local::log_timestamp() << " [VARDIFF] Worker " << user_identity << " (session " << session_id
                           << ") retargeted to diff " << stratum_local::format_difficulty(vardiff_state->current_difficulty) << std::endl;
-            }
-        }
-
-        if (meets_network) {
-            auto p = std::make_shared<std::promise<bool>>();
-            auto future = p->get_future();
-            {
-                std::lock_guard<std::mutex> lock(sub_mutex);
-                pending_submissions.push_back({share.getVersion(), share.getNtime(), share.getNonce(), extended_cb, p});
-            }
-            if (future.wait_for(std::chrono::seconds(2)) == std::future_status::ready) {
-                bool relayed = future.get();
-                if (relayed) {
-                    std::cout << stratum_local::log_timestamp() << " 🏆 [WINNING BLOCK] Solution accepted by Bitcoin Core and relayed to P2P network!" << std::endl;
-                    return {stratum::capnp::ShareStatus::ACCEPTED, "block-accepted", true, new_target_opt};
-                }
             }
         }
 
@@ -478,15 +467,40 @@ int main(int argc, char* argv[]) {
             stats_str = ss.str();
         }
 
+        if (meets_network) {
+            auto now = std::chrono::steady_clock::now();
+            {
+                std::lock_guard<std::mutex> lock(sub_mutex);
+                pending_submissions.push_back({
+                    job.height,
+                    share.getVersion(),
+                    share.getNtime(),
+                    share.getNonce(),
+                    extended_cb,
+                    nullptr,
+                    0,
+                    now,
+                    now
+                });
+            }
+            std::cout << stratum_local::log_timestamp() << " [SHARE ACCEPTED] #" << share.getShareId()
+                      << " worker=" << user_identity
+                      << " job=" << job_id
+                      << " nonce=0x" << std::hex << share.getNonce() << std::dec
+                      << " diff=" << stratum_local::format_difficulty(target_diff)
+                      << " share_diff=" << stratum_local::format_difficulty(share_diff)
+                      << stats_str
+                      << " [MEETS NETWORK TARGET: QUEUED FOR RELAY]" << std::endl;
+            return {stratum::capnp::ShareStatus::ACCEPTED, "block-accepted", true, new_target_opt};
+        }
+
         std::cout << stratum_local::log_timestamp() << " [SHARE ACCEPTED] #" << share.getShareId()
                   << " worker=" << user_identity
                   << " job=" << job_id
                   << " nonce=0x" << std::hex << share.getNonce() << std::dec
                   << " diff=" << stratum_local::format_difficulty(target_diff)
                   << " share_diff=" << stratum_local::format_difficulty(share_diff)
-                  << stats_str
-                  << (meets_network ? " [MEETS NETWORK TARGET]" : "")
-                  << std::endl;
+                  << stats_str << std::endl;
 
         return {stratum::capnp::ShareStatus::ACCEPTED, "valid-share", false, new_target_opt};
     };
@@ -604,6 +618,14 @@ int main(int argc, char* argv[]) {
 
             if (!validationClient.isConnected()) {
                 if (!validationClient.connect()) {
+                    {
+                        std::lock_guard<std::mutex> lock(val_mutex);
+                        for (auto& task : tasks) {
+                            in_flight_keys.erase(task.val_key_hex);
+                            val_cache.put(task.val_key_hex, {true, "validation-client-disconnected", stratum_local::ScriptValidationStatus::PROVISIONALLY_VALID});
+                            std::cout << stratum_local::log_timestamp() << " [CONSENSUS] Node checkBlock returned inconclusive (validation-client-disconnected); accepted share provisionally on local structural checks." << std::endl;
+                        }
+                    }
                     for (auto& task : tasks) {
                         if (task.promise) {
                             task.promise->set_value({false, "validation-client-disconnected", ""});
@@ -618,8 +640,14 @@ int main(int argc, char* argv[]) {
                 {
                     std::lock_guard<std::mutex> lock(val_mutex);
                     in_flight_keys.erase(task.val_key_hex);
-                    val_cache.put(task.val_key_hex, {res.valid, res.reason});
-                    if (!res.valid) {
+                    if (res.valid) {
+                        val_cache.put(task.val_key_hex, {true, res.reason, stratum_local::ScriptValidationStatus::VALID});
+                    } else if (stratum_local::is_inconclusive_error(res.reason)) {
+                        val_cache.put(task.val_key_hex, {true, res.reason, stratum_local::ScriptValidationStatus::PROVISIONALLY_VALID});
+                        std::cout << stratum_local::log_timestamp() << " [CONSENSUS] Node checkBlock returned inconclusive ("
+                                  << res.reason << "); accepted share provisionally on local structural checks." << std::endl;
+                    } else {
+                        val_cache.put(task.val_key_hex, {false, res.reason, stratum_local::ScriptValidationStatus::INVALID});
                         std::cout << stratum_local::log_timestamp() << " [PRE-VALIDATION REJECT] "
                                   << res.reason << " (" << res.debug << ")" << std::endl;
                     }
@@ -674,20 +702,17 @@ int main(int argc, char* argv[]) {
             }
         };
 
+        std::deque<SubmissionTask> active_solution_queue;
+
         while (g_running.load()) {
-            // Process any pending winning block submissions
+            // Ingest any pending winning block submissions into active solution queue
             {
-                std::vector<SubmissionTask> subs;
-                {
-                    std::lock_guard<std::mutex> lock(sub_mutex);
-                    if (!pending_submissions.empty()) {
-                        subs = std::move(pending_submissions);
-                        pending_submissions.clear();
+                std::lock_guard<std::mutex> lock(sub_mutex);
+                if (!pending_submissions.empty()) {
+                    for (auto& s : pending_submissions) {
+                        active_solution_queue.push_back(std::move(s));
                     }
-                }
-                for (auto& s : subs) {
-                    bool res = templateClient.submitSolution(s.version, s.timestamp, s.nonce, s.coinbase);
-                    s.promise->set_value(res);
+                    pending_submissions.clear();
                 }
             }
 
@@ -749,11 +774,17 @@ int main(int argc, char* argv[]) {
 
                             auto res = templateClient.checkBlock(test_block, /*check_pow=*/false);
                             if (!res.valid) {
-                                std::cerr << stratum_local::log_timestamp()
-                                          << " [FATAL] Configured server payouts REJECTED by Bitcoin Core consensus: "
-                                          << res.reason << " (" << res.debug << ")" << std::endl;
-                                g_running.store(false);
-                                return;
+                                if (stratum_local::is_inconclusive_error(res.reason)) {
+                                    std::cout << stratum_local::log_timestamp()
+                                              << " [CONSENSUS] Server payouts checkBlock returned inconclusive ("
+                                              << res.reason << "); proceeding with local structural checks." << std::endl;
+                                } else {
+                                    std::cerr << stratum_local::log_timestamp()
+                                              << " [FATAL] Configured server payouts REJECTED by Bitcoin Core consensus: "
+                                              << res.reason << " (" << res.debug << ")" << std::endl;
+                                    g_running.store(false);
+                                    return;
+                                }
                             } else {
                                 std::cout << stratum_local::log_timestamp()
                                           << " [IPC] Verified server payouts ACCEPTED by Bitcoin Core consensus!" << std::endl;
@@ -783,9 +814,57 @@ int main(int argc, char* argv[]) {
                 }
             }
 
+            // Process active solution queue with retry and backoff
+            auto now_sol = std::chrono::steady_clock::now();
+            for (auto it = active_solution_queue.begin(); it != active_solution_queue.end();) {
+                // Expire if chain tip advanced >= 2 blocks past this block height
+                if (last_height > 0 && it->height > 0 && last_height >= it->height + 2) {
+                    std::cout << stratum_local::log_timestamp() << " [SOLUTION QUEUE] Expiring stale solution at height "
+                              << it->height << " (current tip=" << last_height << ")" << std::endl;
+                    if (it->promise) it->promise->set_value(false);
+                    it = active_solution_queue.erase(it);
+                    continue;
+                }
+
+                // Expire if 15 seconds elapsed since first attempt
+                if (now_sol - it->first_attempt >= std::chrono::seconds(15)) {
+                    std::cout << stratum_local::log_timestamp() << " [SOLUTION QUEUE] Solution submission timed out after 15s ("
+                              << it->attempts << " attempts) at height " << it->height << std::endl;
+                    if (it->promise) it->promise->set_value(false);
+                    it = active_solution_queue.erase(it);
+                    continue;
+                }
+
+                // Check if ready for next retry
+                if (now_sol < it->next_attempt) {
+                    ++it;
+                    continue;
+                }
+
+                it->attempts++;
+                bool res = false;
+                try {
+                    res = templateClient.submitSolution(it->version, it->timestamp, it->nonce, it->coinbase);
+                } catch (const std::exception&) {
+                    res = false;
+                }
+
+                if (res) {
+                    std::cout << stratum_local::log_timestamp() << " 🏆 [WINNING BLOCK] Solution accepted by Bitcoin Core and relayed to P2P network!" << std::endl;
+                    if (it->promise) it->promise->set_value(true);
+                    it = active_solution_queue.erase(it);
+                } else {
+                    std::cout << stratum_local::log_timestamp() << " [SOLUTION QUEUE] Upstream submitSolution inconclusive/pending. Retrying (attempt "
+                              << it->attempts << ")..." << std::endl;
+                    it->next_attempt = now_sol + std::chrono::milliseconds(150 * it->attempts);
+                    ++it;
+                }
+            }
+
             // Stream new templates as blockchain tip advances or fees increase by >= 50k sats
-            // With a 200ms timeout, winning block submissions are picked up within <= 200ms
-            auto next_job = templateClient.waitNext(0.2, 50000);
+            // With active pending solutions, waitNext timeout is shortened to 50ms (0.05s) to drive 150ms retry ticks
+            double wait_timeout = active_solution_queue.empty() ? 0.2 : 0.05;
+            auto next_job = templateClient.waitNext(wait_timeout, 50000);
             if (next_job) {
                 apply_server_policy(*next_job);
                 bool is_new_tip = (next_job->height != last_height || next_job->prev_hash != last_prev_hash);

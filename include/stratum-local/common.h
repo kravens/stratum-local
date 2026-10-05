@@ -135,13 +135,32 @@ std::array<uint8_t, 32> compute_validation_key(
 std::array<uint8_t, 32> compute_payout_script_key(
     const std::vector<std::vector<uint8_t>>& payout_outputs);
 
+enum class ScriptValidationStatus {
+    VALID,
+    INVALID,
+    PROVISIONALLY_VALID
+};
+
 /**
  * Validation cache entry containing consensus validity status and diagnostic reason.
  */
 struct ScriptValidationEntry {
     bool valid{true};
     std::string reason;
+    ScriptValidationStatus status{ScriptValidationStatus::VALID};
 };
+
+/**
+ * Classifies whether a validation failure is transient/inconclusive or definitive.
+ */
+inline bool is_inconclusive_error(const std::string& reason) {
+    if (reason.empty()) return false;
+    if (reason.find("inconclusive") != std::string::npos) return true;
+    if (reason.find("ipc-exception") != std::string::npos) return true;
+    if (reason == "not-connected" || reason == "validation-client-disconnected") return true;
+    if (reason == "time-too-new") return true;
+    return false;
+}
 
 /**
  * Thread-safe/caller-synchronized generic LRU cache.
