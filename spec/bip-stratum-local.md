@@ -109,19 +109,21 @@ struct StratumMessage {
 # 1. Registration (Worker Handshake & ScriptSig Partition Negotiation)
 struct RegisterRequest {
     userIdentity      @0 :Text;     # Application-defined worker or account identifier (e.g. "axe01")
-    nominalHashRate   @1 :UInt64;   # Declared physical device hashrate in Hashes/sec (0 for proxies/concentrators)
-    userAgent         @2 :Text;     # Client firmware/hardware model identifier (e.g. "ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)")
+    userAgent         @1 :Text;     # Client firmware/hardware model identifier (BIP 14 format recommended,
+                                    # e.g. "ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)")
+    nominalHashRate   @2 :UInt64;   # Declared physical device hashrate in Hashes/sec (0 for proxies/concentrators)
 }
 
 struct RegisterResponse {
     status            @0 :RegisterStatus;
-    serverAgent       @1 :Text;     # Server software/version banner (e.g. "stratum-locald/0.1.0")
-    sessionId         @2 :UInt32;   # Monotonic connection session identifier (valid if status == accepted)
-    scriptSigBody     @3 :Data;     # Unique session partition assigned to device (valid if status == accepted)
+    serverAgent       @1 :Text;     # Server software/version banner (BIP 14 format recommended, e.g. "stratum-locald/0.1.0")
+    networkMagic      @2 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
+    sessionId         @3 :UInt32;   # Monotonic connection session identifier (valid if status == accepted)
     initialTarget     @4 :Data;     # 32-byte initial difficulty target (LE) (valid if status == accepted)
-    maxScriptSigLen   @5 :UInt8;    # Total scriptSig budget ceiling (e.g. 100 for BIP 34 standardness)
-    rejectReason      @6 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
-    networkMagic      @7 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
+    scriptSigBody     @5 :Data;     # Unique session scriptSig body/partition assigned to device (valid if status == accepted)
+                                    # (Opaque binary; guarantees zero work collision across fleet)
+    maxScriptSigLen   @6 :UInt8;    # Total scriptSig budget ceiling (e.g. 100 for BIP 34 standardness)
+    rejectReason      @7 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
 }
 
 enum RegisterStatus {
@@ -132,36 +134,38 @@ enum RegisterStatus {
 
 # 2. Candidate Job Distribution
 struct MiningJob {
-    jobId                 @0 :UInt64;   # Monotonic job sequence ID
-    cleanJobs             @1 :Bool;     # True = New chain tip, flush work immediately
-    versionRollingMask    @2 :UInt32;   # Allowed rollable version bits (BIP 320 Overt AsicBoost + voting)
+    # --- 1. Job Control & Dispatch ---
+    jobId                 @0 :UInt64;      # Monotonic job sequence ID
+    cleanJobs             @1 :Bool;        # True = New chain tip, drop work queue immediately!
+                                           # False = Minor fee update, finish current nonce slice
+    versionRollingMask    @2 :UInt32;      # Allowed rollable version bits (BIP 320 Overt AsicBoost + voting)
 
-    # Header Consensus Fields
-    version               @3 :UInt32;   # Base block version (little-endian)
-    prevHash              @4 :Data;     # 32-byte previous block hash (consensus wire order, LE)
-    nbits                 @5 :UInt32;   # Network difficulty target in compact format (LE)
-    minNtime              @6 :UInt32;   # Minimum allowable block timestamp (unix seconds)
-    height                @7 :UInt32;   # Block height being mined
+    # --- 2. Candidate Coinbase Assembly (Leaf 0) ---
+    scriptSigHead         @3 :Data;        # Mandatory BIP 34 block height push + optional server/fleet graffiti
+    coinbaseSequence      @4 :UInt32;      # Coinbase input nSequence in consensus wire order (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
+    requiredOutputs       @5 :List(Data);  # Mandatory consensus outputs serialized verbatim
+                                           # (Contains SegWit commitment: OP_RETURN 0xaa21a9ed..., pool fees, server payouts)
+    coinbaseLockTime      @6 :UInt32;      # Coinbase transaction nLockTime in consensus wire order (LE; e.g. 0, or height - 1 for BIP 54)
 
-    # Block Template Telemetry & Reward Accounting
-    txCount               @8 :UInt32;   # Total transactions included in candidate block
-    totalRewardSats       @9 :UInt64;   # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
-    feesSats              @10 :UInt64;  # Total transaction fees in satoshis
-    unallocatedRewardSats @11 :UInt64;  # Remaining unallocated satoshis available for miner's payoutOutputs
-                                        # (Invariant: unallocatedRewardSats = totalRewardSats - sum(requiredOutputs[i].nValue))
-                                        # If 0: server manages payouts; miner submits empty payoutOutputs
-                                        # If > 0: miner specifies payoutOutputs up to this budget
+    # --- 3. Merkle Root Construction ---
+    merklePath            @7 :List(Data);  # Array of 32-byte intermediate transaction hashes in internal SHA256d order
+                                           # (Ordered from deepest leaf to Merkle root)
 
-    # Merkle Root Construction
-    merklePath            @12 :List(Data);
-                                        # Ordered intermediate Merkle branch hashes (deepest to root, internal SHA256d order)
+    # --- 4. Block Header Consensus Fields (80-Byte Block Header) ---
+    version               @8 :UInt32;      # Base block version (little-endian)
+    prevHash              @9 :Data;        # 32-byte previous block hash in consensus wire order (LE)
+    minNtime              @10 :UInt32;     # Minimum allowable block timestamp (unix seconds)
+    nbits                 @11 :UInt32;     # Network difficulty target in compact format (LE)
 
-    # Candidate Consensus Coinbase Constraints
-    scriptSigHead         @13 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
-    coinbaseSequence      @14 :UInt32;  # Coinbase input nSequence in consensus wire order (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
-    requiredOutputs       @15 :List(Data);
-                                        # Mandatory serialized TxOuts (SegWit commitment, pool fees, server payouts)
-    coinbaseLockTime      @16 :UInt32;  # Coinbase transaction nLockTime in consensus wire order (LE; e.g. 0, or height - 1 for BIP 54)
+    # --- 5. Block Template Telemetry & Reward Accounting ---
+    height                @12 :UInt32;     # Block height being mined
+    totalRewardSats       @13 :UInt64;     # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
+    feesSats              @14 :UInt64;     # Total transaction fees in satoshis
+    unallocatedRewardSats @15 :UInt64;     # Remaining unallocated satoshis available for miner's payoutOutputs
+                                           # (Invariant: unallocatedRewardSats = totalRewardSats - sum(requiredOutputs[i].nValue))
+                                           # If 0: server manages payouts; miner submits empty payoutOutputs
+                                           # If > 0: miner specifies payoutOutputs up to this budget
+    txCount               @16 :UInt32;     # Total transactions included in candidate block
 }
 
 # 3. Share Submission
@@ -186,8 +190,8 @@ struct ShareResponse {
     shareId           @0 :UInt32;   # Echoes SubmitShare.shareId
     jobId             @1 :UInt64;   # Echoes SubmitShare.jobId
     status            @2 :ShareStatus;
-    reason            @3 :Text;     # Diagnostic string (e.g. "stale-prevhash", "invalid-merkle")
-    blockFound        @4 :Bool;     # True if share met network nbits and was submitted to node
+    blockFound        @3 :Bool;     # True if share met network nbits and was submitted to node
+    reason            @4 :Text;     # Diagnostic string (e.g. "stale-prevhash", "invalid-merkle")
 }
 
 enum ShareStatus {
@@ -246,14 +250,14 @@ sequenceDiagram
     participant N as Bitcoin Core (Node)
 
     Note over M,S: 1. TCP Connection (Default Port 8336)
-    M->>S: RegisterRequest(userIdentity, nominalHashRate, userAgent)
-    S-->>M: RegisterResponse(status=accepted, serverAgent, sessionId, scriptSigBody, initialTarget, networkMagic)
+    M->>S: RegisterRequest(userIdentity, userAgent, nominalHashRate)
+    S-->>M: RegisterResponse(status=accepted, serverAgent, networkMagic, sessionId, initialTarget, scriptSigBody)
 
     Note over S,N: 2. Template Streaming
     N->>S: IPC waitNext() -> New Block Template
 
     Note over M,S: 3. Work Distribution
-    S->>M: MiningJob(jobId, cleanJobs=true, prevHash, merklePath, unallocatedRewardSats, requiredOutputs, ...)
+    S->>M: MiningJob(jobId, cleanJobs=true, scriptSigHead, coinbaseSequence, merklePath, ...)
 
     Note over M: 4. Proof-of-Work Search
     Note over M: Miner constructs candidate coinbase & rolls scriptSigTail/nonce
@@ -277,7 +281,7 @@ sequenceDiagram
 ```
 
 #### 2.1 Registration Handshake
-1. Upon connecting, the client MUST transmit `RegisterRequest` with device metadata (`userIdentity`, `nominalHashRate`, `userAgent`). Only physical mining devices transmit `nominalHashRate > 0`; proxies and aggregators MUST set `nominalHashRate = 0`.
+1. Upon connecting, the client MUST transmit `RegisterRequest` with device metadata (`userIdentity`, `userAgent`, `nominalHashRate`). Only physical mining devices transmit `nominalHashRate > 0`; proxies and aggregators MUST set `nominalHashRate = 0`.
 2. The server responds with `RegisterResponse`:
    * `status`: `RegisterStatus.accepted` on success, or a specific rejection code (`unauthorized`, `rejected`).
    * `serverAgent`: Server software/version banner (e.g. `"stratum-locald/0.1.0"`).
@@ -290,19 +294,23 @@ sequenceDiagram
 
 #### 2.2 Job Distribution
 When the chain tip advances or mempool transaction fees update, the server transmits `MiningJob`:
+* `jobId`: Monotonic job sequence ID identifying the active candidate template.
 * `cleanJobs`: If `true`, the miner MUST immediately drop its active hashing queue and restart on this new template. If `false`, the miner MAY complete its active hardware roll or switch immediately to maximize transaction fee yields.
 * `versionRollingMask`: Allowed rollable version bits (BIP 320 Overt AsicBoost + voting bits).
-* `minNtime`: Minimum allowable block timestamp. Miners SHOULD initialize their candidate block header timestamp as $\text{ntime}_0 = \max(\text{systemTime}, \text{minNtime})$.
-* `height`: Block height being mined (enabling dashboard display and validation of BIP 34 height in `scriptSigHead`).
-* `txCount`: Total number of transactions included in the candidate block template (providing screen and dashboard displays with exact transaction counts without requiring full block parsing).
-* `totalRewardSats`: Total candidate block reward in satoshis (subsidy + transaction fees = `coinbasevalue`).
-* `feesSats`: Total transaction fees in satoshis included in the candidate block template.
-* `unallocatedRewardSats`: Remaining unallocated satoshi budget available for miner payouts ($\text{unallocatedRewardSats} = \text{totalRewardSats} - \sum \text{requiredOutputs}[i].nValue$). When set to `0`, all payouts are managed by the server in `requiredOutputs`.
-* `merklePath`: Ordered intermediate Merkle branch hashes (from deepest leaf to Merkle root, in internal SHA256d order).
 * `scriptSigHead`: Mandatory scriptSig bytes (BIP 34 height push + optional server banner).
 * `coinbaseSequence`: Candidate coinbase transaction input `nSequence` in consensus wire order (e.g., `0xFFFFFFFF` for legacy blocks; set to non-final sequence e.g. `0xFFFFFFFE` under consensus rules like BIP 54).
 * `requiredOutputs`: Mandatory serialized `TxOut` outputs (SegWit commitment, pool fees, server-managed payouts).
 * `coinbaseLockTime`: Candidate coinbase transaction `nLockTime` in consensus wire order (e.g., `0` for legacy blocks; set to `height - 1` under consensus rules like BIP 54).
+* `merklePath`: Ordered intermediate Merkle branch hashes (from deepest leaf to Merkle root, in internal SHA256d order).
+* `version`: Base block version (little-endian).
+* `prevHash`: 32-byte previous block hash in consensus wire order (LE).
+* `minNtime`: Minimum allowable block timestamp. Miners SHOULD initialize their candidate block header timestamp as $\text{ntime}_0 = \max(\text{systemTime}, \text{minNtime})$.
+* `nbits`: Network difficulty target in compact format (LE).
+* `height`: Block height being mined (enabling dashboard display and validation of BIP 34 height in `scriptSigHead`).
+* `totalRewardSats`: Total candidate block reward in satoshis (subsidy + transaction fees = `coinbasevalue`).
+* `feesSats`: Total transaction fees in satoshis included in the candidate block template.
+* `unallocatedRewardSats`: Remaining unallocated satoshi budget available for miner payouts ($\text{unallocatedRewardSats} = \text{totalRewardSats} - \sum \text{requiredOutputs}[i].nValue$). When set to `0`, all payouts are managed by the server in `requiredOutputs`.
+* `txCount`: Total number of transactions included in the candidate block template (providing screen and dashboard displays with exact transaction counts without requiring full block parsing).
 
 #### 2.3 Share Submission
 When a miner finds a header meeting its assigned difficulty target ($\text{SHA256d}(\text{header}) \le \text{target}$):
@@ -312,6 +320,7 @@ When a miner finds a header meeting its assigned difficulty target ($\text{SHA25
 2. The server acknowledges with `ShareResponse`:
    * `status`: `accepted` if valid, or an error status code.
    * `blockFound`: Set to `true` if the share satisfies the global network target ($\text{hash} \le \text{nbits}$) and was relayed to the network.
+   * `reason`: Human-readable diagnostic description (e.g. `"stale-prevhash"`, `"invalid-merkle"`, or `"valid"` on acceptance).
 3. **Pipelining and Shares in Flight:** Clients MAY pipeline share submissions asynchronously without waiting for sequential `ShareResponse` acknowledgments. Servers MUST support at least 16 concurrent unacknowledged shares in flight per session. Clients SHOULD limit unacknowledged shares to 16 to avoid client-side correlation overflow. Servers MUST emit exactly one `ShareResponse` per `SubmitShare` and MUST NOT send multiple acknowledgments for the same `shareId`.
 4. **Stale and Invalid Shares:** If a client submits a share with an unknown `jobId`, or a `jobId` that has been superseded by a clean template (`cleanJobs = true`), the server MUST reject the share with `ShareStatus.staleShare`. If a share's `ntime` is less than `job.minNtime` or exceeds `systemTime + 7200` (forward clock skew), the server MUST reject the share with `ShareStatus.invalidTime`.
 
@@ -683,20 +692,20 @@ When operating in delegated fleet mode (`unallocatedRewardSats == 0`), an embedd
 | `jobId` | `UInt64` | Parse | Identifies active template; echoed in `SubmitShare.jobId`; used to deduplicate multicast/unicast streams. |
 | `cleanJobs` | `Bool` | Parse | If `true`, immediately abort active ASIC search pipeline and restart on new template. |
 | `versionRollingMask` | `UInt32` | Parse | Bitmask of rollable version bits; limits ASIC version rolling (BIP 320). |
-| `version` | `UInt32` | Parse | Base block header version; copied to bytes 0..3 of the 80-byte candidate header. |
-| `prevHash` | `Data` (32B) | Parse | Previous block hash; copied to bytes 4..35 of the 80-byte candidate header. |
-| `nbits` | `UInt32` | Parse | Network difficulty target in compact format; copied to bytes 72..75 of candidate header. |
-| `minNtime` | `UInt32` | Parse | Minimum allowable block timestamp; candidate header timestamp initialized as $\max(\text{systemTime}, \text{minNtime})$. |
-| `height` | `UInt32` | Ignore / Display | Informational display only; BIP 34 block height is already committed inside `scriptSigHead`. |
-| `txCount` | `UInt32` | Ignore / Display | Candidate block transaction count for OLED/dashboard displays. |
-| `totalRewardSats` | `UInt64` | Parse / Display | Total block reward in satoshis (subsidy + fees = coinbasevalue). Enables percentage splits, fee auditing, and UI display without TxOut parsing. |
-| `feesSats` | `UInt64` | Ignore / Display | Total candidate transaction fees in satoshis; enables fee breakdown display. |
-| `unallocatedRewardSats` | `UInt64` | Verify | MUST be `0`. If `> 0`, delegated client lacks configured payout output scripts and SHOULD NOT hash. |
-| `merklePath` | `List(Data)` | Parse | Array of 32-byte intermediate branch hashes; folded with Leaf 0 (`hash0`) to compute `merkleRoot`. |
 | `scriptSigHead` | `Data` | Parse | Serialized scriptSig head (BIP 34 height push + optional banner); injected into coinbase vin 0 before `scriptSigBody`. |
 | `coinbaseSequence` | `UInt32` | Parse / Copy | Candidate coinbase input `nSequence` (e.g., `0xFFFFFFFF`, or `0xFFFFFFFE` for BIP 54); copied to coinbase vin 0. |
 | `requiredOutputs` | `List(Data)` | Pass-Through | Opaque byte slice. Concatenated directly into coinbase `vout` array without parsing individual `TxOut`s. |
 | `coinbaseLockTime` | `UInt32` | Parse / Copy | Candidate coinbase transaction `nLockTime` (e.g., `0`, or `height - 1` for BIP 54); copied to coinbase transaction locktime. |
+| `merklePath` | `List(Data)` | Parse | Array of 32-byte intermediate branch hashes; folded with Leaf 0 (`hash0`) to compute `merkleRoot`. |
+| `version` | `UInt32` | Parse | Base block header version; copied to bytes 0..3 of the 80-byte candidate header. |
+| `prevHash` | `Data` (32B) | Parse | Previous block hash; copied to bytes 4..35 of the 80-byte candidate header. |
+| `minNtime` | `UInt32` | Parse | Minimum allowable block timestamp; candidate header timestamp initialized as $\max(\text{systemTime}, \text{minNtime})$. |
+| `nbits` | `UInt32` | Parse | Network difficulty target in compact format; copied to bytes 72..75 of candidate header. |
+| `height` | `UInt32` | Ignore / Display | Informational display only; BIP 34 block height is already committed inside `scriptSigHead`. |
+| `totalRewardSats` | `UInt64` | Parse / Display | Total block reward in satoshis (subsidy + fees = coinbasevalue). Enables percentage splits, fee auditing, and UI display without TxOut parsing. |
+| `feesSats` | `UInt64` | Ignore / Display | Total candidate transaction fees in satoshis; enables fee breakdown display. |
+| `unallocatedRewardSats` | `UInt64` | Verify | MUST be `0`. If `> 0`, delegated client lacks configured payout output scripts and SHOULD NOT hash. |
+| `txCount` | `UInt32` | Ignore / Display | Candidate block transaction count for OLED/dashboard displays. |
 
 ### B.3 Cap'n Proto Micro-Reader Outline (Informative)
 
