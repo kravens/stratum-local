@@ -55,6 +55,12 @@ public:
                                        const std::string& shareHashHex = "") const;
 
     /**
+     * @brief Injects the _meta object into a canonical RegisterResponse JSON string.
+     */
+    std::string enrichRegisterResponseJson(const stratum::capnp::RegisterResponse::Reader& resp,
+                                          const std::string& baseJson) const;
+
+    /**
      * @brief Enriches any top-level StratumMessage JSON string if applicable.
      */
     std::string enrichMessage(const stratum::capnp::StratumMessage::Reader& msg,

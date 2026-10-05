@@ -228,6 +228,10 @@ std::string MetaEnricher::enrichMiningJobJson(const stratum::capnp::MiningJob::R
     // totalRewardBtc
     meta << ",\"totalRewardBtc\":\"" << formatBtcAmount(job.getTotalRewardSats()) << "\"";
 
+    // subsidyBtc
+    uint64_t subsidy_sats = job.getTotalRewardSats() >= job.getFeesSats() ? (job.getTotalRewardSats() - job.getFeesSats()) : 0;
+    meta << ",\"subsidyBtc\":\"" << formatBtcAmount(subsidy_sats) << "\"";
+
     // feesBtc
     meta << ",\"feesBtc\":\"" << formatBtcAmount(job.getFeesSats()) << "\"";
 
@@ -336,6 +340,45 @@ std::string MetaEnricher::enrichShareResponseJson(const stratum::capnp::ShareRes
     return enriched;
 }
 
+std::string MetaEnricher::enrichRegisterResponseJson(const stratum::capnp::RegisterResponse::Reader& resp,
+                                                    const std::string& baseJson) const {
+    if (baseJson.size() < 2 || baseJson.substr(baseJson.size() - 2) != "}}") {
+        return baseJson;
+    }
+
+    std::ostringstream meta;
+    meta << ",\"_meta\":{";
+
+    uint32_t magic = resp.getNetworkMagic();
+    const char* net_name = "unknown";
+    if (magic == 0xD9B4BEF9) net_name = "mainnet";
+    else if (magic == 0x283F161C) net_name = "testnet4";
+    else if (magic == 0x40CF030A) net_name = "signet";
+    else if (magic == 0xDAB5BFFA) net_name = "regtest";
+
+    char magic_hex[16];
+    snprintf(magic_hex, sizeof(magic_hex), "0x%08x", magic);
+
+    meta << "\"networkName\":\"" << net_name << "\"";
+    meta << ",\"networkMagicHex\":\"" << magic_hex << "\"";
+
+    if (resp.hasInitialTarget()) {
+        auto target_bytes = resp.getInitialTarget();
+        if (target_bytes.size() == 32) {
+            std::array<uint8_t, 32> t_arr{};
+            memcpy(t_arr.data(), target_bytes.begin(), 32);
+            double diff = difficulty_from_target(t_arr);
+            meta << ",\"difficulty\":" << std::defaultfloat << diff;
+        }
+    }
+
+    meta << "}}}";
+
+    std::string enriched = baseJson.substr(0, baseJson.size() - 2);
+    enriched.append(meta.str());
+    return enriched;
+}
+
 std::string MetaEnricher::enrichMessage(const stratum::capnp::StratumMessage::Reader& msg,
                                       const std::string& baseJson,
                                       const std::string& shareHashHex) const {
@@ -345,6 +388,8 @@ std::string MetaEnricher::enrichMessage(const stratum::capnp::StratumMessage::Re
         return enrichSetTargetJson(msg.getSetTarget(), baseJson);
     } else if (msg.isShareResponse()) {
         return enrichShareResponseJson(msg.getShareResponse(), baseJson, shareHashHex);
+    } else if (msg.isRegisterResponse()) {
+        return enrichRegisterResponseJson(msg.getRegisterResponse(), baseJson);
     }
     return baseJson;
 }

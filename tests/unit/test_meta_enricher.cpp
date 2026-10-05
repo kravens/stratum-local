@@ -3,6 +3,7 @@
 #include <iostream>
 #include <cassert>
 #include <cstring>
+#include <array>
 
 using namespace stratum_local;
 
@@ -84,8 +85,9 @@ void test_enrich_mining_job() {
     job.setNbits(386247319);
     job.setMinNtime(1700000000);
     job.setHeight(840000);
-    job.setTotalRewardSats(312500000);
-    job.setUnallocatedRewardSats(312500000);
+    job.setFeesSats(50000000); // 0.5 BTC
+    job.setTotalRewardSats(362500000); // 3.625 BTC (3.125 subsidy + 0.5 fees)
+    job.setUnallocatedRewardSats(362500000);
 
     auto req = job.initRequiredOutputs(1);
     const char* txout_hex = "0000000000000000266a24aa21a9ed0000000000000000000000000000000000000000000000000000000000000000";
@@ -102,12 +104,46 @@ void test_enrich_mining_job() {
     assert(enriched.find("\"versionHex\":\"0x20000000\"") != std::string::npos);
     assert(enriched.find("\"versionRollingMaskHex\":\"0x1fffe000\"") != std::string::npos);
     assert(enriched.find("\"minNtimeIso\":\"2023-11-14T22:13:20Z\"") != std::string::npos);
-    assert(enriched.find("\"totalRewardBtc\":\"3.12500000\"") != std::string::npos);
-    assert(enriched.find("\"unallocatedRewardBtc\":\"3.12500000\"") != std::string::npos);
+    assert(enriched.find("\"totalRewardBtc\":\"3.62500000\"") != std::string::npos);
+    assert(enriched.find("\"subsidyBtc\":\"3.12500000\"") != std::string::npos);
+    assert(enriched.find("\"feesBtc\":\"0.50000000\"") != std::string::npos);
+    assert(enriched.find("\"unallocatedRewardBtc\":\"3.62500000\"") != std::string::npos);
     assert(enriched.find("\"decodedOutputs\":[") != std::string::npos);
     assert(enriched.find("\"witnessCommitment\"") != std::string::npos);
 
     std::cout << "[PASS] test_enrich_mining_job" << std::endl;
+}
+
+void test_enrich_register_response() {
+    MetaEnricher enricher(false, "bc");
+    JsonTranscoder transcoder;
+
+    capnp::MallocMessageBuilder builder;
+    auto root = builder.initRoot<stratum::capnp::StratumMessage>();
+    auto resp = root.initRegisterResponse();
+    resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
+    resp.setServerAgent("stratum-locald/0.1.0");
+    resp.setSessionId(42);
+    resp.setNetworkMagic(0xD9B4BEF9); // Mainnet
+
+    std::array<uint8_t, 32> target = {0};
+    target[31] = 0x00;
+    target[30] = 0x01; // Diff 256.0
+    resp.setInitialTarget(capnp::Data::Reader(target.data(), target.size()));
+
+    kj::String base_json = transcoder.encodeMessage(root.asReader());
+    std::string enriched = enricher.enrichRegisterResponseJson(resp.asReader(), base_json.cStr());
+
+    assert(enriched.find("\"_meta\":{") != std::string::npos);
+    assert(enriched.find("\"networkName\":\"mainnet\"") != std::string::npos);
+    assert(enriched.find("\"networkMagicHex\":\"0xd9b4bef9\"") != std::string::npos);
+    assert(enriched.find("\"difficulty\":") != std::string::npos);
+
+    // Also test enrichMessage routing
+    std::string enriched_msg = enricher.enrichMessage(root.asReader(), base_json.cStr());
+    assert(enriched_msg == enriched);
+
+    std::cout << "[PASS] test_enrich_register_response" << std::endl;
 }
 
 int main() {
@@ -115,6 +151,7 @@ int main() {
     test_helpers();
     test_parse_tx_out();
     test_enrich_mining_job();
+    test_enrich_register_response();
 
     std::cout << "All test_meta_enricher assertions passed successfully!" << std::endl;
     return 0;
