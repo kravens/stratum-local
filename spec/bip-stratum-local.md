@@ -24,8 +24,8 @@ This specification defines **Stratum Local**, a transport-agnostic binary mining
 
 Stratum Local separates message serialization from transport framing:
 * **Message Layer:** All messages use unpacked Cap'n Proto binary serialization (`stratum.capnp`), decoupled from Bitcoin Core's internal node IPC.
-* **Transport Bindings:** Direct Framed TCP (`stratum+tcp://`, `stratum+tcps://`) on ports `8336` / `8337` is the normative default, with additional farm multicast and web bindings specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
-* **Companion Observability:** An optional informative JSON stream and REST interface providing human-readable transcoding for web dashboards and monitoring tools ([Appendix C](#appendix-c-companion-http-json-observability-stream-informative)).
+* **Transport Bindings:** Direct Framed TCP (`stratum-local://`, `stratum-local+tls://`) on ports `8336` / `8337` is the normative default, with an optional farm multicast binding (`stratum-local+mcast://`) specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
+* **Web & Monitoring Bindings:** Optional browser WebSocket, JSON streaming, and REST telemetry specifications for web dashboards and companion apps are documented in [`bip-stratum-local/web-bindings.md`](bip-stratum-local/web-bindings.md).
 
 Stratum Local specifies:
 1. **Autonomous and Delegated Templates:** Work distribution supports custom miner payout outputs and soft-fork version signaling, or delegated payouts so devices need no wallet configuration.
@@ -46,7 +46,7 @@ Stratum Local specifies:
 
 Modern Bitcoin Core releases expose local multiprocess IPC interfaces (`interfaces::Mining`) rather than hosting network mining servers in-tree, necessitating a dedicated protocol between companion daemons and mining hardware.
 
-Stratum Local is designed primarily for local area networks and companion daemons, but MAY be used over TLS (`stratum+tcps://`, `stratum+wss://`) on public networks.
+Stratum Local is designed primarily for local area networks and companion daemons, but MAY be used over TLS (`stratum-local+tls://`) on public networks.
 
 ### Non-Goals
 
@@ -507,11 +507,11 @@ Both the candidate header double-SHA256 hash and `target` are evaluated as 256-b
 
 ### 9. Transport Layer
 
-Stratum Local strictly decouples application-layer message serialization from network transport framing. Direct Framed TCP (`stratum+tcp://`) on port `8336` is the normative default transport for mining hardware and companion daemons.
+Stratum Local strictly decouples application-layer message serialization from network transport framing. Direct Framed TCP (`stratum-local://`) on port `8336` is the normative default transport for mining hardware and companion daemons.
 
-Full framing profiles and network bindings—including Direct Framed TCP, UDP Multicast for high-density mining farms, and Binary WebSockets for web applications—are specified in [Appendix A: Transport Bindings & Network Framing](#appendix-a-transport-bindings-network-framing).
+Full framing profiles and network bindings—including Direct Framed TCP and UDP Multicast for high-density mining farms—are specified in [Appendix A: Transport Bindings & Network Framing](#appendix-a-transport-bindings-network-framing).
 
-For web dashboards, mobile applications, and local monitoring utilities, an informative JSON companion stream and REST polling endpoint are specified in [Appendix C: Companion HTTP & JSON Observability Stream](#appendix-c-companion-http-json-observability-stream-informative).
+For web dashboards, mobile applications, and local monitoring utilities, an informative web transport and JSON companion specification is provided in [`bip-stratum-local/web-bindings.md`](bip-stratum-local/web-bindings.md).
 
 ---
 
@@ -519,7 +519,7 @@ For web dashboards, mobile applications, and local monitoring utilities, an info
 
 | Metric / Feature | Stratum V1 | Stratum V2 (SV2) | Stratum Local |
 | :--- | :--- | :--- | :--- |
-| **Transport Protocol** | Raw TCP Stream | TCP with Noise encryption | Framed TCP (Default), UDP, or WebSockets ([Appendix A](#appendix-a-transport-bindings-network-framing)) |
+| **Transport Protocol** | Raw TCP Stream | TCP with Noise encryption | Framed TCP (Default) or UDP Multicast ([Appendix A](#appendix-a-transport-bindings-network-framing)) |
 | **Ports for Open Templates** | N/A (Closed) | 3 ports (Mining, JDP, TDP) | 1 single port (TCP default; optional multicast on LAN) |
 | **Serialization** | ASCII JSON-RPC | Binary frames | Cap'n Proto (Unpacked) |
 | **Transaction List Overhead** | None (Closed) | Full `wtxid` list (~96 KB) | Merkle Path only (~384 bytes) |
@@ -533,7 +533,7 @@ For web dashboards, mobile applications, and local monitoring utilities, an info
 ## Rationale
 
 ### 1. Direct Framed TCP with Unpacked Serialization
-Direct Framed TCP (`stratum+tcp://`) avoids the framing overhead of HTTP handshakes and WebSocket masks. Unpacked Cap'n Proto serialization provides fixed 64-bit word alignments, enabling static buffer reads on local networks.
+Direct Framed TCP (`stratum-local://`) avoids the framing overhead of HTTP handshakes and WebSocket masks. Unpacked Cap'n Proto serialization provides fixed 64-bit word alignments, enabling static buffer reads on local networks.
 
 ### 2. Cap'n Proto Encoding and Node Decoupling
 Stratum Local defines its own schema (`stratum.capnp`) rather than exposing Bitcoin Core's internal `mining.capnp` directly. This decouples hardware firmware from internal node IPC revisions across Bitcoin Core releases, while avoiding the transfer of full mempool transaction vectors over mining links.
@@ -542,7 +542,7 @@ Stratum Local defines its own schema (`stratum.capnp`) rather than exposing Bitc
 Transmitting template updates sequentially over large numbers of unicast TCP connections introduces propagation delay during chain tip updates. Multicasting `MiningJob` datagrams delivers templates to farm subnets simultaneously, minimizing stale work.
 
 ### 4. Public Network Operation
-While optimized for local networks and companion daemons, Stratum Local MAY be used across public networks by encapsulating connections in TLS (`stratum+tcps://`, `stratum+wss://`) on port `8337`, providing confidentiality and authentication without protocol-level changes.
+While optimized for local networks and companion daemons, Stratum Local MAY be used across public networks by encapsulating connections in TLS (`stratum-local+tls://`) on port `8337`, providing confidentiality and authentication without protocol-level changes.
 
 ---
 
@@ -560,9 +560,9 @@ Stratum Local is an application-layer mining protocol and introduces no consensu
 
 The following auxiliary files accompany this specification in the [`bip-stratum-local/`](bip-stratum-local/) directory:
 * **Canonical Wire Schema:** Cap'n Proto schema: [`bip-stratum-local/stratum.capnp`](bip-stratum-local/stratum.capnp).
-* **Protocol Test Vectors:** Comprehensive normative binary and annotated JSON test vectors: [`bip-stratum-local/test-vectors.md`](bip-stratum-local/test-vectors.md).
+* **Protocol Test Vectors:** Comprehensive normative binary test vectors: [`bip-stratum-local/test-vectors.md`](bip-stratum-local/test-vectors.md).
 * **Field Translation Reference:** Informative mapping guide for Stratum V1 and Stratum V2 shims: [`bip-stratum-local/translation-reference.md`](bip-stratum-local/translation-reference.md).
-* **Companion JSON Specification:** Informative companion JSON stream and REST telemetry specification: [`bip-stratum-local/companion-json.md`](bip-stratum-local/companion-json.md).
+* **Web & Monitoring Bindings:** Informative specification for browser WebSockets, JSON streaming, and REST telemetry: [`bip-stratum-local/web-bindings.md`](bip-stratum-local/web-bindings.md).
 
 ---
 
@@ -575,7 +575,7 @@ Normative wire test vectors for all protocol messages (including 4-byte BE lengt
 
 ## Security Considerations
 
-1. **Local Network Scope & WAN Security:** Cleartext framed TCP (`stratum+tcp://`) and UDP Multicast (`stratum+mcast://`) are intended strictly for trusted local area networks. For wide-area or internet routing, TLS encryption (TLS-encapsulated TCP `stratum+tcps://` or Binary WebSockets `stratum+wss://` on port `8337`) MUST be enforced.
+1. **Local Network Scope & WAN Security:** Cleartext framed TCP (`stratum-local://`) and UDP Multicast (`stratum-local+mcast://`) are intended strictly for trusted local area networks. For wide-area or internet routing, TLS encryption (TLS-encapsulated TCP `stratum-local+tls://` on port `8337`) MUST be enforced.
 2. **Denial-of-Service Limits:** Companion daemons SHOULD enforce a maximum frame size of 64 KiB to prevent malicious clients from exhausting server memory.
 3. **Reward Bounds:** Servers MUST verify that $\sum \text{payoutOutputs} \le \text{unallocatedRewardSats}$. Submissions exceeding available reward satoshis MUST be rejected with `ShareStatus.invalidCoinbase`.
 4. **Version Rolling:** Daemons MUST verify that rolled version bits conform to `MiningJob.versionRollingMask`. Submissions altering disallowed consensus version bits MUST be rejected with `ShareStatus.invalidVersion`.
@@ -586,7 +586,7 @@ Normative wire test vectors for all protocol messages (including 4-byte BE lengt
 <a id="appendix-a"></a>
 ## Appendix A: Transport Bindings & Network Framing
 
-Stratum Local supports multiple network transport bindings to accommodate bare-metal microcontrollers, high-density industrial farms, and browser-based monitoring dashboards. All bindings encapsulate identical unpacked Cap'n Proto `StratumMessage` payloads.
+Stratum Local supports Direct Framed TCP and UDP Multicast network transport bindings. Both bindings encapsulate identical unpacked Cap'n Proto `StratumMessage` payloads. For browser environments and web dashboards, see [`bip-stratum-local/web-bindings.md`](bip-stratum-local/web-bindings.md).
 
 ### A.0 URI Schemes & Transport Identification
 
@@ -594,17 +594,13 @@ Mining endpoints and hardware configurations MUST use the following canonical UR
 
 | URI Scheme | Transport Protocol | Default Port | Description |
 | :--- | :--- | :--- | :--- |
-| `stratum+tcp://[user@]host[:port]` | Direct Framed TCP | `8336` | Cleartext framed TCP for trusted local area networks. |
-| `stratum+tcps://[user@]host[:port]` | Direct Framed TCP (TLS) | `8337` | TLS-encapsulated framed TCP for wide-area routing. |
-| `stratum+mcast://group_ip[:port]` | UDP Multicast | `8336` | One-way candidate job distribution across local farm subnets. |
-| `stratum+ws://[user@]host[:port][/path]` | Binary WebSocket | `8336` | Cleartext WebSocket transport for local dashboards and proxies. |
-| `stratum+wss://[user@]host[:port][/path]` | Binary WebSocket (TLS) | `8337` | Secure WebSocket transport for remote dashboards and WAN proxies. |
-| `ws://host[:port]/ws/json` | JSON WebSocket (Informative) | `8338` / `8336` | Cleartext UTF-8 JSON telemetry stream with `_meta` helpers ([Appendix C](#appendix-c-companion-http-json-observability-stream-informative)). |
-| `wss://host[:port]/ws/json` | JSON WebSocket (TLS, Informative) | `8337` | TLS-secured UTF-8 JSON telemetry stream with `_meta` helpers ([Appendix C](#appendix-c-companion-http-json-observability-stream-informative)). |
+| `stratum-local://[user@]host[:port]` | Direct Framed TCP (Default) | `8336` | Cleartext framed TCP for trusted local area networks. |
+| `stratum-local+tls://[user@]host[:port]` | Direct Framed TCP (TLS) | `8337` | TLS-encapsulated framed TCP for wide-area routing (`stratum-local+tcps://` accepted as alias). |
+| `stratum-local+mcast://group_ip[:port]` | UDP Multicast | `8336` | One-way candidate job distribution across local farm subnets. |
 
-If the port is omitted from the URI, the client MUST assume the default port specified in the table above.
+If the port is omitted from the URI, the client MUST assume the default port specified in the table above. For browser environments and web dashboards, see [Web & Monitoring Bindings](bip-stratum-local/web-bindings.md) for `stratum-local+ws://` and `stratum-local+wss://`.
 
-### A.1 Direct Framed TCP (`stratum+tcp://`, `stratum+tcps://`) (Normative Default)
+### A.1 Direct Framed TCP (`stratum-local://`, `stratum-local+tls://`) (Normative Default)
 
 Direct Framed TCP is the primary transport for Stratum Local, optimized for resource-constrained microcontrollers, ASIC control boards, and local companion daemons:
 
@@ -621,30 +617,16 @@ Direct Framed TCP is the primary transport for Stratum Local, optimized for reso
   3. The server responds with a framed `RegisterResponse`.
   4. Work distribution (`MiningJob`), share submission (`SubmitShare`), feedback (`ShareResponse`), and difficulty adjustments (`SetTarget`) are multiplexed over the established bidirectional TCP connection using length-prefixed frames.
 
-### A.2 Optional Farm Distribution: UDP Multicast (`stratum+mcast://`)
+### A.2 Optional Farm Distribution: UDP Multicast (`stratum-local+mcast://`)
 
 On local networks with many workers, servers MAY broadcast `MiningJob` messages over UDP multicast as a single transmission to all receivers on the subnet:
 
 * **Multicast Group:** Administratively scoped IPv4 multicast (RFC 2365, e.g., `239.255.83.36:8336`) or IPv6 site-local multicast (e.g., `ff05::8336`).
 * **Datagram Framing:** Each UDP datagram encapsulates exactly one **unpacked** Cap'n Proto `StratumMessage` envelope containing a `MiningJob`. The message MUST fit within a single unfragmented Ethernet MTU (1,500 bytes). No length prefix is required as UDP preserves datagram boundaries natively.
-* **Unicast Operations:** Handshake registration (`RegisterRequest` / `RegisterResponse`), share submissions (`SubmitShare`), feedback (`ShareResponse`), and difficulty adjustments (`SetTarget`) remain on the bidirectional unicast TCP connection (`stratum+tcp://`).
+* **Unicast Operations:** Handshake registration (`RegisterRequest` / `RegisterResponse`), share submissions (`SubmitShare`), feedback (`ShareResponse`), and difficulty adjustments (`SetTarget`) remain on the bidirectional unicast TCP connection (`stratum-local://`).
 * **Dual Unicast Stream & Loss Resilience:** Because UDP multicast is unacknowledged and subject to packet loss, companion daemons broadcasting jobs over UDP multicast MUST concurrently transmit candidate `MiningJob` messages over each connected worker's unicast TCP stream. The unicast TCP stream serves as an authoritative, reliable fallback.
 * **Normative Deduplication:** Workers listening on both the multicast group and unicast TCP stream MUST deduplicate incoming jobs by `jobId`. If a worker receives a `MiningJob` whose `jobId` is less than or equal to its currently active `jobId`, it MUST discard the message immediately without resetting or disrupting hardware hashing state.
 * **Multicast Trust Model & Security:** UDP multicast distribution operates without transport-level authentication or encryption. Any host attached to the local broadcast domain or VLAN can inject forged `MiningJob` datagrams. Multicast distribution MUST be restricted to physically isolated or VLAN-segmented mining networks.
-
-### A.3 Optional Web Transport: Binary WebSockets (`stratum+ws://`, `stratum+wss://`)
-
-For web browsers, monitoring dashboards, proxy gateways, and environments where raw TCP sockets cannot be opened directly, implementations MAY optionally support a Binary WebSocket transport binding:
-
-* **Cleartext Transport (`stratum+ws://`):** Default TCP port `8336`. Cleartext WebSocket connections MAY share port `8336` with Direct Framed TCP via HTTP Upgrade detection (sniffing initial incoming stream bytes for `GET / HTTP/1.1`), or MAY bind to an independent dedicated cleartext port (e.g., `8338`).
-* **TLS Transport (`stratum+wss://`):** Default TCP port `8337`. TLS WebSocket connections share port `8337` with TLS-encapsulated TCP or bind to an independent TLS port.
-* **Subprotocol Negotiation:** Clients MUST initiate an HTTP/1.1 Upgrade handshake requesting subprotocol `stratum-local.capnp.v1`. Servers MUST verify and echo this subprotocol token:
-  ```http
-  Sec-WebSocket-Protocol: stratum-local.capnp.v1
-  ```
-* **Framing:** Unpacked Cap'n Proto binary messages MUST be transmitted as **Binary Data Frames** (WebSocket opcode `0x2`). Each binary frame encapsulates exactly one **unpacked** Cap'n Proto `StratumMessage`. Frame length demarcations are provided natively by WebSocket frame headers; the 4-byte length prefix used in Direct Framed TCP MUST NOT be included inside WebSocket frames. Binary miner sessions negotiated with `stratum-local.capnp.v1` SHOULD reject Text frames (opcode `0x1`) with close code `1003` (Unsupported Data), unless the server supports dual-opcode auto-detection ([`companion-json.md#32-dual-opcode-policy-auto-detection`](bip-stratum-local/companion-json.md#32-dual-opcode-policy-auto-detection)).
-* **Keepalives:** Standard WebSocket Ping (`0x9`) and Pong (`0xA`) control frames MUST be supported.
-* **Security:** WebSocket connections routed across untrusted networks or the public internet MUST use TLS (`stratum+wss://`) on port `8337`.
 
 ---
 
@@ -747,34 +729,4 @@ In delegated mode (`unallocatedRewardSats = 0`), the client constructs the candi
 
 Under BIP 141, the coinbase transaction ID (`txid`) committed to Leaf 0 of the block Merkle tree is computed from the legacy transaction serialization (which strictly omits the witness marker, flag, and witness stack). Microcontrollers do not parse, assemble, or hash witness stacks.
 
----
-
-<a id="appendix-c"></a>
-## Appendix C: Companion HTTP & JSON Observability Stream (Informative)
-
-This appendix specifies an optional JSON companion interface for web dashboards, monitoring collectors, and development scripts.
-
-### C.1 Motivation & Scope Boundary
-
-Hardware miners strictly use unpacked binary Cap'n Proto ([Appendix A](#appendix-a-transport-bindings-network-framing)). To eliminate client-side Cap'n Proto decoding dependencies for web dashboards (such as Umbrel, Start9, Bitaxe WebUI) and monitoring tools, companion daemons optionally expose a companion JSON streaming and polling interface.
-
-### C.2 Transcoding & Hex Data Rule
-
-Messages follow official Cap'n Proto JSON codec rules (`libcapnp-json.so`), with one protocol-level rule for byte slices (`Data`):
-* **Hexadecimal `Data` Encoding:** Rather than default decimal integer arrays (`[0..255]`), `Data` fields are serialized and deserialized as lowercase hexadecimal strings without a `0x` prefix in **consensus wire order** (e.g., `"prevHash": "ab948491071265ad552351d0ad625745668da54b017201000000000000000000"`).
-
-### C.3 Summary of Endpoints & Derived Annotations
-
-* **JSON WebSocket (`ws://host:8336/ws/json` / `wss://host:8337/ws/json`):** Streams real-time UTF-8 JSON templates and telemetry using subprotocol `stratum-local.json.v1` (Text frames, opcode `0x1`).
-* **REST Polling (`GET /job.json`):** Returns the current template as a single JSON object for health checks, CLI scraping (`curl`), and polling monitors.
-* **Derived Annotations (`_meta`):** Downstream messages MAY include an optional, non-normative `_meta` object containing human-readable conversions (e.g., byte-reversed `blockHash`, human-formatted `networkDifficulty`, ISO-8601 `minNtimeIso`, and decimal `totalRewardBtc`).
-
-The full `_meta` dictionary, routing multiplexing, and dual-opcode negotiation policy are documented in [`bip-stratum-local/companion-json.md`](bip-stratum-local/companion-json.md). Complete annotated JSON test vectors are provided in [`bip-stratum-local/test-vectors.md#8-json-companion-test-vectors-informative`](bip-stratum-local/test-vectors.md#8-json-companion-test-vectors-informative).
-
-### C.4 Web Security & Cross-Site WebSocket Hijacking (CSWSH) Mitigation
-
-Because WebSockets bypass browser Same-Origin Policy, daemons implementing `/ws/json` MUST inspect the HTTP `Origin` header during handshake:
-* Missing `Origin` headers (CLI tools, `curl`, native scripts) and requests from `localhost`, `127.0.0.1`, `[::1]`, or whitelisted local domains (e.g., `*.local`, `umbrel.local`) MUST be permitted.
-* Unrecognized third-party web domains (e.g., `https://malicious-site.example`) MUST be rejected immediately with HTTP `403 Forbidden`.
-* Daemons SHOULD enforce a maximum frame size of 64 KiB and rate-limit connection handshakes on JSON routes.
 

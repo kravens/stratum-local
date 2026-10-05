@@ -1,0 +1,209 @@
+# Stratum Local Web & Monitoring Bindings (Informative)
+
+This document specifies optional browser WebSocket transports and companion HTTP/JSON interfaces for the **Stratum Local** protocol ([BIP Stratum Local](../bip-stratum-local.md)).
+
+Production mining hardware communicates strictly via unpacked binary Cap'n Proto over Direct Framed TCP (`stratum-local://`, `stratum-local+tls://`) or UDP Multicast (`stratum-local+mcast://`) ([Appendix A of the BIP](../bip-stratum-local.md#appendix-a-transport-bindings-network-framing)). This auxiliary specification enables web browsers, monitoring dashboards (such as Umbrel, Start9, Bitaxe WebUI), mobile applications, and development scripts to interface with companion daemons (`stratum-locald`) without requiring native raw TCP sockets or binary Cap'n Proto compilation.
+
+---
+
+## 1. Web Transport Bindings (`stratum-local+ws://`, `stratum-local+wss://`)
+
+For web browsers, monitoring dashboards, proxy gateways, and environments where raw TCP sockets cannot be opened directly, implementations MAY optionally support a Binary WebSocket transport binding:
+
+| URI Scheme | Transport Protocol | Default Port | Description |
+| :--- | :--- | :--- | :--- |
+| `stratum-local+ws://[user@]host[:port][/path]` | Binary WebSocket | `8336` | Cleartext WebSocket transport for local web browsers and proxies. |
+| `stratum-local+wss://[user@]host[:port][/path]` | Binary WebSocket (TLS) | `8337` | Secure WebSocket transport for remote web dashboards and WAN proxies. |
+
+* **Cleartext Transport (`stratum-local+ws://`):** Default TCP port `8336`. Cleartext WebSocket connections MAY share port `8336` with Direct Framed TCP via HTTP Upgrade detection (sniffing initial incoming stream bytes for `GET / HTTP/1.1`), or MAY bind to an independent dedicated cleartext port (e.g., `8338`).
+* **TLS Transport (`stratum-local+wss://`):** Default TCP port `8337`. TLS WebSocket connections share port `8337` with TLS-encapsulated TCP or bind to an independent TLS port.
+* **Subprotocol Negotiation:** Clients MUST initiate an HTTP/1.1 Upgrade handshake requesting subprotocol `stratum-local.capnp.v1`. Servers MUST verify and echo this subprotocol token:
+  ```http
+  Sec-WebSocket-Protocol: stratum-local.capnp.v1
+  ```
+* **Framing:** Unpacked Cap'n Proto binary messages MUST be transmitted as **Binary Data Frames** (WebSocket opcode `0x2`). Each binary frame encapsulates exactly one **unpacked** Cap'n Proto `StratumMessage`. Frame length demarcations are provided natively by WebSocket frame headers; the 4-byte length prefix used in Direct Framed TCP MUST NOT be included inside WebSocket frames. Binary miner sessions negotiated with `stratum-local.capnp.v1` SHOULD reject Text frames (opcode `0x1`) with close code `1003` (Unsupported Data), unless the server supports dual-opcode auto-detection ([Section 3.2](#32-dual-opcode-policy--auto-detection)).
+* **Keepalives:** Standard WebSocket Ping (`0x9`) and Pong (`0xA`) control frames MUST be supported.
+* **Security:** WebSocket connections routed across untrusted networks or the public internet MUST use TLS (`stratum-local+wss://`) on port `8337`.
+
+---
+
+## 2. Companion JSON Streaming & REST Telemetry
+
+To eliminate client-side Cap'n Proto dependencies for web dashboards, companion daemons optionally expose a companion JSON streaming and polling interface.
+
+| Protocol | Route / Endpoint | Framing & Opcode | Subprotocol Token | Direction | Purpose |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **JSON WebSocket** | `ws://host:8336/ws/json`<br>(or port `8338`) | Opcode `0x1` (UTF-8 Text Frame) | `stratum-local.json.v1` | Bidirectional (Server-broadcast default) | Real-time candidate block templates, difficulty updates, and share submission responses. |
+| **REST Polling** | `GET /job.json` | HTTP `200 OK`<br>`application/json` | N/A | Server $\to$ Client (GET) | Periodic template polling, healthchecks, and CLI scraping (`curl`). |
+
+### 2.1 Transcoding Rules
+
+Stratum Local JSON messages follow the official Cap'n Proto JSON codec specification (`libcapnp-json.so`) with the following protocol-level rule for binary byte slices (`Data`):
+
+* **Hexadecimal `Data` Encoding:** Rather than default decimal integer arrays (`[0..255]`), all `Data` fields are serialized and deserialized as lowercase hexadecimal strings without a `0x` prefix in **consensus wire order** (for example, `"prevHash": "ab948491071265ad552351d0ad625745668da54b017201000000000000000000"`).
+
+### 2.2 Mining Policy over JSON
+
+While the JSON WebSocket supports the full protocol lifecycle, companion daemons SHOULD default to template broadcast mode and MAY require administrative activation (`--enable-json-mining`) to accept share submissions over JSON.
+
+---
+
+## 3. Endpoints & Transport Multiplexing
+
+### 3.1 Port & Transport Multiplexing
+
+Companion daemons MAY serve Direct Framed TCP, Binary WebSockets, JSON WebSockets, and HTTP REST on the same TCP port (`8336` for cleartext, `8337` for TLS). Cleartext transports share port `8336` via HTTP Upgrade detection (sniffing initial incoming stream bytes for `GET /`), URL path routing (`/` vs `/ws/json`), or `Sec-WebSocket-Protocol` subprotocol negotiation. Alternatively, daemons MAY bind WebSockets and HTTP to an independent dedicated port (e.g., `8338`).
+
+### 3.2 Dual-Opcode Policy & Auto-Detection
+
+Unpacked Cap'n Proto binary messages use **Binary Data Frames** (opcode `0x2`), while JSON companion messages use **Text Data Frames** (opcode `0x1`). Servers MAY support both formats on the same WebSocket connection via opcode auto-detection, or MAY negotiate formats during the handshake using `Sec-WebSocket-Protocol`:
+* `stratum-local.capnp.v1`: Mandates Binary Data Frames (opcode `0x2`).
+* `stratum-local.json.v1`: Mandates Text Data Frames (opcode `0x1`).
+
+If a server restricts a connection to a single format, it SHOULD reject mismatched frame opcodes with close code `1003` (Unsupported Data).
+
+---
+
+## 4. Derived Annotations (`_meta` Dictionary)
+
+To provide human-readable representations (byte-reversed block hashes, difficulty floats, Bech32 addresses) without altering the canonical Cap'n Proto schema, companion daemons MAY attach a non-normative `_meta` object to downstream messages.
+
+`_meta` is strictly a downstream (server-to-client) enrichment. Clients MUST NOT include `_meta` properties when submitting messages upstream to the server; any submitted `_meta` is ignored by the server decoder.
+
+### Standard Downstream `_meta` Fields
+
+| Parent Message | `_meta` Field | Type | Description |
+| :--- | :--- | :--- | :--- |
+| `MiningJob` | `blockHash` | String (Hex) | RPC display order (byte-reversed, big-endian) of `prevHash` with leading zeros first. |
+| `MiningJob` | `networkDifficulty` | String | Human-readable network difficulty derived from `nbits` (e.g., `"92.67 T"`). |
+| `MiningJob` | `versionHex` | String (Hex) | Hexadecimal representation of base `version` (e.g., `"0x20000000"`). |
+| `MiningJob` | `versionRollingMaskHex` | String (Hex) | Hexadecimal representation of BIP 320 rollable mask (e.g., `"0x1fffe000"`). |
+| `MiningJob` | `minNtimeIso` | String (ISO 8601) | UTC timestamp string of `minNtime` (e.g., `"2026-10-04T12:00:00Z"`). |
+| `MiningJob` | `subsidyBtc` | String (Decimal) | Decimal string of block subsidy formatted in BTC ($\text{totalReward} - \text{fees}$, e.g., `"3.12500000"`). |
+| `MiningJob` | `feesBtc` | String (Decimal) | Decimal string of total candidate transaction fees formatted in BTC (e.g., `"0.50000000"`). |
+| `MiningJob` | `totalRewardBtc` | String (Decimal) | Decimal string of total candidate block reward formatted in BTC (e.g., `"3.62500000"`). |
+| `MiningJob` | `unallocatedRewardBtc` | String (Decimal) | Decimal string of unallocated satoshis formatted in BTC (e.g., `"3.62500000"`). |
+| `MiningJob` | `poolGraffiti` | String (UTF-8) | Printable ASCII/UTF-8 string extracted from `scriptSigHead` (if present). |
+| `MiningJob` | `decodedOutputs` | List(Object) | Parsed array of `requiredOutputs`: `{ "type", "valueSats", "valueBtc", "address" (Bech32/Base58), "commitment" }`. |
+| `RegisterResponse` | `networkName` | String | Human-readable network name derived from `networkMagic` (e.g., `"mainnet"`, `"testnet4"`, `"signet"`, `"regtest"`). |
+| `RegisterResponse` | `networkMagicHex` | String (Hex) | Hexadecimal representation of 4-byte network magic in consensus wire order (e.g., `"0xd9b4bef9"`). |
+| `SetTarget` / `RegisterResponse` | `difficulty` | Float | Floating-point share difficulty relative to Diff-1 ($\text{diff} = \text{target}_1 / \text{target}$). |
+| `ShareResponse` | `statusDescription` | String | Human-readable diagnostic description of `status`. |
+| `ShareResponse` | `shareHash` | String (Hex) | Byte-reversed double-SHA256 candidate header hash achieving the share target. |
+
+---
+
+## 5. Web Security & CSWSH Mitigation
+
+Because WebSockets bypass browser Same-Origin Policy, daemons implementing `/ws/json` MUST inspect the HTTP `Origin` header during handshake:
+* Missing `Origin` headers (CLI tools, `curl`, native scripts) and requests from `localhost`, `127.0.0.1`, `[::1]`, or whitelisted local domains (e.g., `*.local`, `umbrel.local`) MUST be permitted.
+* Unrecognized third-party web domains (e.g., `https://malicious-site.example`) MUST be rejected immediately with HTTP `403 Forbidden`.
+* Daemons SHOULD enforce a maximum frame size of 64 KiB and rate-limit connection handshakes on JSON routes.
+
+---
+
+## 6. JSON Companion Test Vectors (Informative)
+
+This section provides canonical JSON representations and annotated downstream `_meta` payloads corresponding to the binary test vectors in [`test-vectors.md`](test-vectors.md).
+
+### 6.1 MiningJob JSON (Corresponds to Binary Test Vector 3)
+
+Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, including the non-normative downstream `_meta` annotations:
+
+```json
+{
+  "miningJob": {
+    "jobId": "101",
+    "cleanJobs": true,
+    "versionRollingMask": 536862720,
+    "version": 536870912,
+    "prevHash": "ab948491071265ad552351d0ad625745668da54b017201000000000000000000",
+    "nbits": 386247319,
+    "minNtime": 1700000000,
+    "height": 840000,
+    "txCount": 3482,
+    "feesSats": "50000000",
+    "merklePath": [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ],
+    "totalRewardSats": "362500000",
+    "unallocatedRewardSats": "362500000",
+    "scriptSigHead": "0320a107",
+    "requiredOutputs": [
+      "0000000000000000266a24aa21a9ed0000000000000000000000000000000000000000000000000000000000000000"
+    ],
+    "_meta": {
+      "blockHash": "0000000000000000000172014ba58d66455762add0512355ad651207918494ab",
+      "networkDifficulty": "73.20 T",
+      "versionHex": "0x20000000",
+      "versionRollingMaskHex": "0x1fffe000",
+      "minNtimeIso": "2023-11-14T22:13:20Z",
+      "subsidyBtc": "3.12500000",
+      "feesBtc": "0.50000000",
+      "totalRewardBtc": "3.62500000",
+      "unallocatedRewardBtc": "3.62500000",
+      "decodedOutputs": [
+        {
+          "type": "witnessCommitment",
+          "valueSats": "0",
+          "valueBtc": "0.00000000",
+          "commitment": "aa21a9ed00000000000000000000000000000000000000000000000000000000"
+        }
+      ]
+    }
+  }
+}
+```
+
+### 6.2 RegisterResponse JSON (Corresponds to Binary Test Vector 2)
+
+```json
+{
+  "registerResponse": {
+    "status": "accepted",
+    "serverAgent": "ready",
+    "sessionId": 42,
+    "scriptSigBody": "010203",
+    "initialTarget": "0000000000000000000000000000000000000000000000000000000000000100",
+    "maxScriptSigLen": 100,
+    "rejectReason": "",
+    "networkMagic": 3652501241,
+    "_meta": {
+      "networkName": "mainnet",
+      "networkMagicHex": "0xd9b4bef9",
+      "difficulty": 65536.0
+    }
+  }
+}
+```
+
+### 6.3 SetTarget JSON (Corresponds to Binary Test Vector 7)
+
+```json
+{
+  "setTarget": {
+    "target": "0000000000000000000000000000000000000000000000000000000000000100",
+    "_meta": {
+      "difficulty": 65536.0
+    }
+  }
+}
+```
+
+### 6.4 ShareResponse JSON (Corresponds to Binary Test Vector 6)
+
+```json
+{
+  "shareResponse": {
+    "shareId": 84,
+    "jobId": "101",
+    "status": "accepted",
+    "reason": "valid",
+    "blockFound": false,
+    "_meta": {
+      "statusDescription": "Share accepted"
+    }
+  }
+}
+```

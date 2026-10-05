@@ -1,6 +1,6 @@
 # Stratum Local Wire Test Vectors
 
-This document provides canonical, normative wire test vectors for the **Stratum Local** protocol specification ([BIP Stratum Local](../bip-stratum-local.md)), serialized with Cap'n Proto per [`stratum.capnp`](stratum.capnp).
+This document provides canonical, normative wire test vectors for the **Stratum Local** protocol specification ([BIP Stratum Local](../bip-stratum-local.md)), serialized with Cap'n Proto per [`stratum.capnp`](stratum.capnp). For informative JSON companion test vectors, see [`web-bindings.md#6-json-companion-test-vectors-informative`](web-bindings.md#6-json-companion-test-vectors-informative).
 
 ## Transport Framing Specification
 
@@ -287,112 +287,5 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb0320a1070000000001000000
 | Word  7 |  56.. 63 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **target Data (bytes 16..23)** |
 | Word  8 |  64.. 71 | `0x0001000000000000` | `00 00 00 00 00 00 01 00` | **target Data (bytes 24..31)**: byte 30 = `0x01` |
 
----
-
-## 8. JSON Companion Test Vectors (Informative)
-
-This section provides canonical JSON representations and annotated downstream `_meta` payloads corresponding to the binary test vectors above, conforming to [Appendix C of the BIP](../bip-stratum-local.md#appendix-c-companion-http-json-observability-stream-informative).
-
-### 8.1 MiningJob JSON (Corresponds to Binary Test Vector 3)
-
-Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, including the non-normative downstream `_meta` annotations:
-
-```json
-{
-  "miningJob": {
-    "jobId": "101",
-    "cleanJobs": true,
-    "versionRollingMask": 536862720,
-    "version": 536870912,
-    "prevHash": "ab948491071265ad552351d0ad625745668da54b017201000000000000000000",
-    "nbits": 386247319,
-    "minNtime": 1700000000,
-    "height": 840000,
-    "txCount": 3482,
-    "feesSats": "50000000",
-    "merklePath": [
-      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-    ],
-    "totalRewardSats": "362500000",
-    "unallocatedRewardSats": "362500000",
-    "scriptSigHead": "0320a107",
-    "requiredOutputs": [
-      "0000000000000000266a24aa21a9ed0000000000000000000000000000000000000000000000000000000000000000"
-    ],
-    "_meta": {
-      "blockHash": "0000000000000000000172014ba58d66455762add0512355ad651207918494ab",
-      "networkDifficulty": "73.20 T",
-      "versionHex": "0x20000000",
-      "versionRollingMaskHex": "0x1fffe000",
-      "minNtimeIso": "2023-11-14T22:13:20Z",
-      "subsidyBtc": "3.12500000",
-      "feesBtc": "0.50000000",
-      "totalRewardBtc": "3.62500000",
-      "unallocatedRewardBtc": "3.62500000",
-      "decodedOutputs": [
-        {
-          "type": "witnessCommitment",
-          "valueSats": "0",
-          "valueBtc": "0.00000000",
-          "commitment": "aa21a9ed00000000000000000000000000000000000000000000000000000000"
-        }
-      ]
-    }
-  }
-}
-```
-
-### 8.2 RegisterResponse JSON (Corresponds to Binary Test Vector 2)
-
-```json
-{
-  "registerResponse": {
-    "status": "accepted",
-    "serverAgent": "ready",
-    "sessionId": 42,
-    "scriptSigBody": "010203",
-    "initialTarget": "0000000000000000000000000000000000000000000000000000000000000100",
-    "maxScriptSigLen": 100,
-    "rejectReason": "",
-    "networkMagic": 3652501241,
-    "_meta": {
-      "networkName": "mainnet",
-      "networkMagicHex": "0xd9b4bef9",
-      "difficulty": 65536.0
-    }
-  }
-}
-```
-
-### 8.3 SetTarget JSON (Corresponds to Binary Test Vector 7)
-
-```json
-{
-  "setTarget": {
-    "target": "0000000000000000000000000000000000000000000000000000000000000100",
-    "_meta": {
-      "difficulty": 65536.0
-    }
-  }
-}
-```
-
-### 8.4 ShareResponse JSON (Corresponds to Binary Test Vector 6)
-
-```json
-{
-  "shareResponse": {
-    "shareId": 84,
-    "jobId": "101",
-    "status": "accepted",
-    "reason": "valid",
-    "blockFound": false,
-    "_meta": {
-      "statusDescription": "Share accepted"
-    }
-  }
-}
-```
 
 
