@@ -31,13 +31,13 @@ struct RegisterRequest {
                                     # (SV2: user_identity)
     nominalHashRate   @1 :Float32;  # Estimated device hashrate in Hashes/sec (for initial vardiff)
                                     # (SV2: nominal_hash_rate)
-    userAgent         @2 :Text;     # Client firmware/hardware model identifier (e.g. "AxeOS/2.3.0 (BM1366)")
+    userAgent         @2 :Text;     # Client firmware/hardware model identifier (BIP 14 format recommended, e.g. "AxeOS/2.3.0 (BM1366)")
                                     # (SV2: vendor)
 }
 
 struct RegisterResponse {
     status            @0 :RegisterStatus;
-    serverAgent       @1 :Text;     # Server software/version banner (e.g. "stratum-locald/0.1.0")
+    serverAgent       @1 :Text;     # Server software/version banner (BIP 14 format recommended, e.g. "stratum-locald/0.1.0")
     sessionId         @2 :UInt32;   # Monotonic connection session identifier (valid if status == accepted)
     scriptSigBody     @3 :Data;     # Unique session scriptSig body/partition assigned to device (valid if status == accepted)
                                     # (Opaque binary; guarantees zero work collision across fleet)

@@ -278,6 +278,7 @@ sequenceDiagram
    * If `status == unauthorized`: authentication failed; the miner SHOULD NOT retry with the same credentials.
    * If `status == rejected`: generic or policy rejection; the miner inspects `rejectReason` and MUST disconnect or back off before reconnecting.
 3. **Registration Lifecycle:** The client MUST transmit `RegisterRequest` exactly once per transport connection immediately after establishing the link. Clients MUST NOT transmit `RegisterRequest` mid-session. If registration fails or the client needs to re-negotiate worker identity, credentials, or target capabilities, it MUST disconnect and establish a new session. (See [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for the canonical data packing of `status`, `sessionId`, `maxScriptSigLen`, and `networkMagic`).
+4. **Agent Formatting (BIP 14):** In line with Bitcoin P2P's `subver` convention ([BIP 14](https://github.com/bitcoin/bips/blob/master/bip-0014.mediawiki)), implementations SHOULD format `userAgent` and `serverAgent` strings using standard slash-delimited naming (`Name/Version (Comments)`), e.g., `"AxeOS/2.3.0 (Bitaxe; BM1366)"` or `"stratum-locald/0.1.0"`. Receivers MUST NOT reject connections solely due to unstructured or non-conforming agent strings.
 
 #### 2.2 Job Distribution
 When the chain tip advances or mempool transaction fees update, the server transmits `MiningJob`:
