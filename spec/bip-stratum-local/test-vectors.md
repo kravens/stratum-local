@@ -124,7 +124,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbab948491
 | Word  2 |  16.. 23 | `0x0000000000000002` | `02 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `2` (`miningJob`) |
 | Word  3 |  24.. 31 | `0x0004000900000000` | `00 00 00 00 09 00 04 00` | **StratumMessage Struct Pointer**: points to `MiningJob` struct (data=9, ptr=4, offset=0) |
 | Word  4 |  32.. 39 | `0x0000000000000065` | `65 00 00 00 00 00 00 00` | **MiningJob Data Word 0**: `jobId = 101` (uint64) |
-| Word  5 |  40.. 47 | `0x1fffe00000000001` | `01 00 00 00 00 e0 ff 1f` | **MiningJob Data Word 1**: `cleanJobs = 1`, `versionRollingMask = 0x1fffe000` |
+| Word  5 |  40.. 47 | `0x1fffe00000000001` | `01 00 00 00 00 e0 ff 1f` | **MiningJob Data Word 1**: `flushWork = 1`, `versionRollingMask = 0x1fffe000` |
 | Word  6 |  48.. 55 | `0x00000000ffffffff` | `ff ff ff ff 00 00 00 00` | **MiningJob Data Word 2**: `coinbaseSequence = 0xFFFFFFFF` (uint32, LE), `coinbaseLockTime = 0` (uint32, LE) |
 | Word  7 |  56.. 63 | `0x6553f10020000000` | `00 00 00 20 00 f1 53 65` | **MiningJob Data Word 3**: `version = 0x20000000` (uint32, LE), `minNtime = 1700000000` (uint32, LE) |
 | Word  8 |  64.. 71 | `0x000cd14017058a97` | `97 8a 05 17 40 d1 0c 00` | **MiningJob Data Word 4**: `nbits = 0x17058a97` (uint32, LE), `height = 840000` (uint32, LE) |

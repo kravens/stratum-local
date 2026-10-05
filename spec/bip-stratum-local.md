@@ -136,7 +136,7 @@ enum RegisterStatus {
 struct MiningJob {
     # --- 1. Job Control & Dispatch ---
     jobId                 @0 :UInt64;      # Monotonic job sequence ID
-    cleanJobs             @1 :Bool;        # True = New chain tip, drop work queue immediately!
+    flushWork             @1 :Bool;        # True = New chain tip, drop work queue immediately!
                                            # False = Minor fee update, finish current nonce slice
     versionRollingMask    @2 :UInt32;      # Allowed rollable version bits (BIP 320 Overt AsicBoost + voting)
 
@@ -196,7 +196,7 @@ struct ShareResponse {
 
 enum ShareStatus {
     accepted          @0;           # Valid share accepted for accounting
-    staleShare        @1;           # Job replaced by new clean template
+    staleShare        @1;           # Job replaced by new block tip (flushWork = true)
     duplicateShare    @2;           # Nonce already submitted
     lowDifficulty     @3;           # Share does not meet worker share target
     invalidCoinbase   @4;           # Coinbase violates reward, scriptSig, or consensus rules
@@ -257,7 +257,7 @@ sequenceDiagram
     N->>S: IPC waitNext() -> New Block Template
 
     Note over M,S: 3. Work Distribution
-    S->>M: MiningJob(jobId, cleanJobs=true, scriptSigHead, coinbaseSequence, merklePath, ...)
+    S->>M: MiningJob(jobId, flushWork=true, scriptSigHead, coinbaseSequence, merklePath, ...)
 
     Note over M: 4. Proof-of-Work Search
     Note over M: Miner constructs candidate coinbase & rolls scriptSigTail/nonce
@@ -295,7 +295,7 @@ sequenceDiagram
 #### 2.2 Job Distribution
 When the chain tip advances or mempool transaction fees update, the server transmits `MiningJob`:
 * `jobId`: Monotonic job sequence ID identifying the active candidate template.
-* `cleanJobs`: If `true`, the miner MUST immediately drop its active hashing queue and restart on this new template. If `false`, the miner MAY complete its active hardware roll or switch immediately to maximize transaction fee yields.
+* `flushWork`: If `true`, the miner MUST immediately drop its active hashing queue and restart on this new template. If `false`, the miner MAY complete its active hardware roll or switch immediately to maximize transaction fee yields.
 * `versionRollingMask`: Allowed rollable version bits (BIP 320 Overt AsicBoost + voting bits).
 * `scriptSigHead`: Mandatory scriptSig bytes (BIP 34 height push + optional server banner).
 * `coinbaseSequence`: Candidate coinbase transaction input `nSequence` in consensus wire order (e.g., `0xFFFFFFFF` for legacy blocks; set to non-final sequence e.g. `0xFFFFFFFE` under consensus rules like BIP 54).
@@ -322,7 +322,7 @@ When a miner finds a header meeting its assigned difficulty target ($\text{SHA25
    * `blockFound`: Set to `true` if the share satisfies the global network target ($\text{hash} \le \text{nbits}$) and was relayed to the network.
    * `reason`: Human-readable diagnostic description (e.g. `"stale-prevhash"`, `"invalid-merkle"`, or `"valid"` on acceptance).
 3. **Pipelining and Shares in Flight:** Clients MAY pipeline share submissions asynchronously without waiting for sequential `ShareResponse` acknowledgments. Servers MUST support at least 16 concurrent unacknowledged shares in flight per session. Clients SHOULD limit unacknowledged shares to 16 to avoid client-side correlation overflow. Servers MUST emit exactly one `ShareResponse` per `SubmitShare` and MUST NOT send multiple acknowledgments for the same `shareId`.
-4. **Stale and Invalid Shares:** If a client submits a share with an unknown `jobId`, or a `jobId` that has been superseded by a clean template (`cleanJobs = true`), the server MUST reject the share with `ShareStatus.staleShare`. If a share's `ntime` is less than `job.minNtime` or exceeds `systemTime + 7200` (forward clock skew), the server MUST reject the share with `ShareStatus.invalidTime`.
+4. **Stale and Invalid Shares:** If a client submits a share with an unknown `jobId`, or a `jobId` that has been superseded by a new chain tip (`flushWork = true`), the server MUST reject the share with `ShareStatus.staleShare`. If a share's `ntime` is less than `job.minNtime` or exceeds `systemTime + 7200` (forward clock skew), the server MUST reject the share with `ShareStatus.invalidTime`.
 
 #### 2.4 Delegated Template Operation
 When a client connects to a server managing payouts (`unallocatedRewardSats = 0`), the client does not construct custom payout outputs:
@@ -690,7 +690,7 @@ When operating in delegated fleet mode (`unallocatedRewardSats == 0`), an embedd
 | Field | Type | Action | Purpose & Verification Invariant |
 | :--- | :--- | :--- | :--- |
 | `jobId` | `UInt64` | Parse | Identifies active template; echoed in `SubmitShare.jobId`; used to deduplicate multicast/unicast streams. |
-| `cleanJobs` | `Bool` | Parse | If `true`, immediately abort active ASIC search pipeline and restart on new template. |
+| `flushWork` | `Bool` | Parse | If `true`, immediately abort active ASIC search pipeline and restart on new template. |
 | `versionRollingMask` | `UInt32` | Parse | Bitmask of rollable version bits; limits ASIC version rolling (BIP 320). |
 | `scriptSigHead` | `Data` | Parse | Serialized scriptSig head (BIP 34 height push + optional banner); injected into coinbase vin 0 before `scriptSigBody`. |
 | `coinbaseSequence` | `UInt32` | Parse / Copy | Candidate coinbase input `nSequence` (e.g., `0xFFFFFFFF`, or `0xFFFFFFFE` for BIP 54); copied to coinbase vin 0. |

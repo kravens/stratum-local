@@ -58,7 +58,7 @@ enum RegisterStatus {
 struct MiningJob {
     # --- 1. Job Control & Dispatch ---
     jobId                 @0 :UInt64;      # Monotonic job sequence ID
-    cleanJobs             @1 :Bool;        # True = New chain tip, drop work queue immediately!
+    flushWork             @1 :Bool;        # True = New chain tip, drop work queue immediately!
                                            # False = Minor fee update, finish current nonce slice
     versionRollingMask    @2 :UInt32;      # Allowed rollable version bits (BIP 320 Overt AsicBoost + voting)
 
@@ -123,7 +123,7 @@ struct ShareResponse {
 
 enum ShareStatus {
     accepted          @0;              # Valid share accepted for accounting
-    staleShare        @1;              # Job replaced by new clean template
+    staleShare        @1;              # Job replaced by new block tip (flushWork = true)
     duplicateShare    @2;              # Nonce already submitted
     lowDifficulty     @3;              # Share does not meet worker share target
     invalidCoinbase   @4;              # Coinbase violates reward, scriptSig, or consensus rules
