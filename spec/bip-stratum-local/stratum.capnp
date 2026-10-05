@@ -39,7 +39,7 @@ struct RegisterResponse {
     scriptSigBody     @3 :Data;     # Unique session scriptSig body/partition assigned to device (valid if status == accepted)
                                     # (Opaque binary; guarantees zero work collision across fleet)
     initialTarget     @4 :Data;     # 32-byte initial difficulty target (LE) (valid if status == accepted)
-    maxScriptSigLen   @5 :UInt8 = 100; # Total scriptSig budget ceiling (BIP 34 standardness)
+    maxScriptSigLen   @5 :UInt8;    # Total scriptSig budget ceiling (e.g. 100 for BIP 34 standardness)
     rejectReason      @6 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
     networkMagic      @7 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
 }
@@ -83,13 +83,11 @@ struct MiningJob {
                                         # If 0: server manages payouts; miner submits empty payoutOutputs
                                         # If > 0: miner specifies payoutOutputs up to this budget
     scriptSigHead         @13 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
-    coinbaseSequence      @14 :UInt32 = 0xFFFFFFFF;
-                                        # Coinbase input nSequence (LE; default 0xFFFFFFFF; overridden for e.g. BIP 54)
+    coinbaseSequence      @14 :UInt32;  # Coinbase input nSequence in consensus wire order (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
     requiredOutputs       @15 :List(Data);
                                         # Mandatory consensus outputs serialized verbatim
                                         # (Contains SegWit commitment: OP_RETURN 0xaa21a9ed..., pool fees, server payouts)
-    coinbaseLockTime      @16 :UInt32 = 0;
-                                        # Coinbase transaction nLockTime (LE; default 0; overridden to height - 1 for BIP 54)
+    coinbaseLockTime      @16 :UInt32;  # Coinbase transaction nLockTime in consensus wire order (LE; e.g. 0, or height - 1 for BIP 54)
 }
 
 # ==============================================================================

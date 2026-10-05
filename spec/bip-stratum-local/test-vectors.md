@@ -64,7 +64,7 @@ Each message on the wire is transmitted as:
 
 ```hex
 00000080000000000f0000000000000001000100010000000000000000000000
-02000400000000002a000000f9beb4d9000000000d000000320000000d000000
+02000400000064002a000000f9beb4d9000000000d000000320000000d000000
 1a0000000d000000020100000000000000000000726561647900000001020300
 0000000000000000000000000000000000000000000000000000000000000000
 00000100
@@ -79,7 +79,7 @@ Each message on the wire is transmitted as:
 | Word  1 |   8.. 15 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **Root Struct Pointer**: points to `StratumMessage` (data=1, ptr=1, offset=0) |
 | Word  2 |  16.. 23 | `0x0000000000000001` | `01 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `1` (`registerResponse`) |
 | Word  3 |  24.. 31 | `0x0004000200000000` | `00 00 00 00 02 00 04 00` | **StratumMessage Struct Pointer**: points to `RegisterResponse` struct (data=2, ptr=4, offset=0) |
-| Word  4 |  32.. 39 | `0x0000002a00000000` | `00 00 00 00 2a 00 00 00` | **RegisterResponse Data Word 0**: `status=0` (accepted), `maxScriptSigLen=100` (0x64), `sessionId=42` (0x2a) |
+| Word  4 |  32.. 39 | `0x0000002a00640000` | `00 00 64 00 2a 00 00 00` | **RegisterResponse Data Word 0**: `status=0` (accepted), `maxScriptSigLen=100` (0x64), `sessionId=42` (0x2a) |
 | Word  5 |  40.. 47 | `0x00000000d9b4bef9` | `f9 be b4 d9 00 00 00 00` | **RegisterResponse Data Word 1**: `networkMagic = 0xd9b4bef9` (Mainnet P2P magic) |
 | Word  6 |  48.. 55 | `0x000000320000000d` | `0d 00 00 00 32 00 00 00` | **serverAgent Pointer**: List(1-byte, Text), offset=3 (Word 10), len=6 bytes (`"ready\0"`) |
 | Word  7 |  56.. 63 | `0x0000001a0000000d` | `0d 00 00 00 1a 00 00 00` | **scriptSigBody Pointer**: List(1-byte, Data), offset=3 (Word 11), len=3 bytes (`0x010203`) |
@@ -104,7 +104,7 @@ Each message on the wire is transmitted as:
 ```hex
 0000013800000000260000000000000001000100020000000000000000000000
 0900040065000000000000000100000000e0ff1f00000020978a051700f15365
-40d10c009a0d00000000000080f0fa0200000000a04f9b1500000000a04f9b15
+40d10c009a0d0000ffffffff80f0fa0200000000a04f9b1500000000a04f9b15
 0000000000000000000000000d0000000201000019000000160000003d000000
 220000003d0000000e000000ab948491071265ad552351d0ad625745668da54b
 01720100000000000000000005000000020100001100000002010000aaaaaaaa
@@ -127,11 +127,11 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb0320a107
 | Word  5 |  40.. 47 | `0x1fffe00000000001` | `01 00 00 00 00 e0 ff 1f` | **MiningJob Data Word 1**: `cleanJobs = 1`, `versionRollingMask = 0x1fffe000` |
 | Word  6 |  48.. 55 | `0x17058a9720000000` | `00 00 00 20 97 8a 05 17` | **MiningJob Data Word 2**: `version = 0x20000000`, `nbits = 0x17058a97` |
 | Word  7 |  56.. 63 | `0x000cd1406553f100` | `00 f1 53 65 40 d1 0c 00` | **MiningJob Data Word 3**: `minNtime = 1700000000`, `height = 840000` |
-| Word  8 |  64.. 71 | `0x0000000000000d9a` | `9a 0d 00 00 00 00 00 00` | **MiningJob Data Word 4**: `txCount = 3482` (uint32) |
+| Word  8 |  64.. 71 | `0xffffffff00000d9a` | `9a 0d 00 00 ff ff ff ff` | **MiningJob Data Word 4**: `txCount = 3482` (uint32, LE), `coinbaseSequence = 0xFFFFFFFF` (uint32, LE) |
 | Word  9 |  72.. 79 | `0x0000000002faf080` | `80 f0 fa 02 00 00 00 00` | **MiningJob Data Word 5**: `feesSats = 50000000` (uint64, 0.5 BTC) |
 | Word 10 |  80.. 87 | `0x00000000159b4fa0` | `a0 4f 9b 15 00 00 00 00` | **MiningJob Data Word 6**: `totalRewardSats = 362500000` (uint64, 3.625 BTC = 3.125 BTC subsidy + 0.5 BTC fees) |
 | Word 11 |  88.. 95 | `0x00000000159b4fa0` | `a0 4f 9b 15 00 00 00 00` | **MiningJob Data Word 7**: `unallocatedRewardSats = 362500000` (uint64, 3.625 BTC) |
-| Word 12 |  96..103 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **MiningJob Data Word 8**: `coinbaseSequence = 0xFFFFFFFF` (default, XOR=0), `coinbaseLockTime = 0` (default, XOR=0) |
+| Word 12 |  96..103 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **MiningJob Data Word 8**: `coinbaseLockTime = 0` (uint32, LE), padding = `0` |
 | Word 13 | 104..111 | `0x000001020000000d` | `0d 00 00 00 02 01 00 00` | **prevHash Pointer**: List(1-byte, Data, len=32), points to Word 17 |
 | Word 14 | 112..119 | `0x0000001600000019` | `19 00 00 00 16 00 00 00` | **merklePath Pointer**: List(POINTER=6, count=2), points to Word 21 |
 | Word 15 | 120..127 | `0x000000220000003d` | `3d 00 00 00 22 00 00 00` | **scriptSigHead Pointer**: List(1-byte, Data, len=4), points to Word 31 |

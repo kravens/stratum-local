@@ -74,7 +74,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ### 1. Message Encoding & Wire Schema
 
-All Stratum Local messages are serialized using the Cap'n Proto binary encoding specification. Structs are serialized in unpacked segment form using little-endian byte ordering for numerical values.
+All Stratum Local messages are serialized using the Cap'n Proto binary encoding specification. Messages MUST be serialized as single-segment, unpacked Cap'n Proto streams (`stratum.capnp`). To ensure byte buffers match consensus values verbatim for direct memory mapping on microcontrollers, the schema strictly omits non-zero defaults (see [Appendix B.3](#b3-capn-proto-micro-reader-outline-informative)).
 
 The canonical schema is defined in [`bip-stratum-local/stratum.capnp`](bip-stratum-local/stratum.capnp):
 
@@ -112,7 +112,7 @@ struct RegisterResponse {
     sessionId         @2 :UInt32;   # Monotonic connection session identifier (valid if status == accepted)
     scriptSigBody     @3 :Data;     # Unique session partition assigned to device (valid if status == accepted)
     initialTarget     @4 :Data;     # 32-byte initial difficulty target (LE) (valid if status == accepted)
-    maxScriptSigLen   @5 :UInt8 = 100; # Total scriptSig budget ceiling (BIP 34 standardness)
+    maxScriptSigLen   @5 :UInt8;    # Total scriptSig budget ceiling (e.g. 100 for BIP 34 standardness)
     rejectReason      @6 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
     networkMagic      @7 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
 }
@@ -151,8 +151,10 @@ struct MiningJob {
                                         # If 0: server manages payouts; miner submits empty payoutOutputs
                                         # If > 0: miner specifies payoutOutputs up to this budget
     scriptSigHead         @13 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
-    requiredOutputs       @14 :List(Data);
+    coinbaseSequence      @14 :UInt32;  # Coinbase input nSequence in consensus wire order (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
+    requiredOutputs       @15 :List(Data);
                                         # Mandatory serialized TxOuts (SegWit commitment, pool fees, server payouts)
+    coinbaseLockTime      @16 :UInt32;  # Coinbase transaction nLockTime in consensus wire order (LE; e.g. 0, or height - 1 for BIP 54)
 }
 
 # 3. Share Submission
@@ -290,9 +292,9 @@ When the chain tip advances or mempool transaction fees update, the server trans
 * `totalRewardSats`: Total candidate block reward in satoshis (subsidy + transaction fees).
 * `unallocatedRewardSats`: Remaining unallocated satoshi budget available for miner payouts ($\text{unallocatedRewardSats} = \text{totalRewardSats} - \sum \text{requiredOutputs}[i].nValue$). When set to `0`, all payouts are managed by the server in `requiredOutputs`.
 * `scriptSigHead`: Mandatory scriptSig bytes (BIP 34 height push + optional server banner).
-* `coinbaseSequence`: Candidate coinbase transaction input `nSequence` (defaults to `0xFFFFFFFF`; set to non-final sequence e.g. `0xFFFFFFFE` under consensus rules like BIP 54).
+* `coinbaseSequence`: Candidate coinbase transaction input `nSequence` in consensus wire order (e.g., `0xFFFFFFFF` for legacy blocks; set to non-final sequence e.g. `0xFFFFFFFE` under consensus rules like BIP 54).
 * `requiredOutputs`: Mandatory serialized `TxOut` outputs (SegWit commitment, pool fees, server-managed payouts).
-* `coinbaseLockTime`: Candidate coinbase transaction `nLockTime` (defaults to `0`; set to `height - 1` under consensus rules like BIP 54).
+* `coinbaseLockTime`: Candidate coinbase transaction `nLockTime` in consensus wire order (e.g., `0` for legacy blocks; set to `height - 1` under consensus rules like BIP 54).
 
 #### 2.3 Share Submission
 When a miner finds a header meeting its assigned difficulty target ($\text{SHA256d}(\text{header}) \le \text{target}$):
@@ -350,7 +352,7 @@ $$\text{TxOut}_{\text{total}} = \text{payoutOutputs} \,||\, \text{requiredOutput
 
 All transaction length demarcations (`vin count`, `scriptSig length`, `vout count`, and individual `TxOut.scriptPubKey length`) MUST be serialized using standard Bitcoin **CompactSize** encoding (1 byte for values $< 253$; 3 bytes LE for values up to $65,535$).
 
-* **Sequence and Locktime Semantics:** Clients MUST set coinbase input `nSequence` to `MiningJob.coinbaseSequence` and transaction `nLockTime` to `MiningJob.coinbaseLockTime` when assembling the candidate legacy coinbase used for Merkle root derivation. Servers MUST populate these fields such that candidate blocks satisfy active consensus rules on the target network (e.g., setting `coinbaseSequence = 0xFFFFFFFE` and `coinbaseLockTime = height - 1` when BIP 54 consensus cleanup rules are enforced). Default values (`0xFFFFFFFF` and `0`) preserve legacy consensus behavior when no height-locking rules apply. Constrained miners copy these values directly without requiring local knowledge or heuristics of active soft-fork activations.
+* **Sequence and Locktime Semantics:** Clients MUST set coinbase input `nSequence` to `MiningJob.coinbaseSequence` and transaction `nLockTime` to `MiningJob.coinbaseLockTime` when assembling the candidate legacy coinbase used for Merkle root derivation. Servers MUST populate these fields such that candidate blocks satisfy active consensus rules on the target network (e.g., setting `coinbaseSequence = 0xFFFFFFFE` and `coinbaseLockTime = height - 1` when BIP 54 consensus cleanup rules are enforced). For standard blocks where no height-locking rules apply, servers set `coinbaseSequence = 0xFFFFFFFF` and `coinbaseLockTime = 0`. Constrained miners copy these values directly without requiring local knowledge or heuristics of active soft-fork activations.
 
 #### 3.2 Extended Witness Coinbase Assembly (Server Solution Relay)
 When a winning share meeting the network target is submitted via `SubmitShare`, the server reconstructs the full BIP 141 extended witness transaction for submission to Bitcoin Core (`submitSolution`):
@@ -489,7 +491,7 @@ Stratum Local accommodates both autonomous solo miners and centralized fleets wi
 2. The server MUST ensure that `scriptSigBody` is unique among all concurrent active sessions sharing a template stream.
 3. The client MUST construct `scriptSig` as:
    $$\text{scriptSig} = \text{scriptSigHead} \,||\, \text{scriptSigBody} \,||\, \text{scriptSigTail}$$
-4. Total `scriptSig` length MUST NOT exceed `maxScriptSigLen` (default 100 bytes).
+4. Total `scriptSig` length MUST NOT exceed `maxScriptSigLen` (typically 100 bytes per BIP 34 standardness).
 
 #### 7.2 Session Partition Allocation Strategies
 The server MUST allocate distinct, disjoint `scriptSigBody` byte sequences across all concurrent active sessions sharing a template stream to ensure disjoint proof-of-work search spaces across workers.
@@ -692,7 +694,7 @@ When operating in delegated fleet mode (`unallocatedRewardSats == 0`), an embedd
 
 On resource-constrained microcontrollers, an embedded client can decode unpacked `StratumMessage` frames using direct 64-bit word pointer arithmetic:
 
-#### 1. Frame Header and Stream Layout
+#### 1. Frame Header, Stream Layout & Serialization Profile
 A Direct Framed TCP packet begins with a 4-byte big-endian length prefix, followed by the Cap'n Proto unpacked segment table:
 ```
 [4 bytes: Message Length L (Big-Endian UInt32)]
@@ -700,6 +702,10 @@ A Direct Framed TCP packet begins with a 4-byte big-endian length prefix, follow
 [4 bytes: Segment 0 Word Count W (UInt32 LE)]
 ```
 For single-segment messages (count = 1, odd), Segment 0 starts immediately at byte offset 8 relative to the Cap'n Proto stream payload.
+
+* **Unpacked Flat Stream Format:** Messages MUST be serialized as unpacked Cap'n Proto streams (single-segment stream format, e.g., `capnp::messageToFlatArray` in C++ or `msg.to_bytes()` in Python). Packed stream serialization (`capnp::writePackedMessage`) MUST NOT be used on mining links. Unpacked framing preserves 64-bit alignment and eliminates CPU-intensive bitmask compression passes.
+* **Single-Segment Constraint:** Every serialized message MUST reside in a single contiguous segment (Segment 0). Senders MUST NOT emit multi-segment stream tables. Word 0 of every serialized payload is the 8-byte Cap'n Proto stream header specifying a single segment (`seg0_words = (total_bytes / 8) - 1`).
+* **Zero-XOR Direct Memory Mapping (No Schema Defaults):** Under standard Cap'n Proto binary encoding, scalar fields with schema defaults are serialized XORed with their default value ($\text{stored} = \text{actual} \oplus \text{default}$). To ensure raw byte buffers on the wire match consensus and protocol integers verbatim, `stratum.capnp` strictly omits non-zero schema defaults across all message types. Constrained C firmwares can directly dereference 8-bit, 16-bit, 32-bit, and 64-bit scalar fields from the buffer at known fixed word offsets (e.g., `*(const uint32_t*)(data + offset)`) with zero XOR transformations and without requiring Cap'n Proto runtime libraries.
 
 #### 2. Root Pointer Dereferencing
 Word 0 of Segment 0 (byte offset 8) is the 64-bit root struct pointer:
@@ -718,7 +724,7 @@ The `StratumMessage` struct body begins at Word 1:
 #### 4. Field Access and Struct Traversal
 Exact word and bit offsets are determined by the compiled schema (`stratum.capnp`) and the official Cap'n Proto binary encoding specification; the outline below is illustrative only. Implementers SHOULD consult the normative test vectors ([Test Vectors](#test-vectors)) as the golden reference for wire packing—specifically [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for `RegisterResponse` scalar packing (`status`, `sessionId`, `maxScriptSigLen`, and `networkMagic`) and [Test Vector 3](bip-stratum-local/test-vectors.md#3-miningjob) for `MiningJob` (`dataWordCount = 9`).
 
-* **Scalar Fields:** Scalar values reside in the struct's data section and are read directly as little-endian words (for example, `jobId` at Word 0 of the `MiningJob` data section).
+* **Scalar Fields & Direct Reading:** Scalar values reside in the struct's data section and are read directly as little-endian integers. Because `stratum.capnp` defines no non-zero schema defaults, scalar fields are stored verbatim without XOR masking, allowing firmware to read values using standard little-endian pointer dereferences (e.g., `*(const uint32_t*)data_ptr`) without performing XOR decoding.
 * **Pointer Fields:** References to variable-length elements (e.g., `prevHash`, `scriptSigHead`, `merklePath`, `requiredOutputs`) reside in the struct's pointer section. A pointer at word index $W$ targeting offset $A$ resolves to:
   $$\text{target\_word} = W + 1 + A$$
 * **Blob Data Length:** For 1-byte element list pointers (`Data`), bits 35..63 indicate the byte length $N$, allowing verification without deserialization (e.g., asserting $N == 32$ for `prevHash`).
