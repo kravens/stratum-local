@@ -24,12 +24,12 @@ This specification defines **Stratum Local**, a transport-agnostic binary mining
 
 Stratum Local separates message serialization from transport framing:
 * **Message Layer:** All messages use unpacked Cap'n Proto binary serialization (`stratum.capnp`), decoupled from Bitcoin Core's internal node IPC.
-* **Transport Bindings ([Appendix A](#appendix-a-transport-bindings--network-framing)):** Direct Framed TCP (`stratum+tcp://`) on port `8336` is the default. UDP Multicast (`stratum+mcast://`) provides one-way template distribution via a single transmission to many receivers on local farm subnets. Binary WebSockets (`stratum+ws://`, `stratum+wss://`) are optionally supported for browser environments.
-* **Companion Observability ([Appendix C](#appendix-c-companion-http--json-observability-stream)):** An informative JSON streaming interface (`/ws/json`) and REST endpoint (`/job.json`) providing canonical Cap'n Proto JSON transcoding with non-normative derived annotations (`_meta`) for web dashboards, mobile apps, and monitoring tools without requiring binary Cap'n Proto runtimes.
+* **Transport Bindings ([Appendix A](#appendix-a-transport-bindings--network-framing)):** Direct Framed TCP (`stratum+tcp://`) on port `8336` is the default. UDP Multicast (`stratum+mcast://`) provides one-way template distribution to many receivers on local farm subnets. Binary WebSockets (`stratum+ws://`, `stratum+wss://`) are optionally supported for browser environments.
+* **Companion Observability ([Appendix C](#appendix-c-companion-http--json-observability-stream)):** An optional informative JSON stream and REST endpoint providing human-readable transcoding for web dashboards and monitoring tools.
 
 Stratum Local specifies:
 1. **Autonomous and Delegated Templates:** Work distribution supports custom miner payout outputs and soft-fork version signaling, or delegated payouts so devices need no wallet configuration.
-2. **Deterministic Partitioning:** Disjoint session partitions (`scriptSigBody`) assigned during session registration prevent proof-of-work search collisions across workers.
+2. **Disjoint ScriptSig Partitions:** Opaque per-session scriptSig middle segments assigned during registration prevent proof-of-work search collisions across workers.
 3. **Consensus Pre-Validation:** Intermediary daemons validate candidate coinbases on initial shares via Bitcoin Core's non-PoW validation interface (`checkBlock`), caching results to avoid repeated validation IPC calls.
 4. **Constrained Device Profile:** Fixed-offset binary fields and byte-concatenated coinbases allow operation on constrained microcontrollers without dynamic memory allocation ([Appendix B](#appendix-b-minimal-embedded-profile--buffer-sizing)).
 
@@ -44,10 +44,7 @@ Stratum Local specifies:
 
 ### Full Node Architecture Evolution
 
-Modern Bitcoin Core releases expose local multiprocess IPC interfaces (`interfaces::Mining` via `mining.capnp`) over UNIX domain sockets rather than hosting network mining servers in-tree. A dedicated network protocol is required to:
-1. Connect local and embedded mining hardware to upstream companion daemons over standard transports.
-2. Provide stable binary serialization independent of internal node IPC schema changes.
-3. Support both autonomous open templates and delegated payouts within a single unified message format.
+Modern Bitcoin Core releases expose local multiprocess IPC interfaces (`interfaces::Mining`) rather than hosting network mining servers in-tree, necessitating a dedicated protocol between companion daemons and mining hardware.
 
 Stratum Local is designed primarily for local area networks and companion daemons, but MAY be used over TLS (`stratum+tcps://`, `stratum+wss://`) on public networks.
 
@@ -56,7 +53,7 @@ Stratum Local is designed primarily for local area networks and companion daemon
 The following domains are explicitly out of scope for Stratum Local:
 1. **Pool Accounting and Payout Schemes:** Stratum Local specifies candidate work distribution, fee output injection, and proof-of-work share verification; it intentionally does not specify pool accounting models (e.g., PPLNS, FPPS) or miner balance tracking.
 2. **Wide-Area Noise-Encrypted Overlay Networks:** Stratum Local is optimized for local networks, on-premise farms, and companion daemons. Multi-hop encrypted routing overlays on untrusted public WANs are addressed by protocols such as Stratum V2.
-3. **In-Tree Bitcoin Core Mining Servers:** Bitcoin Core v28+ has deliberately transitioned to local IPC interfaces (`interfaces::Mining`); Stratum Local does not propose re-introducing embedded network mining servers into Bitcoin Core.
+3. **In-Tree Bitcoin Core Mining Servers:** Bitcoin Core transitions mining server logic outside the node process; Stratum Local does not propose re-introducing network mining servers into Bitcoin Core.
 4. **Consensus Rule Changes:** Stratum Local introduces no soft forks, hard forks, or consensus rule changes.
 
 ---
@@ -123,7 +120,7 @@ enum RegisterStatus {
     accepted          @0;           # Registration accepted; session active
     rejected          @1;           # Generic registration rejection
     unauthorized      @2;           # Invalid worker credentials or unrecognized user
-    capacityExceeded  @3;           # Prefix space or maximum worker capacity exhausted
+    capacityExceeded  @3;           # Partition space or maximum worker capacity exhausted
     otherError        @4;
 }
 
@@ -144,9 +141,10 @@ struct MiningJob {
     merklePath            @8 :List(Data);
                                         # Ordered intermediate Merkle branch hashes (deepest to root, internal SHA256d order)
 
-    # Decomposed Consensus Coinbase Constraints
+    # Candidate Consensus Coinbase Constraints
     totalRewardSats       @9 :UInt64;   # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
     unallocatedRewardSats @10 :UInt64;  # Remaining unallocated satoshis available for miner's payoutOutputs
+                                        # (Invariant: unallocatedRewardSats = totalRewardSats - sum(requiredOutputs[i].nValue))
                                         # If 0: server manages payouts; miner submits empty payoutOutputs
                                         # If > 0: miner specifies payoutOutputs up to this budget
     scriptSigHead         @11 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
@@ -213,10 +211,13 @@ To prevent inter-platform inconsistencies and byte-swapping errors, all numerica
 
 #### 1.2 Wire Precision and Field Invariants
 
+* **Reward Balance Invariant:** The server MUST ensure that:
+  $$\text{unallocatedRewardSats} = \text{totalRewardSats} - \sum_{i} \text{requiredOutputs}[i].nValue$$
+  Downstream miners MAY verify that $\text{totalRewardSats} \ge \text{unallocatedRewardSats}$. In delegated mode, $\text{unallocatedRewardSats} = 0$, meaning the server allocates the entire candidate reward across required outputs.
 * **Output Serialization (`requiredOutputs`, `payoutOutputs`):** Every element in `requiredOutputs` and `payoutOutputs` MUST be serialized as a standard Bitcoin `TxOut` structure without witness data:
   $$\text{TxOut} = [8\text{ bytes: } nValue \text{ (UInt64 LE)}] \,||\, [\text{CompactSize: } scriptPubKey\text{ length}] \,||\, [scriptPubKey\text{ bytes}]$$
 * **Handling of Null vs. Empty Data Fields:** Cap'n Proto differentiates between null and zero-length `Data` pointers. In Stratum Local, implementations MUST treat null `Data` fields identically to empty byte slices (`[]`). Specifically:
-  - `scriptSigHead`: MUST NOT be null. The BIP 34 block height serialization MUST appear at the start of the assembled `scriptSig` as supplied by the server in `scriptSigHead` (or embedded within the assigned prefix chain). Clients MUST NOT attempt to synthesize or alter BIP 34 height pushes independently.
+  - `scriptSigHead`: MUST NOT be null or empty. The BIP 34 block height serialization MUST appear at the start of the assembled `scriptSig` as supplied by the server in `scriptSigHead`. Clients MUST NOT attempt to synthesize or alter BIP 34 height pushes independently.
   - `witnessReserved`: MUST NOT be null and MUST be exactly 32 bytes.
   - `scriptSigBody`: When `RegisterResponse.status == accepted`, MUST NOT be null or empty.
 * **`RegisterResponse` on Rejection:** When `RegisterResponse.status != accepted`, the server MUST omit or set `sessionId` to `0`, and set `scriptSigBody` and `initialTarget` to null/empty. Clients MUST NOT read or assume validity of session fields if `status != accepted`.
@@ -273,14 +274,15 @@ sequenceDiagram
    * `reason`: Server banner on success, or error diagnostic on rejection.
    * If `status == accepted`: establishes `sessionId`, `scriptSigBody`, `initialTarget`, and `maxScriptSigLen`.
    * If `status != accepted`: the client MUST disconnect or back off before reconnecting.
-3. **Registration Lifecycle:** The client MUST transmit `RegisterRequest` exactly once per transport connection immediately after establishing the link. Clients MUST NOT transmit `RegisterRequest` mid-session. If registration fails or the client needs to re-negotiate worker identity, credentials, or target capabilities, it MUST disconnect and establish a new session.
+3. **Registration Lifecycle:** The client MUST transmit `RegisterRequest` exactly once per transport connection immediately after establishing the link. Clients MUST NOT transmit `RegisterRequest` mid-session. If registration fails or the client needs to re-negotiate worker identity, credentials, or target capabilities, it MUST disconnect and establish a new session. (See [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for the canonical data packing of `status`, `sessionId`, and `maxScriptSigLen`).
 
 #### 2.2 Job Distribution
 When the chain tip advances or mempool transaction fees update, the server transmits `MiningJob`:
 * `cleanJobs`: If `true`, the miner MUST immediately drop its active hashing queue and restart on this new template. If `false`, the miner MAY complete its active hardware roll or switch immediately to maximize transaction fee yields.
 * `versionRollingMask`: Allowed rollable version bits (BIP 320 Overt AsicBoost + voting bits).
 * `minNtime`: Minimum allowable block timestamp. Miners SHOULD initialize their candidate block header timestamp as $\text{ntime}_0 = \max(\text{systemTime}, \text{minNtime})$.
-* `unallocatedRewardSats`: Unallocated satoshi budget available for miner payouts. When set to `0`, all payouts are managed by the server in `requiredOutputs`.
+* `totalRewardSats`: Total candidate block reward in satoshis (subsidy + transaction fees).
+* `unallocatedRewardSats`: Remaining unallocated satoshi budget available for miner payouts ($\text{unallocatedRewardSats} = \text{totalRewardSats} - \sum \text{requiredOutputs}[i].nValue$). When set to `0`, all payouts are managed by the server in `requiredOutputs`.
 * `scriptSigHead`: Mandatory scriptSig bytes (BIP 34 height push + optional server banner).
 * `witnessReserved`: 32-byte BIP 141 witness reserved value.
 * `requiredOutputs`: Mandatory serialized `TxOut` outputs (SegWit commitment, pool fees, server-managed payouts).
@@ -383,7 +385,7 @@ Stratum Local enables pools and intermediary proxies to inject coordination fee 
 
 1. **Fee Calculation:** For a fee rate $f$ on block reward $R_{\text{total}}$:
    $$V_{\text{fee}} = \lfloor R_{\text{total}} \times f \rfloor, \quad R_{\text{miner}} = R_{\text{total}} - V_{\text{fee}}$$
-2. **Template Construction:** The server sets `totalRewardSats = R_total`, adds a `TxOut` paying $V_{\text{fee}}$ into `requiredOutputs`, and sets `unallocatedRewardSats = R_miner`.
+2. **Template Construction:** The server sets `totalRewardSats = R_total`, adds a `TxOut` paying $V_{\text{fee}}$ into `requiredOutputs`, and sets `unallocatedRewardSats = totalRewardSats - \sum \text{requiredOutputs}[i].nValue` ($= R_{\text{miner}}$).
 3. **Miner Output Construction:** The miner adds custom `payoutOutputs` satisfying $\sum \text{payoutOutputs}[j].nValue \le \text{unallocatedRewardSats}$.
 4. **Consensus Invariance:**
    * **Witness Commitment Invariance (BIP 141):** The coinbase `wtxid` is defined as 32 zero bytes. Modifying coinbase outputs does not alter the witness root (`witnessRoot`).
@@ -523,15 +525,13 @@ For web dashboards, mobile applications, and local monitoring utilities, an info
 ## Rationale
 
 ### 1. Direct Framed TCP with Unpacked Serialization
-Direct Framed TCP (`stratum+tcp://`) eliminates the framing complexity of WebSocket masks and HTTP upgrade handshakes. Using unpacked Cap'n Proto serialization aligns binary structures to 64-bit word boundaries in memory, allowing receivers to read message fields directly from a static receive buffer without an unpacking pass or memory reallocation.
+Direct Framed TCP (`stratum+tcp://`) avoids the framing overhead of HTTP handshakes and WebSocket masks. Unpacked Cap'n Proto serialization provides fixed 64-bit word alignments, enabling static buffer reads on local networks.
 
 ### 2. Cap'n Proto Encoding and Node Decoupling
-Cap'n Proto provides schema evolution with backward and forward compatibility while aligning with Bitcoin Core's `interfaces::Mining` IPC. Stratum Local explicitly defines its own schema (`stratum.capnp`) rather than exposing Bitcoin Core's internal `mining.capnp` directly:
-* **Interface Stability:** Decouples mining hardware firmware from internal node IPC revisions across Bitcoin Core releases.
-* **Payload Footprint:** Internal node IPC transfers full mempool transaction vectors; Stratum Local distributes only candidate block headers and intermediate Merkle branch paths.
+Stratum Local defines its own schema (`stratum.capnp`) rather than exposing Bitcoin Core's internal `mining.capnp` directly. This decouples hardware firmware from internal node IPC revisions across Bitcoin Core releases, while avoiding the transfer of full mempool transaction vectors over mining links.
 
 ### 3. UDP Multicast for Local Farms
-Transmitting template updates sequentially over thousands of unicast TCP connections introduces distribution delay during chain tip updates. Broadcasting `MiningJob` datagrams over local UDP multicast delivers new templates to many receivers simultaneously in a single network transmission, reducing template propagation skew on dense farm subnets.
+Transmitting template updates sequentially over large numbers of unicast TCP connections introduces propagation delay during chain tip updates. Multicasting `MiningJob` datagrams delivers templates to farm subnets simultaneously, minimizing stale work.
 
 ### 4. Public Network Operation
 While optimized for local networks and companion daemons, Stratum Local MAY be used across public networks by encapsulating connections in TLS (`stratum+tcps://`, `stratum+wss://`) on port `8337`, providing confidentiality and authentication without protocol-level changes.
@@ -626,7 +626,7 @@ For web browsers, monitoring dashboards, proxy gateways, and environments where 
   ```http
   Sec-WebSocket-Protocol: stratum-local.capnp.v1
   ```
-* **Framing:** Unpacked Cap'n Proto binary messages MUST be transmitted as **Binary Data Frames** (WebSocket opcode `0x2`). Each binary frame encapsulates exactly one **unpacked** Cap'n Proto `StratumMessage`. Frame length demarcations are provided natively by WebSocket frame headers; the 4-byte length prefix used in Direct Framed TCP MUST NOT be included inside WebSocket frames. Binary miner sessions negotiated with `stratum-local.capnp.v1` SHOULD reject Text frames (opcode `0x1`) with close code `1003` (Unsupported Data), unless the server supports dual-opcode auto-detection ([Appendix C.4](#c4-transport-bindings-routing--subprotocol-negotiation)).
+* **Framing:** Unpacked Cap'n Proto binary messages MUST be transmitted as **Binary Data Frames** (WebSocket opcode `0x2`). Each binary frame encapsulates exactly one **unpacked** Cap'n Proto `StratumMessage`. Frame length demarcations are provided natively by WebSocket frame headers; the 4-byte length prefix used in Direct Framed TCP MUST NOT be included inside WebSocket frames. Binary miner sessions negotiated with `stratum-local.capnp.v1` SHOULD reject Text frames (opcode `0x1`) with close code `1003` (Unsupported Data), unless the server supports dual-opcode auto-detection ([`companion-json.md#32-dual-opcode-policy--auto-detection`](bip-stratum-local/companion-json.md#32-dual-opcode-policy--auto-detection)).
 * **Keepalives:** Standard WebSocket Ping (`0x9`) and Pong (`0xA`) control frames MUST be supported.
 * **Security:** WebSocket connections routed across untrusted networks or the public internet MUST use TLS (`stratum+wss://`) on port `8337`.
 
@@ -707,39 +707,13 @@ The `StratumMessage` struct body begins at Word 1:
   - Tag `2`: `miningJob`
 * **Payload Pointer:** Pointer 0 of `StratumMessage` is located at Word $1 + D$ (Word 2) and references the `MiningJob` struct body.
 
-#### 4. `MiningJob` Word Offsets
-The `MiningJob` struct body is located at Word index:
-$$\text{job\_word} = 2 + 1 + (\text{int32\_t})(\text{ptr\_word} \gg 2)$$
+#### 4. Field Access and Struct Traversal
+Exact word and bit offsets are determined by the compiled schema (`stratum.capnp`) and the official Cap'n Proto binary encoding specification; the outline below is illustrative only. Implementers SHOULD consult the normative test vectors ([Test Vectors](#test-vectors)) as the golden reference for wire packing—specifically [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for `RegisterResponse` scalar packing (`status`, `sessionId`, and `maxScriptSigLen`) and [Test Vector 3](bip-stratum-local/test-vectors.md#3-miningjob) for `MiningJob`.
 
-Within the `MiningJob` struct body:
-* **Data Section (6 words):**
-  - **Word 0:** `jobId` (`UInt64`, bytes 0..7)
-  - **Word 1:** `cleanJobs` (`Bool`, bit 0 of byte 0); `versionRollingMask` (`UInt32`, bytes 4..7)
-  - **Word 2:** `version` (`UInt32`, bytes 0..3); `nbits` (`UInt32`, bytes 4..7)
-  - **Word 3:** `minNtime` (`UInt32`, bytes 0..3); `height` (`UInt32`, bytes 4..7)
-  - **Word 4:** `totalRewardSats` (`UInt64`, bytes 0..7)
-  - **Word 5:** `unallocatedRewardSats` (`UInt64`, bytes 0..7)
-* **Pointer Section (5 words, starting at `job_word + 6`):**
-  - **Word 6 (Pointer 0):** `prevHash` (`Data` pointer)
-  - **Word 7 (Pointer 1):** `merklePath` (`List(Data)` pointer)
-  - **Word 8 (Pointer 2):** `scriptSigHead` (`Data` pointer)
-  - **Word 9 (Pointer 3):** `witnessReserved` (`Data` pointer)
-  - **Word 10 (Pointer 4):** `requiredOutputs` (`List(Data)` pointer)
-
-#### 5. Dereferencing Data and List Pointers
-* **`Data` Pointer Dereferencing:**
-  - Bits 0..1: `01b` (List pointer type)
-  - Bits 32..34: Element size `010b` (1 byte per element)
-  - Bits 35..63: Byte length $N$
-  - The byte payload begins at word $\text{ptr\_word\_index} + 1 + (\text{int32\_t})(\text{ptr\_word} \gg 2)$.
-  - **Witness Length:** The client verifies $N == 32$ for `witnessReserved` (Word 9) as required by [Section 1.1](#11-normative-byte-order-and-cryptographic-encodings).
-* **`List(Data)` Pointer Dereferencing:**
-  - Bits 0..1: `01b` (List pointer type)
-  - Bits 32..34: Element size `110b` (64-bit pointer elements)
-  - Bits 35..63: Element count $C$
-  - Points to an array of $C$ 64-bit `Data` pointers (e.g., intermediate 32-byte hashes in `merklePath` or serialized `TxOut`s in `requiredOutputs`).
-
-This outline illustrates how a zero-dependency C decoder can parse incoming templates directly from a static receive buffer in bounded memory.
+* **Scalar Fields:** Scalar values reside in the struct's data section and are read directly as little-endian words (for example, `jobId` at Word 0 of the `MiningJob` data section).
+* **Pointer Fields:** References to variable-length elements (e.g., `prevHash`, `scriptSigHead`, `witnessReserved`, `merklePath`) reside in the struct's pointer section. A pointer at word index $W$ targeting offset $A$ resolves to:
+  $$\text{target\_word} = W + 1 + A$$
+* **Blob Data Length:** For 1-byte element list pointers (`Data`), bits 35..63 indicate the byte length $N$, allowing verification without deserialization (e.g., asserting $N == 32$ for `witnessReserved`).
 
 ### B.4 Simplified Legacy Coinbase Concatenation
 
@@ -763,48 +737,22 @@ This appendix specifies an optional JSON companion interface for web dashboards,
 
 ### C.1 Motivation & Scope Boundary
 
-Hardware miners strictly use unpacked binary Cap'n Proto ([Appendix A](#appendix-a-transport-bindings--network-framing)). To eliminate client-side Cap'n Proto decoding dependencies for web dashboards (Umbrel, Start9, Bitaxe WebUI) and monitoring tools, companion daemons optionally expose a companion JSON streaming and polling interface.
+Hardware miners strictly use unpacked binary Cap'n Proto ([Appendix A](#appendix-a-transport-bindings--network-framing)). To eliminate client-side Cap'n Proto decoding dependencies for web dashboards (such as Umbrel, Start9, Bitaxe WebUI) and monitoring tools, companion daemons optionally expose a companion JSON streaming and polling interface.
 
-### C.2 Transcoding & Byte Slice Encoding
+### C.2 Transcoding & Hex Data Rule
 
 Messages follow official Cap'n Proto JSON codec rules (`libcapnp-json.so`), with one protocol-level rule for byte slices (`Data`):
-* **Hexadecimal `Data` Encoding:** Rather than default decimal integer arrays (`[0..255]`), `Data` fields are serialized and deserialized as lowercase hexadecimal strings without a `0x` prefix in **consensus wire order** (e.g., `"prevHash": "2a7f...0000"`).
+* **Hexadecimal `Data` Encoding:** Rather than default decimal integer arrays (`[0..255]`), `Data` fields are serialized and deserialized as lowercase hexadecimal strings without a `0x` prefix in **consensus wire order** (e.g., `"prevHash": "ab948491071265ad552351d0ad625745668da54b017201000000000000000000"`).
 
-### C.3 Derived Annotations (`_meta`)
+### C.3 Summary of Endpoints & Derived Annotations
 
-To provide human-readable representations (byte-reversed block hashes, difficulty floats, Bech32 addresses) without altering the canonical schema, companion daemons MAY attach a non-normative `_meta` object to downstream messages. `_meta` is strictly a downstream (server-to-client) enrichment; clients MUST NOT send `_meta` properties when submitting messages to the server (any submitted `_meta` is ignored by the decoder).
+* **JSON WebSocket (`ws://host:8336/ws/json` / `wss://host:8337/ws/json`):** Streams real-time UTF-8 JSON templates and telemetry using subprotocol `stratum-local.json.v1` (Text frames, opcode `0x1`).
+* **REST Polling (`GET /job.json`):** Returns the current template as a single JSON object for health checks, CLI scraping (`curl`), and polling monitors.
+* **Derived Annotations (`_meta`):** Downstream messages MAY include an optional, non-normative `_meta` object containing human-readable conversions (e.g., byte-reversed `blockHash`, human-formatted `networkDifficulty`, ISO-8601 `minNtimeIso`, and decimal `totalRewardBtc`).
 
-#### Standard Downstream `_meta` Dictionary
+The full `_meta` dictionary, routing multiplexing, and dual-opcode negotiation policy are documented in [`bip-stratum-local/companion-json.md`](bip-stratum-local/companion-json.md). Complete annotated JSON test vectors are provided in [`bip-stratum-local/test-vectors.md#8-json-companion-test-vectors-informative`](bip-stratum-local/test-vectors.md#8-json-companion-test-vectors-informative).
 
-| Parent Message | `_meta` Field | Type | Description |
-| :--- | :--- | :--- | :--- |
-| `MiningJob` | `blockHash` | String (Hex) | RPC display order (byte-reversed, big-endian) of `prevHash` with leading zeros first. |
-| `MiningJob` | `networkDifficulty` | String | Human-readable network difficulty derived from `nbits` (e.g., `"92.67 T"`). |
-| `MiningJob` | `versionHex` | String (Hex) | Hexadecimal representation of base `version` (e.g., `"0x20000000"`). |
-| `MiningJob` | `versionRollingMaskHex` | String (Hex) | Hexadecimal representation of BIP 320 rollable mask (e.g., `"0x1fffe000"`). |
-| `MiningJob` | `minNtimeIso` | String (ISO 8601) | UTC timestamp string of `minNtime` (e.g., `"2026-10-04T12:00:00Z"`). |
-| `MiningJob` | `totalRewardBtc` | String (Decimal) | Decimal string of total candidate block reward formatted in BTC (e.g., `"3.12500000"`). |
-| `MiningJob` | `unallocatedRewardBtc` | String (Decimal) | Decimal string of unallocated satoshis formatted in BTC (e.g., `"3.12500000"`). |
-| `MiningJob` | `poolGraffiti` | String (UTF-8) | Printable ASCII/UTF-8 string extracted from `scriptSigHead` (if present). |
-| `MiningJob` | `decodedOutputs` | List(Object) | Decomposed array of `requiredOutputs`: `{ "type", "valueSats", "valueBtc", "address" (Bech32/Base58), "commitment" }`. |
-| `SetTarget` / `RegisterResponse` | `difficulty` | Float | Floating-point share difficulty relative to Diff-1 ($\text{diff} = \text{target}_1 / \text{target}$). |
-| `ShareResponse` | `statusDescription` | String | Human-readable diagnostic description of `status`. |
-| `ShareResponse` | `shareHash` | String (Hex) | Byte-reversed double-SHA256 candidate header hash achieving the share target. |
-
-For complete annotated JSON test vectors corresponding to the binary test vectors, see [`bip-stratum-local/test-vectors.md#8-json-companion-test-vectors-informative`](bip-stratum-local/test-vectors.md#8-json-companion-test-vectors-informative).
-
-### C.4 Transport Bindings, Routing & Subprotocol Negotiation
-
-| Protocol | Route / Endpoint | Framing & Opcode | Subprotocol Token | Direction | Purpose |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **JSON WebSocket** | `ws://host:8336/ws/json`<br>(or port `8338`) | Opcode `0x1` (UTF-8 Text Frame) | `stratum-local.json.v1` | Bidirectional (Server-broadcast default) | Real-time candidate block templates, difficulty updates, and share submission responses. |
-| **REST Polling** | `GET /job.json` | HTTP `200 OK`<br>`application/json` | N/A | Server $\to$ Client (GET) | Periodic template polling, healthchecks, and CLI scraping (`curl`). |
-
-* **Port & Transport Multiplexing:** Companion daemons MAY serve Direct Framed TCP, Binary WebSockets, JSON WebSockets, and HTTP REST on the same TCP port (`8336` for cleartext, `8337` for TLS). Cleartext transports share port `8336` via HTTP Upgrade detection (sniffing initial incoming stream bytes for `GET /`), URL path routing (`/` vs `/ws/json`), or `Sec-WebSocket-Protocol` subprotocol negotiation. Alternatively, daemons MAY bind WebSockets and HTTP to an independent dedicated port (e.g., `8338`).
-* **Frame Opcode Mapping:** Unpacked Cap'n Proto binary messages use **Binary Data Frames** (opcode `0x2`), while JSON companion messages use **Text Data Frames** (opcode `0x1`). Servers MAY support both formats on the same WebSocket connection via opcode auto-detection, or MAY negotiate formats during the handshake. If a server restricts a connection to a single format, it SHOULD reject mismatched frame opcodes with close code `1003` (Unsupported Data).
-* **Mining Policy:** While the JSON WebSocket supports the full protocol lifecycle, companion daemons SHOULD default to template broadcast mode and MAY require administrative activation (`--enable-json-mining`) to accept share submissions over JSON.
-
-### C.5 Web Security & Cross-Site WebSocket Hijacking (CSWSH) Mitigation
+### C.4 Web Security & Cross-Site WebSocket Hijacking (CSWSH) Mitigation
 
 Because WebSockets bypass browser Same-Origin Policy, daemons implementing `/ws/json` MUST inspect the HTTP `Origin` header during handshake:
 * Missing `Origin` headers (CLI tools, `curl`, native scripts) and requests from `localhost`, `127.0.0.1`, `[::1]`, or whitelisted local domains (e.g., `*.local`, `umbrel.local`) MUST be permitted.

@@ -51,12 +51,12 @@ enum RegisterStatus {
     accepted          @0;           # Registration accepted; session active
     rejected          @1;           # Generic registration rejection
     unauthorized      @2;           # Invalid worker credentials or unrecognized user
-    capacityExceeded  @3;           # Prefix space or maximum worker capacity exhausted
+    capacityExceeded  @3;           # Partition space or maximum worker capacity exhausted
     otherError        @4;
 }
 
 # ==============================================================================
-# 2. Work Distribution (The Decomposed Open Template)
+# 2. Work Distribution (Candidate Block Template)
 # ==============================================================================
 
 struct MiningJob {
@@ -80,10 +80,10 @@ struct MiningJob {
                                         # (Ordered from deepest leaf to Merkle root)
                                         # (SV1: merkle_branch, SV2: merkle_path)
 
-    # --- Decomposed Consensus Coinbase Constraints ---
+    # --- Candidate Consensus Coinbase Constraints ---
     totalRewardSats       @9 :UInt64;   # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
     unallocatedRewardSats @10 :UInt64;  # Remaining unallocated satoshis available for miner's payoutOutputs
-                                        # (totalRewardSats minus sum of values in requiredOutputs)
+                                        # (Invariant: unallocatedRewardSats = totalRewardSats - sum(requiredOutputs[i].nValue))
                                         # If 0: server manages payouts; miner submits empty payoutOutputs
                                         # If > 0: miner specifies payoutOutputs up to this budget
     scriptSigHead         @11 :Data;    # Mandatory BIP 34 block height push + optional server/fleet graffiti
