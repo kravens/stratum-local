@@ -26,7 +26,7 @@ constexpr size_t MAX_FRAME_SIZE = 64 * 1024; // 64 KiB DoS bound
 struct ClientSession {
     uint32_t session_id{0};
     std::string user_identity;
-    float nominal_hash_rate{0.0f};
+    uint64_t nominal_hash_rate{0};
     std::string user_agent;
     std::vector<uint8_t> script_sig_body;
     std::array<uint8_t, 32> target{};

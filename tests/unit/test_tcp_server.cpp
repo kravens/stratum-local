@@ -39,7 +39,6 @@ void test_tcp_server_lifecycle() {
         auto root = job_msg.initRoot<stratum::capnp::StratumMessage>();
         auto job = root.initMiningJob();
         job.setJobId(101);
-        job.setCleanJobs(true);
         job.setHeight(840000);
         auto words = capnp::messageToFlatArray(job_msg);
         auto bytes = words.asBytes();
@@ -59,7 +58,7 @@ void test_tcp_server_lifecycle() {
         auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
         auto req = root.initRegisterRequest();
         req.setUserIdentity("axe-01");
-        req.setNominalHashRate(500e9f);
+        req.setNominalHashRate(500000000000ULL);
         req.setUserAgent("Bitaxe Ultra");
 
         auto words = capnp::messageToFlatArray(reg_msg);

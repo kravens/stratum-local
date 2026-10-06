@@ -72,8 +72,9 @@ void test_enrich_mining_job() {
     auto root = builder.initRoot<stratum::capnp::StratumMessage>();
     auto job = root.initMiningJob();
     job.setJobId(101);
-    job.setCleanJobs(true);
     job.setVersionRollingMask(0x1fffe000);
+    job.setCoinbaseSequence(0xFFFFFFFF);
+    job.setCoinbaseLockTime(0);
     job.setVersion(0x20000000);
     uint8_t wire[32] = {
         0xab, 0x94, 0x84, 0x91, 0x07, 0x12, 0x65, 0xad,
@@ -83,7 +84,7 @@ void test_enrich_mining_job() {
     };
     job.setPrevHash(capnp::Data::Reader(wire, 32));
     job.setNbits(386247319);
-    job.setMinNtime(1700000000);
+    job.setNtime(1700000000);
     job.setHeight(840000);
     job.setFeesSats(50000000); // 0.5 BTC
     job.setTotalRewardSats(362500000); // 3.625 BTC (3.125 subsidy + 0.5 fees)
@@ -103,6 +104,7 @@ void test_enrich_mining_job() {
     assert(enriched.find("\"blockHash\":\"0000000000000000000172014ba58d66455762add0512355ad651207918494ab\"") != std::string::npos);
     assert(enriched.find("\"versionHex\":\"0x20000000\"") != std::string::npos);
     assert(enriched.find("\"versionRollingMaskHex\":\"0x1fffe000\"") != std::string::npos);
+    assert(enriched.find("\"ntimeIso\":\"2023-11-14T22:13:20Z\"") != std::string::npos);
     assert(enriched.find("\"minNtimeIso\":\"2023-11-14T22:13:20Z\"") != std::string::npos);
     assert(enriched.find("\"totalRewardBtc\":\"3.62500000\"") != std::string::npos);
     assert(enriched.find("\"subsidyBtc\":\"3.12500000\"") != std::string::npos);

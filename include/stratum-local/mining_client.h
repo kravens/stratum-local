@@ -14,16 +14,21 @@
 #include <memory>
 #include <atomic>
 #include <optional>
+#include <chrono>
+#include <map>
+#include <unordered_set>
 
 namespace stratum_local {
 
 struct MiningJobData {
     uint64_t job_id{0};
-    bool clean_jobs{true};
+    std::chrono::steady_clock::time_point created_at{std::chrono::steady_clock::now()};
+    uint32_t coinbase_sequence{0xFFFFFFFF};
+    uint32_t coinbase_lock_time{0};
     uint32_t version{0};
     std::array<uint8_t, 32> prev_hash{};
     uint32_t nbits{0};
-    uint32_t min_ntime{0};
+    uint32_t ntime{0};
     uint32_t height{0};
     uint32_t tx_count{1};
     uint64_t fees_sats{0};
@@ -66,8 +71,8 @@ public:
 
     // Solution verification and submission
     CheckBlockResult checkBlock(const std::vector<uint8_t>& raw_block, bool check_pow = false);
-    bool submitSolution(uint32_t version, uint32_t timestamp, uint32_t nonce, const std::vector<uint8_t>& coinbase_tx);
-
+    bool submitSolution(uint64_t job_id, uint32_t version, uint32_t timestamp, uint32_t nonce, const std::vector<uint8_t>& coinbase_tx);
+    void retainTemplates(const std::unordered_set<uint64_t>& keep_job_ids);
 
 private:
     std::string m_socket_path;
@@ -83,7 +88,8 @@ private:
     mp::Thread::Client m_exec_thread{nullptr};
 
     ipc::capnp::messages::Mining::Client m_mining{nullptr};
-    ipc::capnp::messages::BlockTemplate::Client m_current_template{nullptr};
+    std::map<uint64_t, ipc::capnp::messages::BlockTemplate::Client> m_templates;
+    uint64_t m_latest_job_id{0};
 
     template <typename CtxBuilder>
     void fillContext(CtxBuilder ctx) {

@@ -101,11 +101,12 @@ VardiffEngine::VardiffEngine(VardiffConfig config)
 
 VardiffSessionState VardiffEngine::initSession(
     uint32_t session_id,
-    float nominal_hashrate,
+    uint64_t nominal_hashrate,
     const std::array<uint8_t, 32>& max_target) {
 
     VardiffSessionState state;
     state.session_id = session_id;
+    state.nominal_hashrate = nominal_hashrate;
     auto now = std::chrono::steady_clock::now();
     state.session_start = now;
     state.window_start = now;
@@ -113,7 +114,7 @@ VardiffSessionState VardiffEngine::initSession(
     state.last_retarget_time = std::chrono::steady_clock::time_point{};
 
     double net_diff = difficulty_from_target(max_target);
-    if (nominal_hashrate > 0.0f) {
+    if (nominal_hashrate > 0) {
         double nominal_h_s = static_cast<double>(nominal_hashrate);
         state.current_difficulty = difficulty_for_hashrate(nominal_h_s, m_config.target_share_interval_s);
     } else {

@@ -39,6 +39,7 @@ struct ServerConfig {
     std::vector<PayoutRule> payouts;
     std::string config_file_path; // path if loaded from file
     LogLevel log_level = LogLevel::INFO;
+    uint32_t template_expiry_seconds = 60; // Max age in seconds to retain same-tip templates (default 60s)
 
     // Multicast job distribution (BIP Section A.2)
     bool enable_multicast = false;

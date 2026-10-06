@@ -78,7 +78,7 @@ To provide human-readable representations (byte-reversed block hashes, difficult
 | `MiningJob` | `networkDifficulty` | String | Human-readable network difficulty derived from `nbits` (e.g., `"92.67 T"`). |
 | `MiningJob` | `versionHex` | String (Hex) | Hexadecimal representation of base `version` (e.g., `"0x20000000"`). |
 | `MiningJob` | `versionRollingMaskHex` | String (Hex) | Hexadecimal representation of BIP 320 rollable mask (e.g., `"0x1fffe000"`). |
-| `MiningJob` | `minNtimeIso` | String (ISO 8601) | UTC timestamp string of `minNtime` (e.g., `"2026-10-04T12:00:00Z"`). |
+| `MiningJob` | `ntimeIso` / `minNtimeIso` | String (ISO 8601) | UTC timestamp string of block template `ntime` (e.g., `"2026-10-04T12:00:00Z"`). |
 | `MiningJob` | `subsidyBtc` | String (Decimal) | Decimal string of block subsidy formatted in BTC ($\text{totalReward} - \text{fees}$, e.g., `"3.12500000"`). |
 | `MiningJob` | `feesBtc` | String (Decimal) | Decimal string of total candidate transaction fees formatted in BTC (e.g., `"0.50000000"`). |
 | `MiningJob` | `totalRewardBtc` | String (Decimal) | Decimal string of total candidate block reward formatted in BTC (e.g., `"3.62500000"`). |
@@ -114,12 +114,13 @@ Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, i
 {
   "miningJob": {
     "jobId": "101",
-    "cleanJobs": true,
     "versionRollingMask": 536862720,
     "version": 536870912,
+    "coinbaseSequence": 4294967295,
+    "coinbaseLockTime": 0,
     "prevHash": "ab948491071265ad552351d0ad625745668da54b017201000000000000000000",
     "nbits": 386247319,
-    "minNtime": 1700000000,
+    "ntime": 1700000000,
     "height": 840000,
     "txCount": 3482,
     "feesSats": "50000000",
@@ -138,6 +139,7 @@ Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, i
       "networkDifficulty": "73.20 T",
       "versionHex": "0x20000000",
       "versionRollingMaskHex": "0x1fffe000",
+      "ntimeIso": "2023-11-14T22:13:20Z",
       "minNtimeIso": "2023-11-14T22:13:20Z",
       "subsidyBtc": "3.12500000",
       "feesBtc": "0.50000000",
@@ -163,12 +165,12 @@ Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, i
   "registerResponse": {
     "status": "accepted",
     "serverAgent": "ready",
+    "networkMagic": 3652501241,
     "sessionId": 42,
-    "scriptSigBody": "010203",
     "initialTarget": "0000000000000000000000000000000000000000000000000000000000000100",
+    "scriptSigBody": "010203",
     "maxScriptSigLen": 100,
     "rejectReason": "",
-    "networkMagic": 3652501241,
     "_meta": {
       "networkName": "mainnet",
       "networkMagicHex": "0xd9b4bef9",
@@ -199,8 +201,8 @@ Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, i
     "shareId": 84,
     "jobId": "101",
     "status": "accepted",
-    "reason": "valid",
     "blockFound": false,
+    "reason": "valid",
     "_meta": {
       "statusDescription": "Share accepted"
     }

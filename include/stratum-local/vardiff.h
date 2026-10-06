@@ -77,6 +77,7 @@ struct VardiffSessionState {
     double dsps{0.0};
 
     // Cumulative session telemetry
+    uint64_t nominal_hashrate{0};
     uint64_t total_shares_accepted{0};
     uint64_t total_shares_rejected{0};
     double total_difficulty_accepted{0.0};
@@ -93,7 +94,7 @@ public:
     // Initialize session state on worker registration
     VardiffSessionState initSession(
         uint32_t session_id,
-        float nominal_hashrate,
+        uint64_t nominal_hashrate,
         const std::array<uint8_t, 32>& max_target);
 
     // Verify share PoW against current target, previous target (if grace period active), or network target

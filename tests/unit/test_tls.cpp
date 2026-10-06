@@ -122,7 +122,7 @@ void test_tls_server_connection() {
         auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
         auto req = root.initRegisterRequest();
         req.setUserIdentity("tls_miner_01");
-        req.setNominalHashRate(1000e9f);
+        req.setNominalHashRate(1000000000000ULL);
         req.setUserAgent("Bitaxe Supra TLS");
 
         auto words = capnp::messageToFlatArray(reg_msg);

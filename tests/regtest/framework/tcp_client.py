@@ -133,7 +133,7 @@ class StratumLocalTcpClient:
         msg = stratum_capnp.StratumMessage.new_message()
         req = msg.init("registerRequest")
         req.userIdentity = user_identity
-        req.nominalHashRate = nominal_hashrate
+        req.nominalHashRate = int(nominal_hashrate)
         req.userAgent = user_agent if vendor is None else vendor
 
         self.send_frame(msg)
@@ -169,15 +169,16 @@ class StratumLocalTcpClient:
             job = job_msg.miningJob
             self.last_unallocated_reward = job.unallocatedRewardSats
             head = bytes(job.scriptSigHead)
+            ntime_val = job.ntime
             return {
                 "jobId": job.jobId,
-                "cleanJobs": job.cleanJobs,
                 "versionRollingMask": job.versionRollingMask,
                 "version": job.version,
                 "prevHash": bytes(job.prevHash),
                 "prevHashHex": bytes(job.prevHash)[::-1].hex(),
                 "nbits": job.nbits,
-                "minNtime": job.minNtime,
+                "ntime": ntime_val,
+                "minNtime": ntime_val,
                 "height": job.height,
                 "txCount": job.txCount,
                 "feesSats": job.feesSats,
@@ -187,6 +188,8 @@ class StratumLocalTcpClient:
                 "scriptSigHead": head,
                 "scriptSigPrefix": head,
                 "requiredOutputs": [bytes(ro) for ro in job.requiredOutputs],
+                "coinbaseSequence": job.coinbaseSequence,
+                "coinbaseLockTime": job.coinbaseLockTime,
             }
 
     def submit_share(
@@ -237,11 +240,11 @@ class StratumLocalTcpClient:
                     head = bytes(job.scriptSigHead)
                     new_job_received = {
                         "jobId": job.jobId,
-                        "cleanJobs": job.cleanJobs,
                         "version": job.version,
                         "prevHash": bytes(job.prevHash),
                         "nbits": job.nbits,
-                        "minNtime": job.minNtime,
+                        "ntime": job.ntime,
+                        "minNtime": job.ntime,
                         "height": job.height,
                         "merklePath": [bytes(b) for b in job.merklePath],
                         "totalRewardSats": job.totalRewardSats,

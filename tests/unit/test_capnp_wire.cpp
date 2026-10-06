@@ -15,16 +15,16 @@ void test_mining_job_wire_size_and_mtu() {
     auto job = root.initMiningJob();
 
     job.setJobId(1042);
-    job.setCleanJobs(true);
     job.setVersionRollingMask(0x1fffe000); // BIP 320 standard
     job.setVersion(0x20000000);
+    job.setCoinbaseSequence(0xFFFFFFFF);
+    job.setCoinbaseLockTime(0);
     
     // 32-byte prevHash
     std::array<uint8_t, 32> prev_hash = {0xaa, 0xbb, 0xcc};
     job.setPrevHash(::capnp::Data::Reader(prev_hash.data(), prev_hash.size()));
-    
     job.setNbits(0x17058a97);
-    job.setMinNtime(1700000000);
+    job.setNtime(1700000000);
     job.setHeight(840000);
     job.setTxCount(3482);
     job.setFeesSats(50000000);
@@ -70,7 +70,9 @@ void test_mining_job_wire_size_and_mtu() {
     assert(read_root.isMiningJob());
     auto read_job = read_root.getMiningJob();
     assert(read_job.getJobId() == 1042);
-    assert(read_job.getCleanJobs() == true);
+    assert(read_job.getCoinbaseSequence() == 0xFFFFFFFF);
+    assert(read_job.getCoinbaseLockTime() == 0);
+    assert(read_job.getNtime() == 1700000000);
     assert(read_job.getHeight() == 840000);
     assert(read_job.getTxCount() == 3482);
     assert(read_job.getFeesSats() == 50000000);
@@ -92,8 +94,8 @@ void test_register_and_share_cycle() {
         auto root = msg.initRoot<stratum::capnp::StratumMessage>();
         auto req = root.initRegisterRequest();
         req.setUserIdentity("axe-worker-01");
-        req.setNominalHashRate(500e9f); // 500 GH/s
         req.setUserAgent("Bitaxe Ultra");
+        req.setNominalHashRate(500000000000ULL); // 500 GH/s in H/s
 
         auto words = capnp::messageToFlatArray(msg);
         ::capnp::FlatArrayMessageReader reader(words);
@@ -102,6 +104,7 @@ void test_register_and_share_cycle() {
         auto r = read_root.getRegisterRequest();
         assert(r.getUserIdentity() == "axe-worker-01");
         assert(r.getUserAgent() == "Bitaxe Ultra");
+        assert(r.getNominalHashRate() == 500000000000ULL);
     }
 
     // 2. RegisterResponse
@@ -111,6 +114,7 @@ void test_register_and_share_cycle() {
         auto resp = root.initRegisterResponse();
         resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
         resp.setServerAgent("stratum-locald/0.1.0");
+        resp.setNetworkMagic(0xD9B4BEF9);
         resp.setSessionId(42);
         
         // 1-byte assigned prefix (LEB128 for first worker: 0x01)
@@ -122,7 +126,6 @@ void test_register_and_share_cycle() {
         resp.setInitialTarget(::capnp::Data::Reader(target.data(), target.size()));
         resp.setMaxScriptSigLen(100);
         resp.setRejectReason("");
-        resp.setNetworkMagic(0xD9B4BEF9);
 
         auto words = capnp::messageToFlatArray(msg);
         ::capnp::FlatArrayMessageReader reader(words);
@@ -133,6 +136,7 @@ void test_register_and_share_cycle() {
         assert(r.getServerAgent() == "stratum-locald/0.1.0");
         assert(r.getSessionId() == 42);
         assert(r.getScriptSigBody().size() == 1);
+        assert(r.getMaxScriptSigLen() == 100);
         assert(r.getNetworkMagic() == 0xD9B4BEF9);
     }
 
@@ -158,6 +162,29 @@ void test_register_and_share_cycle() {
         assert(s.getShareId() == 7);
         assert(s.getNonce() == 0x12345678);
         assert(s.getScriptSigTail().size() == 4);
+    }
+
+    // 4. ShareResponse Roundtrip
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+        auto resp = root.initShareResponse();
+        resp.setShareId(7);
+        resp.setJobId(1042);
+        resp.setStatus(stratum::capnp::ShareStatus::ACCEPTED);
+        resp.setBlockFound(true);
+        resp.setReason("valid");
+
+        auto words = capnp::messageToFlatArray(msg);
+        ::capnp::FlatArrayMessageReader reader(words);
+        auto read_root = reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(read_root.isShareResponse());
+        auto sr = read_root.getShareResponse();
+        assert(sr.getShareId() == 7);
+        assert(sr.getJobId() == 1042);
+        assert(sr.getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
+        assert(sr.getBlockFound() == true);
+        assert(sr.getReason() == "valid");
     }
 
     std::cout << "  -> Registration and Share cycle roundtrip serialization passed!" << std::endl;

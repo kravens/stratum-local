@@ -412,12 +412,12 @@ kj::Promise<void> StratumWsServer::handleRegister(
 
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
     resp.setServerAgent("stratum-locald/0.1.0");
+    resp.setNetworkMagic(m_network_magic);
     resp.setSessionId(session->session_id);
-    resp.setScriptSigBody(capnp::Data::Reader(session->script_sig_body.data(), session->script_sig_body.size()));
     resp.setInitialTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
+    resp.setScriptSigBody(capnp::Data::Reader(session->script_sig_body.data(), session->script_sig_body.size()));
     resp.setMaxScriptSigLen(100);
     resp.setRejectReason("");
-    resp.setNetworkMagic(m_network_magic);
 
     auto flat = capnp::messageToFlatArray(msg);
     auto send_resp = ws.send(flat.asBytes()).attach(kj::mv(flat));
@@ -452,12 +452,12 @@ kj::Promise<void> StratumWsServer::handleRegisterJson(
 
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
     resp.setServerAgent("stratum-locald/0.1.0");
+    resp.setNetworkMagic(m_network_magic);
     resp.setSessionId(session->session_id);
-    resp.setScriptSigBody(capnp::Data::Reader(session->script_sig_body.data(), session->script_sig_body.size()));
     resp.setInitialTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
+    resp.setScriptSigBody(capnp::Data::Reader(session->script_sig_body.data(), session->script_sig_body.size()));
     resp.setMaxScriptSigLen(100);
     resp.setRejectReason("");
-    resp.setNetworkMagic(m_network_magic);
 
     kj::String base_json = m_json_transcoder.encodeMessage(root.asReader());
     std::string enriched_json = m_meta_enricher.enrichMessage(root.asReader(), std::string(base_json.cStr(), base_json.size()));
@@ -503,8 +503,8 @@ kj::Promise<void> StratumWsServer::handleSubmitShare(
     resp.setShareId(share.getShareId());
     resp.setJobId(share.getJobId());
     resp.setStatus(accepted ? stratum::capnp::ShareStatus::ACCEPTED : stratum::capnp::ShareStatus::LOW_DIFFICULTY);
-    resp.setReason(accepted ? "valid-share" : "low-difficulty");
     resp.setBlockFound(block_found);
+    resp.setReason(accepted ? "valid-share" : "low-difficulty");
 
     auto flat = capnp::messageToFlatArray(msg);
     return ws.send(flat.asBytes()).attach(kj::mv(flat));
@@ -536,8 +536,8 @@ kj::Promise<void> StratumWsServer::handleSubmitShareJson(
     resp.setShareId(share.getShareId());
     resp.setJobId(share.getJobId());
     resp.setStatus(accepted ? stratum::capnp::ShareStatus::ACCEPTED : stratum::capnp::ShareStatus::LOW_DIFFICULTY);
-    resp.setReason(accepted ? "valid-share" : "low-difficulty");
     resp.setBlockFound(block_found);
+    resp.setReason(accepted ? "valid-share" : "low-difficulty");
 
     kj::String base_json = m_json_transcoder.encodeMessage(root.asReader());
     std::string enriched_json = m_meta_enricher.enrichShareResponseJson(

@@ -149,7 +149,7 @@ def run_test():
         reg_payload = json.dumps({
             "registerRequest": {
                 "userIdentity": "dashboard-observer-01",
-                "nominalHashRate": 1000000000.0,
+                "nominalHashRate": 1000000000,
                 "userAgent": "WebDashboard"
             }
         })
@@ -186,9 +186,9 @@ def run_test():
         assert "miningJob" in tip_update_json, f"Expected pushed miningJob on tip update, got: {tip_update_raw}"
         pushed_job = tip_update_json["miningJob"]
         assert pushed_job["height"] == 103, f"Expected height 103 on new tip, got {pushed_job['height']}"
-        assert pushed_job["cleanJobs"] is True, "Expected cleanJobs=true on new tip"
+        assert "ntime" in pushed_job, f"Expected ntime in pushed job, got: {pushed_job}"
         assert "_meta" in pushed_job
-        log_pass(f"JSON WebSocket: real-time tip update pushed (height={pushed_job['height']}, cleanJobs={pushed_job['cleanJobs']})")
+        log_pass(f"JSON WebSocket: real-time tip update pushed (height={pushed_job['height']}, prevHash={pushed_job['_meta']['blockHash'][:16]}...)")
 
         ws_client.close()
 

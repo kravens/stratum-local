@@ -83,11 +83,10 @@ void test_multicast_send_receive_roundtrip() {
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
     auto mjob = root.initMiningJob();
     mjob.setJobId(4242);
-    mjob.setCleanJobs(true);
     mjob.setHeight(850000);
     mjob.setVersion(0x20000000);
     mjob.setNbits(0x1803a30c);
-    mjob.setMinNtime(1700000000);
+    mjob.setNtime(1700000000);
 
     std::array<uint8_t, 32> dummy_prev_hash{};
     dummy_prev_hash.fill(0x5a);
@@ -116,11 +115,10 @@ void test_multicast_send_receive_roundtrip() {
     auto rx_job = rx_root.getMiningJob();
 
     assert(rx_job.getJobId() == 4242);
-    assert(rx_job.getCleanJobs() == true);
     assert(rx_job.getHeight() == 850000);
     assert(rx_job.getVersion() == 0x20000000);
     assert(rx_job.getNbits() == 0x1803a30c);
-    assert(rx_job.getMinNtime() == 1700000000);
+    assert(rx_job.getNtime() == 1700000000);
     auto rx_prev = rx_job.getPrevHash();
     assert(rx_prev.size() == 32);
     assert(std::memcmp(rx_prev.begin(), dummy_prev_hash.data(), 32) == 0);

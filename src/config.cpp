@@ -571,6 +571,11 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                     config.tcp_port = static_cast<uint16_t>(std::stoi(raw_val));
                 } else if (norm == "valcachesize") {
                     config.val_cache_size = static_cast<size_t>(std::stoul(raw_val));
+                } else if (norm == "templateexpiry" || norm == "templateexpiryseconds" || norm == "template_expiry") {
+                    uint32_t val = static_cast<uint32_t>(std::stoul(raw_val));
+                    if (val >= 10 && val <= 3600) {
+                        config.template_expiry_seconds = val;
+                    }
                 } else if (norm == "allowunallocated" || norm == "allowunallocatedfunds") {
                     bool b = true;
                     parse_bool_val(raw_val, b);
@@ -718,6 +723,14 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
         } else if (norm == "valcachesize") {
             std::string val;
             if (get_val(val)) config.val_cache_size = static_cast<size_t>(std::stoul(val));
+        } else if (norm == "templateexpiry" || norm == "templateexpiryseconds" || norm == "template_expiry") {
+            std::string val;
+            if (get_val(val)) {
+                uint32_t v = static_cast<uint32_t>(std::stoul(val));
+                if (v >= 10 && v <= 3600) {
+                    config.template_expiry_seconds = v;
+                }
+            }
         } else if (norm == "allowunallocatedfunds" || norm == "allowunallocated") {
             config.disallow_unallocated_funds = false;
         } else if (norm == "disallowunallocatedfunds" || norm == "disallowunallocated") {

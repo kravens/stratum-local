@@ -35,7 +35,7 @@ This document provides a translation reference for developers implementing proxy
 | Stratum Local Field | Type | Stratum V1 Equivalent | Stratum V2 Equivalent | Conversion / Semantic Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | `userIdentity` | `Text` | `params[0]` in `mining.authorize` | `OpenStandardMiningChannel.user_identity` | Worker account name or local identifier (e.g. `"axe01"`). |
-| `nominalHashRate` | `Float32` | *None* (server estimates via vardiff) | `OpenStandardMiningChannel.nominal_hash_rate` | Device hashrate in Hashes/sec. Translators bridging to SV1 consume this locally to set an appropriate initial diff. |
+| `nominalHashRate` | `UInt64` | *None* (server estimates via vardiff) | `OpenStandardMiningChannel.nominal_hash_rate` | Device hashrate in Hashes/sec (`UInt64`). Translators bridging to SV1 consume this locally to set an appropriate initial diff. |
 | `userAgent` | `Text` | `params[1]` in `mining.subscribe` | `SetupConnection.vendor` | Firmware and hardware banner formatted per BIP 14 (e.g. `"ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)"`). |
 
 #### `RegisterResponse` (Server $\rightarrow$ Miner)
@@ -44,26 +44,33 @@ This document provides a translation reference for developers implementing proxy
 | :--- | :--- | :--- | :--- | :--- |
 | `status` | `RegisterStatus` | JSON-RPC error response | `OpenStandardMiningChannelSuccess` / `Error` | Handshake outcome (`accepted`, `unauthorized`, `rejected`). |
 | `serverAgent` | `Text` | Server response string | `SetupConnectionSuccess.flags` | Server banner (e.g. `"stratum-locald/0.1.0"`). |
-| `sessionId` | `UInt32` | `result[0][0][1]` in `mining.subscribe` | `channel_id` | Connection/session tracking identifier. |
-| `scriptSigBody` | `Data` | `extranonce1` (hex string in `result[1]`) | `extranonce_prefix` | Unique device partition in coinbase `scriptSig`. Guarantees non-overlapping search spaces across fleet. |
-| `initialTarget` | `Data` (32B LE) | Initial `mining.set_difficulty` | `SetTarget.max_target` | Initial difficulty target (see [Section 4.2](#42-difficulty-target-conversion) for conversion). |
-| `maxScriptSigLen` | `UInt8` | *Implicit* (typically 100 bytes) | *Implicit* | Total scriptSig byte ceiling (BIP 34 standardness). Defaults to `100`. |
-| `rejectReason` | `Text` | JSON-RPC error `message` | `error_code` string | Diagnostic string explaining rejection when `status != accepted`. |
 | `networkMagic` | `UInt32` | *None* (out-of-band network config) | *None* | 4-byte Bitcoin P2P message start in consensus wire order (`0xD9B4BEF9` = mainnet). |
+| `sessionId` | `UInt32` | `result[0][0][1]` in `mining.subscribe` | `channel_id` | Connection/session tracking identifier. |
+| `initialTarget` | `Data` (32B LE) | Initial `mining.set_difficulty` | `SetTarget.max_target` | Initial difficulty target (see [Section 4.2](#42-difficulty-target-conversion) for conversion). |
+| `scriptSigBody` | `Data` | `extranonce1` (hex string in `result[1]`) | `extranonce_prefix` | Unique device partition in coinbase `scriptSig`. Guarantees non-overlapping search spaces across fleet. |
+| `maxScriptSigLen` | `UInt8` | *Implicit* (typically 100 bytes) | *Implicit* | Total scriptSig byte ceiling (BIP 34 standardness). Zero wire default; servers provide explicit limit (e.g. `100`). |
+| `rejectReason` | `Text` | JSON-RPC error `message` | `error_code` string | Diagnostic string explaining rejection when `status != accepted`. |
 
 ---
 
 ### 3.2 Work Distribution (`MiningJob`)
 
+Work invalidation is governed strictly by Bitcoin consensus (`prevHash`):
+* **New Tip (`prevHash` changes):** When a new block is mined on the network, the companion daemon receives a new template with a different `prevHash`. The miner MUST drop its ASIC pipeline and switch immediately; older jobs referencing the prior tip are consensus-invalid and rejected with `ShareStatus.staleShare` (`"stale-prevhash"`).
+* **Template Refresh (same `prevHash`):** When mempool transactions or fee distributions change within the same block height, the daemon broadcasts a refreshed template sharing the active `prevHash`. Existing jobs remain consensus-valid; miners may finish rolling nonces or transition smoothly without discarding valid work.
+
+The legacy `cleanJobs` / `flushWork` flag has been removed.
+
 | Stratum Local Field | Type | Stratum V1 Equivalent | Stratum V2 Equivalent | Conversion / Semantic Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | `jobId` | `UInt64` | `params[0]` (`job_id` string) in `mining.notify` | `NewExtendedMiningJob.job_id` | Monotonic job sequence ID. Translators to SV1 convert between integer and hex string. |
-| `cleanJobs` | `Bool` | `params[8]` (`clean_jobs` bool) in `mining.notify` | `clean_jobs` flag | `true` = new chain tip; flush queue immediately. `false` = fee update; finish current nonce slice. |
 | `versionRollingMask` | `UInt32` | `version_rolling.mask` in `mining.configure` | `version_rolling_allowed_bits` | Permitted version roll bits (default `0x1fffe000` for BIP 320 Overt AsicBoost). |
 | `version` | `UInt32` | `params[5]` (`version` hex) in `mining.notify` | `version` | Base block header version (4 bytes, little-endian). |
-| `prevHash` | `Data` (32B LE) | `params[1]` (`prevhash` hex) in `mining.notify` | `prev_hash` (32 bytes) | Consensus wire order (LE). In SV1, pools transmit 8 32-bit big-endian words (see [Section 4.1](#41-byte-ordering-hash-reversal)). |
+| `coinbaseSequence` | `UInt32` | Sequence in `coinb2` (4 bytes LE) | Suffix sequence | Consensus `nSequence` field of the coinbase input (default `0xFFFFFFFF`). |
+| `coinbaseLockTime` | `UInt32` | Locktime in `coinb2` (4 bytes LE) | Suffix locktime | Consensus `nLockTime` field of the coinbase transaction (default `0`). |
+| `prevHash` | `Data` (32B LE) | `params[1]` (`prevhash` hex) in `mining.notify` | `prev_hash` (32 bytes) | Consensus wire order (LE). In SV1, pools transmit 8 32-bit big-endian words (see [Section 4.1](#41-byte-ordering-hash-reversal)). Governs consensus work invalidation. |
 | `nbits` | `UInt32` | `params[6]` (`nbits` hex) in `mining.notify` | `nbits` | Network difficulty target in compact format (4 bytes, little-endian). |
-| `minNtime` | `UInt32` | `params[7]` (`ntime` hex) in `mining.notify` | `min_ntime` | Minimum allowable timestamp (unix epoch seconds). |
+| `ntime` | `UInt32` | `params[7]` (`ntime` hex) in `mining.notify` | `min_ntime` / `ntime` | Candidate block header timestamp (unix epoch seconds). |
 | `height` | `UInt32` | *None* (embedded in `coinb1`) | *None* / out-of-band | Candidate block height being mined. |
 | `txCount` | `UInt32` | *None* | `tx_count` (in JDP) | Total transaction count included in candidate block. |
 | `feesSats` | `UInt64` | *None* | *None* | Total transaction fees in candidate block (satoshis). |
@@ -96,8 +103,8 @@ This document provides a translation reference for developers implementing proxy
 | `shareId` | `UInt32` | JSON-RPC `id` | `sequence_number` | Echoes `SubmitShare.shareId`. |
 | `jobId` | `UInt64` | *Implicit* | `job_id` | Echoes `SubmitShare.jobId`. |
 | `status` | `ShareStatus` | `result: true` or error code | `SubmitSharesSuccess` / `Error` | Status enum (`accepted`, `staleShare`, etc.; see [Section 4.4](#44-share-status-mapping)). |
-| `reason` | `Text` | JSON-RPC error `message` | `error_code` string | Diagnostic string on rejection (empty on accept). |
 | `blockFound` | `Bool` | *None* (inferred if share meets net target) | *None* | `true` if share met network `nBits` and was relayed as a valid block. |
+| `reason` | `Text` | JSON-RPC error `message` | `error_code` string | Diagnostic string on rejection (empty on accept). |
 
 ---
 
@@ -181,10 +188,10 @@ When an intermediary bridge consumes an SV1 pool job and serves Stratum Local mi
 | Stratum Local `ShareStatus` | Stratum V1 JSON-RPC | Stratum V2 Wire Code | Meaning |
 | :--- | :--- | :--- | :--- |
 | `accepted` (`0`) | `result: true` | `SubmitSharesSuccess` | Share satisfies worker difficulty; accepted for accounting. |
-| `staleShare` (`1`) | Error `21` (`"Job not found / Stale"`) | `"stale-share"` | Template replaced by a clean job or newer block tip. |
+| `staleShare` (`1`) | Error `21` (`"Job not found / Stale"`) | `"stale-share"` | Candidate block header `prevHash` is superseded by a newer block tip (`"stale-prevhash"`) or expired job. |
 | `duplicateShare` (`2`) | Error `22` (`"Duplicate share"`) | `"duplicate-share"` | Exact nonce and rolled slice already recorded. |
 | `lowDifficulty` (`3`) | Error `23` (`"Low difficulty share"`) | `"difficulty-too-low"` | Share PoW does not satisfy worker's target. |
 | `invalidCoinbase` (`4`) | Error `20` (`"Other/Unknown"`) | `"invalid-coinbase"` | Coinbase exceeds reward, fails BIP 34, or breaks consensus. |
 | `invalidVersion` (`5`) | Rejection (`"Invalid version bits"`) | `"invalid-version"` | Version roll modifies bits outside `versionRollingMask`. |
-| `invalidTime` (`6`) | Error `20` / Rejection | `"invalid-time"` | Header timestamp is older than `minNtime` or too far ahead. |
+| `invalidTime` (`6`) | Error `20` / Rejection | `"invalid-time"` | Header timestamp is older than template `ntime` or exceeds maximum forward skew. |
 | `otherError` (`7`) | Error `20` (`"Other/Unknown"`) | Generic error string | Unspecified daemon or upstream validation failure. |

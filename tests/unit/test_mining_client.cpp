@@ -45,7 +45,7 @@ protected:
         hdr[3] = 0x20;
         // prevHash = 0xaa...
         std::memset(hdr + 4, 0xaa, 32);
-        // minNtime = 1700000000 = 0x6553f100
+        // ntime = 1700000000 = 0x6553f100
         hdr[68] = 0x00; hdr[69] = 0xf1; hdr[70] = 0x53; hdr[71] = 0x65;
         // nbits = 0x17058a97
         hdr[72] = 0x97; hdr[73] = 0x8a; hdr[74] = 0x05; hdr[75] = 0x17;
@@ -202,11 +202,21 @@ void test_mining_client_ipc_flow() {
     assert(check_res.valid);
     std::cout << "  [PASS] checkBlock(checkPow = false) verified candidate block." << std::endl;
 
-    // Verify submitSolution (auto-relay)
+    // Verify submitSolution (auto-relay) with valid job_id
     std::vector<uint8_t> dummy_coinbase(50, 0x99);
-    bool submit_res = client.submitSolution(job.version, job.min_ntime, 0x12345678, dummy_coinbase);
+    bool submit_res = client.submitSolution(job.job_id, job.version, job.ntime, 0x12345678, dummy_coinbase);
     assert(submit_res);
-    std::cout << "  [PASS] submitSolution() returned success." << std::endl;
+    std::cout << "  [PASS] submitSolution(job_id) returned success." << std::endl;
+
+    // Verify submitSolution with non-existent job_id fails safely
+    bool invalid_res = client.submitSolution(999999, job.version, job.ntime, 0x12345678, dummy_coinbase);
+    assert(!invalid_res);
+    std::cout << "  [PASS] submitSolution with unknown job_id rejected cleanly." << std::endl;
+
+    // Verify retainTemplates
+    client.retainTemplates({job.job_id});
+    assert(client.submitSolution(job.job_id, job.version, job.ntime, 0x12345678, dummy_coinbase));
+    std::cout << "  [PASS] retainTemplates preserved valid template capability." << std::endl;
 
     client.disconnect();
     assert(!client.isConnected());

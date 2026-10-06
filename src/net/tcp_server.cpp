@@ -211,7 +211,7 @@ kj::Promise<void> StratumTcpServer::handleRegister(
 
     SL_LOG_INFO("[CLIENT REGISTER] ID=" << session->session_id
                 << " user=" << session->user_identity
-                << " nominal=" << (session->nominal_hash_rate / 1e9f) << " GH/s"
+                << " nominal=" << (static_cast<double>(session->nominal_hash_rate) / 1e9) << " GH/s"
                 << " agent=" << session->user_agent
                 << " initial_diff=" << format_difficulty(vardiff ? session->vardiff_state.current_difficulty : 1.0));
 
@@ -222,12 +222,12 @@ kj::Promise<void> StratumTcpServer::handleRegister(
 
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
     resp.setServerAgent("stratum-locald/0.1.0");
+    resp.setNetworkMagic(m_network_magic);
     resp.setSessionId(session->session_id);
-    resp.setScriptSigBody(capnp::Data::Reader(session->script_sig_body.data(), session->script_sig_body.size()));
     resp.setInitialTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
+    resp.setScriptSigBody(capnp::Data::Reader(session->script_sig_body.data(), session->script_sig_body.size()));
     resp.setMaxScriptSigLen(100);
     resp.setRejectReason("");
-    resp.setNetworkMagic(m_network_magic);
 
     auto send_resp = writeFrame(stream, msg);
 
@@ -269,8 +269,8 @@ kj::Promise<void> StratumTcpServer::handleSubmitShare(
             resp.setShareId(share_id);
             resp.setJobId(job_id);
             resp.setStatus(result.status);
-            resp.setReason(result.reason);
             resp.setBlockFound(result.block_found);
+            resp.setReason(result.reason);
             return writeFrame(stream, resp_msg);
         });
     }
@@ -282,8 +282,8 @@ kj::Promise<void> StratumTcpServer::handleSubmitShare(
     resp.setShareId(share.getShareId());
     resp.setJobId(share.getJobId());
     resp.setStatus(result.status);
-    resp.setReason(result.reason);
     resp.setBlockFound(result.block_found);
+    resp.setReason(result.reason);
 
     return writeFrame(stream, msg);
 }
@@ -336,7 +336,7 @@ StratumTcpServer::MiningStats StratumTcpServer::getMiningStats() const {
         (void)sid;
         if (m_vardiff) {
             stats.estimated_hashrate_h_s += m_vardiff->getEstimatedHashrate(session->vardiff_state);
-        } else if (session->nominal_hash_rate > 0.0f) {
+        } else if (session->nominal_hash_rate > 0) {
             stats.estimated_hashrate_h_s += static_cast<double>(session->nominal_hash_rate);
         }
     }

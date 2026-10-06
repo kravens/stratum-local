@@ -42,7 +42,7 @@ void test_websocket_session_lifecycle() {
         auto reg_root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
         auto reg_req = reg_root.initRegisterRequest();
         reg_req.setUserIdentity("axe-worker-01");
-        reg_req.setNominalHashRate(500e9f); // 500 GH/s
+        reg_req.setNominalHashRate(500000000000ULL); // 500 GH/s in H/s
         reg_req.setUserAgent("Bitaxe Ultra");
 
         auto flat_reg = capnp::messageToFlatArray(reg_msg);

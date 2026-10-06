@@ -222,8 +222,10 @@ std::string MetaEnricher::enrichMiningJobJson(const stratum::capnp::MiningJob::R
     snprintf(m_hex, sizeof(m_hex), "0x%08x", job.getVersionRollingMask());
     meta << ",\"versionRollingMaskHex\":\"" << m_hex << "\"";
 
-    // minNtimeIso
-    meta << ",\"minNtimeIso\":\"" << formatIsoTimestamp(job.getMinNtime()) << "\"";
+    // ntimeIso / minNtimeIso
+    std::string ntime_iso = formatIsoTimestamp(job.getNtime());
+    meta << ",\"ntimeIso\":\"" << ntime_iso << "\"";
+    meta << ",\"minNtimeIso\":\"" << ntime_iso << "\"";
 
     // totalRewardBtc
     meta << ",\"totalRewardBtc\":\"" << formatBtcAmount(job.getTotalRewardSats()) << "\"";

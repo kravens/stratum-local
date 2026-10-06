@@ -104,7 +104,8 @@ void MiningClient::disconnect() {
     m_connected.store(false);
     m_have_mining.store(false);
     m_has_template.store(false);
-    m_current_template = nullptr;
+    m_templates.clear();
+    m_latest_job_id = 0;
     m_mining = nullptr;
     m_exec_thread = nullptr;
     m_callback_thread = nullptr;
@@ -173,11 +174,13 @@ std::optional<MiningJobData> MiningClient::createNewBlock() {
         opts.setUseMempool(true);
 
         auto resp = req.send().wait(ws);
-        m_current_template = resp.getResult();
+        auto tpl = resp.getResult();
+        uint64_t job_id = m_next_job_id.fetch_add(1);
+        m_templates.insert_or_assign(job_id, tpl);
+        m_latest_job_id = job_id;
         m_has_template.store(true);
 
-        uint64_t job_id = m_next_job_id.fetch_add(1);
-        return extractJobData(m_current_template, job_id);
+        return extractJobData(tpl, job_id);
     } catch (const kj::Exception&) {
         disconnect();
         return std::nullopt;
@@ -190,8 +193,13 @@ std::optional<MiningJobData> MiningClient::waitNext(double timeout_seconds, int6
     }
 
     try {
+        auto it = m_templates.find(m_latest_job_id);
+        if (it == m_templates.end()) {
+            return createNewBlock();
+        }
+
         auto& ws = m_rpc_client->getWaitScope();
-        auto req = m_current_template.waitNextRequest();
+        auto req = it->second.waitNextRequest();
         fillContext(req.initContext());
 
         auto opts = req.initOptions();
@@ -202,11 +210,13 @@ std::optional<MiningJobData> MiningClient::waitNext(double timeout_seconds, int6
         if (!resp.hasResult()) {
             return std::nullopt;
         }
-        m_current_template = resp.getResult();
+        auto tpl = resp.getResult();
+        uint64_t job_id = m_next_job_id.fetch_add(1);
+        m_templates.insert_or_assign(job_id, tpl);
+        m_latest_job_id = job_id;
         m_has_template.store(true);
 
-        uint64_t job_id = m_next_job_id.fetch_add(1);
-        return extractJobData(m_current_template, job_id);
+        return extractJobData(tpl, job_id);
     } catch (const kj::Exception& e) {
         SL_LOG_ERROR("[IPC ERROR] waitNext: " << e.getDescription().cStr());
         disconnect();
@@ -220,10 +230,13 @@ void MiningClient::interruptWait() {
     }
 
     try {
-        auto req = m_current_template.interruptWaitRequest();
-        // interruptWait is non-blocking / void without context
-        auto promise = req.send();
-        (void)promise;
+        auto it = m_templates.find(m_latest_job_id);
+        if (it != m_templates.end()) {
+            auto req = it->second.interruptWaitRequest();
+            // interruptWait is non-blocking / void without context
+            auto promise = req.send();
+            (void)promise;
+        }
     } catch (const kj::Exception&) {
         // Stale template cancellation failure is non-fatal
     }
@@ -255,14 +268,26 @@ CheckBlockResult MiningClient::checkBlock(const std::vector<uint8_t>& raw_block,
     }
 }
 
-bool MiningClient::submitSolution(uint32_t version, uint32_t timestamp, uint32_t nonce, const std::vector<uint8_t>& coinbase_tx) {
-    if (!m_has_template.load()) {
+bool MiningClient::submitSolution(uint64_t job_id, uint32_t version, uint32_t timestamp, uint32_t nonce, const std::vector<uint8_t>& coinbase_tx) {
+    auto it = m_templates.find(job_id);
+    if (it == m_templates.end()) {
+        // Fallback to latest active template if exact job was cleared by an IPC reconnection
+        if (m_latest_job_id != 0) {
+            it = m_templates.find(m_latest_job_id);
+            if (it != m_templates.end()) {
+                SL_LOG_INFO("[IPC] Template for job " << job_id << " not in active cache (reconnect fallback); trying latest template " << m_latest_job_id);
+            }
+        }
+    }
+
+    if (it == m_templates.end()) {
+        SL_LOG_WARN("[IPC] Cannot submit solution: no active template found for job " << job_id);
         return false;
     }
 
     try {
         auto& ws = m_rpc_client->getWaitScope();
-        auto req = m_current_template.submitSolutionRequest();
+        auto req = it->second.submitSolutionRequest();
         fillContext(req.initContext());
 
         req.setVersion(version);
@@ -272,8 +297,27 @@ bool MiningClient::submitSolution(uint32_t version, uint32_t timestamp, uint32_t
 
         auto resp = req.send().wait(ws);
         return resp.getResult();
-    } catch (const kj::Exception&) {
+    } catch (const kj::Exception& e) {
+        SL_LOG_ERROR("[IPC ERROR] submitSolution for job " << job_id << " failed: " << e.getDescription().cStr());
         return false;
+    }
+}
+
+void MiningClient::retainTemplates(const std::unordered_set<uint64_t>& keep_job_ids) {
+    for (auto it = m_templates.begin(); it != m_templates.end();) {
+        // Always retain latest template so waitNext can continue waiting
+        if (it->first == m_latest_job_id) {
+            ++it;
+            continue;
+        }
+        if (keep_job_ids.find(it->first) == keep_job_ids.end()) {
+            it = m_templates.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (m_templates.empty()) {
+        m_has_template.store(false);
     }
 }
 
@@ -282,7 +326,6 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
 
     MiningJobData job;
     job.job_id = job_id;
-    job.clean_jobs = true;
 
     // 1. Extract block header parameters (80 bytes)
     {
@@ -296,7 +339,7 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
             job.version = readU32LE(p + 0);
             std::memcpy(job.prev_hash.data(), p + 4, 32);
             // p + 36 is merkle root (computed downstream by miner)
-            job.min_ntime = readU32LE(p + 68);
+            job.ntime = readU32LE(p + 68);
             job.nbits = readU32LE(p + 72);
         }
     }
@@ -307,6 +350,9 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
         fillContext(req.initContext());
         auto resp = req.send().wait(ws);
         auto cb = resp.getResult();
+
+        job.coinbase_sequence = cb.getSequence();
+        job.coinbase_lock_time = cb.getLockTime();
 
         auto script_sig = cb.getScriptSigPrefix();
         job.script_sig_head.assign(script_sig.begin(), script_sig.end());

@@ -89,12 +89,13 @@ def main():
 
     job_body = {
         "jobId": "1",
-        "cleanJobs": True,
-        "version": version,
         "versionRollingMask": version_mask,
+        "version": version,
+        "coinbaseSequence": 4294967295,
+        "coinbaseLockTime": 0,
         "prevHash": prev_hash_wire,
         "nbits": nbits,
-        "minNtime": gbt["mintime"],
+        "ntime": gbt.get("curtime", gbt["mintime"]),
         "height": gbt["height"],
         "txCount": 1 + len(gbt.get("transactions", [])),
         "feesSats": str(sum(tx.get("fee", 0) for tx in gbt.get("transactions", []))),

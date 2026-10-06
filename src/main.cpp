@@ -43,6 +43,7 @@ struct ValidationTask {
 };
 
 struct SubmissionTask {
+    uint64_t job_id{0};
     uint32_t height{0};
     uint32_t version{0};
     uint32_t timestamp{0};
@@ -59,30 +60,37 @@ std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
     auto mjob = root.initMiningJob();
 
+    // --- 1. Job Control & Dispatch ---
     mjob.setJobId(job.job_id);
-    mjob.setCleanJobs(job.clean_jobs);
     mjob.setVersionRollingMask(0x1fffe000);
-    mjob.setVersion(job.version);
-    mjob.setPrevHash(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.prev_hash.data()), 32));
-    mjob.setNbits(job.nbits);
-    mjob.setMinNtime(job.min_ntime);
-    mjob.setHeight(job.height);
-    mjob.setTxCount(job.tx_count);
-    mjob.setFeesSats(job.fees_sats);
-    mjob.setTotalRewardSats(job.total_reward_sats);
-    mjob.setUnallocatedRewardSats(static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0));
 
+    // --- 2. Candidate Coinbase Assembly (Leaf 0) ---
     mjob.setScriptSigHead(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.script_sig_head.data()), job.script_sig_head.size()));
-
+    mjob.setCoinbaseSequence(job.coinbase_sequence);
     auto req_outs = mjob.initRequiredOutputs(static_cast<uint32_t>(job.required_outputs.size()));
     for (size_t i = 0; i < job.required_outputs.size(); ++i) {
         req_outs.set(static_cast<uint32_t>(i), kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.required_outputs[i].data()), job.required_outputs[i].size()));
     }
+    mjob.setCoinbaseLockTime(job.coinbase_lock_time);
 
+    // --- 3. Merkle Root Construction ---
     auto merkle_path = mjob.initMerklePath(static_cast<uint32_t>(job.merkle_path.size()));
     for (size_t i = 0; i < job.merkle_path.size(); ++i) {
         merkle_path.set(static_cast<uint32_t>(i), kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.merkle_path[i].data()), 32));
     }
+
+    // --- 4. Block Header Consensus Fields (80-Byte Block Header) ---
+    mjob.setVersion(job.version);
+    mjob.setPrevHash(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.prev_hash.data()), 32));
+    mjob.setNtime(job.ntime);
+    mjob.setNbits(job.nbits);
+
+    // --- 5. Block Template Telemetry & Reward Accounting ---
+    mjob.setHeight(job.height);
+    mjob.setTotalRewardSats(job.total_reward_sats);
+    mjob.setFeesSats(job.fees_sats);
+    mjob.setUnallocatedRewardSats(static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0));
+    mjob.setTxCount(job.tx_count);
 
     auto flat = capnp::messageToFlatArray(msg);
     auto bytes = flat.asBytes();
@@ -185,6 +193,7 @@ int main(int argc, char* argv[]) {
             std::cout << "  UDP Multicast             : DISABLED" << std::endl;
         }
         std::cout << "  Bitcoin Core IPC          : " << config.socket_path << std::endl;
+        std::cout << "  Template Expiry Window    : " << config.template_expiry_seconds << "s (same-tip lifetime)" << std::endl;
         std::cout << "  Validation Cache Capacity : " << config.val_cache_size << " scripts (LRU)" << std::endl;
         std::cout << "  Unallocated Funds         : " << (config.disallow_unallocated_funds ? "DISALLOWED (shares leaving unallocated funds rejected)" : "ALLOWED (unallocated funds permitted)") << std::endl;
         if (!config.graffiti.empty()) {
@@ -236,6 +245,7 @@ int main(int argc, char* argv[]) {
 
     std::mutex jobs_mutex;
     std::map<uint64_t, stratum_local::MiningJobData> active_jobs;
+    std::array<uint8_t, 32> active_tip_prev_hash{};
 
     std::mutex val_mutex;
     stratum_local::LruCache<std::string, stratum_local::ScriptValidationEntry> val_cache(config.val_cache_size);
@@ -269,6 +279,9 @@ int main(int argc, char* argv[]) {
             if (it == active_jobs.end()) {
                 return reject_share(stratum::capnp::ShareStatus::STALE_SHARE, "stale-job");
             }
+            if (it->second.prev_hash != active_tip_prev_hash) {
+                return reject_share(stratum::capnp::ShareStatus::STALE_SHARE, "stale-prevhash");
+            }
             job = it->second;
         }
 
@@ -287,7 +300,7 @@ int main(int argc, char* argv[]) {
 
         // 3. nTime Bounds Check
         uint32_t now = static_cast<uint32_t>(time(nullptr));
-        if (share.getNtime() < job.min_ntime) {
+        if (share.getNtime() < job.ntime) {
             return reject_share(stratum::capnp::ShareStatus::INVALID_TIME, "time-too-old");
         }
         if (share.getNtime() > now + 7200) {
@@ -485,6 +498,7 @@ int main(int argc, char* argv[]) {
             {
                 std::lock_guard<std::mutex> lock(sub_mutex);
                 pending_submissions.push_back({
+                    job.job_id,
                     job.height,
                     share.getVersion(),
                     share.getNtime(),
@@ -716,6 +730,32 @@ int main(int argc, char* argv[]) {
 
         std::deque<SubmissionTask> active_solution_queue;
 
+        auto prune_and_sync_jobs = [&](uint64_t latest_id, const std::array<uint8_t, 32>& cur_prev_hash) {
+            auto now_prune = std::chrono::steady_clock::now();
+            auto expiry_dur = std::chrono::seconds(config.template_expiry_seconds);
+
+            for (auto it = active_jobs.begin(); it != active_jobs.end();) {
+                bool is_old_tip = (it->second.prev_hash != cur_prev_hash);
+                bool is_expired = (now_prune - it->second.created_at > expiry_dur);
+                bool is_latest  = (it->first == latest_id);
+
+                if (is_old_tip || (is_expired && !is_latest)) {
+                    it = active_jobs.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+
+            std::unordered_set<uint64_t> keep_ids;
+            for (const auto& [jid, _] : active_jobs) {
+                keep_ids.insert(jid);
+            }
+            for (const auto& s : active_solution_queue) {
+                keep_ids.insert(s.job_id);
+            }
+            templateClient.retainTemplates(keep_ids);
+        };
+
         while (g_running.load()) {
             // Ingest any pending winning block submissions into active solution queue
             {
@@ -772,7 +812,7 @@ int main(int argc, char* argv[]) {
                                 job_opt->version,
                                 job_opt->prev_hash,
                                 merkle_root,
-                                job_opt->min_ntime,
+                                job_opt->ntime,
                                 job_opt->nbits,
                                 0
                             );
@@ -806,10 +846,9 @@ int main(int argc, char* argv[]) {
                         last_watchdog = std::chrono::steady_clock::now();
                         {
                             std::lock_guard<std::mutex> lock(jobs_mutex);
+                            active_tip_prev_hash = job_opt->prev_hash;
                             active_jobs[job_opt->job_id] = *job_opt;
-                            if (active_jobs.size() > 20) {
-                                active_jobs.erase(active_jobs.begin());
-                            }
+                            prune_and_sync_jobs(job_opt->job_id, job_opt->prev_hash);
                         }
                         auto job_bytes = serialize_job(*job_opt);
                         SL_LOG_INFO("[IPC] Initial block template: height=" << job_opt->height
@@ -857,7 +896,7 @@ int main(int argc, char* argv[]) {
                 it->attempts++;
                 bool res = false;
                 try {
-                    res = templateClient.submitSolution(it->version, it->timestamp, it->nonce, it->coinbase);
+                    res = templateClient.submitSolution(it->job_id, it->version, it->timestamp, it->nonce, it->coinbase);
                 } catch (const std::exception&) {
                     res = false;
                 }
@@ -881,7 +920,6 @@ int main(int argc, char* argv[]) {
             if (next_job) {
                 apply_server_policy(*next_job);
                 bool is_new_tip = (next_job->height != last_height || next_job->prev_hash != last_prev_hash);
-                next_job->clean_jobs = is_new_tip;
                 last_height = next_job->height;
                 g_last_tip_height.store(next_job->height, std::memory_order_relaxed);
                 last_prev_hash = next_job->prev_hash;
@@ -889,16 +927,9 @@ int main(int argc, char* argv[]) {
 
                 {
                     std::lock_guard<std::mutex> lock(jobs_mutex);
+                    active_tip_prev_hash = next_job->prev_hash;
                     active_jobs[next_job->job_id] = *next_job;
-                    if (next_job->clean_jobs) {
-                        for (auto it = active_jobs.begin(); it != active_jobs.end();) {
-                            if (it->first < next_job->job_id) {
-                                it = active_jobs.erase(it);
-                            } else {
-                                ++it;
-                            }
-                        }
-                    }
+                    prune_and_sync_jobs(next_job->job_id, next_job->prev_hash);
                 }
                 auto job_bytes = serialize_job(*next_job);
                 SL_LOG_INFO("[IPC] Template update received: height=" << next_job->height
@@ -909,7 +940,7 @@ int main(int argc, char* argv[]) {
                 broadcast_job(job_bytes);
             } else if (templateClient.isConnected()) {
                 // If 25s elapsed without tip change or fee increase >= 50k sats:
-                // Pull a fresh block template to refresh timestamp and mempool, and broadcast with clean_jobs = false.
+                // Pull a fresh block template to refresh timestamp and mempool, and broadcast.
                 // This keeps miner pipelines active and resets the 60s miner watchdog!
                 auto now = std::chrono::steady_clock::now();
                 if (now - last_watchdog >= std::chrono::seconds(25)) {
@@ -917,13 +948,10 @@ int main(int argc, char* argv[]) {
                     auto fresh_job = templateClient.createNewBlock();
                     if (fresh_job) {
                         apply_server_policy(*fresh_job);
-                        fresh_job->clean_jobs = false;
                         {
                             std::lock_guard<std::mutex> lock(jobs_mutex);
                             active_jobs[fresh_job->job_id] = *fresh_job;
-                            if (active_jobs.size() > 20) {
-                                active_jobs.erase(active_jobs.begin());
-                            }
+                            prune_and_sync_jobs(fresh_job->job_id, fresh_job->prev_hash);
                         }
                         auto job_bytes = serialize_job(*fresh_job);
                         broadcast_job(job_bytes);

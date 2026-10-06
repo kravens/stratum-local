@@ -298,7 +298,7 @@ void test_mock_ipc_check_block_inconclusive() {
     auto job_opt = client.createNewBlock();
     assert(job_opt.has_value());
     std::vector<uint8_t> dummy_cb(40, 0x22);
-    bool sub_res = client.submitSolution(job_opt->version, job_opt->min_ntime, 9999, dummy_cb);
+    bool sub_res = client.submitSolution(job_opt->job_id, job_opt->version, job_opt->ntime, 9999, dummy_cb);
     assert(!sub_res); // Should return false gracefully without exception
 
     client.disconnect();

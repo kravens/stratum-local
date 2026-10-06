@@ -129,7 +129,7 @@ int main(int argc, char* argv[]) {
         auto job = msg.getMiningJob();
         job_id = job.getJobId();
         version = job.getVersion();
-        ntime = job.getMinNtime();
+        ntime = job.getNtime();
         unallocated_reward = job.getUnallocatedRewardSats();
 
         std::cout << "[MINER] Received MiningJob: job_id=" << job_id
