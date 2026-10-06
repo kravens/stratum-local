@@ -215,6 +215,9 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    std::string sha_impl = stratum_local::init_crypto();
+    SL_LOG_INFO("[CRYPTO] SHA-256 hardware acceleration: " << sha_impl);
+
     auto ioContext = kj::setupAsyncIo();
     auto& waitScope = ioContext.waitScope;
     auto& network = ioContext.provider->getNetwork();

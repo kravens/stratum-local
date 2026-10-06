@@ -129,6 +129,102 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 # ------------------------------------------------------------------------------
+# 2b. Vendored Bitcoin Core SHA-256 Hardware Acceleration (stratum_crypto)
+# ------------------------------------------------------------------------------
+include(CheckCXXSourceCompiles)
+
+set(CMAKE_REQUIRED_FLAGS "-msse4.1")
+check_cxx_source_compiles("
+  #include <immintrin.h>
+  int main() {
+    __m128i a = _mm_set1_epi32(0);
+    __m128i b = _mm_set1_epi32(1);
+    __m128i r = _mm_blend_epi16(a, b, 0xFF);
+    return _mm_extract_epi32(r, 3);
+  }
+" HAVE_SSE41)
+
+set(CMAKE_REQUIRED_FLAGS "-mavx -mavx2")
+check_cxx_source_compiles("
+  #include <immintrin.h>
+  int main() {
+    __m256i l = _mm256_set1_epi32(0);
+    return _mm256_extract_epi32(l, 7);
+  }
+" HAVE_AVX2)
+
+set(CMAKE_REQUIRED_FLAGS "-msse4 -msha")
+check_cxx_source_compiles("
+  #include <immintrin.h>
+  int main() {
+    __m128i i = _mm_set1_epi32(0);
+    __m128i j = _mm_set1_epi32(1);
+    __m128i k = _mm_set1_epi32(2);
+    return _mm_extract_epi32(_mm_sha256rnds2_epu32(i, j, k), 0);
+  }
+" HAVE_X86_SHANI)
+
+set(CMAKE_REQUIRED_FLAGS "-march=armv8-a+crypto")
+check_cxx_source_compiles("
+  #include <arm_neon.h>
+  int main() {
+    uint32x4_t a, b, c;
+    vsha256h2q_u32(a, b, c);
+    vsha256hq_u32(a, b, c);
+    vsha256su0q_u32(a, b);
+    vsha256su1q_u32(a, b, c);
+  }
+" HAVE_ARM_SHANI)
+unset(CMAKE_REQUIRED_FLAGS)
+
+set(STRATUM_CRYPTO_SRCS
+    src/crypto/sha256.cpp
+    src/crypto/sha256_sse4.cpp
+)
+
+if(HAVE_SSE41)
+    list(APPEND STRATUM_CRYPTO_SRCS src/crypto/sha256_sse41.cpp)
+    set_source_files_properties(src/crypto/sha256_sse41.cpp PROPERTIES COMPILE_OPTIONS "-msse4.1")
+endif()
+
+if(HAVE_AVX2)
+    list(APPEND STRATUM_CRYPTO_SRCS src/crypto/sha256_avx2.cpp)
+    set_source_files_properties(src/crypto/sha256_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx;-mavx2")
+endif()
+
+if(HAVE_SSE41 AND HAVE_X86_SHANI)
+    list(APPEND STRATUM_CRYPTO_SRCS src/crypto/sha256_x86_shani.cpp)
+    set_source_files_properties(src/crypto/sha256_x86_shani.cpp PROPERTIES COMPILE_OPTIONS "-msse4;-msha")
+endif()
+
+if(HAVE_ARM_SHANI)
+    list(APPEND STRATUM_CRYPTO_SRCS src/crypto/sha256_arm_shani.cpp)
+    set_source_files_properties(src/crypto/sha256_arm_shani.cpp PROPERTIES COMPILE_OPTIONS "-march=armv8-a+crypto")
+endif()
+
+add_library(stratum_crypto STATIC ${STRATUM_CRYPTO_SRCS})
+target_include_directories(stratum_crypto PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+if(HAVE_SSE41)
+    target_compile_definitions(stratum_crypto PUBLIC ENABLE_SSE41)
+endif()
+if(HAVE_AVX2)
+    target_compile_definitions(stratum_crypto PUBLIC ENABLE_AVX2)
+endif()
+if(HAVE_SSE41 AND HAVE_X86_SHANI)
+    target_compile_definitions(stratum_crypto PUBLIC ENABLE_X86_SHANI)
+endif()
+if(HAVE_ARM_SHANI)
+    target_compile_definitions(stratum_crypto PUBLIC ENABLE_ARM_SHANI)
+endif()
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(stratum_crypto PRIVATE -Wno-conversion -Wno-sign-conversion -Wno-old-style-cast -Wno-pedantic)
+endif()
+
+# ------------------------------------------------------------------------------
 # 3. Core Domain Library (stratum_common)
 # ------------------------------------------------------------------------------
 add_library(stratum_common STATIC
@@ -152,6 +248,7 @@ target_include_directories(stratum_common PUBLIC
 
 target_link_libraries(stratum_common PUBLIC
     stratum_compat
+    stratum_crypto
     stratum_proto
     OpenSSL::Crypto
     OpenSSL::SSL

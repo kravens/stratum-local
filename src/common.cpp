@@ -1,12 +1,13 @@
 #include "stratum-local/common.h"
+#include "crypto/sha256.h"
 
-#include <openssl/sha.h>
 #include <iomanip>
 #include <sstream>
 #include <algorithm>
 #include <chrono>
 #include <ctime>
 #include <cmath>
+#include <cstring>
 
 namespace stratum_local {
 
@@ -48,23 +49,29 @@ bool decode_varint7(std::span<const uint8_t> in, uint64_t &val, size_t &consumed
 // 2. Cryptographic Hashing
 // ==============================================================================
 
+std::string init_crypto() {
+    return SHA256AutoDetect();
+}
+
 std::array<uint8_t, 32> sha256d(std::span<const uint8_t> data) {
     std::array<uint8_t, 32> first_pass;
     std::array<uint8_t, 32> second_pass;
 
-    SHA256(data.data(), data.size(), first_pass.data());
-    SHA256(first_pass.data(), first_pass.size(), second_pass.data());
+    CSHA256().Write(data.data(), data.size()).Finalize(first_pass.data());
+    CSHA256().Write(first_pass.data(), first_pass.size()).Finalize(second_pass.data());
 
     return second_pass;
 }
 
 std::array<uint8_t, 32> sha256d_pair(const std::array<uint8_t, 32> &left,
                                      const std::array<uint8_t, 32> &right) {
-    std::array<uint8_t, 64> combined;
-    std::copy(left.begin(), left.end(), combined.begin());
-    std::copy(right.begin(), right.end(), combined.begin() + 32);
+    alignas(16) uint8_t combined[64];
+    std::memcpy(combined, left.data(), 32);
+    std::memcpy(combined + 32, right.data(), 32);
 
-    return sha256d(combined);
+    std::array<uint8_t, 32> out;
+    SHA256D64(out.data(), combined, 1);
+    return out;
 }
 
 // ==============================================================================
@@ -149,11 +156,17 @@ std::array<uint8_t, 32> target_from_nbits(uint32_t nbits) {
 std::array<uint8_t, 32> fold_merkle_root(
     const std::array<uint8_t, 32>& cb_txid,
     const std::vector<std::array<uint8_t, 32>>& merkle_path) {
-    std::array<uint8_t, 32> current = cb_txid;
+    alignas(16) uint8_t combined[64];
+    alignas(16) uint8_t out[32];
+    std::memcpy(combined, cb_txid.data(), 32);
     for (const auto& branch : merkle_path) {
-        current = sha256d_pair(current, branch);
+        std::memcpy(combined + 32, branch.data(), 32);
+        SHA256D64(out, combined, 1);
+        std::memcpy(combined, out, 32);
     }
-    return current;
+    std::array<uint8_t, 32> root;
+    std::memcpy(root.data(), combined, 32);
+    return root;
 }
 
 std::vector<uint8_t> assemble_legacy_coinbase(
@@ -353,7 +366,7 @@ std::array<uint8_t, 32> compute_validation_key(
     }
 
     std::array<uint8_t, 32> out{};
-    SHA256(data.data(), data.size(), out.data());
+    CSHA256().Write(data.data(), data.size()).Finalize(out.data());
     return out;
 }
 
@@ -376,7 +389,7 @@ std::array<uint8_t, 32> compute_payout_script_key(
     }
 
     std::array<uint8_t, 32> out{};
-    SHA256(scripts_data.data(), scripts_data.size(), out.data());
+    CSHA256().Write(scripts_data.data(), scripts_data.size()).Finalize(out.data());
     return out;
 }
 

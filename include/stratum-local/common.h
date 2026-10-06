@@ -44,6 +44,13 @@ bool decode_varint7(std::span<const uint8_t> in, uint64_t &val, size_t &consumed
 // ==============================================================================
 
 /**
+ * Autodetects hardware acceleration features (SHA-NI, AVX2, ARMv8) and initializes
+ * the fastest available SHA-256 implementation.
+ * @return Diagnostic name of the active implementation.
+ */
+std::string init_crypto();
+
+/**
  * Computes double SHA-256 hash: SHA256(SHA256(data)).
  */
 std::array<uint8_t, 32> sha256d(std::span<const uint8_t> data);
