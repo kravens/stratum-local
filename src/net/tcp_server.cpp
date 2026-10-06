@@ -3,6 +3,11 @@
 #include <arpa/inet.h>
 #include <netinet/tcp.h>
 #include <netinet/in.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netdb.h>
+#include <unistd.h>
+#include <kj/io.h>
 #include <sstream>
 #include <iostream>
 #include <cstring>
@@ -80,7 +85,7 @@ kj::Promise<void> StratumTcpServer::acceptSession(kj::Own<kj::AsyncIoStream> str
         ::setsockopt(*fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
     }
 
-    uint64_t client_num = m_next_client_id.fetch_add(1);
+    uint64_t client_num = s_next_client_id.fetch_add(1);
     auto session = std::make_shared<ClientSession>();
     session->session_id = static_cast<uint32_t>(client_num);
 
@@ -372,6 +377,51 @@ std::string StratumTcpServer::generatePrometheusMetrics() const {
         << "# TYPE stratum_local_connected_clients gauge\n"
         << "stratum_local_connected_clients " << count << "\n";
     return oss.str();
+}
+
+kj::Own<kj::ConnectionReceiver> create_reuseport_listener(
+    kj::LowLevelAsyncIoProvider& low_level,
+    const std::string& bind_address,
+    uint16_t port
+) {
+    struct addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_flags = AI_PASSIVE;
+
+    std::string port_str = std::to_string(port);
+    const char* node = (bind_address.empty() || bind_address == "0.0.0.0") ? nullptr : bind_address.c_str();
+    struct addrinfo* res = nullptr;
+    int rc = ::getaddrinfo(node, port_str.c_str(), &hints, &res);
+    if (rc != 0) {
+        throw std::runtime_error("getaddrinfo failed for " + bind_address + ":" + port_str + ": " + gai_strerror(rc));
+    }
+
+    int listen_fd = -1;
+    for (struct addrinfo* p = res; p != nullptr; p = p->ai_next) {
+        int fd = ::socket(p->ai_family, p->ai_socktype | SOCK_CLOEXEC | SOCK_NONBLOCK, p->ai_protocol);
+        if (fd < 0) continue;
+
+        int opt = 1;
+        ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+#ifdef SO_REUSEPORT
+        ::setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &opt, sizeof(opt));
+#endif
+        if (::bind(fd, p->ai_addr, p->ai_addrlen) == 0) {
+            if (::listen(fd, 4096) == 0) {
+                listen_fd = fd;
+                break;
+            }
+        }
+        ::close(fd);
+    }
+    ::freeaddrinfo(res);
+
+    if (listen_fd < 0) {
+        throw std::runtime_error("Failed to bind and listen on " + bind_address + ":" + port_str + ": " + strerror(errno));
+    }
+
+    return low_level.wrapListenSocketFd(kj::AutoCloseFd(listen_fd));
 }
 
 } // namespace stratum_local

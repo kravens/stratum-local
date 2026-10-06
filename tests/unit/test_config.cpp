@@ -3,6 +3,7 @@
 #include <iostream>
 #include <fstream>
 #include <filesystem>
+#include <thread>
 
 void test_address_decoding() {
     std::cout << "[TEST] Running test_address_decoding..." << std::endl;
@@ -359,6 +360,57 @@ void test_bitcoin_core_style_config() {
     std::cout << "  [✓] Bitcoin Core INI style config ([main], [test], [regtest], flags) verified" << std::endl;
 }
 
+void test_workers_config() {
+    std::cout << "[TEST] Running test_workers_config..." << std::endl;
+
+    std::string test_conf = "test_workers.conf";
+    {
+        std::ofstream f(test_conf);
+        f << "workers=4\n";
+    }
+
+    // 1. From config file
+    {
+        stratum_local::ServerConfig config;
+        std::string err;
+        const char* argv[] = {"stratum-locald", "-conf", test_conf.c_str()};
+        assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
+        assert(config.workers == 4);
+    }
+
+    // 2. CLI override --workers=8
+    {
+        stratum_local::ServerConfig config;
+        std::string err;
+        const char* argv[] = {"stratum-locald", "-conf", test_conf.c_str(), "--workers=8"};
+        assert(stratum_local::load_server_config(4, const_cast<char**>(argv), config, err));
+        assert(config.workers == 8);
+    }
+
+    // 3. CLI override -workers 2
+    {
+        stratum_local::ServerConfig config;
+        std::string err;
+        const char* argv[] = {"stratum-locald", "-workers", "2"};
+        assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
+        assert(config.workers == 2);
+    }
+
+    // 4. CLI --workers=auto
+    {
+        stratum_local::ServerConfig config;
+        std::string err;
+        const char* argv[] = {"stratum-locald", "--workers=auto"};
+        assert(stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
+        unsigned int expected = std::thread::hardware_concurrency();
+        if (expected == 0) expected = 1;
+        assert(config.workers == expected);
+    }
+
+    std::filesystem::remove(test_conf);
+    std::cout << "  [✓] Workers configuration (file, --workers=N, -workers N, auto) verified" << std::endl;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Running Stratum Local Config Unit Tests" << std::endl;
@@ -370,6 +422,7 @@ int main() {
     test_config_file_loader();
     test_sectioned_config_file_loader();
     test_bitcoin_core_style_config();
+    test_workers_config();
 
     std::cout << "========================================" << std::endl;
     std::cout << " All Config Unit Tests PASSED!          " << std::endl;

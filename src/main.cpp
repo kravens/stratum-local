@@ -139,6 +139,7 @@ int main(int argc, char* argv[]) {
                       << "  -log-level <level>           Log level: trace, debug, info, warn, error, off (default: info)\n"
                       << "  -v, --verbose                Verbose logging (alias for -log-level debug)\n"
                       << "  -q, --quiet                  Quiet logging (alias for -log-level warn)\n"
+                      << "  -workers <n>                 Number of SO_REUSEPORT worker reactor threads (default: 1, 0 for auto)\n"
                       << "  -help, --help                Display this help\n";
             return 0;
         }
@@ -199,6 +200,7 @@ int main(int argc, char* argv[]) {
         std::cout << "  Validation Cache Capacity : " << config.val_cache_size << " scripts (LRU)" << std::endl;
         std::cout << "  Unallocated Funds         : " << (config.disallow_unallocated_funds ? "DISALLOWED (shares leaving unallocated funds rejected)" : "ALLOWED (unallocated funds permitted)") << std::endl;
         std::cout << "  SHA-256 Acceleration      : " << sha_impl << std::endl;
+        std::cout << "  Workers                   : " << config.workers << (config.workers == 1 ? " (single reactor)" : " (SO_REUSEPORT multi-reactor)") << std::endl;
         if (!config.graffiti.empty()) {
             std::cout << "  Server Graffiti           : \"" << config.graffiti << "\"" << std::endl;
         }
@@ -223,21 +225,38 @@ int main(int argc, char* argv[]) {
     auto& network = ioContext.provider->getNetwork();
     auto& timer = ioContext.provider->getTimer();
 
-    stratum_local::StratumTcpServer tcpServer(config.tcp_port);
-    tcpServer.setNetworkMagic(stratum_local::get_network_magic(config.chain));
+    auto shared_vardiff = std::make_shared<stratum_local::VardiffEngine>();
+
+    struct WorkerReactor {
+        uint32_t id{0};
+        std::shared_ptr<stratum_local::StratumTcpServer> server;
+        kj::Own<const kj::Executor> executor;
+        std::thread thread;
+    };
+    std::vector<std::unique_ptr<WorkerReactor>> workers;
 
     stratum_local::StratumHttpServer httpServer(config.http_port, config.enable_json_mining, config.allowed_origins);
     httpServer.setNetworkMagic(stratum_local::get_network_magic(config.chain));
-    httpServer.setStatsProvider([&tcpServer, &httpServer]() -> stratum_local::ServerTelemetryStats {
+    httpServer.setStatsProvider([&workers, &httpServer]() -> stratum_local::ServerTelemetryStats {
         stratum_local::ServerTelemetryStats stats;
-        stats.active_tcp_clients = tcpServer.activeClientCount();
+        size_t total_tcp_clients = 0;
+        size_t total_active_workers = 0;
+        double total_hashrate = 0.0;
+
+        for (const auto& worker : workers) {
+            total_tcp_clients += worker->server->activeClientCount();
+            auto w_stats = worker->server->getMiningStats();
+            total_active_workers += w_stats.active_workers;
+            total_hashrate += w_stats.estimated_hashrate_h_s;
+        }
+
+        stats.active_tcp_clients = total_tcp_clients;
         stats.active_capnp_clients = httpServer.activeCapnpClientCount();
         stats.active_json_clients = httpServer.activeJsonClientCount();
         stats.active_ws_clients = stats.active_capnp_clients + stats.active_json_clients;
         stats.active_miners = stats.active_tcp_clients + stats.active_capnp_clients + (httpServer.isJsonMiningEnabled() ? stats.active_json_clients : 0);
 
-        auto tcp_stats = tcpServer.getMiningStats();
-        stats.estimated_hashrate_h_s = tcp_stats.estimated_hashrate_h_s;
+        stats.estimated_hashrate_h_s = total_hashrate;
         stats.total_shares_accepted = g_total_shares_accepted.load(std::memory_order_relaxed);
         stats.total_shares_rejected = g_total_shares_rejected.load(std::memory_order_relaxed);
         stats.tip_height = g_last_tip_height.load(std::memory_order_relaxed);
@@ -280,12 +299,20 @@ int main(int argc, char* argv[]) {
         double* out_share_diff = nullptr,
         std::string* out_share_hash_rpc = nullptr
     ) -> stratum_local::StratumTcpServer::ShareResult {
-        auto vardiff = tcpServer.getVardiffEngine();
-        auto reject_share = [&](stratum::capnp::ShareStatus status, const std::string& reason) -> stratum_local::StratumTcpServer::ShareResult {
+        auto vardiff = shared_vardiff;
+        auto reject_share = [&](stratum::capnp::ShareStatus status, const std::string& reason, const std::string& detail = "") -> stratum_local::StratumTcpServer::ShareResult {
             g_total_shares_rejected.fetch_add(1, std::memory_order_relaxed);
             if (vardiff && vardiff_state) {
                 vardiff->recordRejectedShare(*vardiff_state);
             }
+            std::ostringstream ss;
+            ss << "[SHARE REJECT] #" << share.getShareId()
+               << " worker=" << user_identity
+               << " reason=" << reason;
+            if (!detail.empty()) {
+                ss << " (" << detail << ")";
+            }
+            SL_LOG_WARN(ss.str());
             return {status, reason, false, std::nullopt};
         };
 
@@ -295,10 +322,10 @@ int main(int argc, char* argv[]) {
             std::lock_guard<std::mutex> lock(jobs_mutex);
             auto it = active_jobs.find(job_id);
             if (it == active_jobs.end()) {
-                return reject_share(stratum::capnp::ShareStatus::STALE_SHARE, "stale-job");
+                return reject_share(stratum::capnp::ShareStatus::STALE_SHARE, "stale-job", "job=" + std::to_string(job_id));
             }
             if (it->second.prev_hash != active_tip_prev_hash) {
-                return reject_share(stratum::capnp::ShareStatus::STALE_SHARE, "stale-prevhash");
+                return reject_share(stratum::capnp::ShareStatus::STALE_SHARE, "stale-prevhash", "job=" + std::to_string(job_id));
             }
             job = it->second;
         }
@@ -307,7 +334,7 @@ int main(int argc, char* argv[]) {
         auto miner_tail = share.getScriptSigTail();
         size_t script_sig_len = job.script_sig_head.size() + script_sig_body.size() + miner_tail.size();
         if (script_sig_len > 100) {
-            return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "scriptsig-too-long");
+            return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "scriptsig-too-long", "len=" + std::to_string(script_sig_len) + " max=100");
         }
 
         // 2. BIP 320 Version Mask Check
@@ -319,10 +346,10 @@ int main(int argc, char* argv[]) {
         // 3. nTime Bounds Check
         uint32_t now = static_cast<uint32_t>(time(nullptr));
         if (share.getNtime() < job.ntime) {
-            return reject_share(stratum::capnp::ShareStatus::INVALID_TIME, "time-too-old");
+            return reject_share(stratum::capnp::ShareStatus::INVALID_TIME, "time-too-old", "ntime=" + std::to_string(share.getNtime()) + " min=" + std::to_string(job.ntime));
         }
         if (share.getNtime() > now + 7200) {
-            return reject_share(stratum::capnp::ShareStatus::INVALID_TIME, "time-too-new");
+            return reject_share(stratum::capnp::ShareStatus::INVALID_TIME, "time-too-new", "ntime=" + std::to_string(share.getNtime()) + " max=" + std::to_string(now + 7200));
         }
 
         // 4. Extract and Validate Payout Outputs (Defensive Node Shielding)
@@ -331,7 +358,7 @@ int main(int argc, char* argv[]) {
         for (auto out_reader : share.getPayoutOutputs()) {
             std::vector<uint8_t> out_bytes(out_reader.begin(), out_reader.end());
             if (out_bytes.size() < 9) {
-                return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "malformed-payout-output");
+                return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "malformed-payout-output", "size=" + std::to_string(out_bytes.size()) + " < 9");
             }
             // Extract nValue (8 bytes LE)
             uint64_t n_val = 0;
@@ -347,7 +374,7 @@ int main(int argc, char* argv[]) {
                 return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "malformed-payout-script");
             }
             if (spk_len == 0) {
-                return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "script0-prohibited");
+                return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "script0-prohibited", "zero-length scriptPubKey");
             }
             if (8 + cs_len + spk_len != out_bytes.size()) {
                 return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "payout-output-size-mismatch");
@@ -358,18 +385,10 @@ int main(int argc, char* argv[]) {
         // Reward bounds check
         uint64_t unallocated_reward = static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0);
         if (payout_total_sats > unallocated_reward) {
-            SL_LOG_WARN("[SHARE REJECT] #" << share.getShareId()
-                        << " worker=" << user_identity
-                        << " reward overclaim: claimed=" << payout_total_sats
-                        << " available=" << unallocated_reward);
-            return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "reward-overclaim");
+            return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "reward-overclaim", "claimed=" + std::to_string(payout_total_sats) + " available=" + std::to_string(unallocated_reward) + " sats");
         }
         if (config.disallow_unallocated_funds && payout_total_sats < unallocated_reward) {
-            SL_LOG_WARN("[SHARE REJECT] #" << share.getShareId()
-                        << " worker=" << user_identity
-                        << " unallocated funds prohibited: claimed=" << payout_total_sats
-                        << " available=" << unallocated_reward);
-            return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "unallocated-funds-prohibited");
+            return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "unallocated-funds-prohibited", "claimed=" + std::to_string(payout_total_sats) + " available=" + std::to_string(unallocated_reward) + " sats");
         }
 
         // 5. Construct Candidate Legacy Coinbase and compute Merkle Root
@@ -414,17 +433,10 @@ int main(int argc, char* argv[]) {
             double target_diff = (vardiff && vardiff_state) ? vardiff_state->current_difficulty : stratum_local::difficulty_from_target(session_target);
             bool is_pow_failure = (net_diff >= 1.0) ? (diff_calc < 1.0) : (diff_calc < net_diff * 0.1);
             if (is_pow_failure) {
-                SL_LOG_WARN("[SHARE REJECT] #" << share.getShareId()
-                            << " worker=" << user_identity
-                            << " PoW failure (share_diff=" << stratum_local::format_difficulty(diff_calc) << " < 1.0 cut-off)");
-                return reject_share(stratum::capnp::ShareStatus::LOW_DIFFICULTY, "pow-failure");
+                return reject_share(stratum::capnp::ShareStatus::LOW_DIFFICULTY, "pow-failure", "share_diff=" + stratum_local::format_difficulty(diff_calc) + " < 1.0 cut-off");
             }
 
-            SL_LOG_WARN("[SHARE REJECT] #" << share.getShareId()
-                        << " worker=" << user_identity
-                        << " low-difficulty (share_diff=" << stratum_local::format_difficulty(diff_calc) << " < target="
-                        << stratum_local::format_difficulty(target_diff) << ")");
-            return reject_share(stratum::capnp::ShareStatus::LOW_DIFFICULTY, "low-difficulty");
+            return reject_share(stratum::capnp::ShareStatus::LOW_DIFFICULTY, "low-difficulty", "share_diff=" + stratum_local::format_difficulty(diff_calc) + " < target=" + stratum_local::format_difficulty(target_diff));
         }
 
         // 8. Assemble Extended Witness Coinbase for node verification / solution relay
@@ -448,8 +460,7 @@ int main(int argc, char* argv[]) {
             stratum_local::ScriptValidationEntry cached_entry;
             if (val_cache.get(val_key_hex, cached_entry)) {
                 if (!cached_entry.valid || cached_entry.status == stratum_local::ScriptValidationStatus::INVALID) {
-                    SL_LOG_WARN("[PRE-VALIDATION REJECT] " << cached_entry.reason);
-                    return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "consensus-invalid: " + cached_entry.reason);
+                    return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "consensus-invalid", cached_entry.reason);
                 }
             } else if (in_flight_keys.find(val_key_hex) == in_flight_keys.end()) {
                 in_flight_keys.insert(val_key_hex);
@@ -554,15 +565,9 @@ int main(int argc, char* argv[]) {
         return {stratum::capnp::ShareStatus::ACCEPTED, "valid-share", false, new_target_opt};
     };
 
-    tcpServer.setShareCallback([&](const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<stratum_local::ClientSession> session) -> stratum_local::StratumTcpServer::ShareResult {
-        if (!session) {
-            return {stratum::capnp::ShareStatus::OTHER_ERROR, "invalid-session", false};
-        }
-        return process_share(share, session->session_id, session->user_identity, session->script_sig_body, session->target, &session->vardiff_state);
-    });
-
     httpServer.setShareCallback([&](const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<stratum_local::WsClientSession> session) -> stratum_local::WsShareResult {
         if (!session) {
+            SL_LOG_WARN("[SHARE REJECT] #" << share.getShareId() << " invalid session");
             return {stratum::capnp::ShareStatus::OTHER_ERROR, "invalid-session", false, std::nullopt, 1.0, ""};
         }
         double s_diff = 1.0;
@@ -571,30 +576,8 @@ int main(int argc, char* argv[]) {
         return {res.status, res.reason, res.block_found, res.new_target, s_diff, s_hash};
     });
 
-    auto addr = network.parseAddress(config.bind_address.c_str(), config.tcp_port).wait(waitScope);
-    auto listener = addr->listen();
-
-    // Asynchronous TCP accept loop
-    struct AcceptLoop {
-        kj::ConnectionReceiver& listener;
-        stratum_local::StratumTcpServer& server;
-        kj::Promise<void> loop() {
-            return listener.accept().then([this](kj::Own<kj::AsyncIoStream> stream) mutable {
-                server.acceptSession(kj::mv(stream)).detach([](kj::Exception&&) {});
-                return loop();
-            });
-        }
-    };
-    auto acceptLoop = kj::heap<AcceptLoop>(AcceptLoop{*listener, tcpServer});
-    auto acceptPromise = acceptLoop->loop().eagerlyEvaluate([](kj::Exception&& e) {
-        SL_LOG_ERROR("[TCP ACCEPT ERROR] " << e.getDescription().cStr());
-    }).attach(kj::mv(acceptLoop));
-
-    std::unique_ptr<stratum_local::StratumTlsServerContext> tlsContext;
-    kj::Own<kj::ConnectionReceiver> tlsReceiver;
-    kj::Promise<void> tlsAcceptPromise = kj::READY_NOW;
+    stratum_local::TlsCredentials creds;
     if (config.enable_tls) {
-        stratum_local::TlsCredentials creds;
         std::string tls_err;
         if (!stratum_local::setup_tls_credentials(config, creds, tls_err)) {
             SL_LOG_ERROR("[TLS ERROR] " << tls_err);
@@ -608,19 +591,152 @@ int main(int argc, char* argv[]) {
             SL_LOG_INFO("[TLS] Loaded certificate from " << config.tls_cert_path
                         << " (" << creds.fingerprint_sha256 << ")");
         }
+    }
 
-        tlsContext = std::make_unique<stratum_local::StratumTlsServerContext>(creds);
-        auto tlsAddr = network.parseAddress(config.bind_address.c_str(), config.tls_port).wait(waitScope);
-        auto rawTlsListener = tlsAddr->listen();
-        tlsReceiver = tlsContext->wrapPort(kj::mv(rawTlsListener));
+    uint32_t num_workers = config.workers;
+    if (num_workers == 0) {
+        num_workers = std::max(1u, std::thread::hardware_concurrency());
+    }
 
-        auto tlsAcceptLoop = kj::heap<AcceptLoop>(AcceptLoop{*tlsReceiver, tcpServer});
-        tlsAcceptPromise = tlsAcceptLoop->loop().eagerlyEvaluate([](kj::Exception&& e) {
-            SL_LOG_ERROR("[TLS ACCEPT ERROR] " << e.getDescription().cStr());
-        }).attach(kj::mv(tlsAcceptLoop));
+    std::vector<std::promise<bool>> startup_promises(num_workers);
+    std::vector<std::future<bool>> startup_futures;
+    startup_futures.reserve(num_workers);
+    for (auto& p : startup_promises) {
+        startup_futures.push_back(p.get_future());
+    }
 
+    workers.reserve(num_workers);
+    for (uint32_t i = 0; i < num_workers; ++i) {
+        auto worker = std::make_unique<WorkerReactor>();
+        worker->id = i;
+        worker->server = std::make_shared<stratum_local::StratumTcpServer>(config.tcp_port);
+        worker->server->setNetworkMagic(stratum_local::get_network_magic(config.chain));
+        worker->server->setVardiffEngine(shared_vardiff);
+
+        worker->server->setShareCallback([&](const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<stratum_local::ClientSession> session) -> stratum_local::StratumTcpServer::ShareResult {
+            if (!session) {
+                SL_LOG_WARN("[SHARE REJECT] #" << share.getShareId() << " invalid session");
+                return {stratum::capnp::ShareStatus::OTHER_ERROR, "invalid-session", false};
+            }
+            return process_share(share, session->session_id, session->user_identity, session->script_sig_body, session->target, &session->vardiff_state);
+        });
+
+        worker->thread = std::thread([&, w_ptr = worker.get(), idx = i]() {
+            try {
+                auto ioCtx = kj::setupAsyncIo();
+                auto& w_waitScope = ioCtx.waitScope;
+                auto& w_timer = ioCtx.provider->getTimer();
+
+                w_ptr->executor = kj::getCurrentThreadExecutor().addRef();
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wnon-virtual-dtor"
+                struct WorkerErrorHandler final : public kj::TaskSet::ErrorHandler {
+                    uint32_t worker_idx;
+                    WorkerErrorHandler(uint32_t idx) : worker_idx(idx) {}
+                    void taskFailed(kj::Exception&& exception) override {
+                        SL_LOG_DEBUG("[WORKER " << worker_idx << " TASK EXCEPTION] " << exception.getDescription().cStr());
+                    }
+                };
+#pragma GCC diagnostic pop
+
+                WorkerErrorHandler errorHandler(idx);
+                kj::TaskSet tasks(errorHandler);
+
+                // 1. Create SO_REUSEPORT cleartext TCP listener
+                auto listener = stratum_local::create_reuseport_listener(
+                    *ioCtx.lowLevelProvider, config.bind_address, config.tcp_port
+                );
+
+                struct AcceptLoop {
+                    kj::ConnectionReceiver& listener;
+                    stratum_local::StratumTcpServer& server;
+                    kj::TaskSet& tasks;
+                    kj::Promise<void> loop() {
+                        return listener.accept().then([this](kj::Own<kj::AsyncIoStream> stream) mutable {
+                            tasks.add(server.acceptSession(kj::mv(stream)));
+                            return loop();
+                        });
+                    }
+                };
+
+                auto acceptLoop = kj::heap<AcceptLoop>(AcceptLoop{*listener, *w_ptr->server, tasks});
+                auto acceptPromise = acceptLoop->loop().eagerlyEvaluate([idx](kj::Exception&& e) {
+                    SL_LOG_ERROR("[WORKER " << idx << " TCP ACCEPT ERROR] " << e.getDescription().cStr());
+                }).attach(kj::mv(acceptLoop));
+
+                // 2. If TLS enabled, create SO_REUSEPORT TLS listener
+                std::unique_ptr<stratum_local::StratumTlsServerContext> tlsCtx;
+                kj::Own<kj::ConnectionReceiver> tlsReceiver;
+                kj::Promise<void> tlsAcceptPromise = kj::READY_NOW;
+                if (config.enable_tls) {
+                    tlsCtx = std::make_unique<stratum_local::StratumTlsServerContext>(creds);
+                    auto rawTlsListener = stratum_local::create_reuseport_listener(
+                        *ioCtx.lowLevelProvider, config.bind_address, config.tls_port
+                    );
+                    tlsReceiver = tlsCtx->wrapPort(kj::mv(rawTlsListener));
+
+                    auto tlsAcceptLoop = kj::heap<AcceptLoop>(AcceptLoop{*tlsReceiver, *w_ptr->server, tasks});
+                    tlsAcceptPromise = tlsAcceptLoop->loop().eagerlyEvaluate([idx](kj::Exception&& e) {
+                        SL_LOG_ERROR("[WORKER " << idx << " TLS ACCEPT ERROR] " << e.getDescription().cStr());
+                    }).attach(kj::mv(tlsAcceptLoop));
+                }
+
+                startup_promises[idx].set_value(true);
+
+                while (g_running.load(std::memory_order_relaxed)) {
+                    w_ptr->server->processPendingBroadcasts();
+                    w_timer.afterDelay(10 * kj::MILLISECONDS).wait(w_waitScope);
+                }
+
+                // Cleanly cancel accept loops and background session tasks
+                acceptPromise = kj::READY_NOW;
+                tlsAcceptPromise = kj::READY_NOW;
+                tasks.clear();
+                listener = nullptr;
+                tlsReceiver = nullptr;
+                tlsCtx.reset();
+
+                // Drop executor reference and drain remaining events
+                w_ptr->executor = nullptr;
+                w_waitScope.poll();
+            } catch (const std::exception& e) {
+                SL_LOG_ERROR("[WORKER " << idx << " FATAL] " << e.what());
+                try { startup_promises[idx].set_value(false); } catch (...) {}
+            } catch (const kj::Exception& e) {
+                SL_LOG_ERROR("[WORKER " << idx << " KJ FATAL] " << e.getDescription().cStr());
+                try { startup_promises[idx].set_value(false); } catch (...) {}
+            }
+        });
+
+        workers.push_back(std::move(worker));
+    }
+
+    bool all_ok = true;
+    for (size_t i = 0; i < startup_futures.size(); ++i) {
+        if (!startup_futures[i].get()) {
+            all_ok = false;
+        }
+    }
+    if (!all_ok) {
+        SL_LOG_ERROR("[SERVER ERROR] One or more worker reactor threads failed to start.");
+        g_running.store(false);
+        for (auto& w : workers) {
+            if (w->thread.joinable()) w->thread.join();
+        }
+        return 1;
+    }
+
+    SL_LOG_INFO("[NET] Direct Framed TCP server listening on "
+                << config.bind_address << ":" << config.tcp_port << " ("
+                << num_workers << (num_workers == 1 ? " worker reactor thread" : " SO_REUSEPORT worker reactor threads")
+                << "). Ready for miners.");
+
+    if (config.enable_tls) {
         SL_LOG_INFO("[NET] Direct Framed TCP+TLS server listening on "
-                    << config.bind_address << ":" << config.tls_port << " (stratum+tcps://). Ready for secure miners.");
+                    << config.bind_address << ":" << config.tls_port << " (stratum+tcps://, "
+                    << num_workers << (num_workers == 1 ? " worker reactor thread" : " SO_REUSEPORT worker reactor threads")
+                    << "). Ready for secure miners.");
     }
 
     std::unique_ptr<kj::HttpServer> kjHttpServer;
@@ -741,7 +857,16 @@ int main(int argc, char* argv[]) {
         };
 
         auto broadcast_job = [&](const std::vector<uint8_t>& job_bytes) {
-            tcpServer.queueBroadcast(job_bytes);
+            for (auto& worker : workers) {
+                worker->server->queueBroadcast(job_bytes);
+                if (worker->executor && worker->executor->isLive()) {
+                    try {
+                        worker->executor->executeAsync([s = worker->server.get()]() {
+                            s->processPendingBroadcasts();
+                        }).detach([](kj::Exception&&) {});
+                    } catch (...) {}
+                }
+            }
             if (config.http_port > 0) {
                 httpServer.queueBroadcast(job_bytes);
             }
@@ -880,7 +1005,10 @@ int main(int argc, char* argv[]) {
                         SL_LOG_INFO("[IPC] Initial block template: height=" << job_opt->height
                                     << " reward=" << job_opt->block_reward_remaining << " sats ("
                                     << job_bytes.size() << " bytes)");
-                        tcpServer.setNetworkTarget(stratum_local::target_from_nbits(job_opt->nbits));
+                        auto init_target = stratum_local::target_from_nbits(job_opt->nbits);
+                        for (auto& worker : workers) {
+                            worker->server->setNetworkTarget(init_target);
+                        }
                         broadcast_job(job_bytes);
                     } else {
                         std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -962,7 +1090,10 @@ int main(int argc, char* argv[]) {
                             << " job_id=" << next_job->job_id
                             << " reward=" << next_job->block_reward_remaining << " sats"
                             << (is_new_tip ? " (NEW BLOCK TIP)" : " (FEE INCREASE >= 50k sats)"));
-                tcpServer.setNetworkTarget(stratum_local::target_from_nbits(next_job->nbits));
+                auto tip_target = stratum_local::target_from_nbits(next_job->nbits);
+                for (auto& worker : workers) {
+                    worker->server->setNetworkTarget(tip_target);
+                }
                 broadcast_job(job_bytes);
             } else if (templateClient.isConnected()) {
                 // If 25s elapsed without tip change or fee increase >= 50k sats:
@@ -992,15 +1123,11 @@ int main(int argc, char* argv[]) {
         templateClient.disconnect();
     });
 
-    SL_LOG_INFO("[NET] Direct Framed TCP server listening on "
-                << config.bind_address << ":" << config.tcp_port << ". Ready for miners.");
-
     auto last_mining_ticker = std::chrono::steady_clock::now();
     uint64_t last_shares_accepted_count = 0;
     uint64_t last_shares_rejected_count = 0;
 
     while (g_running.load()) {
-        tcpServer.processPendingBroadcasts();
         if (config.http_port > 0) {
             httpServer.processPendingBroadcasts();
         }
@@ -1010,8 +1137,15 @@ int main(int argc, char* argv[]) {
             double elapsed_s = std::chrono::duration<double>(now_tick - last_mining_ticker).count();
             last_mining_ticker = now_tick;
 
-            auto stats = tcpServer.getMiningStats();
-            if (stats.active_workers > 0) {
+            size_t total_active_workers = 0;
+            double total_hashrate = 0.0;
+            for (const auto& worker : workers) {
+                auto w_stats = worker->server->getMiningStats();
+                total_active_workers += w_stats.active_workers;
+                total_hashrate += w_stats.estimated_hashrate_h_s;
+            }
+
+            if (total_active_workers > 0) {
                 uint64_t cur_acc = g_total_shares_accepted.load(std::memory_order_relaxed);
                 uint64_t cur_rej = g_total_shares_rejected.load(std::memory_order_relaxed);
                 uint64_t acc_delta = (cur_acc >= last_shares_accepted_count) ? (cur_acc - last_shares_accepted_count) : 0;
@@ -1023,8 +1157,8 @@ int main(int argc, char* argv[]) {
                 uint64_t total_delta = acc_delta + rej_delta;
                 double rej_pct = (total_delta > 0) ? (static_cast<double>(rej_delta) * 100.0 / static_cast<double>(total_delta)) : 0.0;
 
-                SL_LOG_INFO("[MINING] " << stats.active_workers << (stats.active_workers == 1 ? " miner online | " : " miners online | ")
-                            << stratum_local::format_hashrate(stats.estimated_hashrate_h_s) << " | "
+                SL_LOG_INFO("[MINING] " << total_active_workers << (total_active_workers == 1 ? " miner online | " : " miners online | ")
+                            << stratum_local::format_hashrate(total_hashrate) << " | "
                             << std::fixed << std::setprecision(1) << shares_per_sec << " shares/s ("
                             << std::setprecision(2) << rej_pct << "% rejects) | tip=" << g_last_tip_height.load(std::memory_order_relaxed));
             }
@@ -1036,6 +1170,9 @@ int main(int argc, char* argv[]) {
     }
 
     SL_LOG_INFO("\nStopping stratum-locald...");
+    g_running.store(false);
+
+    // Stop background IPC worker threads first so no new jobs or validations are dispatched
     val_cv.notify_all();
     if (valThread.joinable()) {
         valThread.join();
@@ -1043,6 +1180,26 @@ int main(int argc, char* argv[]) {
     if (templateThread.joinable()) {
         templateThread.join();
     }
+
+    // Wake up workers to break out of their 10ms wait immediately
+    for (auto& worker : workers) {
+        if (worker->executor && worker->executor->isLive()) {
+            try {
+                worker->executor->executeAsync([]() {}).detach([](kj::Exception&&) {});
+            } catch (...) {}
+        }
+    }
+    for (auto& worker : workers) {
+        if (worker->thread.joinable()) {
+            worker->thread.join();
+        }
+    }
+
+    // Cleanly cancel HTTP server listener and drain main thread event loop
+    httpListenPromise = kj::READY_NOW;
+    kjHttpServer.reset();
+    httpReceiver = nullptr;
+    waitScope.poll();
 
     return 0;
 }

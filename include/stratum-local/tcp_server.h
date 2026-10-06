@@ -23,6 +23,13 @@ namespace stratum_local {
 // 4-byte big-endian framing constants (BIP Section 9.1 & 11)
 constexpr size_t MAX_FRAME_SIZE = 64 * 1024; // 64 KiB DoS bound
 
+// Creates an SO_REUSEPORT listening socket wrapped in a KJ ConnectionReceiver
+kj::Own<kj::ConnectionReceiver> create_reuseport_listener(
+    kj::LowLevelAsyncIoProvider& low_level,
+    const std::string& bind_address,
+    uint16_t port
+);
+
 struct ClientSession {
     uint32_t session_id{0};
     std::string user_identity;
@@ -88,9 +95,11 @@ public:
     static kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, const void* data, size_t size);
     static kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, capnp::MessageBuilder& msg);
 
+    static void resetClientIdCounter(uint64_t start_id = 1) { s_next_client_id.store(start_id); }
+
 private:
     uint16_t m_port;
-    std::atomic<uint64_t> m_next_client_id{1};
+    inline static std::atomic<uint64_t> s_next_client_id{1};
 
     mutable std::mutex m_mutex;
     std::unordered_map<uint32_t, std::shared_ptr<ClientSession>> m_sessions;

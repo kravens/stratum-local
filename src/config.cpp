@@ -10,6 +10,7 @@
 #include <iostream>
 #include <sstream>
 #include <cstdlib>
+#include <thread>
 
 namespace stratum_local {
 
@@ -576,6 +577,16 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                     if (val >= 10 && val <= 3600) {
                         config.template_expiry_seconds = val;
                     }
+                } else if (norm == "workers" || norm == "workerthreads" || norm == "threads") {
+                    std::string v = trim(raw_val);
+                    if (v == "auto" || v == "0") {
+                        config.workers = std::max(1u, std::thread::hardware_concurrency());
+                    } else {
+                        try {
+                            int w = std::stoi(v);
+                            config.workers = (w <= 0) ? std::max(1u, std::thread::hardware_concurrency()) : static_cast<uint32_t>(w);
+                        } catch (...) {}
+                    }
                 } else if (norm == "allowunallocated" || norm == "allowunallocatedfunds") {
                     bool b = true;
                     parse_bool_val(raw_val, b);
@@ -729,6 +740,19 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                 uint32_t v = static_cast<uint32_t>(std::stoul(val));
                 if (v >= 10 && v <= 3600) {
                     config.template_expiry_seconds = v;
+                }
+            }
+        } else if (norm == "workers" || norm == "workerthreads" || norm == "threads") {
+            std::string val;
+            if (get_val(val)) {
+                std::string v = trim(val);
+                if (v == "auto" || v == "0") {
+                    config.workers = std::max(1u, std::thread::hardware_concurrency());
+                } else {
+                    try {
+                        int w = std::stoi(v);
+                        config.workers = (w <= 0) ? std::max(1u, std::thread::hardware_concurrency()) : static_cast<uint32_t>(w);
+                    } catch (...) {}
                 }
             }
         } else if (norm == "allowunallocatedfunds" || norm == "allowunallocated") {
