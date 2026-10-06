@@ -988,7 +988,7 @@ int main(int argc, char* argv[]) {
         }
 
         auto now_tick = std::chrono::steady_clock::now();
-        if (now_tick - last_mining_ticker >= std::chrono::seconds(10)) {
+        if (now_tick - last_mining_ticker >= std::chrono::seconds(60)) {
             double elapsed_s = std::chrono::duration<double>(now_tick - last_mining_ticker).count();
             last_mining_ticker = now_tick;
 
@@ -1005,7 +1005,7 @@ int main(int argc, char* argv[]) {
                 uint64_t total_delta = acc_delta + rej_delta;
                 double rej_pct = (total_delta > 0) ? (static_cast<double>(rej_delta) * 100.0 / static_cast<double>(total_delta)) : 0.0;
 
-                SL_LOG_INFO("[MINING] " << stats.active_workers << " workers online | "
+                SL_LOG_INFO("[MINING] " << stats.active_workers << (stats.active_workers == 1 ? " miner online | " : " miners online | ")
                             << stratum_local::format_hashrate(stats.estimated_hashrate_h_s) << " | "
                             << std::fixed << std::setprecision(1) << shares_per_sec << " shares/s ("
                             << std::setprecision(2) << rej_pct << "% rejects) | tip=" << g_last_tip_height.load(std::memory_order_relaxed));
