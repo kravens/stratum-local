@@ -46,6 +46,20 @@ struct WsShareResult {
     std::string share_hash_rpc;
 };
 
+struct ServerTelemetryStats {
+    size_t active_tcp_clients{0};
+    size_t active_ws_clients{0};
+    size_t active_capnp_clients{0};
+    size_t active_json_clients{0};
+    size_t active_miners{0};
+    double estimated_hashrate_h_s{0.0};
+    uint64_t total_shares_accepted{0};
+    uint64_t total_shares_rejected{0};
+    uint32_t tip_height{0};
+};
+
+using StatsProvider = std::function<ServerTelemetryStats()>;
+
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wnon-virtual-dtor"
 class StratumWsServer final : public kj::HttpService {
@@ -113,6 +127,11 @@ public:
     size_t activeJsonClientCount() const;
     std::string generatePrometheusMetrics() const;
 
+    void setStatsProvider(StatsProvider provider) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_stats_provider = std::move(provider);
+    }
+
 private:
     uint16_t m_port;
     bool m_enable_json_mining{false};
@@ -135,6 +154,7 @@ private:
     std::vector<std::string> m_pending_json_broadcasts;
     ShareCallback m_share_callback;
     LegacyShareCallback m_legacy_share_callback;
+    StatsProvider m_stats_provider;
 
     JsonTranscoder m_json_transcoder;
     MetaEnricher m_meta_enricher;

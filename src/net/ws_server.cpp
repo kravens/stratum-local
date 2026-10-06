@@ -233,18 +233,39 @@ kj::Promise<void> StratumWsServer::request(
 
         // C. Service Status (/ or /status)
         if (url == "/" || url == "/status") {
-            size_t count = activeClientCount();
-            size_t capnp = activeCapnpClientCount();
-            size_t json_c = activeJsonClientCount();
+            ServerTelemetryStats stats;
+            StatsProvider provider;
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                provider = m_stats_provider;
+            }
+
+            if (provider) {
+                stats = provider();
+            } else {
+                stats.active_ws_clients = activeClientCount();
+                stats.active_capnp_clients = activeCapnpClientCount();
+                stats.active_json_clients = activeJsonClientCount();
+                stats.active_miners = stats.active_ws_clients;
+            }
+
             std::ostringstream json;
             json << "{\n"
                  << "  \"service\": \"stratum-locald\",\n"
                  << "  \"version\": \"0.1.0\",\n"
                  << "  \"protocol\": \"stratum-local.capnp.v1\",\n"
                  << "  \"json_protocol\": \"stratum-local.json.v1\",\n"
-                 << "  \"active_clients\": " << count << ",\n"
-                 << "  \"active_capnp_clients\": " << capnp << ",\n"
-                 << "  \"active_json_clients\": " << json_c << ",\n"
+                 << "  \"active_miners\": " << stats.active_miners << ",\n"
+                 << "  \"active_tcp_clients\": " << stats.active_tcp_clients << ",\n"
+                 << "  \"active_ws_clients\": " << stats.active_ws_clients << ",\n"
+                 << "  \"active_capnp_clients\": " << stats.active_capnp_clients << ",\n"
+                 << "  \"active_json_clients\": " << stats.active_json_clients << ",\n"
+                 << "  \"active_clients\": " << stats.active_miners << ",\n"
+                 << "  \"estimated_hashrate\": \"" << stratum_local::format_hashrate(stats.estimated_hashrate_h_s) << "\",\n"
+                 << "  \"estimated_hashrate_h_s\": " << static_cast<uint64_t>(stats.estimated_hashrate_h_s) << ",\n"
+                 << "  \"shares_accepted\": " << stats.total_shares_accepted << ",\n"
+                 << "  \"shares_rejected\": " << stats.total_shares_rejected << ",\n"
+                 << "  \"tip_height\": " << stats.tip_height << ",\n"
                  << "  \"json_mining_enabled\": " << (m_enable_json_mining ? "true" : "false") << "\n"
                  << "}\n";
             std::string json_str = json.str();
@@ -699,19 +720,53 @@ size_t StratumWsServer::activeJsonClientCount() const {
 }
 
 std::string StratumWsServer::generatePrometheusMetrics() const {
-    size_t total = activeClientCount();
-    size_t capnp = activeCapnpClientCount();
-    size_t json_c = activeJsonClientCount();
+    ServerTelemetryStats stats;
+    StatsProvider provider;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        provider = m_stats_provider;
+    }
+
+    if (provider) {
+        stats = provider();
+    } else {
+        stats.active_ws_clients = activeClientCount();
+        stats.active_capnp_clients = activeCapnpClientCount();
+        stats.active_json_clients = activeJsonClientCount();
+        stats.active_miners = stats.active_ws_clients;
+    }
+
     std::ostringstream oss;
-    oss << "# HELP stratum_local_connected_clients Number of active connected WebSocket miners\n"
+    oss << "# HELP stratum_local_connected_miners Total number of active connected miners across all transports\n"
+        << "# TYPE stratum_local_connected_miners gauge\n"
+        << "stratum_local_connected_miners " << stats.active_miners << "\n"
+        << "# HELP stratum_local_connected_tcp_clients Number of active connected TCP miners\n"
+        << "# TYPE stratum_local_connected_tcp_clients gauge\n"
+        << "stratum_local_connected_tcp_clients " << stats.active_tcp_clients << "\n"
+        << "# HELP stratum_local_connected_ws_clients Number of active connected WebSocket miners\n"
+        << "# TYPE stratum_local_connected_ws_clients gauge\n"
+        << "stratum_local_connected_ws_clients " << stats.active_ws_clients << "\n"
+        << "# HELP stratum_local_connected_clients Backward-compatible total connected clients\n"
         << "# TYPE stratum_local_connected_clients gauge\n"
-        << "stratum_local_connected_clients " << total << "\n"
+        << "stratum_local_connected_clients " << stats.active_miners << "\n"
         << "# HELP stratum_local_connected_capnp_clients Number of active binary Cap'n Proto WebSocket miners\n"
         << "# TYPE stratum_local_connected_capnp_clients gauge\n"
-        << "stratum_local_connected_capnp_clients " << capnp << "\n"
+        << "stratum_local_connected_capnp_clients " << stats.active_capnp_clients << "\n"
         << "# HELP stratum_local_connected_json_clients Number of active JSON WebSocket observability clients\n"
         << "# TYPE stratum_local_connected_json_clients gauge\n"
-        << "stratum_local_connected_json_clients " << json_c << "\n";
+        << "stratum_local_connected_json_clients " << stats.active_json_clients << "\n"
+        << "# HELP stratum_local_estimated_hashrate_hashes_per_second Aggregate estimated hashrate in H/s\n"
+        << "# TYPE stratum_local_estimated_hashrate_hashes_per_second gauge\n"
+        << "stratum_local_estimated_hashrate_hashes_per_second " << static_cast<uint64_t>(stats.estimated_hashrate_h_s) << "\n"
+        << "# HELP stratum_local_shares_accepted_total Total shares accepted\n"
+        << "# TYPE stratum_local_shares_accepted_total counter\n"
+        << "stratum_local_shares_accepted_total " << stats.total_shares_accepted << "\n"
+        << "# HELP stratum_local_shares_rejected_total Total shares rejected\n"
+        << "# TYPE stratum_local_shares_rejected_total counter\n"
+        << "stratum_local_shares_rejected_total " << stats.total_shares_rejected << "\n"
+        << "# HELP stratum_local_chain_tip_height Active chain tip height\n"
+        << "# TYPE stratum_local_chain_tip_height gauge\n"
+        << "stratum_local_chain_tip_height " << stats.tip_height << "\n";
     return oss.str();
 }
 

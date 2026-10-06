@@ -225,6 +225,21 @@ int main(int argc, char* argv[]) {
 
     stratum_local::StratumHttpServer httpServer(config.http_port, config.enable_json_mining, config.allowed_origins);
     httpServer.setNetworkMagic(stratum_local::get_network_magic(config.chain));
+    httpServer.setStatsProvider([&tcpServer, &httpServer]() -> stratum_local::ServerTelemetryStats {
+        stratum_local::ServerTelemetryStats stats;
+        stats.active_tcp_clients = tcpServer.activeClientCount();
+        stats.active_capnp_clients = httpServer.activeCapnpClientCount();
+        stats.active_json_clients = httpServer.activeJsonClientCount();
+        stats.active_ws_clients = stats.active_capnp_clients + stats.active_json_clients;
+        stats.active_miners = stats.active_tcp_clients + stats.active_capnp_clients + (httpServer.isJsonMiningEnabled() ? stats.active_json_clients : 0);
+
+        auto tcp_stats = tcpServer.getMiningStats();
+        stats.estimated_hashrate_h_s = tcp_stats.estimated_hashrate_h_s;
+        stats.total_shares_accepted = g_total_shares_accepted.load(std::memory_order_relaxed);
+        stats.total_shares_rejected = g_total_shares_rejected.load(std::memory_order_relaxed);
+        stats.tip_height = g_last_tip_height.load(std::memory_order_relaxed);
+        return stats;
+    });
     stratum_local::MulticastBroadcaster mcast;
     if (config.enable_multicast) {
         if (!mcast.init(config.mcast_group, config.mcast_port, config.mcast_ttl)) {
