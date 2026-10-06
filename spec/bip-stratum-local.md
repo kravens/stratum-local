@@ -136,36 +136,34 @@ enum RegisterStatus {
 struct MiningJob {
     # --- 1. Job Control & Dispatch ---
     jobId                 @0 :UInt64;      # Monotonic job sequence ID
-    flushWork             @1 :Bool;        # True = New chain tip, drop work queue immediately!
-                                           # False = Minor fee update, finish current nonce slice
-    versionRollingMask    @2 :UInt32;      # Allowed rollable version bits (BIP 320 Overt AsicBoost + voting)
+    versionRollingMask    @1 :UInt32;      # Allowed rollable version bits (BIP 320 Overt AsicBoost + voting)
 
     # --- 2. Candidate Coinbase Assembly (Leaf 0) ---
-    scriptSigHead         @3 :Data;        # Mandatory BIP 34 block height push + optional server/fleet graffiti
-    coinbaseSequence      @4 :UInt32;      # Coinbase input nSequence in consensus wire order (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
-    requiredOutputs       @5 :List(Data);  # Mandatory consensus outputs serialized verbatim
+    scriptSigHead         @2 :Data;        # Mandatory BIP 34 block height push + optional server/fleet graffiti
+    coinbaseSequence      @3 :UInt32;      # Coinbase input nSequence in consensus wire order (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
+    requiredOutputs       @4 :List(Data);  # Mandatory consensus outputs serialized verbatim
                                            # (Contains SegWit commitment: OP_RETURN 0xaa21a9ed..., pool fees, server payouts)
-    coinbaseLockTime      @6 :UInt32;      # Coinbase transaction nLockTime in consensus wire order (LE; e.g. 0, or height - 1 for BIP 54)
+    coinbaseLockTime      @5 :UInt32;      # Coinbase transaction nLockTime in consensus wire order (LE; e.g. 0, or height - 1 for BIP 54)
 
     # --- 3. Merkle Root Construction ---
-    merklePath            @7 :List(Data);  # Array of 32-byte intermediate transaction hashes in internal SHA256d order
+    merklePath            @6 :List(Data);  # Array of 32-byte intermediate transaction hashes in internal SHA256d order
                                            # (Ordered from deepest leaf to Merkle root)
 
     # --- 4. Block Header Consensus Fields (80-Byte Block Header) ---
-    version               @8 :UInt32;      # Base block version (little-endian)
-    prevHash              @9 :Data;        # 32-byte previous block hash in consensus wire order (LE)
-    minNtime              @10 :UInt32;     # Minimum allowable block timestamp (unix seconds)
-    nbits                 @11 :UInt32;     # Network difficulty target in compact format (LE)
+    version               @7 :UInt32;      # Base block version (little-endian)
+    prevHash              @8 :Data;        # 32-byte previous block hash in consensus wire order (LE)
+    minNtime              @9 :UInt32;      # Minimum allowable block timestamp (unix seconds)
+    nbits                 @10 :UInt32;     # Network difficulty target in compact format (LE)
 
     # --- 5. Block Template Telemetry & Reward Accounting ---
-    height                @12 :UInt32;     # Block height being mined
-    totalRewardSats       @13 :UInt64;     # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
-    feesSats              @14 :UInt64;     # Total transaction fees in satoshis
-    unallocatedRewardSats @15 :UInt64;     # Remaining unallocated satoshis available for miner's payoutOutputs
+    height                @11 :UInt32;     # Block height being mined
+    totalRewardSats       @12 :UInt64;     # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
+    feesSats              @13 :UInt64;     # Total transaction fees in satoshis
+    unallocatedRewardSats @14 :UInt64;     # Remaining unallocated satoshis available for miner's payoutOutputs
                                            # (Invariant: unallocatedRewardSats = totalRewardSats - sum(requiredOutputs[i].nValue))
                                            # If 0: server manages payouts; miner submits empty payoutOutputs
                                            # If > 0: miner specifies payoutOutputs up to this budget
-    txCount               @16 :UInt32;     # Total transactions included in candidate block
+    txCount               @15 :UInt32;     # Total transactions included in candidate block
 }
 
 # 3. Share Submission
@@ -196,7 +194,7 @@ struct ShareResponse {
 
 enum ShareStatus {
     accepted          @0;           # Valid share accepted for accounting
-    staleShare        @1;           # Job replaced by new block tip (flushWork = true)
+    staleShare        @1;           # Job references prevHash superseded by newer chain tip
     duplicateShare    @2;           # Nonce already submitted
     lowDifficulty     @3;           # Share does not meet worker share target
     invalidCoinbase   @4;           # Coinbase violates reward, scriptSig, or consensus rules
@@ -257,7 +255,7 @@ sequenceDiagram
     N->>S: IPC waitNext() -> New Block Template
 
     Note over M,S: 3. Work Distribution
-    S->>M: MiningJob(jobId, flushWork=true, scriptSigHead, coinbaseSequence, merklePath, ...)
+    S->>M: MiningJob(jobId, versionRollingMask, scriptSigHead, coinbaseSequence, merklePath, ...)
 
     Note over M: 4. Proof-of-Work Search
     Note over M: Miner constructs candidate coinbase & rolls scriptSigTail/nonce
@@ -295,7 +293,6 @@ sequenceDiagram
 #### 2.2 Job Distribution
 When the chain tip advances or mempool transaction fees update, the server transmits `MiningJob`:
 * `jobId`: Monotonic job sequence ID identifying the active candidate template.
-* `flushWork`: If `true`, the miner MUST immediately drop its active hashing queue and restart on this new template. If `false`, the miner MAY complete its active hardware roll or switch immediately to maximize transaction fee yields.
 * `versionRollingMask`: Allowed rollable version bits (BIP 320 Overt AsicBoost + voting bits).
 * `scriptSigHead`: Mandatory scriptSig bytes (BIP 34 height push + optional server banner).
 * `coinbaseSequence`: Candidate coinbase transaction input `nSequence` in consensus wire order (e.g., `0xFFFFFFFF` for legacy blocks; set to non-final sequence e.g. `0xFFFFFFFE` under consensus rules like BIP 54).
@@ -312,6 +309,11 @@ When the chain tip advances or mempool transaction fees update, the server trans
 * `unallocatedRewardSats`: Remaining unallocated satoshi budget available for miner payouts ($\text{unallocatedRewardSats} = \text{totalRewardSats} - \sum \text{requiredOutputs}[i].nValue$). When set to `0`, all payouts are managed by the server in `requiredOutputs`.
 * `txCount`: Total number of transactions included in the candidate block template (providing screen and dashboard displays with exact transaction counts without requiring full block parsing).
 
+##### Work Invalidation & Template Lifecycle
+Work invalidation is governed strictly by Bitcoin consensus:
+1. **New Chain Tip (`prevHash` Change):** When a new block is mined on the network and the candidate template's `prevHash` changes (`new_job.prevHash != active_job.prevHash`), all existing work on the previous chain tip is rendered consensus-invalid. Miners MUST immediately abort active ASIC search pipelines and restart hashing on the new template. Servers MUST reject any subsequent shares referencing jobs built upon superseded `prevHash` values with `ShareStatus.staleShare`.
+2. **Template Refresh (Identical `prevHash`):** When the server transmits a new `MiningJob` with the same `prevHash` (e.g. mempool transaction additions, fee spikes, or updated `requiredOutputs`), prior jobs on that same `prevHash` remain consensus-valid. Miners MAY smoothly complete active hardware roll cycles before switching, or switch immediately to maximize transaction fee yield. Servers MUST continue to accept and validate shares built on recent, unexpired jobs referencing the current `prevHash`.
+
 #### 2.3 Share Submission
 When a miner finds a header meeting its assigned difficulty target ($\text{SHA256d}(\text{header}) \le \text{target}$):
 1. The miner submits `SubmitShare` containing header parameters (`nonce`, `ntime`, `version`), rolled `scriptSigTail`, and custom `payoutOutputs`.
@@ -322,7 +324,7 @@ When a miner finds a header meeting its assigned difficulty target ($\text{SHA25
    * `blockFound`: Set to `true` if the share satisfies the global network target ($\text{hash} \le \text{nbits}$) and was relayed to the network.
    * `reason`: Human-readable diagnostic description (e.g. `"stale-prevhash"`, `"invalid-merkle"`, or `"valid"` on acceptance).
 3. **Pipelining and Shares in Flight:** Clients MAY pipeline share submissions asynchronously without waiting for sequential `ShareResponse` acknowledgments. Servers MUST support at least 16 concurrent unacknowledged shares in flight per session. Clients SHOULD limit unacknowledged shares to 16 to avoid client-side correlation overflow. Servers MUST emit exactly one `ShareResponse` per `SubmitShare` and MUST NOT send multiple acknowledgments for the same `shareId`.
-4. **Stale and Invalid Shares:** If a client submits a share with an unknown `jobId`, or a `jobId` that has been superseded by a new chain tip (`flushWork = true`), the server MUST reject the share with `ShareStatus.staleShare`. If a share's `ntime` is less than `job.minNtime` or exceeds `systemTime + 7200` (forward clock skew), the server MUST reject the share with `ShareStatus.invalidTime`.
+4. **Stale and Invalid Shares:** If a client submits a share with an unknown `jobId`, or a `jobId` whose `prevHash` has been superseded by a newer chain tip on the network, the server MUST reject the share with `ShareStatus.staleShare`. Shares submitted for unexpired jobs referencing the current chain tip's `prevHash` MUST NOT be rejected as stale. If a share's `ntime` is less than `job.minNtime` or exceeds `systemTime + 7200` (forward clock skew), the server MUST reject the share with `ShareStatus.invalidTime`.
 
 #### 2.4 Delegated Template Operation
 When a client connects to a server managing payouts (`unallocatedRewardSats = 0`), the client does not construct custom payout outputs:
@@ -690,7 +692,6 @@ When operating in delegated fleet mode (`unallocatedRewardSats == 0`), an embedd
 | Field | Type | Action | Purpose & Verification Invariant |
 | :--- | :--- | :--- | :--- |
 | `jobId` | `UInt64` | Parse | Identifies active template; echoed in `SubmitShare.jobId`; used to deduplicate multicast/unicast streams. |
-| `flushWork` | `Bool` | Parse | If `true`, immediately abort active ASIC search pipeline and restart on new template. |
 | `versionRollingMask` | `UInt32` | Parse | Bitmask of rollable version bits; limits ASIC version rolling (BIP 320). |
 | `scriptSigHead` | `Data` | Parse | Serialized scriptSig head (BIP 34 height push + optional banner); injected into coinbase vin 0 before `scriptSigBody`. |
 | `coinbaseSequence` | `UInt32` | Parse / Copy | Candidate coinbase input `nSequence` (e.g., `0xFFFFFFFF`, or `0xFFFFFFFE` for BIP 54); copied to coinbase vin 0. |
@@ -742,7 +743,7 @@ The `StratumMessage` struct body begins at Word 1:
 * **Payload Pointer:** Pointer 0 of `StratumMessage` is located at Word $1 + D$ (Word 2) and references the `MiningJob` struct body.
 
 #### 4. Field Access and Struct Traversal
-Exact word and bit offsets are determined by the compiled schema (`stratum.capnp`) and the official Cap'n Proto binary encoding specification; the outline below is illustrative only. Implementers SHOULD consult the normative test vectors ([Test Vectors](#test-vectors)) as the golden reference for wire packing—specifically [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for `RegisterResponse` scalar packing (`status`, `sessionId`, `maxScriptSigLen`, and `networkMagic`) and [Test Vector 3](bip-stratum-local/test-vectors.md#3-miningjob) for `MiningJob` (`dataWordCount = 9`).
+Exact word and bit offsets are determined by the compiled schema (`stratum.capnp`) and the official Cap'n Proto binary encoding specification; the outline below is illustrative only. Implementers SHOULD consult the normative test vectors ([Test Vectors](#test-vectors)) as the golden reference for wire packing—specifically [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for `RegisterResponse` scalar packing (`status`, `sessionId`, `maxScriptSigLen`, and `networkMagic`) and [Test Vector 3](bip-stratum-local/test-vectors.md#3-miningjob) for `MiningJob` (`dataWordCount = 8`).
 
 * **Scalar Fields & Direct Reading:** Scalar values reside in the struct's data section and are read directly as little-endian integers. Because `stratum.capnp` defines no non-zero schema defaults, scalar fields are stored verbatim without XOR masking, allowing firmware to read values using standard little-endian pointer dereferences (e.g., `*(const uint32_t*)data_ptr`) without performing XOR decoding.
 * **Pointer Fields:** References to variable-length elements (e.g., `prevHash`, `scriptSigHead`, `merklePath`, `requiredOutputs`) reside in the struct's pointer section. A pointer at word index $W$ targeting offset $A$ resolves to:

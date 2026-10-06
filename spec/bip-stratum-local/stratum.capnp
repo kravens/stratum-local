@@ -58,36 +58,34 @@ enum RegisterStatus {
 struct MiningJob {
     # --- 1. Job Control & Dispatch ---
     jobId                 @0 :UInt64;      # Monotonic job sequence ID
-    flushWork             @1 :Bool;        # True = New chain tip, drop work queue immediately!
-                                           # False = Minor fee update, finish current nonce slice
-    versionRollingMask    @2 :UInt32;      # Allowed rollable version bits (BIP 320 Overt AsicBoost + voting)
+    versionRollingMask    @1 :UInt32;      # Allowed rollable version bits (BIP 320 Overt AsicBoost + voting)
 
     # --- 2. Candidate Coinbase Assembly (Leaf 0) ---
-    scriptSigHead         @3 :Data;        # Mandatory BIP 34 block height push + optional server/fleet graffiti
-    coinbaseSequence      @4 :UInt32;      # Coinbase input nSequence in consensus wire order (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
-    requiredOutputs       @5 :List(Data);  # Mandatory consensus outputs serialized verbatim
+    scriptSigHead         @2 :Data;        # Mandatory BIP 34 block height push + optional server/fleet graffiti
+    coinbaseSequence      @3 :UInt32;      # Coinbase input nSequence in consensus wire order (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
+    requiredOutputs       @4 :List(Data);  # Mandatory consensus outputs serialized verbatim
                                            # (Contains SegWit commitment: OP_RETURN 0xaa21a9ed..., pool fees, server payouts)
-    coinbaseLockTime      @6 :UInt32;      # Coinbase transaction nLockTime in consensus wire order (LE; e.g. 0, or height - 1 for BIP 54)
+    coinbaseLockTime      @5 :UInt32;      # Coinbase transaction nLockTime in consensus wire order (LE; e.g. 0, or height - 1 for BIP 54)
 
     # --- 3. Merkle Root Construction ---
-    merklePath            @7 :List(Data);  # Array of 32-byte intermediate transaction hashes in internal SHA256d order
+    merklePath            @6 :List(Data);  # Array of 32-byte intermediate transaction hashes in internal SHA256d order
                                            # (Ordered from deepest leaf to Merkle root)
 
     # --- 4. Block Header Consensus Fields (80-Byte Block Header) ---
-    version               @8 :UInt32;      # Base block version (little-endian)
-    prevHash              @9 :Data;        # 32-byte previous block hash in consensus wire order (LE)
-    minNtime              @10 :UInt32;     # Minimum allowable block timestamp (unix seconds)
-    nbits                 @11 :UInt32;     # Network difficulty target in compact format (LE)
+    version               @7 :UInt32;      # Base block version (little-endian)
+    prevHash              @8 :Data;        # 32-byte previous block hash in consensus wire order (LE)
+    minNtime              @9 :UInt32;      # Minimum allowable block timestamp (unix seconds)
+    nbits                 @10 :UInt32;     # Network difficulty target in compact format (LE)
 
     # --- 5. Block Template Telemetry & Reward Accounting ---
-    height                @12 :UInt32;     # Block height being mined
-    totalRewardSats       @13 :UInt64;     # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
-    feesSats              @14 :UInt64;     # Total transaction fees in satoshis
-    unallocatedRewardSats @15 :UInt64;     # Remaining unallocated satoshis available for miner's payoutOutputs
+    height                @11 :UInt32;     # Block height being mined
+    totalRewardSats       @12 :UInt64;     # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
+    feesSats              @13 :UInt64;     # Total transaction fees in satoshis
+    unallocatedRewardSats @14 :UInt64;     # Remaining unallocated satoshis available for miner's payoutOutputs
                                            # (Invariant: unallocatedRewardSats = totalRewardSats - sum(requiredOutputs[i].nValue))
                                            # If 0: server manages payouts; miner submits empty payoutOutputs
                                            # If > 0: miner specifies payoutOutputs up to this budget
-    txCount               @16 :UInt32;     # Total transactions included in candidate block
+    txCount               @15 :UInt32;     # Total transactions included in candidate block
 }
 
 # ==============================================================================
@@ -123,7 +121,7 @@ struct ShareResponse {
 
 enum ShareStatus {
     accepted          @0;              # Valid share accepted for accounting
-    staleShare        @1;              # Job replaced by new block tip (flushWork = true)
+    staleShare        @1;              # Job references prevHash superseded by newer chain tip
     duplicateShare    @2;              # Nonce already submitted
     lowDifficulty     @3;              # Share does not meet worker share target
     invalidCoinbase   @4;              # Coinbase violates reward, scriptSig, or consensus rules
