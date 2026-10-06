@@ -161,7 +161,9 @@ std::vector<uint8_t> assemble_legacy_coinbase(
     std::span<const uint8_t> script_sig_body,
     std::span<const uint8_t> script_sig_tail,
     const std::vector<std::vector<uint8_t>>& payout_outputs,
-    const std::vector<std::vector<uint8_t>>& required_outputs) {
+    const std::vector<std::vector<uint8_t>>& required_outputs,
+    uint32_t coinbase_sequence,
+    uint32_t coinbase_lock_time) {
 
     std::vector<uint8_t> tx;
     // 1. Version 2 (LE)
@@ -188,8 +190,11 @@ std::vector<uint8_t> assemble_legacy_coinbase(
     write_compact_size(script_sig.size(), tx);
     tx.insert(tx.end(), script_sig.begin(), script_sig.end());
 
-    // Sequence (0xFFFFFFFF)
-    for (int i = 0; i < 4; ++i) tx.push_back(0xff);
+    // Sequence (LE)
+    tx.push_back(static_cast<uint8_t>(coinbase_sequence & 0xff));
+    tx.push_back(static_cast<uint8_t>((coinbase_sequence >> 8) & 0xff));
+    tx.push_back(static_cast<uint8_t>((coinbase_sequence >> 16) & 0xff));
+    tx.push_back(static_cast<uint8_t>((coinbase_sequence >> 24) & 0xff));
 
     // 4. Vout count = payout_outputs.size() + required_outputs.size()
     write_compact_size(payout_outputs.size() + required_outputs.size(), tx);
@@ -200,8 +205,11 @@ std::vector<uint8_t> assemble_legacy_coinbase(
         tx.insert(tx.end(), ro.begin(), ro.end());
     }
 
-    // 5. Locktime = 0
-    for (int i = 0; i < 4; ++i) tx.push_back(0x00);
+    // 5. Locktime (LE)
+    tx.push_back(static_cast<uint8_t>(coinbase_lock_time & 0xff));
+    tx.push_back(static_cast<uint8_t>((coinbase_lock_time >> 8) & 0xff));
+    tx.push_back(static_cast<uint8_t>((coinbase_lock_time >> 16) & 0xff));
+    tx.push_back(static_cast<uint8_t>((coinbase_lock_time >> 24) & 0xff));
 
     return tx;
 }
@@ -212,7 +220,9 @@ std::vector<uint8_t> assemble_extended_coinbase(
     std::span<const uint8_t> script_sig_tail,
     const std::vector<std::vector<uint8_t>>& payout_outputs,
     const std::vector<std::vector<uint8_t>>& required_outputs,
-    std::span<const uint8_t> witness_reserved) {
+    std::span<const uint8_t> witness_reserved,
+    uint32_t coinbase_sequence,
+    uint32_t coinbase_lock_time) {
 
     std::vector<uint8_t> tx;
     // 1. Version 2 (LE)
@@ -243,8 +253,11 @@ std::vector<uint8_t> assemble_extended_coinbase(
     write_compact_size(script_sig.size(), tx);
     tx.insert(tx.end(), script_sig.begin(), script_sig.end());
 
-    // Sequence (0xFFFFFFFF)
-    for (int i = 0; i < 4; ++i) tx.push_back(0xff);
+    // Sequence (LE)
+    tx.push_back(static_cast<uint8_t>(coinbase_sequence & 0xff));
+    tx.push_back(static_cast<uint8_t>((coinbase_sequence >> 8) & 0xff));
+    tx.push_back(static_cast<uint8_t>((coinbase_sequence >> 16) & 0xff));
+    tx.push_back(static_cast<uint8_t>((coinbase_sequence >> 24) & 0xff));
 
     // 4. Vout count = payout_outputs.size() + required_outputs.size()
     write_compact_size(payout_outputs.size() + required_outputs.size(), tx);
@@ -262,8 +275,11 @@ std::vector<uint8_t> assemble_extended_coinbase(
     write_compact_size(witness_reserved.size(), tx);
     tx.insert(tx.end(), witness_reserved.begin(), witness_reserved.end());
 
-    // 6. Locktime = 0
-    for (int i = 0; i < 4; ++i) tx.push_back(0x00);
+    // 6. Locktime (LE)
+    tx.push_back(static_cast<uint8_t>(coinbase_lock_time & 0xff));
+    tx.push_back(static_cast<uint8_t>((coinbase_lock_time >> 8) & 0xff));
+    tx.push_back(static_cast<uint8_t>((coinbase_lock_time >> 16) & 0xff));
+    tx.push_back(static_cast<uint8_t>((coinbase_lock_time >> 24) & 0xff));
 
     return tx;
 }

@@ -361,7 +361,9 @@ int main(int argc, char* argv[]) {
             script_sig_body,
             tail_vec,
             payout_outputs,
-            job.required_outputs
+            job.required_outputs,
+            job.coinbase_sequence,
+            job.coinbase_lock_time
         );
 
         auto cb_txid = stratum_local::sha256d(legacy_cb);
@@ -414,7 +416,9 @@ int main(int argc, char* argv[]) {
             tail_vec,
             payout_outputs,
             job.required_outputs,
-            job.witness_reserved
+            job.witness_reserved,
+            job.coinbase_sequence,
+            job.coinbase_lock_time
         );
 
         // 9. Consensus Pre-Validation Caching (ScriptPubKey Invariant Caching)
@@ -797,14 +801,18 @@ int main(int argc, char* argv[]) {
                                 dummy_t,
                                 dummy_payouts,
                                 job_opt->required_outputs,
-                                job_opt->witness_reserved
+                                job_opt->witness_reserved,
+                                job_opt->coinbase_sequence,
+                                job_opt->coinbase_lock_time
                             );
                             auto leg_cb = stratum_local::assemble_legacy_coinbase(
                                 job_opt->script_sig_head,
                                 std::span<const uint8_t>(&dummy_b, 1),
                                 dummy_t,
                                 dummy_payouts,
-                                job_opt->required_outputs
+                                job_opt->required_outputs,
+                                job_opt->coinbase_sequence,
+                                job_opt->coinbase_lock_time
                             );
                             auto cb_txid = stratum_local::sha256d(leg_cb);
                             auto merkle_root = stratum_local::fold_merkle_root(cb_txid, job_opt->merkle_path);

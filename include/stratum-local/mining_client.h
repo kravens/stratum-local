@@ -79,6 +79,7 @@ private:
     std::atomic<bool> m_connected{false};
     std::atomic<bool> m_have_mining{false};
     std::atomic<bool> m_has_template{false};
+    std::atomic<bool> m_was_reconnected{false};
     std::atomic<uint64_t> m_next_job_id{1};
 
     std::unique_ptr<capnp::EzRpcClient> m_rpc_client;

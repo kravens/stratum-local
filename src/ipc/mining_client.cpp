@@ -104,6 +104,7 @@ void MiningClient::disconnect() {
     m_connected.store(false);
     m_have_mining.store(false);
     m_has_template.store(false);
+    m_was_reconnected.store(true);
     m_templates.clear();
     m_latest_job_id = 0;
     m_mining = nullptr;
@@ -270,7 +271,7 @@ CheckBlockResult MiningClient::checkBlock(const std::vector<uint8_t>& raw_block,
 
 bool MiningClient::submitSolution(uint64_t job_id, uint32_t version, uint32_t timestamp, uint32_t nonce, const std::vector<uint8_t>& coinbase_tx) {
     auto it = m_templates.find(job_id);
-    if (it == m_templates.end()) {
+    if (it == m_templates.end() && m_was_reconnected.load()) {
         // Fallback to latest active template if exact job was cleared by an IPC reconnection
         if (m_latest_job_id != 0) {
             it = m_templates.find(m_latest_job_id);

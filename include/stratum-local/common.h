@@ -88,7 +88,9 @@ std::vector<uint8_t> assemble_legacy_coinbase(
     std::span<const uint8_t> script_sig_body,
     std::span<const uint8_t> script_sig_tail,
     const std::vector<std::vector<uint8_t>>& payout_outputs,
-    const std::vector<std::vector<uint8_t>>& required_outputs);
+    const std::vector<std::vector<uint8_t>>& required_outputs,
+    uint32_t coinbase_sequence = 0xFFFFFFFF,
+    uint32_t coinbase_lock_time = 0);
 
 /**
  * Serializes extended BIP 141 witness coinbase transaction (BIP Section 3.2).
@@ -99,7 +101,9 @@ std::vector<uint8_t> assemble_extended_coinbase(
     std::span<const uint8_t> script_sig_tail,
     const std::vector<std::vector<uint8_t>>& payout_outputs,
     const std::vector<std::vector<uint8_t>>& required_outputs,
-    std::span<const uint8_t> witness_reserved);
+    std::span<const uint8_t> witness_reserved,
+    uint32_t coinbase_sequence = 0xFFFFFFFF,
+    uint32_t coinbase_lock_time = 0);
 
 /**
  * Assembles 80-byte candidate block header (BIP Section 3.4).
