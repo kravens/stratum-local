@@ -70,6 +70,12 @@ add_executable(test_inconclusive_handling unit/test_inconclusive_handling.cpp)
 target_link_libraries(test_inconclusive_handling PRIVATE stratum_common stratum_proto)
 add_test(NAME test_inconclusive_handling COMMAND test_inconclusive_handling)
 
+# 15. Configurable Logging Subsystem Tests
+add_executable(test_logging unit/test_logging.cpp)
+target_link_libraries(test_logging PRIVATE stratum_common stratum_proto)
+add_test(NAME test_logging COMMAND test_logging)
+
+
 
 
 

@@ -77,6 +77,11 @@ public:
     void setShareCallback(ShareCallback cb) { m_share_callback = std::move(cb); }
 
     size_t activeClientCount() const;
+    struct MiningStats {
+        size_t active_workers{0};
+        double estimated_hashrate_h_s{0.0};
+    };
+    MiningStats getMiningStats() const;
     std::string generatePrometheusMetrics() const;
 
     // Send a length-prefixed frame to a stream

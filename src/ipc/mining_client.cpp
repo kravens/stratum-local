@@ -208,7 +208,7 @@ std::optional<MiningJobData> MiningClient::waitNext(double timeout_seconds, int6
         uint64_t job_id = m_next_job_id.fetch_add(1);
         return extractJobData(m_current_template, job_id);
     } catch (const kj::Exception& e) {
-        std::cerr << stratum_local::log_timestamp() << " [IPC ERROR] waitNext: " << e.getDescription().cStr() << std::endl;
+        SL_LOG_ERROR("[IPC ERROR] waitNext: " << e.getDescription().cStr());
         disconnect();
         return std::nullopt;
     }

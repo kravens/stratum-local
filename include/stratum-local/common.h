@@ -11,6 +11,8 @@
 #include <list>
 #include <unordered_map>
 
+#include "stratum-local/logging.h"
+
 namespace stratum_local {
 
 // ==============================================================================

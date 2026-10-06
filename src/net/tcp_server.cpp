@@ -155,11 +155,11 @@ kj::Promise<void> StratumTcpServer::handleConnection(kj::Own<kj::AsyncIoStream> 
     auto state = kj::heap<ConnectionState>(ConnectionState{kj::mv(stream), session_id, session, this, {0, 0, 0, 0}});
     auto promise = state->loop();
     return promise.then([this, session_id]() {
-        std::cout << log_timestamp() << " [CLIENT DISCONNECT] Session ID=" << session_id << std::endl;
+        SL_LOG_INFO("[CLIENT DISCONNECT] Session ID=" << session_id);
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(session_id);
     }).catch_([this, session_id](kj::Exception&&) {
-        std::cout << log_timestamp() << " [CLIENT DISCONNECT] Session ID=" << session_id << std::endl;
+        SL_LOG_INFO("[CLIENT DISCONNECT] Session ID=" << session_id);
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(session_id);
     }).attach(kj::mv(state));
@@ -209,12 +209,11 @@ kj::Promise<void> StratumTcpServer::handleRegister(
         session->target = session->vardiff_state.current_target;
     }
 
-    std::cout << log_timestamp() << " [CLIENT REGISTER] ID=" << session->session_id
-              << " user=" << session->user_identity
-              << " nominal=" << (session->nominal_hash_rate / 1e9f) << " GH/s"
-              << " agent=" << session->user_agent
-              << " initial_diff=" << format_difficulty(vardiff ? session->vardiff_state.current_difficulty : 1.0)
-              << std::endl;
+    SL_LOG_INFO("[CLIENT REGISTER] ID=" << session->session_id
+                << " user=" << session->user_identity
+                << " nominal=" << (session->nominal_hash_rate / 1e9f) << " GH/s"
+                << " agent=" << session->user_agent
+                << " initial_diff=" << format_difficulty(vardiff ? session->vardiff_state.current_difficulty : 1.0));
 
     // Construct RegisterResponse conforming to bip-stratum-local
     capnp::MallocMessageBuilder msg;
@@ -327,6 +326,21 @@ void StratumTcpServer::processPendingBroadcasts() {
 size_t StratumTcpServer::activeClientCount() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_sessions.size();
+}
+
+StratumTcpServer::MiningStats StratumTcpServer::getMiningStats() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    MiningStats stats;
+    stats.active_workers = m_sessions.size();
+    for (const auto& [sid, session] : m_sessions) {
+        (void)sid;
+        if (m_vardiff) {
+            stats.estimated_hashrate_h_s += m_vardiff->getEstimatedHashrate(session->vardiff_state);
+        } else if (session->nominal_hash_rate > 0.0f) {
+            stats.estimated_hashrate_h_s += static_cast<double>(session->nominal_hash_rate);
+        }
+    }
+    return stats;
 }
 
 std::string StratumTcpServer::generatePrometheusMetrics() const {

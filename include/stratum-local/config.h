@@ -1,5 +1,7 @@
 #pragma once
 
+#include "stratum-local/logging.h"
+
 #include <string>
 #include <vector>
 #include <cstdint>
@@ -36,6 +38,7 @@ struct ServerConfig {
     std::string graffiti;
     std::vector<PayoutRule> payouts;
     std::string config_file_path; // path if loaded from file
+    LogLevel log_level = LogLevel::INFO;
 
     // Multicast job distribution (BIP Section A.2)
     bool enable_multicast = false;

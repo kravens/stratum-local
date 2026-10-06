@@ -633,6 +633,15 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                         return false;
                     }
                     config.payouts.push_back(std::move(rule));
+                } else if (norm == "loglevel" || norm == "log_level" || norm == "log") {
+                    config.log_level = parse_log_level(raw_val);
+                } else if (norm == "debug") {
+                    bool b = false;
+                    if (parse_bool_val(raw_val, b) && b) {
+                        config.log_level = LogLevel::DEBUG;
+                    } else {
+                        config.log_level = parse_log_level(raw_val);
+                    }
                 }
             }
         }
@@ -787,8 +796,19 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                 }
                 config.payouts.push_back(std::move(rule));
             }
+        } else if (norm == "loglevel" || norm == "log_level") {
+            std::string val;
+            if (get_val(val)) config.log_level = parse_log_level(val);
+        } else if (norm == "v" || norm == "verbose" || norm == "debug") {
+            config.log_level = LogLevel::DEBUG;
+        } else if (norm == "trace") {
+            config.log_level = LogLevel::TRACE;
+        } else if (norm == "q" || norm == "quiet") {
+            config.log_level = LogLevel::WARN;
         }
     }
+
+    set_log_level(config.log_level);
 
     return true;
 }

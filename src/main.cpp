@@ -28,6 +28,10 @@ namespace {
 
 std::atomic<bool> g_running{true};
 
+std::atomic<uint64_t> g_total_shares_accepted{0};
+std::atomic<uint64_t> g_total_shares_rejected{0};
+std::atomic<uint32_t> g_last_tip_height{0};
+
 void handle_signal(int) {
     g_running.store(false);
 }
@@ -124,6 +128,9 @@ int main(int argc, char* argv[]) {
                       << "  -enable-json-mining          Permit share submissions over /ws/json (default: disabled/broadcast-only)\n"
                       << "  -allowed-origins <domains>   Comma-separated whitelist of allowed CSWSH origins (e.g. umbrel.lan,example.com)\n"
                       << "  -payout <address>[:spec]     Server payout rule (e.g. bc1q...:100bps, bc1q...:50000sat, bc1q...)\n"
+                      << "  -log-level <level>           Log level: trace, debug, info, warn, error, off (default: info)\n"
+                      << "  -v, --verbose                Verbose logging (alias for -log-level debug)\n"
+                      << "  -q, --quiet                  Quiet logging (alias for -log-level warn)\n"
                       << "  -help, --help                Display this help\n";
             return 0;
         }
@@ -132,67 +139,70 @@ int main(int argc, char* argv[]) {
     stratum_local::ServerConfig config;
     std::string err_msg;
     if (!stratum_local::load_server_config(argc, argv, config, err_msg)) {
-        std::cerr << stratum_local::log_timestamp() << " [CONFIG ERROR] " << err_msg << std::endl;
+        SL_LOG_ERROR("[CONFIG ERROR] " << err_msg);
         return 1;
     }
 
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
 
-    std::cout << "==================================================" << std::endl;
-    std::cout << " stratum-locald: Stratum Local Companion Daemon   " << std::endl;
-    std::cout << "==================================================" << std::endl;
-    if (!config.config_file_path.empty()) {
-        std::cout << "  Config File               : " << config.config_file_path << std::endl;
-    }
-    std::cout << "  Chain / Network           : " << config.chain << std::endl;
-    std::cout << "  Bind Address              : " << config.bind_address << std::endl;
-    std::cout << "  Transport                 : Direct Framed TCP (stratum+tcp://)" << std::endl;
-    std::cout << "  TCP Port                  : " << config.tcp_port << std::endl;
-    if (config.enable_tls) {
-        std::cout << "  TCP+TLS Port (tcps)       : " << config.tls_port << " (stratum+tcps://)" << std::endl;
-    }
-    if (config.http_port > 0) {
-        std::cout << "  HTTP / WebSockets Port    : " << config.http_port << " (http://, ws://)" << std::endl;
-        std::cout << "    * Binary WebSocket      : /ws/capnp (stratum-local.capnp.v1)" << std::endl;
-        std::cout << "    * JSON WebSocket        : /ws/json (stratum-local.json.v1)" << std::endl;
-        std::cout << "    * REST Job Polling      : /job.json" << std::endl;
-        std::cout << "  JSON Mining Policy        : " << (config.enable_json_mining ? "ENABLED (shares accepted on /ws/json)" : "DISABLED (broadcast-only)") << std::endl;
-        if (!config.allowed_origins.empty()) {
-            std::cout << "  CSWSH Allowed Origins     : localhost, 127.0.0.1, *.local";
-            for (const auto& o : config.allowed_origins) {
-                std::cout << ", " << o;
-            }
-            std::cout << std::endl;
-        } else {
-            std::cout << "  CSWSH Allowed Origins     : localhost, 127.0.0.1, *.local" << std::endl;
+    if (config.log_level <= stratum_local::LogLevel::INFO) {
+        std::cout << "==================================================" << std::endl;
+        std::cout << " stratum-locald: Stratum Local Companion Daemon   " << std::endl;
+        std::cout << "==================================================" << std::endl;
+        std::cout << "  Chain / Network           : " << config.chain << std::endl;
+        std::cout << "  Log Level                 : " << stratum_local::log_level_to_string(config.log_level) << std::endl;
+        if (!config.config_file_path.empty()) {
+            std::cout << "  Config File               : " << config.config_file_path << std::endl;
         }
-    } else {
-        std::cout << "  HTTP / WebSockets         : DISABLED" << std::endl;
-    }
-    if (config.enable_multicast) {
-        std::cout << "  UDP Multicast             : ENABLED (" << config.mcast_group << ":" << config.mcast_port << ", TTL=" << static_cast<int>(config.mcast_ttl) << ")" << std::endl;
-    } else {
-        std::cout << "  UDP Multicast             : DISABLED" << std::endl;
-    }
-    std::cout << "  Bitcoin Core IPC          : " << config.socket_path << std::endl;
-    std::cout << "  Validation Cache Capacity : " << config.val_cache_size << " scripts (LRU)" << std::endl;
-    std::cout << "  Unallocated Funds         : " << (config.disallow_unallocated_funds ? "DISALLOWED (shares leaving unallocated funds rejected)" : "ALLOWED (unallocated funds permitted)") << std::endl;
-    if (!config.graffiti.empty()) {
-        std::cout << "  Server Graffiti           : \"" << config.graffiti << "\"" << std::endl;
-    }
-    if (!config.payouts.empty()) {
-        std::cout << "  Server Payouts (" << config.payouts.size() << ")        :" << std::endl;
-        for (const auto& p : config.payouts) {
-            std::cout << "    - " << p.address << " (";
-            if (p.type == stratum_local::PayoutType::FIXED_SATS) {
-                std::cout << p.value << " sats fixed)";
-            } else if (p.type == stratum_local::PayoutType::BASIS_POINTS) {
-                std::cout << (static_cast<double>(p.value) / 100.0) << "% / " << p.value << " bps)";
+        std::cout << "  Bind Address              : " << config.bind_address << std::endl;
+        std::cout << "  Transport                 : Direct Framed TCP (stratum+tcp://)" << std::endl;
+        std::cout << "  TCP Port                  : " << config.tcp_port << std::endl;
+        if (config.enable_tls) {
+            std::cout << "  TCP+TLS Port (tcps)       : " << config.tls_port << " (stratum+tcps://)" << std::endl;
+        }
+        if (config.http_port > 0) {
+            std::cout << "  HTTP / WebSockets Port    : " << config.http_port << " (http://, ws://)" << std::endl;
+            std::cout << "    * Binary WebSocket      : /ws/capnp (stratum-local.capnp.v1)" << std::endl;
+            std::cout << "    * JSON WebSocket        : /ws/json (stratum-local.json.v1)" << std::endl;
+            std::cout << "    * REST Job Polling      : /job.json" << std::endl;
+            std::cout << "  JSON Mining Policy        : " << (config.enable_json_mining ? "ENABLED (shares accepted on /ws/json)" : "DISABLED (broadcast-only)") << std::endl;
+            if (!config.allowed_origins.empty()) {
+                std::cout << "  CSWSH Allowed Origins     : localhost, 127.0.0.1, *.local";
+                for (const auto& o : config.allowed_origins) {
+                    std::cout << ", " << o;
+                }
+                std::cout << std::endl;
             } else {
-                std::cout << (static_cast<double>(p.value) / 10000.0) << "% / " << p.value << " ppm)";
+                std::cout << "  CSWSH Allowed Origins     : localhost, 127.0.0.1, *.local" << std::endl;
             }
-            std::cout << std::endl;
+        } else {
+            std::cout << "  HTTP / WebSockets         : DISABLED" << std::endl;
+        }
+        if (config.enable_multicast) {
+            std::cout << "  UDP Multicast             : ENABLED (" << config.mcast_group << ":" << config.mcast_port << ", TTL=" << static_cast<int>(config.mcast_ttl) << ")" << std::endl;
+        } else {
+            std::cout << "  UDP Multicast             : DISABLED" << std::endl;
+        }
+        std::cout << "  Bitcoin Core IPC          : " << config.socket_path << std::endl;
+        std::cout << "  Validation Cache Capacity : " << config.val_cache_size << " scripts (LRU)" << std::endl;
+        std::cout << "  Unallocated Funds         : " << (config.disallow_unallocated_funds ? "DISALLOWED (shares leaving unallocated funds rejected)" : "ALLOWED (unallocated funds permitted)") << std::endl;
+        if (!config.graffiti.empty()) {
+            std::cout << "  Server Graffiti           : \"" << config.graffiti << "\"" << std::endl;
+        }
+        if (!config.payouts.empty()) {
+            std::cout << "  Server Payouts (" << config.payouts.size() << ")        :" << std::endl;
+            for (const auto& p : config.payouts) {
+                std::cout << "    - " << p.address << " (";
+                if (p.type == stratum_local::PayoutType::FIXED_SATS) {
+                    std::cout << p.value << " sats fixed)";
+                } else if (p.type == stratum_local::PayoutType::BASIS_POINTS) {
+                    std::cout << (static_cast<double>(p.value) / 100.0) << "% / " << p.value << " bps)";
+                } else {
+                    std::cout << (static_cast<double>(p.value) / 10000.0) << "% / " << p.value << " ppm)";
+                }
+                std::cout << std::endl;
+            }
         }
     }
 
@@ -209,11 +219,11 @@ int main(int argc, char* argv[]) {
     stratum_local::MulticastBroadcaster mcast;
     if (config.enable_multicast) {
         if (!mcast.init(config.mcast_group, config.mcast_port, config.mcast_ttl)) {
-            std::cerr << stratum_local::log_timestamp() << " [MCAST WARNING] Failed to initialize UDP multicast broadcaster on "
-                      << config.mcast_group << ":" << config.mcast_port << std::endl;
+            SL_LOG_WARN("[MCAST WARNING] Failed to initialize UDP multicast broadcaster on "
+                        << config.mcast_group << ":" << config.mcast_port);
         } else {
-            std::cout << stratum_local::log_timestamp() << " [MCAST] UDP multicast broadcaster active on "
-                      << config.mcast_group << ":" << config.mcast_port << " (TTL=" << static_cast<int>(config.mcast_ttl) << ")" << std::endl;
+            SL_LOG_INFO("[MCAST] UDP multicast broadcaster active on "
+                        << config.mcast_group << ":" << config.mcast_port << " (TTL=" << static_cast<int>(config.mcast_ttl) << ")");
         }
     }
 
@@ -244,6 +254,7 @@ int main(int argc, char* argv[]) {
     ) -> stratum_local::StratumTcpServer::ShareResult {
         auto vardiff = tcpServer.getVardiffEngine();
         auto reject_share = [&](stratum::capnp::ShareStatus status, const std::string& reason) -> stratum_local::StratumTcpServer::ShareResult {
+            g_total_shares_rejected.fetch_add(1, std::memory_order_relaxed);
             if (vardiff && vardiff_state) {
                 vardiff->recordRejectedShare(*vardiff_state);
             }
@@ -316,17 +327,17 @@ int main(int argc, char* argv[]) {
         // Reward bounds check
         uint64_t unallocated_reward = static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0);
         if (payout_total_sats > unallocated_reward) {
-            std::cout << stratum_local::log_timestamp() << " [SHARE REJECT] #" << share.getShareId()
-                      << " worker=" << user_identity
-                      << " reward overclaim: claimed=" << payout_total_sats
-                      << " available=" << unallocated_reward << std::endl;
+            SL_LOG_WARN("[SHARE REJECT] #" << share.getShareId()
+                        << " worker=" << user_identity
+                        << " reward overclaim: claimed=" << payout_total_sats
+                        << " available=" << unallocated_reward);
             return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "reward-overclaim");
         }
         if (config.disallow_unallocated_funds && payout_total_sats < unallocated_reward) {
-            std::cout << stratum_local::log_timestamp() << " [SHARE REJECT] #" << share.getShareId()
-                      << " worker=" << user_identity
-                      << " unallocated funds prohibited: claimed=" << payout_total_sats
-                      << " available=" << unallocated_reward << std::endl;
+            SL_LOG_WARN("[SHARE REJECT] #" << share.getShareId()
+                        << " worker=" << user_identity
+                        << " unallocated funds prohibited: claimed=" << payout_total_sats
+                        << " available=" << unallocated_reward);
             return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "unallocated-funds-prohibited");
         }
 
@@ -370,16 +381,16 @@ int main(int argc, char* argv[]) {
             double target_diff = (vardiff && vardiff_state) ? vardiff_state->current_difficulty : stratum_local::difficulty_from_target(session_target);
             bool is_pow_failure = (net_diff >= 1.0) ? (diff_calc < 1.0) : (diff_calc < net_diff * 0.1);
             if (is_pow_failure) {
-                std::cout << stratum_local::log_timestamp() << " [SHARE REJECT] #" << share.getShareId()
-                          << " worker=" << user_identity
-                          << " PoW failure (share_diff=" << stratum_local::format_difficulty(diff_calc) << " < 1.0 cut-off)" << std::endl;
+                SL_LOG_WARN("[SHARE REJECT] #" << share.getShareId()
+                            << " worker=" << user_identity
+                            << " PoW failure (share_diff=" << stratum_local::format_difficulty(diff_calc) << " < 1.0 cut-off)");
                 return reject_share(stratum::capnp::ShareStatus::LOW_DIFFICULTY, "pow-failure");
             }
 
-            std::cout << stratum_local::log_timestamp() << " [SHARE REJECT] #" << share.getShareId()
-                      << " worker=" << user_identity
-                      << " low-difficulty (share_diff=" << stratum_local::format_difficulty(diff_calc) << " < target="
-                      << stratum_local::format_difficulty(target_diff) << ")" << std::endl;
+            SL_LOG_WARN("[SHARE REJECT] #" << share.getShareId()
+                        << " worker=" << user_identity
+                        << " low-difficulty (share_diff=" << stratum_local::format_difficulty(diff_calc) << " < target="
+                        << stratum_local::format_difficulty(target_diff) << ")");
             return reject_share(stratum::capnp::ShareStatus::LOW_DIFFICULTY, "low-difficulty");
         }
 
@@ -402,7 +413,7 @@ int main(int argc, char* argv[]) {
             stratum_local::ScriptValidationEntry cached_entry;
             if (val_cache.get(val_key_hex, cached_entry)) {
                 if (!cached_entry.valid || cached_entry.status == stratum_local::ScriptValidationStatus::INVALID) {
-                    std::cout << stratum_local::log_timestamp() << " [PRE-VALIDATION REJECT] " << cached_entry.reason << std::endl;
+                    SL_LOG_WARN("[PRE-VALIDATION REJECT] " << cached_entry.reason);
                     return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "consensus-invalid: " + cached_entry.reason);
                 }
             } else if (in_flight_keys.find(val_key_hex) == in_flight_keys.end()) {
@@ -430,8 +441,8 @@ int main(int argc, char* argv[]) {
             new_target_opt = vardiff->recordShare(*vardiff_state, net_target);
             if (new_target_opt.has_value()) {
                 session_target = *new_target_opt;
-                std::cout << stratum_local::log_timestamp() << " [VARDIFF] Worker " << user_identity << " (session " << session_id
-                          << ") retargeted to diff " << stratum_local::format_difficulty(vardiff_state->current_difficulty) << std::endl;
+                SL_LOG_DEBUG("[VARDIFF] Worker " << user_identity << " (session " << session_id
+                             << ") retargeted to diff " << stratum_local::format_difficulty(vardiff_state->current_difficulty));
             }
         }
 
@@ -467,6 +478,8 @@ int main(int argc, char* argv[]) {
             stats_str = ss.str();
         }
 
+        g_total_shares_accepted.fetch_add(1, std::memory_order_relaxed);
+
         if (meets_network) {
             auto now = std::chrono::steady_clock::now();
             {
@@ -483,24 +496,24 @@ int main(int argc, char* argv[]) {
                     now
                 });
             }
-            std::cout << stratum_local::log_timestamp() << " [SHARE ACCEPTED] #" << share.getShareId()
-                      << " worker=" << user_identity
-                      << " job=" << job_id
-                      << " nonce=0x" << std::hex << share.getNonce() << std::dec
-                      << " diff=" << stratum_local::format_difficulty(target_diff)
-                      << " share_diff=" << stratum_local::format_difficulty(share_diff)
-                      << stats_str
-                      << " [MEETS NETWORK TARGET: QUEUED FOR RELAY]" << std::endl;
+            SL_LOG_INFO("[SHARE ACCEPTED] #" << share.getShareId()
+                        << " worker=" << user_identity
+                        << " job=" << job_id
+                        << " nonce=0x" << std::hex << share.getNonce() << std::dec
+                        << " diff=" << stratum_local::format_difficulty(target_diff)
+                        << " share_diff=" << stratum_local::format_difficulty(share_diff)
+                        << stats_str
+                        << " [MEETS NETWORK TARGET: QUEUED FOR RELAY]");
             return {stratum::capnp::ShareStatus::ACCEPTED, "block-accepted", true, new_target_opt};
         }
 
-        std::cout << stratum_local::log_timestamp() << " [SHARE ACCEPTED] #" << share.getShareId()
-                  << " worker=" << user_identity
-                  << " job=" << job_id
-                  << " nonce=0x" << std::hex << share.getNonce() << std::dec
-                  << " diff=" << stratum_local::format_difficulty(target_diff)
-                  << " share_diff=" << stratum_local::format_difficulty(share_diff)
-                  << stats_str << std::endl;
+        SL_LOG_DEBUG("[SHARE ACCEPTED] #" << share.getShareId()
+                     << " worker=" << user_identity
+                     << " job=" << job_id
+                     << " nonce=0x" << std::hex << share.getNonce() << std::dec
+                     << " diff=" << stratum_local::format_difficulty(target_diff)
+                     << " share_diff=" << stratum_local::format_difficulty(share_diff)
+                     << stats_str);
 
         return {stratum::capnp::ShareStatus::ACCEPTED, "valid-share", false, new_target_opt};
     };
@@ -538,7 +551,7 @@ int main(int argc, char* argv[]) {
     };
     auto acceptLoop = kj::heap<AcceptLoop>(AcceptLoop{*listener, tcpServer});
     auto acceptPromise = acceptLoop->loop().eagerlyEvaluate([](kj::Exception&& e) {
-        std::cerr << stratum_local::log_timestamp() << " [TCP ACCEPT ERROR] " << e.getDescription().cStr() << std::endl;
+        SL_LOG_ERROR("[TCP ACCEPT ERROR] " << e.getDescription().cStr());
     }).attach(kj::mv(acceptLoop));
 
     std::unique_ptr<stratum_local::StratumTlsServerContext> tlsContext;
@@ -548,16 +561,16 @@ int main(int argc, char* argv[]) {
         stratum_local::TlsCredentials creds;
         std::string tls_err;
         if (!stratum_local::setup_tls_credentials(config, creds, tls_err)) {
-            std::cerr << stratum_local::log_timestamp() << " [TLS ERROR] " << tls_err << std::endl;
+            SL_LOG_ERROR("[TLS ERROR] " << tls_err);
             return 1;
         }
 
         if (creds.is_self_signed) {
-            std::cout << stratum_local::log_timestamp() << " [TLS] Generated ephemeral self-signed RSA-2048 certificate ("
-                      << creds.fingerprint_sha256 << ")" << std::endl;
+            SL_LOG_INFO("[TLS] Generated ephemeral self-signed RSA-2048 certificate ("
+                        << creds.fingerprint_sha256 << ")");
         } else {
-            std::cout << stratum_local::log_timestamp() << " [TLS] Loaded certificate from " << config.tls_cert_path
-                      << " (" << creds.fingerprint_sha256 << ")" << std::endl;
+            SL_LOG_INFO("[TLS] Loaded certificate from " << config.tls_cert_path
+                        << " (" << creds.fingerprint_sha256 << ")");
         }
 
         tlsContext = std::make_unique<stratum_local::StratumTlsServerContext>(creds);
@@ -567,11 +580,11 @@ int main(int argc, char* argv[]) {
 
         auto tlsAcceptLoop = kj::heap<AcceptLoop>(AcceptLoop{*tlsReceiver, tcpServer});
         tlsAcceptPromise = tlsAcceptLoop->loop().eagerlyEvaluate([](kj::Exception&& e) {
-            std::cerr << stratum_local::log_timestamp() << " [TLS ACCEPT ERROR] " << e.getDescription().cStr() << std::endl;
+            SL_LOG_ERROR("[TLS ACCEPT ERROR] " << e.getDescription().cStr());
         }).attach(kj::mv(tlsAcceptLoop));
 
-        std::cout << stratum_local::log_timestamp() << " [NET] Direct Framed TCP+TLS server listening on "
-                  << config.bind_address << ":" << config.tls_port << " (stratum+tcps://). Ready for secure miners." << std::endl;
+        SL_LOG_INFO("[NET] Direct Framed TCP+TLS server listening on "
+                    << config.bind_address << ":" << config.tls_port << " (stratum+tcps://). Ready for secure miners.");
     }
 
     std::unique_ptr<kj::HttpServer> kjHttpServer;
@@ -582,11 +595,11 @@ int main(int argc, char* argv[]) {
         httpReceiver = httpAddr->listen();
         kjHttpServer = std::make_unique<kj::HttpServer>(timer, httpServer.getHeaderTable(), httpServer);
         httpListenPromise = kjHttpServer->listenHttp(*httpReceiver).eagerlyEvaluate([](kj::Exception&& e) {
-            std::cerr << stratum_local::log_timestamp() << " [HTTP ACCEPT ERROR] " << e.getDescription().cStr() << std::endl;
+            SL_LOG_ERROR("[HTTP ACCEPT ERROR] " << e.getDescription().cStr());
         });
 
-        std::cout << stratum_local::log_timestamp() << " [NET] Companion HTTP/WS server listening on "
-                  << config.bind_address << ":" << config.http_port << " (http://, ws://). Ready for web clients." << std::endl;
+        SL_LOG_INFO("[NET] Companion HTTP/WS server listening on "
+                    << config.bind_address << ":" << config.http_port << " (http://, ws://). Ready for web clients.");
     }
 
     // 1. Dedicated Consensus Pre-Validation IPC Thread (validationClient)
@@ -597,7 +610,7 @@ int main(int argc, char* argv[]) {
 
         while (g_running.load() && !validationClient.isConnected()) {
             if (validationClient.connect()) {
-                std::cout << stratum_local::log_timestamp() << " [IPC] Consensus validation client connected to Bitcoin Core!" << std::endl;
+                SL_LOG_INFO("[IPC] Consensus validation client connected to Bitcoin Core!");
                 break;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -623,7 +636,7 @@ int main(int argc, char* argv[]) {
                         for (auto& task : tasks) {
                             in_flight_keys.erase(task.val_key_hex);
                             val_cache.put(task.val_key_hex, {true, "validation-client-disconnected", stratum_local::ScriptValidationStatus::PROVISIONALLY_VALID});
-                            std::cout << stratum_local::log_timestamp() << " [CONSENSUS] Node checkBlock returned inconclusive (validation-client-disconnected); accepted share provisionally on local structural checks." << std::endl;
+                            SL_LOG_WARN("[CONSENSUS] Node checkBlock returned inconclusive (validation-client-disconnected); accepted share provisionally on local structural checks.");
                         }
                     }
                     for (auto& task : tasks) {
@@ -644,12 +657,11 @@ int main(int argc, char* argv[]) {
                         val_cache.put(task.val_key_hex, {true, res.reason, stratum_local::ScriptValidationStatus::VALID});
                     } else if (stratum_local::is_inconclusive_error(res.reason)) {
                         val_cache.put(task.val_key_hex, {true, res.reason, stratum_local::ScriptValidationStatus::PROVISIONALLY_VALID});
-                        std::cout << stratum_local::log_timestamp() << " [CONSENSUS] Node checkBlock returned inconclusive ("
-                                  << res.reason << "); accepted share provisionally on local structural checks." << std::endl;
+                        SL_LOG_WARN("[CONSENSUS] Node checkBlock returned inconclusive ("
+                                    << res.reason << "); accepted share provisionally on local structural checks.");
                     } else {
                         val_cache.put(task.val_key_hex, {false, res.reason, stratum_local::ScriptValidationStatus::INVALID});
-                        std::cout << stratum_local::log_timestamp() << " [PRE-VALIDATION REJECT] "
-                                  << res.reason << " (" << res.debug << ")" << std::endl;
+                        SL_LOG_WARN("[PRE-VALIDATION REJECT] " << res.reason << " (" << res.debug << ")");
                     }
                 }
                 if (task.promise) {
@@ -687,7 +699,7 @@ int main(int argc, char* argv[]) {
                     }
                     job.block_reward_remaining = static_cast<int64_t>(plan.miner_remaining_sats);
                 } else {
-                    std::cerr << stratum_local::log_timestamp() << " [PAYOUT ERROR] " << err << std::endl;
+                    SL_LOG_ERROR("[PAYOUT ERROR] " << err);
                 }
             }
         };
@@ -718,7 +730,7 @@ int main(int argc, char* argv[]) {
 
             if (!templateClient.isConnected()) {
                 if (templateClient.connect()) {
-                    std::cout << stratum_local::log_timestamp() << " [IPC] Connected to Bitcoin Core!" << std::endl;
+                    SL_LOG_INFO("[IPC] Connected to Bitcoin Core!");
                     auto job_opt = templateClient.createNewBlock();
                     if (job_opt) {
                         apply_server_policy(*job_opt);
@@ -775,23 +787,21 @@ int main(int argc, char* argv[]) {
                             auto res = templateClient.checkBlock(test_block, /*check_pow=*/false);
                             if (!res.valid) {
                                 if (stratum_local::is_inconclusive_error(res.reason)) {
-                                    std::cout << stratum_local::log_timestamp()
-                                              << " [CONSENSUS] Server payouts checkBlock returned inconclusive ("
-                                              << res.reason << "); proceeding with local structural checks." << std::endl;
+                                    SL_LOG_WARN("[CONSENSUS] Server payouts checkBlock returned inconclusive ("
+                                                << res.reason << "); proceeding with local structural checks.");
                                 } else {
-                                    std::cerr << stratum_local::log_timestamp()
-                                              << " [FATAL] Configured server payouts REJECTED by Bitcoin Core consensus: "
-                                              << res.reason << " (" << res.debug << ")" << std::endl;
+                                    SL_LOG_ERROR("[FATAL] Configured server payouts REJECTED by Bitcoin Core consensus: "
+                                                 << res.reason << " (" << res.debug << ")");
                                     g_running.store(false);
                                     return;
                                 }
                             } else {
-                                std::cout << stratum_local::log_timestamp()
-                                          << " [IPC] Verified server payouts ACCEPTED by Bitcoin Core consensus!" << std::endl;
+                                SL_LOG_INFO("[IPC] Verified server payouts ACCEPTED by Bitcoin Core consensus!");
                             }
                         }
 
                         last_height = job_opt->height;
+                        g_last_tip_height.store(job_opt->height, std::memory_order_relaxed);
                         last_prev_hash = job_opt->prev_hash;
                         last_watchdog = std::chrono::steady_clock::now();
                         {
@@ -802,9 +812,9 @@ int main(int argc, char* argv[]) {
                             }
                         }
                         auto job_bytes = serialize_job(*job_opt);
-                        std::cout << stratum_local::log_timestamp() << " [IPC] Initial block template: height=" << job_opt->height
-                                  << " reward=" << job_opt->block_reward_remaining << " sats ("
-                                  << job_bytes.size() << " bytes)" << std::endl;
+                        SL_LOG_INFO("[IPC] Initial block template: height=" << job_opt->height
+                                    << " reward=" << job_opt->block_reward_remaining << " sats ("
+                                    << job_bytes.size() << " bytes)");
                         tcpServer.setNetworkTarget(stratum_local::target_from_nbits(job_opt->nbits));
                         broadcast_job(job_bytes);
                     } else {
@@ -822,8 +832,8 @@ int main(int argc, char* argv[]) {
             for (auto it = active_solution_queue.begin(); it != active_solution_queue.end();) {
                 // Expire if chain tip advanced >= 2 blocks past this block height
                 if (last_height > 0 && it->height > 0 && last_height >= it->height + 2) {
-                    std::cout << stratum_local::log_timestamp() << " [SOLUTION QUEUE] Expiring stale solution at height "
-                              << it->height << " (current tip=" << last_height << ")" << std::endl;
+                    SL_LOG_WARN("[SOLUTION QUEUE] Expiring stale solution at height "
+                                << it->height << " (current tip=" << last_height << ")");
                     if (it->promise) it->promise->set_value(false);
                     it = active_solution_queue.erase(it);
                     continue;
@@ -831,8 +841,8 @@ int main(int argc, char* argv[]) {
 
                 // Expire if 15 seconds elapsed since first attempt
                 if (now_sol - it->first_attempt >= std::chrono::seconds(15)) {
-                    std::cout << stratum_local::log_timestamp() << " [SOLUTION QUEUE] Solution submission timed out after 15s ("
-                              << it->attempts << " attempts) at height " << it->height << std::endl;
+                    SL_LOG_WARN("[SOLUTION QUEUE] Solution submission timed out after 15s ("
+                                << it->attempts << " attempts) at height " << it->height);
                     if (it->promise) it->promise->set_value(false);
                     it = active_solution_queue.erase(it);
                     continue;
@@ -853,12 +863,12 @@ int main(int argc, char* argv[]) {
                 }
 
                 if (res) {
-                    std::cout << stratum_local::log_timestamp() << " 🏆 [WINNING BLOCK] Solution accepted by Bitcoin Core and relayed to P2P network!" << std::endl;
+                    SL_LOG_INFO("🏆 [WINNING BLOCK] Solution accepted by Bitcoin Core and relayed to P2P network!");
                     if (it->promise) it->promise->set_value(true);
                     it = active_solution_queue.erase(it);
                 } else {
-                    std::cout << stratum_local::log_timestamp() << " [SOLUTION QUEUE] Upstream submitSolution inconclusive/pending. Retrying (attempt "
-                              << it->attempts << ")..." << std::endl;
+                    SL_LOG_WARN("[SOLUTION QUEUE] Upstream submitSolution inconclusive/pending. Retrying (attempt "
+                                << it->attempts << ")...");
                     it->next_attempt = now_sol + std::chrono::milliseconds(150 * it->attempts);
                     ++it;
                 }
@@ -873,6 +883,7 @@ int main(int argc, char* argv[]) {
                 bool is_new_tip = (next_job->height != last_height || next_job->prev_hash != last_prev_hash);
                 next_job->clean_jobs = is_new_tip;
                 last_height = next_job->height;
+                g_last_tip_height.store(next_job->height, std::memory_order_relaxed);
                 last_prev_hash = next_job->prev_hash;
                 last_watchdog = std::chrono::steady_clock::now();
 
@@ -890,10 +901,10 @@ int main(int argc, char* argv[]) {
                     }
                 }
                 auto job_bytes = serialize_job(*next_job);
-                std::cout << stratum_local::log_timestamp() << " [IPC] Template update received: height=" << next_job->height
-                          << " job_id=" << next_job->job_id
-                          << " reward=" << next_job->block_reward_remaining << " sats"
-                          << (is_new_tip ? " (NEW BLOCK TIP)" : " (FEE INCREASE >= 50k sats)") << std::endl;
+                SL_LOG_INFO("[IPC] Template update received: height=" << next_job->height
+                            << " job_id=" << next_job->job_id
+                            << " reward=" << next_job->block_reward_remaining << " sats"
+                            << (is_new_tip ? " (NEW BLOCK TIP)" : " (FEE INCREASE >= 50k sats)"));
                 tcpServer.setNetworkTarget(stratum_local::target_from_nbits(next_job->nbits));
                 broadcast_job(job_bytes);
             } else if (templateClient.isConnected()) {
@@ -916,9 +927,9 @@ int main(int argc, char* argv[]) {
                         }
                         auto job_bytes = serialize_job(*fresh_job);
                         broadcast_job(job_bytes);
-                        std::cout << stratum_local::log_timestamp() << " [IPC] Periodic watchdog refresh broadcasted: height=" << fresh_job->height
-                                  << " job_id=" << fresh_job->job_id
-                                  << " reward=" << fresh_job->block_reward_remaining << " sats" << std::endl;
+                        SL_LOG_DEBUG("[IPC] Periodic watchdog refresh broadcasted: height=" << fresh_job->height
+                                     << " job_id=" << fresh_job->job_id
+                                     << " reward=" << fresh_job->block_reward_remaining << " sats");
                     }
                 }
             }
@@ -927,8 +938,12 @@ int main(int argc, char* argv[]) {
         templateClient.disconnect();
     });
 
-    std::cout << stratum_local::log_timestamp() << " [NET] Direct Framed TCP server listening on "
-              << config.bind_address << ":" << config.tcp_port << ". Ready for miners." << std::endl;
+    SL_LOG_INFO("[NET] Direct Framed TCP server listening on "
+                << config.bind_address << ":" << config.tcp_port << ". Ready for miners.");
+
+    auto last_mining_ticker = std::chrono::steady_clock::now();
+    uint64_t last_shares_accepted_count = 0;
+    uint64_t last_shares_rejected_count = 0;
 
     while (g_running.load()) {
         tcpServer.processPendingBroadcasts();
@@ -936,12 +951,37 @@ int main(int argc, char* argv[]) {
             httpServer.processPendingBroadcasts();
         }
 
+        auto now_tick = std::chrono::steady_clock::now();
+        if (now_tick - last_mining_ticker >= std::chrono::seconds(10)) {
+            double elapsed_s = std::chrono::duration<double>(now_tick - last_mining_ticker).count();
+            last_mining_ticker = now_tick;
+
+            auto stats = tcpServer.getMiningStats();
+            if (stats.active_workers > 0) {
+                uint64_t cur_acc = g_total_shares_accepted.load(std::memory_order_relaxed);
+                uint64_t cur_rej = g_total_shares_rejected.load(std::memory_order_relaxed);
+                uint64_t acc_delta = (cur_acc >= last_shares_accepted_count) ? (cur_acc - last_shares_accepted_count) : 0;
+                uint64_t rej_delta = (cur_rej >= last_shares_rejected_count) ? (cur_rej - last_shares_rejected_count) : 0;
+                last_shares_accepted_count = cur_acc;
+                last_shares_rejected_count = cur_rej;
+
+                double shares_per_sec = static_cast<double>(acc_delta) / (elapsed_s > 0 ? elapsed_s : 1.0);
+                uint64_t total_delta = acc_delta + rej_delta;
+                double rej_pct = (total_delta > 0) ? (static_cast<double>(rej_delta) * 100.0 / static_cast<double>(total_delta)) : 0.0;
+
+                SL_LOG_INFO("[MINING] " << stats.active_workers << " workers online | "
+                            << stratum_local::format_hashrate(stats.estimated_hashrate_h_s) << " | "
+                            << std::fixed << std::setprecision(1) << shares_per_sec << " shares/s ("
+                            << std::setprecision(2) << rej_pct << "% rejects) | tip=" << g_last_tip_height.load(std::memory_order_relaxed));
+            }
+        }
+
         // Drive the event loop via epoll_wait: wakes up immediately in microseconds
         // when any socket I/O arrives, or after at most 10ms if completely idle.
         timer.afterDelay(10 * kj::MILLISECONDS).wait(waitScope);
     }
 
-    std::cout << "\n" << stratum_local::log_timestamp() << " Stopping stratum-locald..." << std::endl;
+    SL_LOG_INFO("\nStopping stratum-locald...");
     val_cv.notify_all();
     if (valThread.joinable()) {
         valThread.join();
