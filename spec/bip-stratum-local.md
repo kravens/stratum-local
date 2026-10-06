@@ -152,7 +152,7 @@ struct MiningJob {
     # --- 4. Block Header Consensus Fields (80-Byte Block Header) ---
     version               @7 :UInt32;      # Base block version (little-endian)
     prevHash              @8 :Data;        # 32-byte previous block hash in consensus wire order (LE)
-    minNtime              @9 :UInt32;      # Minimum allowable block timestamp (unix seconds)
+    ntime                 @9 :UInt32;      # Base block header timestamp in consensus wire order (LE)
     nbits                 @10 :UInt32;     # Network difficulty target in compact format (LE)
 
     # --- 5. Block Template Telemetry & Reward Accounting ---
@@ -173,7 +173,7 @@ struct SubmitShare {
     
     # Solved Block Header Fields
     nonce             @2 :UInt32;   # Solved 32-bit nonce (LE)
-    ntime             @3 :UInt32;   # Block timestamp used (>= minNtime, LE)
+    ntime             @3 :UInt32;   # Block timestamp used (>= job.ntime, LE)
     version           @4 :UInt32;   # Full 32-bit candidate header version (conforming to versionRollingMask, LE)
 
     # Miner Coinbase Solution
@@ -199,7 +199,7 @@ enum ShareStatus {
     lowDifficulty     @3;           # Share does not meet worker share target
     invalidCoinbase   @4;           # Coinbase violates reward, scriptSig, or consensus rules
     invalidVersion    @5;           # Version roll exceeds versionRollingMask
-    invalidTime       @6;           # Header ntime violates minNtime or exceeds timestamp forward skew
+    invalidTime       @6;           # Header ntime is earlier than job.ntime or exceeds forward clock skew
     otherError        @7;
 }
 
@@ -214,7 +214,7 @@ struct SetTarget {
 To prevent inter-platform inconsistencies and byte-swapping errors, all numerical values, cryptographic hashes, and difficulty targets adhere to the following byte-order specifications:
 
 * **Numerical Scalar Fields (`UInt8`, `UInt16`, `UInt32`, `UInt64`):** Serialized in little-endian byte order per Cap'n Proto unpacked segment rules.
-* **Block Header Consensus Fields (`version`, `nbits`, `minNtime`, `height`, `nonce`):** Serialized in standard 32-bit little-endian byte order matching the 80-byte Bitcoin block header wire serialization.
+* **Block Header Consensus Fields (`version`, `nbits`, `ntime`, `nonce`):** Serialized in standard 32-bit little-endian byte order matching the 80-byte Bitcoin block header wire serialization.
 * **`prevHash` (32 bytes):** Encoded in Bitcoin consensus internal byte order (little-endian byte array, matching the raw digest output of `SHA256d` and bytes 4..35 of the 80-byte block header).
 * **`target` (32 bytes):** Encoded in 256-bit little-endian byte order. A proof-of-work share satisfies difficulty if and only if:
   $$\text{SHA256d}(\text{header}) \le \text{target}$$
@@ -301,7 +301,7 @@ When the chain tip advances or mempool transaction fees update, the server trans
 * `merklePath`: Ordered intermediate Merkle branch hashes (from deepest leaf to Merkle root, in internal SHA256d order).
 * `version`: Base block version (little-endian).
 * `prevHash`: 32-byte previous block hash in consensus wire order (LE).
-* `minNtime`: Minimum allowable block timestamp. Miners SHOULD initialize their candidate block header timestamp as $\text{ntime}_0 = \max(\text{systemTime}, \text{minNtime})$.
+* `ntime`: Base block header timestamp (unix epoch seconds) in consensus wire order (LE). Copied directly into bytes 68..71 of the 80-byte candidate block header. Miners with local clocks MAY use $\max(\text{systemTime}, \text{job.ntime})$; miners without local clocks or NTP synchronization copy `job.ntime` directly. As hashing proceeds, miners roll the timestamp forward ($\text{ntime} + 1, \text{ntime} + 2, \dots$).
 * `nbits`: Network difficulty target in compact format (LE).
 * `height`: Block height being mined (enabling dashboard display and validation of BIP 34 height in `scriptSigHead`).
 * `totalRewardSats`: Total candidate block reward in satoshis (subsidy + transaction fees = `coinbasevalue`).
@@ -324,7 +324,7 @@ When a miner finds a header meeting its assigned difficulty target ($\text{SHA25
    * `blockFound`: Set to `true` if the share satisfies the global network target ($\text{hash} \le \text{nbits}$) and was relayed to the network.
    * `reason`: Human-readable diagnostic description (e.g. `"stale-prevhash"`, `"invalid-merkle"`, or `"valid"` on acceptance).
 3. **Pipelining and Shares in Flight:** Clients MAY pipeline share submissions asynchronously without waiting for sequential `ShareResponse` acknowledgments. Servers MUST support at least 16 concurrent unacknowledged shares in flight per session. Clients SHOULD limit unacknowledged shares to 16 to avoid client-side correlation overflow. Servers MUST emit exactly one `ShareResponse` per `SubmitShare` and MUST NOT send multiple acknowledgments for the same `shareId`.
-4. **Stale and Invalid Shares:** If a client submits a share with an unknown `jobId`, or a `jobId` whose `prevHash` has been superseded by a newer chain tip on the network, the server MUST reject the share with `ShareStatus.staleShare`. Shares submitted for unexpired jobs referencing the current chain tip's `prevHash` MUST NOT be rejected as stale. If a share's `ntime` is less than `job.minNtime` or exceeds `systemTime + 7200` (forward clock skew), the server MUST reject the share with `ShareStatus.invalidTime`.
+4. **Stale and Invalid Shares:** If a client submits a share with an unknown `jobId`, or a `jobId` whose `prevHash` has been superseded by a newer chain tip on the network, the server MUST reject the share with `ShareStatus.staleShare`. Shares submitted for unexpired jobs referencing the current chain tip's `prevHash` MUST NOT be rejected as stale. If a share's `ntime` is less than `job.ntime` or exceeds `systemTime + 7200` (forward clock skew), the server MUST reject the share with `ShareStatus.invalidTime`.
 
 #### 2.4 Delegated Template Operation
 When a client connects to a server managing payouts (`unallocatedRewardSats = 0`), the client does not construct custom payout outputs:
@@ -416,6 +416,20 @@ $$\text{merkleRoot} = \text{hash}_N$$
 
 Each 32-byte element of `merklePath` is provided in internal SHA256d byte order (little-endian binary representation, matching the direct output of `SHA256d`). The pairwise folding operation concatenates intermediate 32-byte hashes without byte-swapping. The resulting `merkleRoot` is placed directly into bytes 36..67 of the 80-byte candidate block header in internal byte order.
 
+#### 3.5 Candidate 80-Byte Block Header Assembly
+The candidate 80-byte Bitcoin block header is assembled by direct copy of fields from `MiningJob` and the derived Merkle root:
+
+```
+[4 bytes:  version (LE)]           <- MiningJob.version (rolled via versionRollingMask)
+[32 bytes: prevHash (LE)]          <- MiningJob.prevHash
+[32 bytes: merkleRoot (LE)]        <- Computed Leaf 0 folded with MiningJob.merklePath
+[4 bytes:  ntime (LE)]             <- MiningJob.ntime (rolled forward as seconds tick)
+[4 bytes:  nbits (LE)]             <- MiningJob.nbits
+[4 bytes:  nonce (LE)]             <- Rolled by ASIC hashing loop
+```
+
+Miners without a real-time clock or NTP synchronization copy `MiningJob.ntime` directly, ensuring valid block timestamps without external time sources.
+
 ---
 
 ### 4. Non-Custodial Fee & Output Injection
@@ -455,7 +469,7 @@ To prevent full node validation bottlenecks, servers MUST enforce caching:
    * **PoW Check:** $\text{SHA256d}(\text{header}) \le \text{workerTarget}$ (rejection: `lowDifficulty`)
    * **ScriptSig Bounds:** $\text{len}(\text{scriptSigHead}) + \text{len}(\text{scriptSigBody}) + \text{len}(\text{scriptSigTail}) \le \text{maxScriptSigLen}$ (rejection: `invalidCoinbase`)
    * **Version Roll Check:** $(\text{version} \oplus \text{job.version}) \ \& \ \sim\text{versionRollingMask} == 0$ (rejection: `invalidVersion`)
-   * **Timestamp Check:** $\text{job.minNtime} \le \text{ntime} \le (\text{systemTime} + 7200)$ (rejection: `invalidTime`)
+   * **Timestamp Check:** $\text{job.ntime} \le \text{ntime} \le (\text{systemTime} + 7200)$ (rejection: `invalidTime`)
    If `ValidationKey` is marked invalid in the cache, subsequent shares are rejected immediately on the local path with `ShareStatus.invalidCoinbase`.
 
 4. **Local Structural Checks Before IPC:**
@@ -700,7 +714,7 @@ When operating in delegated fleet mode (`unallocatedRewardSats == 0`), an embedd
 | `merklePath` | `List(Data)` | Parse | Array of 32-byte intermediate branch hashes; folded with Leaf 0 (`hash0`) to compute `merkleRoot`. |
 | `version` | `UInt32` | Parse | Base block header version; copied to bytes 0..3 of the 80-byte candidate header. |
 | `prevHash` | `Data` (32B) | Parse | Previous block hash; copied to bytes 4..35 of the 80-byte candidate header. |
-| `minNtime` | `UInt32` | Parse | Minimum allowable block timestamp; candidate header timestamp initialized as $\max(\text{systemTime}, \text{minNtime})$. |
+| `ntime` | `UInt32` | Parse / Copy | Base block header timestamp; copied directly to bytes 68..71 of candidate header. Miners MAY roll forward as seconds tick. |
 | `nbits` | `UInt32` | Parse | Network difficulty target in compact format; copied to bytes 72..75 of candidate header. |
 | `height` | `UInt32` | Ignore / Display | Informational display only; BIP 34 block height is already committed inside `scriptSigHead`. |
 | `totalRewardSats` | `UInt64` | Parse / Display | Total block reward in satoshis (subsidy + fees = coinbasevalue). Enables percentage splits, fee auditing, and UI display without TxOut parsing. |

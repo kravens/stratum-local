@@ -126,7 +126,7 @@ ad625745668da54b017201000000000000000000
 | Word  4 |  32.. 39 | `0x0000000000000065` | `65 00 00 00 00 00 00 00` | **MiningJob Data Word 0**: `jobId = 101` (uint64) |
 | Word  5 |  40.. 47 | `0xffffffff1fffe000` | `00 e0 ff 1f ff ff ff ff` | **MiningJob Data Word 1**: `versionRollingMask = 0x1fffe000` (uint32, LE), `coinbaseSequence = 0xFFFFFFFF` (uint32, LE) |
 | Word  6 |  48.. 55 | `0x2000000000000000` | `00 00 00 00 00 00 00 20` | **MiningJob Data Word 2**: `coinbaseLockTime = 0` (uint32, LE), `version = 0x20000000` (uint32, LE) |
-| Word  7 |  56.. 63 | `0x17058a976553f100` | `00 f1 53 65 97 8a 05 17` | **MiningJob Data Word 3**: `minNtime = 1700000000` (uint32, LE), `nbits = 0x17058a97` (uint32, LE) |
+| Word  7 |  56.. 63 | `0x17058a976553f100` | `00 f1 53 65 97 8a 05 17` | **MiningJob Data Word 3**: `ntime = 1700000000` (uint32, LE), `nbits = 0x17058a97` (uint32, LE) |
 | Word  8 |  64.. 71 | `0x00000d9a000cd140` | `40 d1 0c 00 9a 0d 00 00` | **MiningJob Data Word 4**: `height = 840000` (uint32, LE), `txCount = 3482` (uint32, LE) |
 | Word  9 |  72.. 79 | `0x00000000159b4fa0` | `a0 4f 9b 15 00 00 00 00` | **MiningJob Data Word 5**: `totalRewardSats = 362500000` (uint64, 3.625 BTC = 3.125 BTC subsidy + 0.5 BTC fees) |
 | Word 10 |  80.. 87 | `0x0000000002faf080` | `80 f0 fa 02 00 00 00 00` | **MiningJob Data Word 6**: `feesSats = 50000000` (uint64, 0.5 BTC) |
