@@ -154,6 +154,8 @@ int main(int argc, char* argv[]) {
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
 
+    std::string sha_impl = stratum_local::init_crypto();
+
     if (config.log_level <= stratum_local::LogLevel::INFO) {
         std::cout << "==================================================" << std::endl;
         std::cout << " stratum-locald: Stratum Local Companion Daemon   " << std::endl;
@@ -196,6 +198,7 @@ int main(int argc, char* argv[]) {
         std::cout << "  Template Expiry Window    : " << config.template_expiry_seconds << "s (same-tip lifetime)" << std::endl;
         std::cout << "  Validation Cache Capacity : " << config.val_cache_size << " scripts (LRU)" << std::endl;
         std::cout << "  Unallocated Funds         : " << (config.disallow_unallocated_funds ? "DISALLOWED (shares leaving unallocated funds rejected)" : "ALLOWED (unallocated funds permitted)") << std::endl;
+        std::cout << "  SHA-256 Acceleration     : " << sha_impl << std::endl;
         if (!config.graffiti.empty()) {
             std::cout << "  Server Graffiti           : \"" << config.graffiti << "\"" << std::endl;
         }
@@ -214,9 +217,6 @@ int main(int argc, char* argv[]) {
             }
         }
     }
-
-    std::string sha_impl = stratum_local::init_crypto();
-    SL_LOG_INFO("[CRYPTO] SHA-256 hardware acceleration: " << sha_impl);
 
     auto ioContext = kj::setupAsyncIo();
     auto& waitScope = ioContext.waitScope;
