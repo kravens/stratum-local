@@ -46,7 +46,9 @@ def assemble_legacy_coinbase(
     script_sig_body: bytes,
     script_sig_tail: bytes,
     payout_outputs: List[bytes],
-    required_outputs: List[bytes]
+    required_outputs: List[bytes],
+    coinbase_sequence: int = 0xffffffff,
+    coinbase_lock_time: int = 0
 ) -> bytes:
     """Assembles candidate legacy coinbase transaction (BIP Section 3.1)."""
     script_sig = script_sig_head + script_sig_body + script_sig_tail
@@ -57,7 +59,7 @@ def assemble_legacy_coinbase(
     tx += struct.pack("<I", 0xffffffff) # Prevout index
     tx += write_compact_size(len(script_sig))
     tx += script_sig
-    tx += struct.pack("<I", 0xffffffff) # Sequence
+    tx += struct.pack("<I", coinbase_sequence) # Sequence
 
     tx += write_compact_size(len(payout_outputs) + len(required_outputs))
     for po in payout_outputs:
@@ -65,7 +67,7 @@ def assemble_legacy_coinbase(
     for ro in required_outputs:
         tx += ro
 
-    tx += struct.pack("<I", 0)  # Locktime
+    tx += struct.pack("<I", coinbase_lock_time)  # Locktime
     return bytes(tx)
 
 def build_p2wpkh_payout(value_sats: int, pkh: bytes = None) -> bytes:
@@ -252,6 +254,8 @@ class StratumLocalTcpClient:
                         "scriptSigHead": head,
                         "scriptSigPrefix": head,
                         "requiredOutputs": [bytes(o) for o in job.requiredOutputs],
+                        "coinbaseSequence": job.coinbaseSequence,
+                        "coinbaseLockTime": job.coinbaseLockTime,
                     }
                     continue
                 elif which == "shareResponse":
@@ -294,7 +298,9 @@ class StratumLocalTcpClient:
             self.script_sig_body,
             tail,
             payout_outputs,
-            job["requiredOutputs"]
+            job["requiredOutputs"],
+            coinbase_sequence=job.get("coinbaseSequence", 0xffffffff),
+            coinbase_lock_time=job.get("coinbaseLockTime", 0)
         )
         cb_txid = dsha256(legacy_cb)
         merkle_root = fold_merkle_root(cb_txid, job["merklePath"])

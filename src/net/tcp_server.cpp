@@ -154,12 +154,14 @@ kj::Promise<void> StratumTcpServer::handleConnection(kj::Own<kj::AsyncIoStream> 
 
     auto state = kj::heap<ConnectionState>(ConnectionState{kj::mv(stream), session_id, session, this, {0, 0, 0, 0}});
     auto promise = state->loop();
-    return promise.then([this, session_id]() {
+    return promise.then([this, session, session_id]() {
         SL_LOG_INFO("[CLIENT DISCONNECT] Session ID=" << session_id);
+        session->stream = nullptr;
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(session_id);
-    }).catch_([this, session_id](kj::Exception&&) {
+    }).catch_([this, session, session_id](kj::Exception&&) {
         SL_LOG_INFO("[CLIENT DISCONNECT] Session ID=" << session_id);
+        session->stream = nullptr;
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(session_id);
     }).attach(kj::mv(state));
@@ -306,18 +308,38 @@ void StratumTcpServer::queueBroadcast(std::vector<uint8_t> job_bytes) {
 
 void StratumTcpServer::processPendingBroadcasts() {
     std::vector<std::vector<uint8_t>> pending;
+    std::vector<std::shared_ptr<ClientSession>> sessions_snapshot;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (m_pending_broadcasts.empty()) return;
         pending = std::move(m_pending_broadcasts);
         m_pending_broadcasts.clear();
-    }
-    for (const auto& job : pending) {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        for (auto& [sid, session] : m_sessions) {
-            (void)sid;
+
+        sessions_snapshot.reserve(m_sessions.size());
+        for (const auto& [sid, session] : m_sessions) {
             if (session->stream != nullptr) {
-                writeFrame(*session->stream, job.data(), job.size()).detach([](kj::Exception&&) {});
+                sessions_snapshot.push_back(session);
+            }
+        }
+    }
+
+    for (const auto& job : pending) {
+        // 1. Pre-frame the job ONCE: [4-byte BE length] || [job payload]
+        // Eliminates N separate heap allocations and memcpys for N connected miners.
+        uint32_t len_be = htonl(static_cast<uint32_t>(job.size()));
+        std::vector<uint8_t> frame_buf(4 + job.size());
+        std::memcpy(frame_buf.data(), &len_be, 4);
+        std::memcpy(frame_buf.data() + 4, job.data(), job.size());
+        auto frame = std::make_shared<const std::vector<uint8_t>>(std::move(frame_buf));
+
+        // 2. Dispatch unicast writes outside m_mutex.
+        // Each write promise attaches a copy of the shared_ptr, keeping the single buffer alive.
+        for (const auto& session : sessions_snapshot) {
+            if (session->stream != nullptr) {
+                auto frame_ref = frame;
+                session->stream->write(frame->data(), frame->size())
+                    .attach(kj::mv(frame_ref))
+                    .detach([](kj::Exception&&) {});
             }
         }
     }

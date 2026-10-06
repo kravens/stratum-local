@@ -100,7 +100,9 @@ def run_test():
             miner_tls.script_sig_body,
             miner_tail,
             [payout_out],
-            job["requiredOutputs"]
+            job["requiredOutputs"],
+            coinbase_sequence=job.get("coinbaseSequence", 0xffffffff),
+            coinbase_lock_time=job.get("coinbaseLockTime", 0)
         )
         cb_txid = dsha256(legacy_cb)
         merkle_root = fold_merkle_root(cb_txid, job["merklePath"])

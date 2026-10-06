@@ -222,7 +222,9 @@ def run_test():
             miner_a.extranonce_prefix,
             b"\x01\x02\x03\x04",
             [build_p2wpkh_payout(job1["unallocatedRewardSats"])],
-            job1["requiredOutputs"]
+            job1["requiredOutputs"],
+            coinbase_sequence=job1.get("coinbaseSequence", 0xffffffff),
+            coinbase_lock_time=job1.get("coinbaseLockTime", 0)
         )
         mr_test = fold_merkle_root(dsha256(legacy_cb_test), job1["merklePath"])
         bad_nonce = None

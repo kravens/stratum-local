@@ -354,10 +354,12 @@ kj::Promise<void> StratumWsServer::handleConnection(kj::Own<kj::WebSocket> ws, u
 
     auto state = kj::heap<ConnectionState>(ConnectionState{kj::mv(ws), session_id, session, this});
     auto promise = state->loop();
-    return promise.then([this, session_id]() {
+    return promise.then([this, session, session_id]() {
+        session->ws = nullptr;
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(session_id);
-    }).catch_([this, session_id](kj::Exception&&) {
+    }).catch_([this, session, session_id](kj::Exception&&) {
+        session->ws = nullptr;
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(session_id);
     }).attach(kj::mv(state));
@@ -637,6 +639,7 @@ void StratumWsServer::queueBroadcast(std::vector<uint8_t> job_bytes) {
 void StratumWsServer::processPendingBroadcasts() {
     std::vector<std::vector<uint8_t>> pending_capnp;
     std::vector<std::string> pending_json;
+    std::vector<std::shared_ptr<WsClientSession>> sessions_snapshot;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (m_pending_broadcasts.empty() && m_pending_json_broadcasts.empty()) return;
@@ -644,11 +647,16 @@ void StratumWsServer::processPendingBroadcasts() {
         m_pending_broadcasts.clear();
         pending_json = std::move(m_pending_json_broadcasts);
         m_pending_json_broadcasts.clear();
+
+        sessions_snapshot.reserve(m_sessions.size());
+        for (const auto& [sid, session] : m_sessions) {
+            if (session->ws != nullptr) {
+                sessions_snapshot.push_back(session);
+            }
+        }
     }
 
-    std::lock_guard<std::mutex> lock(m_mutex);
-    for (auto& [sid, session] : m_sessions) {
-        (void)sid;
+    for (const auto& session : sessions_snapshot) {
         if (session->ws == nullptr) continue;
         if (session->type == SessionType::CAPNP) {
             for (const auto& job : pending_capnp) {
@@ -669,24 +677,27 @@ kj::Promise<void> StratumWsServer::broadcastMiningJob(const std::vector<uint8_t>
 
     std::vector<uint8_t> job_copy = serialized_capnp_job;
     std::string json_copy;
+    std::vector<std::shared_ptr<WsClientSession>> sessions_snapshot;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         json_copy = m_current_job_json;
+        sessions_snapshot.reserve(m_sessions.size());
+        for (const auto& [sid, session] : m_sessions) {
+            if (session->ws != nullptr) {
+                sessions_snapshot.push_back(session);
+            }
+        }
     }
 
     kj::Vector<kj::Promise<void>> sends;
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        for (auto& [sid, session] : m_sessions) {
-            (void)sid;
-            if (session->ws != nullptr) {
-                if (session->type == SessionType::CAPNP) {
-                    kj::ArrayPtr<const kj::byte> slice(reinterpret_cast<const kj::byte*>(job_copy.data()), job_copy.size());
-                    sends.add(session->ws->send(slice));
-                } else if (session->type == SessionType::JSON && !json_copy.empty()) {
-                    kj::ArrayPtr<const char> slice(json_copy.data(), json_copy.size());
-                    sends.add(session->ws->send(slice));
-                }
+    for (const auto& session : sessions_snapshot) {
+        if (session->ws != nullptr) {
+            if (session->type == SessionType::CAPNP) {
+                kj::ArrayPtr<const kj::byte> slice(reinterpret_cast<const kj::byte*>(job_copy.data()), job_copy.size());
+                sends.add(session->ws->send(slice));
+            } else if (session->type == SessionType::JSON && !json_copy.empty()) {
+                kj::ArrayPtr<const char> slice(json_copy.data(), json_copy.size());
+                sends.add(session->ws->send(slice));
             }
         }
     }
