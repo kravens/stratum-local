@@ -164,6 +164,8 @@ struct MiningJob {
                                            # If 0: server manages payouts; miner submits empty payoutOutputs
                                            # If > 0: miner specifies payoutOutputs up to this budget
     txCount               @15 :UInt32;     # Total transactions included in candidate block
+    maxCoinbaseWeight     @16 :UInt32;     # Maximum allowable coinbase transaction weight in Weight Units (BIP 141 WU)
+                                           # (Enforces template blockReservedWeight, e.g. 8000 WU)
 }
 
 # 3. Share Submission
@@ -226,6 +228,10 @@ To prevent inter-platform inconsistencies and byte-swapping errors, all numerica
 * **Reward Balance Invariant:** The server MUST ensure that:
   $$\text{unallocatedRewardSats} = \text{totalRewardSats} - \sum_{i} \text{requiredOutputs}[i].nValue$$
   Downstream miners MAY verify that $\text{totalRewardSats} \ge \text{unallocatedRewardSats}$. In delegated mode, $\text{unallocatedRewardSats} = 0$, meaning the server allocates the entire candidate reward across required outputs.
+* **Coinbase Weight Budget Invariant:** The candidate coinbase transaction assembled from `scriptSigHead`, `scriptSigBody`, `scriptSigTail`, `payoutOutputs`, `requiredOutputs`, and witness data MUST NOT exceed `MiningJob.maxCoinbaseWeight` in total BIP 141 Weight Units:
+  $$\text{Weight}(\text{CoinbaseTx}) = \text{len}(\text{LegacyCoinbase}) \times 4 + \text{len}(\text{WitnessData}) \le \text{maxCoinbaseWeight}$$
+  where $\text{len}(\text{WitnessData})$ accounts for the witness marker, flag, and witness reserved value stack ($2 + 1 + \text{CompactSize}(\text{witness}) + \text{len}(\text{witness})$).
+  If a submitted share's coinbase exceeds `maxCoinbaseWeight`, the server MUST reject the share with `ShareStatus.invalidCoinbase` (`reason = "coinbase-weight-exceeded"`).
 * **Output Serialization (`requiredOutputs`, `payoutOutputs`):** Every element in `requiredOutputs` and `payoutOutputs` MUST be serialized as a standard Bitcoin `TxOut` structure without witness data:
   $$\text{TxOut} = [8\text{ bytes: } nValue \text{ (UInt64 LE)}] \,||\, [\text{CompactSize: } scriptPubKey\text{ length}] \,||\, [scriptPubKey\text{ bytes}]$$
 * **Handling of Null vs. Empty Data Fields:** Cap'n Proto differentiates between null and zero-length `Data` pointers. In Stratum Local, implementations MUST treat null `Data` fields identically to empty byte slices (`[]`). Specifically:
@@ -468,12 +474,13 @@ To prevent full node validation bottlenecks, servers MUST enforce caching:
    Subsequent shares matching an already-validated `ValidationKey` MUST NOT trigger node IPC calls. The server verifies the share locally:
    * **PoW Check:** $\text{SHA256d}(\text{header}) \le \text{workerTarget}$ (rejection: `lowDifficulty`)
    * **ScriptSig Bounds:** $\text{len}(\text{scriptSigHead}) + \text{len}(\text{scriptSigBody}) + \text{len}(\text{scriptSigTail}) \le \text{maxScriptSigLen}$ (rejection: `invalidCoinbase`)
+   * **Coinbase Weight Bounds:** $\text{Weight}(\text{CoinbaseTx}) \le \text{maxCoinbaseWeight}$ (rejection: `invalidCoinbase`)
    * **Version Roll Check:** $(\text{version} \oplus \text{job.version}) \ \& \ \sim\text{versionRollingMask} == 0$ (rejection: `invalidVersion`)
    * **Timestamp Check:** $\text{job.ntime} \le \text{ntime} \le (\text{systemTime} + 7200)$ (rejection: `invalidTime`)
    If `ValidationKey` is marked invalid in the cache, subsequent shares are rejected immediately on the local path with `ShareStatus.invalidCoinbase`.
 
 4. **Local Structural Checks Before IPC:**
-   Before transmitting candidate blocks across IPC via `checkBlock`, the server MUST perform local structural validation (verifying CompactSize lengths, confirming $\sum \text{payoutOutputs} \le \text{unallocatedRewardSats}$, and asserting that total scriptSig length does not exceed `maxScriptSigLen`). Client submissions that fail local structural checks MUST be rejected immediately without invoking node IPC.
+   Before transmitting candidate blocks across IPC via `checkBlock`, the server MUST perform local structural validation (verifying CompactSize lengths, confirming $\sum \text{payoutOutputs} \le \text{unallocatedRewardSats}$, asserting that total scriptSig length does not exceed `maxScriptSigLen`, and asserting that total coinbase weight does not exceed `maxCoinbaseWeight`). Client submissions that fail local structural checks MUST be rejected immediately without invoking node IPC.
 
 5. **Verification Pipeline and IPC Resilience:**
    Share processing MUST follow a strict ordered pipeline:
@@ -622,8 +629,9 @@ Normative wire test vectors for all protocol messages (including 4-byte BE lengt
 1. **Local Network Scope & WAN Security:** Cleartext framed TCP (`stratum-local://`) and UDP Multicast (`stratum-local+mcast://`) are intended strictly for trusted local area networks. For wide-area or internet routing, TLS encryption (TLS-encapsulated TCP `stratum-local+tls://` on port `8337`) MUST be enforced.
 2. **Denial-of-Service Limits:** Servers SHOULD enforce a maximum frame size of 64 KiB to prevent malicious clients from exhausting server memory.
 3. **Reward Bounds:** Servers MUST verify that $\sum \text{payoutOutputs} \le \text{unallocatedRewardSats}$. Submissions exceeding available reward satoshis MUST be rejected with `ShareStatus.invalidCoinbase`.
-4. **Version Rolling:** Servers MUST verify that rolled version bits conform to `MiningJob.versionRollingMask`. Submissions altering disallowed consensus version bits MUST be rejected with `ShareStatus.invalidVersion`.
-5. **Partition Uniqueness:** Servers MUST ensure that `scriptSigBody` values are unique among all active connected workers. If a server restarts, it MUST regenerate session identifiers to prevent duplicate share collisions.
+4. **Coinbase Weight Ceiling:** Servers MUST enforce that candidate coinbases do not exceed `MiningJob.maxCoinbaseWeight`. Submissions that violate the weight ceiling MUST be rejected locally with `ShareStatus.invalidCoinbase` (`reason = "coinbase-weight-exceeded"`) to prevent submitting oversized blocks that violate consensus weight limits (`bad-blk-weight`).
+5. **Version Rolling:** Servers MUST verify that rolled version bits conform to `MiningJob.versionRollingMask`. Submissions altering disallowed consensus version bits MUST be rejected with `ShareStatus.invalidVersion`.
+6. **Partition Uniqueness:** Servers MUST ensure that `scriptSigBody` values are unique among all active connected workers. If a server restarts, it MUST regenerate session identifiers to prevent duplicate share collisions.
 
 ---
 
