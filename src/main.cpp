@@ -903,6 +903,49 @@ int main(int argc, char* argv[]) {
             templateClient.retainTemplates(keep_ids);
         };
 
+        auto handle_new_template = [&](stratum_local::MiningJobData& job, const std::string& update_reason, bool policy_already_applied = false) {
+            if (!policy_already_applied) {
+                apply_server_policy(job);
+            }
+            bool is_new_tip = (job.height != last_height || job.prev_hash != last_prev_hash);
+            last_height = job.height;
+            g_last_tip_height.store(job.height, std::memory_order_relaxed);
+            last_prev_hash = job.prev_hash;
+            last_watchdog = std::chrono::steady_clock::now();
+
+            {
+                std::lock_guard<std::mutex> lock(jobs_mutex);
+                active_tip_prev_hash = job.prev_hash;
+                active_jobs[job.job_id] = job;
+                prune_and_sync_jobs(job.job_id, job.prev_hash);
+            }
+            auto job_bytes = serialize_job(job);
+
+            if (is_new_tip && update_reason != "initial") {
+                SL_LOG_INFO("[IPC] Template update received: height=" << job.height
+                            << " job_id=" << job.job_id
+                            << " reward=" << job.block_reward_remaining << " sats (NEW BLOCK TIP)");
+            } else if (update_reason == "initial") {
+                SL_LOG_INFO("[IPC] Initial block template: height=" << job.height
+                            << " reward=" << job.block_reward_remaining << " sats ("
+                            << job_bytes.size() << " bytes)");
+            } else if (update_reason.empty() || update_reason == "fee-increase") {
+                SL_LOG_INFO("[IPC] Template update received: height=" << job.height
+                            << " job_id=" << job.job_id
+                            << " reward=" << job.block_reward_remaining << " sats (FEE INCREASE >= 50k sats)");
+            } else {
+                SL_LOG_DEBUG("[IPC] " << update_reason << ": height=" << job.height
+                             << " job_id=" << job.job_id
+                             << " reward=" << job.block_reward_remaining << " sats");
+            }
+
+            auto tip_target = stratum_local::target_from_nbits(job.nbits);
+            for (auto& worker : workers) {
+                worker->server->setNetworkTarget(tip_target);
+            }
+            broadcast_job(job_bytes);
+        };
+
         while (g_running.load()) {
             // Ingest any pending winning block submissions into active solution queue
             {
@@ -991,25 +1034,7 @@ int main(int argc, char* argv[]) {
                             }
                         }
 
-                        last_height = job_opt->height;
-                        g_last_tip_height.store(job_opt->height, std::memory_order_relaxed);
-                        last_prev_hash = job_opt->prev_hash;
-                        last_watchdog = std::chrono::steady_clock::now();
-                        {
-                            std::lock_guard<std::mutex> lock(jobs_mutex);
-                            active_tip_prev_hash = job_opt->prev_hash;
-                            active_jobs[job_opt->job_id] = *job_opt;
-                            prune_and_sync_jobs(job_opt->job_id, job_opt->prev_hash);
-                        }
-                        auto job_bytes = serialize_job(*job_opt);
-                        SL_LOG_INFO("[IPC] Initial block template: height=" << job_opt->height
-                                    << " reward=" << job_opt->block_reward_remaining << " sats ("
-                                    << job_bytes.size() << " bytes)");
-                        auto init_target = stratum_local::target_from_nbits(job_opt->nbits);
-                        for (auto& worker : workers) {
-                            worker->server->setNetworkTarget(init_target);
-                        }
-                        broadcast_job(job_bytes);
+                        handle_new_template(*job_opt, "initial", /*policy_already_applied=*/true);
                     } else {
                         std::this_thread::sleep_for(std::chrono::milliseconds(200));
                         continue;
@@ -1072,29 +1097,7 @@ int main(int argc, char* argv[]) {
             double wait_timeout = active_solution_queue.empty() ? 0.2 : 0.05;
             auto next_job = templateClient.waitNext(wait_timeout, 50000);
             if (next_job) {
-                apply_server_policy(*next_job);
-                bool is_new_tip = (next_job->height != last_height || next_job->prev_hash != last_prev_hash);
-                last_height = next_job->height;
-                g_last_tip_height.store(next_job->height, std::memory_order_relaxed);
-                last_prev_hash = next_job->prev_hash;
-                last_watchdog = std::chrono::steady_clock::now();
-
-                {
-                    std::lock_guard<std::mutex> lock(jobs_mutex);
-                    active_tip_prev_hash = next_job->prev_hash;
-                    active_jobs[next_job->job_id] = *next_job;
-                    prune_and_sync_jobs(next_job->job_id, next_job->prev_hash);
-                }
-                auto job_bytes = serialize_job(*next_job);
-                SL_LOG_INFO("[IPC] Template update received: height=" << next_job->height
-                            << " job_id=" << next_job->job_id
-                            << " reward=" << next_job->block_reward_remaining << " sats"
-                            << (is_new_tip ? " (NEW BLOCK TIP)" : " (FEE INCREASE >= 50k sats)"));
-                auto tip_target = stratum_local::target_from_nbits(next_job->nbits);
-                for (auto& worker : workers) {
-                    worker->server->setNetworkTarget(tip_target);
-                }
-                broadcast_job(job_bytes);
+                handle_new_template(*next_job, "fee-increase");
             } else if (templateClient.isConnected()) {
                 // If 25s elapsed without tip change or fee increase >= 50k sats:
                 // Pull a fresh block template to refresh timestamp and mempool, and broadcast.
@@ -1104,17 +1107,7 @@ int main(int argc, char* argv[]) {
                     last_watchdog = now;
                     auto fresh_job = templateClient.createNewBlock();
                     if (fresh_job) {
-                        apply_server_policy(*fresh_job);
-                        {
-                            std::lock_guard<std::mutex> lock(jobs_mutex);
-                            active_jobs[fresh_job->job_id] = *fresh_job;
-                            prune_and_sync_jobs(fresh_job->job_id, fresh_job->prev_hash);
-                        }
-                        auto job_bytes = serialize_job(*fresh_job);
-                        broadcast_job(job_bytes);
-                        SL_LOG_DEBUG("[IPC] Periodic watchdog refresh broadcasted: height=" << fresh_job->height
-                                     << " job_id=" << fresh_job->job_id
-                                     << " reward=" << fresh_job->block_reward_remaining << " sats");
+                        handle_new_template(*fresh_job, "Periodic watchdog refresh broadcasted");
                     }
                 }
             }
