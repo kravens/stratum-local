@@ -131,7 +131,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbab948491
 | Word  9 |  72.. 79 | `0x00000000159b4fa0` | `a0 4f 9b 15 00 00 00 00` | **MiningJob Data Word 5**: `totalRewardSats = 362500000` (uint64, 3.625 BTC = 3.125 BTC subsidy + 0.5 BTC fees) |
 | Word 10 |  80.. 87 | `0x0000000002faf080` | `80 f0 fa 02 00 00 00 00` | **MiningJob Data Word 6**: `feesSats = 50000000` (uint64, 0.5 BTC) |
 | Word 11 |  88.. 95 | `0x00000000159b4fa0` | `a0 4f 9b 15 00 00 00 00` | **MiningJob Data Word 7**: `unallocatedRewardSats = 362500000` (uint64, 3.625 BTC) |
-| Word 12 |  96..103 | `0x0000000000001f40` | `40 1f 00 00 00 00 00 00` | **MiningJob Data Word 8**: `maxCoinbaseWeight = 8000` (uint32, LE), reserved/padding (uint32 = 0) |
+| Word 12 |  96..103 | `0x0000000000001f40` | `40 1f 00 00 00 00 00 00` | **MiningJob Data Word 8**: `coinbaseWeightBudget = 8000` (uint32, LE), reserved/padding (uint32 = 0) |
 | Word 13 | 104..111 | `0x000000220000000d` | `0d 00 00 00 22 00 00 00` | **scriptSigHead Pointer**: List(1-byte, Data, len=4), points to Word 17 |
 | Word 14 | 112..119 | `0x0000000e0000000d` | `0d 00 00 00 0e 00 00 00` | **requiredOutputs Pointer**: List(POINTER=6, count=1), points to Word 18 |
 | Word 15 | 120..127 | `0x0000001600000025` | `25 00 00 00 16 00 00 00` | **merklePath Pointer**: List(POINTER=6, count=2), points to Word 25 |

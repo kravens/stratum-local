@@ -164,8 +164,8 @@ struct MiningJob {
                                            # If 0: server manages payouts; miner submits empty payoutOutputs
                                            # If > 0: miner specifies payoutOutputs up to this budget
     txCount               @15 :UInt32;     # Total transactions included in candidate block
-    maxCoinbaseWeight     @16 :UInt32;     # Maximum allowable coinbase transaction weight in Weight Units (BIP 141 WU)
-                                           # (Enforces template blockReservedWeight, e.g. 8000 WU; 0 defaults to 8000 WU)
+    coinbaseWeightBudget  @16 :UInt32;     # Remaining BIP 141 Weight Units (WU) available for miner additions
+                                           # (Invariant: (len(scriptSigTail) + len(payoutOutputs)) * 4 <= coinbaseWeightBudget; 0 defaults to 4000 WU)
 }
 
 # 3. Share Submission
@@ -228,15 +228,16 @@ To prevent inter-platform inconsistencies and byte-swapping errors, all numerica
 * **Reward Balance Invariant:** The server MUST ensure that:
   $$\text{unallocatedRewardSats} = \text{totalRewardSats} - \sum_{i} \text{requiredOutputs}[i].nValue$$
   Downstream miners MAY verify that $\text{totalRewardSats} \ge \text{unallocatedRewardSats}$. In delegated mode, $\text{unallocatedRewardSats} = 0$, meaning the server allocates the entire candidate reward across required outputs.
-* **Coinbase Weight Budget Invariant:** The candidate coinbase transaction assembled from `scriptSigHead`, `scriptSigBody`, `scriptSigTail`, `payoutOutputs`, `requiredOutputs`, and witness data MUST NOT exceed `MiningJob.maxCoinbaseWeight` in total BIP 141 Weight Units:
-  $$\text{Weight}(\text{CoinbaseTx}) = \text{len}(\text{LegacyCoinbase}) \times 4 + \text{len}(\text{WitnessData}) \le \text{effectiveMaxCoinbaseWeight}$$
-  where $\text{len}(\text{WitnessData})$ accounts for the witness marker, flag, and witness reserved value stack ($2 + 1 + \text{CompactSize}(\text{witness}) + \text{len}(\text{witness})$).
+* **Coinbase Weight Budget Invariant:** The server constructs a base coinbase transaction from the template (including inputs, `scriptSigHead`, `requiredOutputs`, sequence, locktime, and witness commitment). The server transmits `MiningJob.coinbaseWeightBudget`: the remaining BIP 141 Weight Units (WU) available for miner-supplied coinbase additions (`scriptSigTail` and optional `payoutOutputs`).
 
-  **Default / Zero Semantics:** If `MiningJob.maxCoinbaseWeight` is omitted on the wire (e.g. legacy or minimalist framing with data section size $D < 9$) or explicitly set to `0`, compliant implementations MUST interpret the budget as the consensus default reservation of **`8000` Weight Units (WU)**. A value of `0` MUST NOT be interpreted as a literal 0 WU limit or as disabling validation.
+  For any candidate coinbase transaction constructed by the downstream miner:
+  $$\text{Weight}(\text{MinerAdditions}) = (\text{len}(\text{scriptSigTail}) + \text{len}(\text{payoutOutputs})) \times 4 \le \text{coinbaseWeightBudget}$$
 
-  **Client-Side Weight Budgeting:** Autonomous and solo miners constructing custom `payoutOutputs` SHOULD verify that their assembled candidate coinbase transaction weight does not exceed `maxCoinbaseWeight` (or the 8000 WU default) before submitting shares, dropping or consolidating optional payout outputs if the budget would be exceeded.
+  **Default / Zero Semantics:** If `MiningJob.coinbaseWeightBudget` is omitted on the wire (e.g. legacy or minimalist framing with data section size $D < 9$) or explicitly set to `0`, compliant implementations MUST interpret the budget as the default operational reservation of **`4000` Weight Units (WU)** (corresponding to 1000 bytes of additions). A value of `0` MUST NOT be interpreted as a literal 0 WU limit or as disabling validation.
 
-  If a submitted share's coinbase exceeds `effectiveMaxCoinbaseWeight`, the server MUST reject the share with `ShareStatus.invalidCoinbase` (`reason = "coinbase-weight-exceeded"`).
+  **Client-Side Weight Budgeting:** Autonomous and solo miners constructing custom `payoutOutputs` or appending miner graffiti in `scriptSigTail` MUST verify that their additions satisfy $(\text{len}(\text{scriptSigTail}) + \text{len}(\text{payoutOutputs})) \times 4 \le \text{coinbaseWeightBudget}$ before submitting shares, trimming optional graffiti or dropping optional payout outputs if the budget would be exceeded. This eliminates the need for embedded miners to calculate legacy transaction envelopes or hardcode SegWit witness overheads.
+
+  If a submitted share's additions or assembled coinbase exceeds the allowable budget, the server MUST reject the share with `ShareStatus.invalidCoinbase` (`reason = "coinbase-weight-exceeded"`).
 * **Output Serialization (`requiredOutputs`, `payoutOutputs`):** Every element in `requiredOutputs` and `payoutOutputs` MUST be serialized as a standard Bitcoin `TxOut` structure without witness data:
   $$\text{TxOut} = [8\text{ bytes: } nValue \text{ (UInt64 LE)}] \,||\, [\text{CompactSize: } scriptPubKey\text{ length}] \,||\, [scriptPubKey\text{ bytes}]$$
 * **Handling of Null vs. Empty Data Fields:** Cap'n Proto differentiates between null and zero-length `Data` pointers. In Stratum Local, implementations MUST treat null `Data` fields identically to empty byte slices (`[]`). Specifically:
@@ -479,13 +480,13 @@ To prevent full node validation bottlenecks, servers MUST enforce caching:
    Subsequent shares matching an already-validated `ValidationKey` MUST NOT trigger node IPC calls. The server verifies the share locally:
    * **PoW Check:** $\text{SHA256d}(\text{header}) \le \text{workerTarget}$ (rejection: `lowDifficulty`)
    * **ScriptSig Bounds:** $\text{len}(\text{scriptSigHead}) + \text{len}(\text{scriptSigBody}) + \text{len}(\text{scriptSigTail}) \le \text{maxScriptSigLen}$ (rejection: `invalidCoinbase`)
-   * **Coinbase Weight Bounds:** $\text{Weight}(\text{CoinbaseTx}) \le \text{maxCoinbaseWeight}$ (rejection: `invalidCoinbase`)
+   * **Coinbase Weight Budget Bounds:** $(\text{len}(\text{scriptSigTail}) + \text{len}(\text{payoutOutputs})) \times 4 \le \text{coinbaseWeightBudget}$ (rejection: `invalidCoinbase`)
    * **Version Roll Check:** $(\text{version} \oplus \text{job.version}) \ \& \ \sim\text{versionRollingMask} == 0$ (rejection: `invalidVersion`)
    * **Timestamp Check:** $\text{job.ntime} \le \text{ntime} \le (\text{systemTime} + 7200)$ (rejection: `invalidTime`)
    If `ValidationKey` is marked invalid in the cache, subsequent shares are rejected immediately on the local path with `ShareStatus.invalidCoinbase`.
 
 4. **Local Structural Checks Before IPC:**
-   Before transmitting candidate blocks across IPC via `checkBlock`, the server MUST perform local structural validation (verifying CompactSize lengths, confirming $\sum \text{payoutOutputs} \le \text{unallocatedRewardSats}$, asserting that total scriptSig length does not exceed `maxScriptSigLen`, and asserting that total coinbase weight does not exceed `maxCoinbaseWeight`). Client submissions that fail local structural checks MUST be rejected immediately without invoking node IPC.
+   Before transmitting candidate blocks across IPC via `checkBlock`, the server MUST perform local structural validation (verifying CompactSize lengths, confirming $\sum \text{payoutOutputs} \le \text{unallocatedRewardSats}$, asserting that total scriptSig length does not exceed `maxScriptSigLen`, and asserting that miner additions do not exceed `coinbaseWeightBudget` and candidate coinbase does not exceed consensus template reservation). Client submissions that fail local structural checks MUST be rejected immediately without invoking node IPC.
 
 5. **Verification Pipeline and IPC Resilience:**
    Share processing MUST follow a strict ordered pipeline:
@@ -634,7 +635,7 @@ Normative wire test vectors for all protocol messages (including 4-byte BE lengt
 1. **Local Network Scope & WAN Security:** Cleartext framed TCP (`stratum-local://`) and UDP Multicast (`stratum-local+mcast://`) are intended strictly for trusted local area networks. For wide-area or internet routing, TLS encryption (TLS-encapsulated TCP `stratum-local+tls://` on port `8337`) MUST be enforced.
 2. **Denial-of-Service Limits:** Servers SHOULD enforce a maximum frame size of 64 KiB to prevent malicious clients from exhausting server memory.
 3. **Reward Bounds:** Servers MUST verify that $\sum \text{payoutOutputs} \le \text{unallocatedRewardSats}$. Submissions exceeding available reward satoshis MUST be rejected with `ShareStatus.invalidCoinbase`.
-4. **Coinbase Weight Ceiling:** Servers MUST enforce that candidate coinbases do not exceed `MiningJob.maxCoinbaseWeight`. Submissions that violate the weight ceiling MUST be rejected locally with `ShareStatus.invalidCoinbase` (`reason = "coinbase-weight-exceeded"`) to prevent submitting oversized blocks that violate consensus weight limits (`bad-blk-weight`).
+4. **Coinbase Weight Ceiling & Budgeting:** Servers MUST enforce that candidate coinbases do not exceed the template weight reservation (`MiningJob.coinbaseWeightBudget`). Submissions that violate the weight ceiling MUST be rejected locally with `ShareStatus.invalidCoinbase` (`reason = "coinbase-weight-exceeded"`) to prevent submitting oversized blocks that violate consensus weight limits (`bad-blk-weight`).
 5. **Version Rolling:** Servers MUST verify that rolled version bits conform to `MiningJob.versionRollingMask`. Submissions altering disallowed consensus version bits MUST be rejected with `ShareStatus.invalidVersion`.
 6. **Partition Uniqueness:** Servers MUST ensure that `scriptSigBody` values are unique among all active connected workers. If a server restarts, it MUST regenerate session identifiers to prevent duplicate share collisions.
 
@@ -704,7 +705,7 @@ Because Stratum Local frames are self-delimiting and bounded in size, embedded f
 #### Message Size Breakdown (`MiningJob`)
 A canonical `MiningJob` with 12 to 14 Merkle branches and 1 to 3 required outputs serializes to approximately 788 to 838 bytes:
 * **Cap'n Proto Framing & Envelope:** ~88 bytes
-* **Scalar Header Fields & Job Metadata:** 72 bytes (9 words, including `maxCoinbaseWeight`)
+* **Scalar Header Fields & Job Metadata:** 72 bytes (9 words, including `coinbaseWeightBudget`)
 * **PrevHash:** 32 bytes
 * **ScriptSigHead:** ~8 to 40 bytes (BIP 34 height push + optional banner)
 * **MerklePath (12–14 branches $\times$ 32 bytes + list pointers):** ~450 to 560 bytes
@@ -734,7 +735,7 @@ When operating in delegated fleet mode (`unallocatedRewardSats == 0`), an embedd
 | `feesSats` | `UInt64` | Ignore / Display | Total candidate transaction fees in satoshis; enables fee breakdown display. |
 | `unallocatedRewardSats` | `UInt64` | Verify | MUST be `0`. If `> 0`, delegated client lacks configured payout output scripts and SHOULD NOT hash. |
 | `txCount` | `UInt32` | Ignore / Display | Candidate block transaction count for OLED/dashboard displays. |
-| `maxCoinbaseWeight` | `UInt32` | Parse / Verify | Maximum allowable coinbase transaction weight in Weight Units (WU). Word 8, bytes 0..3 (`d + 64`). A value of `0` or omitted field defaults to `8000` WU. When constructing custom `payoutOutputs`, the client MUST ensure assembled coinbase weight does not exceed this budget. |
+| `coinbaseWeightBudget` | `UInt32` | Parse / Verify | Remaining BIP 141 Weight Units (WU) available for miner additions. Word 8, bytes 0..3 (`d + 64`). A value of `0` or omitted field defaults to `4000` WU. When constructing custom `payoutOutputs`, the client MUST ensure `(len(scriptSigTail) + len(payoutOutputs)) * 4 <= coinbaseWeightBudget`. |
 
 ### B.3 Cap'n Proto Micro-Reader Outline (Informative)
 
@@ -791,7 +792,7 @@ Exact word and bit offsets are determined by the compiled schema (`stratum.capnp
 | **Word 5** | `d + 40..47` | `UInt64` | `totalRewardSats` | Total candidate block subsidy + fees (LE) |
 | **Word 6** | `d + 48..55` | `UInt64` | `feesSats` | Mempool transaction fees (LE) |
 | **Word 7** | `d + 56..63` | `UInt64` | `unallocatedRewardSats` | Unallocated payout budget in satoshis (LE) |
-| **Word 8** | `d + 64..67` | `UInt32` | `maxCoinbaseWeight` | Coinbase weight ceiling in WU (LE, 0 = 8000 WU) |
+| **Word 8** | `d + 64..67` | `UInt32` | `coinbaseWeightBudget` | Remaining weight budget in WU (LE, 0 = 4000 WU) |
 | | `d + 68..71` | `UInt32` | *(Reserved)* | Zero-initialized padding word |
 | **Word 9** | `ptr + 0` | `Data` | `scriptSigHead` | Pointer to BIP 34 height push + graffiti |
 | **Word 10** | `ptr + 1` | `List(Data)` | `requiredOutputs` | Pointer to list of mandatory serialized `TxOut`s |
@@ -802,8 +803,8 @@ Exact word and bit offsets are determined by the compiled schema (`stratum.capnp
 * **Decoder Guidelines for Dynamic Pointers & Defaults:**
   - The pointer section base is dynamically calculated as:
     $$\text{ptr\_base} = \text{struct\_idx} + \text{data\_words}$$
-  - Decoders MUST read `maxCoinbaseWeight` at `d + 64` when `data_words >= 9`.
-  - If `data_words < 9` (e.g. legacy emitters with 8 data words) or if the decoded value is `0`, decoders MUST treat the budget as `8000` WU.
+  - Decoders MUST read `coinbaseWeightBudget` at `d + 64` when `data_words >= 9`.
+  - If `data_words < 9` (e.g. legacy emitters with 8 data words) or if the decoded value is `0`, decoders MUST treat the budget as `4000` WU.
 * **Pointer Fields:** References to variable-length elements (e.g., `prevHash`, `scriptSigHead`, `merklePath`, `requiredOutputs`) reside in the struct's pointer section. A pointer at word index $W$ targeting offset $A$ resolves to:
   $$\text{target\_word} = W + 1 + A$$
 * **Blob Data Length:** For 1-byte element list pointers (`Data`), bits 35..63 indicate the byte length $N$, allowing verification without deserialization (e.g., asserting $N == 32$ for `prevHash`).
