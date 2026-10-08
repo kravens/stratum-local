@@ -145,8 +145,6 @@ VardiffSessionState VardiffEngine::initSession(
     } else {
         state.dsps = state.current_difficulty / 10.0;
     }
-    state.last_luck = 100.0;
-    state.last_stability = 100.0;
 
     return state;
 }
@@ -198,17 +196,6 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
     state.dsps += (state.current_difficulty / dt * fprop);
     state.dsps /= ftotal;
 
-    // Clean Work-Rate Luck: Live Work Rate vs Assigned Target Work Rate
-    double target_interval = m_config.target_share_interval_s;
-    double expected_dsps = (target_interval > 0.0) ? (state.current_difficulty / target_interval) : 0.1;
-    state.last_luck = (expected_dsps > 0.0) ? ((state.dsps / expected_dsps) * 100.0) : 100.0;
-
-    // Clean Health: Share Acceptance Ratio (100% on valid shares; drops on rejected shares)
-    uint64_t total_shares = state.total_shares_accepted + state.total_shares_rejected;
-    state.last_stability = (total_shares > 0)
-        ? (static_cast<double>(state.total_shares_accepted) / static_cast<double>(total_shares) * 100.0)
-        : 100.0;
-
     // Timerless, Event-Driven Retarget Evaluation
     double elapsed_s = std::chrono::duration<double>(now - state.window_start).count();
     if (elapsed_s <= 0.0) {
@@ -239,6 +226,7 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
         }
     }
 
+    double target_interval = m_config.target_share_interval_s;
     double raw_factor = target_interval / avg_interval;
 
     // Hysteresis deadband check
@@ -284,10 +272,6 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
 
 void VardiffEngine::recordRejectedShare(VardiffSessionState& state) {
     state.total_shares_rejected++;
-    uint64_t total_shares = state.total_shares_accepted + state.total_shares_rejected;
-    if (total_shares > 0) {
-        state.last_stability = (static_cast<double>(state.total_shares_accepted) / static_cast<double>(total_shares)) * 100.0;
-    }
 }
 
 double VardiffEngine::getEstimatedHashrate(const VardiffSessionState& state) const {
@@ -300,14 +284,6 @@ double VardiffEngine::getEstimatedHashrate(const VardiffSessionState& state) con
 double VardiffEngine::getConfidenceMarginPct(const VardiffSessionState& state) const {
     double n = std::max(static_cast<double>(state.total_shares_accepted), 1.0);
     return (1.96 / std::sqrt(n)) * 100.0;
-}
-
-double VardiffEngine::getStabilityScore(const VardiffSessionState& state) const {
-    return std::max(0.0, std::min(100.0, state.last_stability));
-}
-
-double VardiffEngine::getBatchLuckPct(const VardiffSessionState& state) const {
-    return state.last_luck;
 }
 
 double VardiffEngine::getDroughtProbability(

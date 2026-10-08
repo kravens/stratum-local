@@ -270,8 +270,8 @@ void test_format_hashrate() {
     std::cout << "  [✓] format_hashrate metric formatting passed" << std::endl;
 }
 
-void test_luck_and_health_metrics() {
-    std::cout << "[TEST] Running test_luck_and_health_metrics..." << std::endl;
+void test_share_accounting_metrics() {
+    std::cout << "[TEST] Running test_share_accounting_metrics..." << std::endl;
 
     stratum_local::VardiffConfig config;
     config.target_share_interval_s = 10.0;
@@ -280,28 +280,28 @@ void test_luck_and_health_metrics() {
     auto net_target = stratum_local::target_from_nbits(0x207fffff);
     auto session = engine.initSession(1, 500e9f, net_target); // Bitaxe ~500 GH/s
 
-    // 1. Initial State: Health is 100%, Luck is 100%
-    assert(engine.getStabilityScore(session) == 100.0);
-    assert(std::abs(engine.getBatchLuckPct(session) - 100.0) < 0.1);
+    // 1. Initial State: 0 accepted, 0 rejected
+    assert(session.total_shares_accepted == 0);
+    assert(session.total_shares_rejected == 0);
 
     // 2. Submit 9 valid shares
     auto now = std::chrono::steady_clock::now();
     for (int i = 1; i <= 9; ++i) {
         engine.recordShare(session, net_target, now + std::chrono::seconds(i * 10));
     }
-    assert(engine.getStabilityScore(session) == 100.0); // 9 accepted, 0 rejected -> 100%
+    assert(session.total_shares_accepted == 9);
+    assert(session.total_shares_rejected == 0);
 
-    // 3. Record 1 rejected share
+    // 3. Record rejected shares
     engine.recordRejectedShare(session);
-    // 9 accepted, 1 rejected -> 9 / 10 = 90.0%
-    assert(std::abs(engine.getStabilityScore(session) - 90.0) < 0.01);
+    assert(session.total_shares_accepted == 9);
+    assert(session.total_shares_rejected == 1);
 
-    // 4. Record another rejected share
     engine.recordRejectedShare(session);
-    // 9 accepted, 2 rejected -> 9 / 11 ~ 81.8%
-    assert(std::abs(engine.getStabilityScore(session) - (9.0 / 11.0 * 100.0)) < 0.01);
+    assert(session.total_shares_accepted == 9);
+    assert(session.total_shares_rejected == 2);
 
-    std::cout << "  [✓] Verified clean work-rate luck and share acceptance health metrics" << std::endl;
+    std::cout << "  [✓] Verified share acceptance and rejection accounting" << std::endl;
 }
 
 void test_adaptive_ewma_statistics() {
@@ -321,10 +321,6 @@ void test_adaptive_ewma_statistics() {
     // Initial confidence margin
     double margin = engine.getConfidenceMarginPct(session);
     assert(margin > 0.0);
-
-    // Stability score starts at 100%
-    double stability = engine.getStabilityScore(session);
-    assert(stability == 100.0);
 
     // Drought probability decreases with elapsed silence
     auto now = std::chrono::steady_clock::now();
@@ -423,7 +419,7 @@ int main() {
     test_vardiff_retarget_step_down();
     test_vardiff_dampening_and_cooldown();
     test_vardiff_deadband_stability();
-    test_luck_and_health_metrics();
+    test_share_accounting_metrics();
     test_adaptive_ewma_statistics();
     test_grace_period_bip_section_8();
     test_micro_miner_pool_vardiff();

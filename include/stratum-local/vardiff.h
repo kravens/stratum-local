@@ -82,10 +82,6 @@ struct VardiffSessionState {
     uint64_t total_shares_accepted{0};
     uint64_t total_shares_rejected{0};
     double total_difficulty_accepted{0.0};
-
-    // Diagnostic telemetry for monitoring and logging
-    double last_luck{100.0};
-    double last_stability{100.0}; // 0.0% to 100.0%
 };
 
 class VardiffEngine {
@@ -120,12 +116,6 @@ public:
 
     // 95% Confidence margin of error as a percentage (e.g. 8 means +/- 8%)
     double getConfidenceMarginPct(const VardiffSessionState& state) const;
-
-    // Hardware health and acceptance score (0.0% to 100.0%)
-    double getStabilityScore(const VardiffSessionState& state) const;
-
-    // Work-rate luck percentage (100% = hashing exactly at target rate)
-    double getBatchLuckPct(const VardiffSessionState& state) const;
 
     // Probability that silence since last share is a random Poisson drought (0.0 to 1.0)
     double getDroughtProbability(

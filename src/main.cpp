@@ -515,14 +515,10 @@ int main(int argc, char* argv[]) {
         if (vardiff && vardiff_state) {
             double rate_h_s = vardiff->getEstimatedHashrate(*vardiff_state);
             double conf_margin = vardiff->getConfidenceMarginPct(*vardiff_state);
-            double luck = vardiff->getBatchLuckPct(*vardiff_state);
-            double health = vardiff->getStabilityScore(*vardiff_state);
 
             std::ostringstream ss;
             ss << " rate=" << stratum_local::format_hashrate(rate_h_s)
-               << " (±" << std::fixed << std::setprecision(0) << conf_margin << "% conf)"
-               << " luck=" << std::fixed << std::setprecision(0) << luck << "%"
-               << " health=" << std::fixed << std::setprecision(0) << health << "%";
+               << " (±" << std::fixed << std::setprecision(0) << conf_margin << "% conf)";
             stats_str = ss.str();
         }
 
