@@ -173,6 +173,7 @@ std::optional<MiningJobData> MiningClient::createNewBlock() {
 
         auto opts = req.initOptions();
         opts.setUseMempool(true);
+        opts.setBlockReservedWeight(m_block_reserved_weight);
 
         auto resp = req.send().wait(ws);
         auto tpl = resp.getResult();
@@ -327,6 +328,7 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
 
     MiningJobData job;
     job.job_id = job_id;
+    job.max_coinbase_weight = m_block_reserved_weight;
 
     // 1. Extract block header parameters (80 bytes)
     {

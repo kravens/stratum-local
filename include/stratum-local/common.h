@@ -76,6 +76,28 @@ void write_compact_size(uint64_t val, std::vector<uint8_t>& out);
 bool read_compact_size(std::span<const uint8_t> in, uint64_t& val, size_t& consumed);
 
 /**
+ * Returns the encoded byte length of a Bitcoin CompactSize.
+ */
+inline size_t compact_size_len(uint64_t val) {
+    if (val < 253) return 1;
+    if (val <= 0xFFFF) return 3;
+    if (val <= 0xFFFFFFFF) return 5;
+    return 9;
+}
+
+/**
+ * Computes exact BIP 141 transaction weight (in Weight Units) for a candidate coinbase.
+ * Weight = legacy_cb_size * 4 + witness_size
+ */
+inline size_t compute_coinbase_weight(size_t legacy_cb_size, std::span<const uint8_t> witness_reserved) {
+    size_t witness_bytes = 0;
+    if (!witness_reserved.empty()) {
+        witness_bytes = 2 /* marker + flag */ + 1 /* stack count */ + compact_size_len(witness_reserved.size()) + witness_reserved.size();
+    }
+    return (legacy_cb_size * 4) + witness_bytes;
+}
+
+/**
  * Converts compact nbits to 32-byte difficulty target (LE).
  */
 std::array<uint8_t, 32> target_from_nbits(uint32_t nbits);

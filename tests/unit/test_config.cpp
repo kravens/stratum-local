@@ -471,6 +471,78 @@ void test_hashrate_and_difficulty_config() {
     std::cout << "  [✓] Micro-miner and high hashrate pool config & CLI overrides verified" << std::endl;
 }
 
+void test_block_reserved_weight_config() {
+    std::cout << "[TEST] Running test_block_reserved_weight_config..." << std::endl;
+
+    std::string err;
+
+    // 1. Default value
+    {
+        stratum_local::ServerConfig config;
+        const char* argv[] = {"stratum-locald"};
+        assert(stratum_local::load_server_config(1, const_cast<char**>(argv), config, err));
+        assert(config.block_reserved_weight == 8000);
+    }
+
+    // 2. CLI --block-reserved-weight=24000
+    {
+        stratum_local::ServerConfig config;
+        const char* argv[] = {"stratum-locald", "--block-reserved-weight=24000"};
+        assert(stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
+        assert(config.block_reserved_weight == 24000);
+    }
+
+    // 3. CLI -blockreservedweight=32000 (bitcoind muscle memory)
+    {
+        stratum_local::ServerConfig config;
+        const char* argv[] = {"stratum-locald", "-blockreservedweight=32000"};
+        assert(stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
+        assert(config.block_reserved_weight == 32000);
+    }
+
+    // 4. INI file block-reserved-weight = 16000 and block_reserved_weight = 20000
+    std::string test_conf = "./test_block_weight.conf";
+    {
+        std::ofstream ofs(test_conf);
+        ofs << "block-reserved-weight = 16000\n";
+    }
+    {
+        stratum_local::ServerConfig config;
+        const char* argv[] = {"stratum-locald", "-conf=./test_block_weight.conf"};
+        assert(stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
+        assert(config.block_reserved_weight == 16000);
+    }
+    {
+        std::ofstream ofs(test_conf);
+        ofs << "block_reserved_weight = 20000\n";
+    }
+    {
+        stratum_local::ServerConfig config;
+        const char* argv[] = {"stratum-locald", "-conf=./test_block_weight.conf"};
+        assert(stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
+        assert(config.block_reserved_weight == 20000);
+    }
+    std::filesystem::remove(test_conf);
+
+    // 5. Validation bounds: < 2000 rejected
+    {
+        stratum_local::ServerConfig config;
+        const char* argv[] = {"stratum-locald", "--block-reserved-weight=1999"};
+        assert(!stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
+        assert(err.find("between 2000 and 4000000") != std::string::npos);
+    }
+
+    // 6. Validation bounds: > 4000000 rejected
+    {
+        stratum_local::ServerConfig config;
+        const char* argv[] = {"stratum-locald", "--block-reserved-weight=4000001"};
+        assert(!stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
+        assert(err.find("between 2000 and 4000000") != std::string::npos);
+    }
+
+    std::cout << "  [✓] Block reserved weight configuration & bounds validation verified" << std::endl;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Running Stratum Local Config Unit Tests" << std::endl;
@@ -484,6 +556,7 @@ int main() {
     test_bitcoin_core_style_config();
     test_workers_config();
     test_hashrate_and_difficulty_config();
+    test_block_reserved_weight_config();
 
     std::cout << "========================================" << std::endl;
     std::cout << " All Config Unit Tests PASSED!          " << std::endl;

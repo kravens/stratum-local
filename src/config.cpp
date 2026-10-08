@@ -568,6 +568,18 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                             config.workers = (w <= 0) ? std::max(1u, std::thread::hardware_concurrency()) : static_cast<uint32_t>(w);
                         } catch (...) {}
                     }
+                } else if (norm == "blockreservedweight") {
+                    try {
+                        uint64_t w = std::stoull(raw_val);
+                        if (w < 2000 || w > 4000000) {
+                            err_msg = "config file line " + std::to_string(lineno) + ": block-reserved-weight (" + std::to_string(w) + ") must be between 2000 and 4000000 weight units";
+                            return false;
+                        }
+                        config.block_reserved_weight = static_cast<uint32_t>(w);
+                    } catch (...) {
+                        err_msg = "config file line " + std::to_string(lineno) + ": invalid block-reserved-weight: " + raw_val;
+                        return false;
+                    }
                 } else if (norm == "mindiff" || norm == "mindifficulty" || norm == "min_diff" || norm == "min_difficulty") {
                     try {
                         double d = std::stod(raw_val);
@@ -747,6 +759,21 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                         int w = std::stoi(v);
                         config.workers = (w <= 0) ? std::max(1u, std::thread::hardware_concurrency()) : static_cast<uint32_t>(w);
                     } catch (...) {}
+                }
+            }
+        } else if (norm == "blockreservedweight") {
+            std::string val;
+            if (get_val(val)) {
+                try {
+                    uint64_t w = std::stoull(val);
+                    if (w < 2000 || w > 4000000) {
+                        err_msg = "block-reserved-weight (" + std::to_string(w) + ") must be between 2000 and 4000000 weight units";
+                        return false;
+                    }
+                    config.block_reserved_weight = static_cast<uint32_t>(w);
+                } catch (...) {
+                    err_msg = "invalid block-reserved-weight: " + val;
+                    return false;
                 }
             }
         } else if (norm == "mindiff" || norm == "mindifficulty" || norm == "min_diff" || norm == "min_difficulty") {

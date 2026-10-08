@@ -196,6 +196,31 @@ void test_lru_cache() {
     std::cout << "  [PASS] LruCache operations, LRU eviction, and resizing verified." << std::endl;
 }
 
+void test_coinbase_weight_calculation() {
+    std::cout << "[TEST] Coinbase weight calculation (BIP 141)..." << std::endl;
+
+    // 1. Non-witness coinbase (empty witness reserved)
+    assert(compute_coinbase_weight(100, {}) == 400);
+
+    // 2. Standard SegWit coinbase with 32-byte witness commitment
+    std::vector<uint8_t> witness_32(32, 0x00);
+    // witness_bytes = 2 (marker+flag) + 1 (stack count) + 1 (compact_size(32)) + 32 = 36 WU
+    assert(compute_coinbase_weight(100, witness_32) == 436);
+
+    // 3. Typical single-payout coinbase (~160 bytes legacy)
+    size_t weight_160 = compute_coinbase_weight(160, witness_32);
+    assert(weight_160 == 676);
+    assert(weight_160 <= 8000);
+
+    // 4. Large multi-payout (TIDES) coinbase (e.g. 2500 bytes legacy)
+    size_t weight_2500 = compute_coinbase_weight(2500, witness_32);
+    assert(weight_2500 == 10036);
+    assert(weight_2500 > 8000); // Exceeds standard 8000 WU reservation
+    assert(weight_2500 <= 24000); // Fits within expanded 24000 WU reservation
+
+    std::cout << "  [PASS] BIP 141 coinbase weight calculations verified." << std::endl;
+}
+
 int main() {
     std::cout << "==========================================" << std::endl;
     std::cout << " Running Coinbase & Consensus Unit Tests  " << std::endl;
@@ -206,6 +231,7 @@ int main() {
     test_coinbase_assembly();
     test_payout_script_key();
     test_lru_cache();
+    test_coinbase_weight_calculation();
 
     std::cout << "\nALL COINBASE & CONSENSUS TESTS PASSED! 🚀" << std::endl;
     return 0;

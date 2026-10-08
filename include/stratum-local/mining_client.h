@@ -43,6 +43,7 @@ struct MiningJobData {
     std::vector<uint8_t> raw_template_block;
     size_t vtx1_offset{0};
     uint64_t total_tx_count{1};
+    uint32_t max_coinbase_weight{8000};
 };
 
 struct CheckBlockResult {
@@ -74,8 +75,12 @@ public:
     bool submitSolution(uint64_t job_id, uint32_t version, uint32_t timestamp, uint32_t nonce, const std::vector<uint8_t>& coinbase_tx);
     void retainTemplates(const std::unordered_set<uint64_t>& keep_job_ids);
 
+    void setBlockReservedWeight(uint32_t weight) { m_block_reserved_weight = weight; }
+    uint32_t getBlockReservedWeight() const { return m_block_reserved_weight; }
+
 private:
     std::string m_socket_path;
+    uint32_t m_block_reserved_weight{8000};
     std::atomic<bool> m_connected{false};
     std::atomic<bool> m_have_mining{false};
     std::atomic<bool> m_has_template{false};

@@ -91,6 +91,7 @@ std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
     mjob.setFeesSats(job.fees_sats);
     mjob.setUnallocatedRewardSats(static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0));
     mjob.setTxCount(job.tx_count);
+    mjob.setMaxCoinbaseWeight(job.max_coinbase_weight);
 
     auto flat = capnp::messageToFlatArray(msg);
     auto bytes = flat.asBytes();
@@ -132,6 +133,7 @@ int main(int argc, char* argv[]) {
                       << "  -v, --verbose                Verbose logging (alias for -log-level debug)\n"
                       << "  -q, --quiet                  Quiet logging (alias for -log-level warn)\n"
                       << "  -workers <n>                 Number of SO_REUSEPORT worker reactor threads (default: 1, 0 for auto)\n"
+                      << "  -block-reserved-weight <wu>  Coinbase weight reservation in WU (default: 8000, min: 2000)\n"
                       << "  -min-diff <d>                Minimum allowed difficulty & valid PoW cutoff (default: 1.0)\n"
                       << "  -initial-diff <d>            Initial difficulty for miners without declared nominal hashrate (default: 1.0)\n"
                       << "  -max-hashrate <rate>         Maximum allowed worker hashrate cap (e.g. 5TH, 500GH, default: 0=unlimited)\n"
@@ -177,6 +179,7 @@ int main(int argc, char* argv[]) {
         std::cout << "  Unallocated Funds         : " << (config.disallow_unallocated_funds ? "DISALLOWED (shares leaving unallocated funds rejected)" : "ALLOWED (unallocated funds permitted)") << std::endl;
         std::cout << "  SHA-256 Acceleration      : " << sha_impl << std::endl;
         std::cout << "  Workers                   : " << config.workers << (config.workers == 1 ? " (single reactor)" : " (SO_REUSEPORT multi-reactor)") << std::endl;
+        std::cout << "  Coinbase Reserved Weight  : " << config.block_reserved_weight << " WU" << std::endl;
         std::cout << "  Min Difficulty (PoW cutoff): " << stratum_local::format_difficulty(config.min_difficulty) << std::endl;
         if (config.initial_difficulty.has_value()) {
             std::cout << "  Initial Difficulty        : " << stratum_local::format_difficulty(*config.initial_difficulty) << std::endl;
@@ -395,6 +398,13 @@ int main(int argc, char* argv[]) {
             job.coinbase_sequence,
             job.coinbase_lock_time
         );
+
+        // Coinbase Weight Ceiling Check (BIP 141 & Section 1.2)
+        size_t cb_weight = stratum_local::compute_coinbase_weight(legacy_cb.size(), job.witness_reserved);
+        if (cb_weight > job.max_coinbase_weight) {
+            return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "coinbase-weight-exceeded",
+                                "weight=" + std::to_string(cb_weight) + " max=" + std::to_string(job.max_coinbase_weight));
+        }
 
         auto cb_txid = stratum_local::sha256d(legacy_cb);
         auto merkle_root = stratum_local::fold_merkle_root(cb_txid, job.merkle_path);
@@ -692,6 +702,7 @@ int main(int argc, char* argv[]) {
     // guaranteeing immediate 1-3ms checkBlock responses.
     std::thread valThread([&]() {
         stratum_local::MiningClient validationClient(config.socket_path);
+        validationClient.setBlockReservedWeight(config.block_reserved_weight);
 
         while (g_running.load() && !validationClient.isConnected()) {
             if (validationClient.connect()) {
@@ -787,6 +798,7 @@ int main(int argc, char* argv[]) {
     // 2. Dedicated Template Streamer & Winning Solution Relay IPC Thread (templateClient)
     std::thread templateThread([&]() {
         stratum_local::MiningClient templateClient(config.socket_path);
+        templateClient.setBlockReservedWeight(config.block_reserved_weight);
         uint32_t last_height = 0;
         std::array<uint8_t, 32> last_prev_hash{};
         auto last_watchdog = std::chrono::steady_clock::now();

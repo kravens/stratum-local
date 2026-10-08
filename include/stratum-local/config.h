@@ -41,6 +41,7 @@ struct ServerConfig {
     LogLevel log_level = LogLevel::INFO;
     uint32_t template_expiry_seconds = 60; // Max age in seconds to retain same-tip templates (default 60s)
     uint32_t workers = 1; // Number of SO_REUSEPORT worker reactor threads (default: 1)
+    uint32_t block_reserved_weight = 8000; // Coinbase weight reservation in Weight Units (default: 8000, min: 2000, max: 4000000)
 
     // Mining Difficulty & Hashrate Policy (micro-miner pool support)
     double min_difficulty = 1.0; // Valid PoW threshold & vardiff floor (default: 1.0)
