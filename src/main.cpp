@@ -400,10 +400,11 @@ int main(int argc, char* argv[]) {
         );
 
         // Coinbase Weight Ceiling Check (BIP 141 & Section 1.2)
+        uint32_t effective_max_cb_weight = (job.max_coinbase_weight > 0) ? job.max_coinbase_weight : 8000;
         size_t cb_weight = stratum_local::compute_coinbase_weight(legacy_cb.size(), job.witness_reserved);
-        if (cb_weight > job.max_coinbase_weight) {
+        if (cb_weight > effective_max_cb_weight) {
             return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "coinbase-weight-exceeded",
-                                "weight=" + std::to_string(cb_weight) + " max=" + std::to_string(job.max_coinbase_weight));
+                                "weight=" + std::to_string(cb_weight) + " max=" + std::to_string(effective_max_cb_weight));
         }
 
         auto cb_txid = stratum_local::sha256d(legacy_cb);

@@ -87,7 +87,7 @@ struct MiningJob {
                                            # If > 0: miner specifies payoutOutputs up to this budget
     txCount               @15 :UInt32;     # Total transactions included in candidate block
     maxCoinbaseWeight     @16 :UInt32;     # Maximum allowable coinbase transaction weight in Weight Units (BIP 141 WU)
-                                           # (Enforces template blockReservedWeight, e.g. 8000 WU)
+                                           # (Enforces template blockReservedWeight, e.g. 8000 WU; 0 defaults to 8000 WU)
 }
 
 # ==============================================================================

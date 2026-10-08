@@ -132,10 +132,14 @@ int main(int argc, char* argv[]) {
         ntime = job.getNtime();
         unallocated_reward = job.getUnallocatedRewardSats();
 
+        uint32_t max_cb_weight = job.getMaxCoinbaseWeight();
+        if (max_cb_weight == 0) max_cb_weight = 8000;
+
         std::cout << "[MINER] Received MiningJob: job_id=" << job_id
                   << " height=" << job.getHeight()
                   << " merkle_branches=" << job.getMerklePath().size()
-                  << " unallocatedReward=" << unallocated_reward << " sats" << std::endl;
+                  << " unallocatedReward=" << unallocated_reward << " sats"
+                  << " maxCoinbaseWeight=" << max_cb_weight << " WU" << std::endl;
     }
 
     // 4. Submit Proof-of-Work Solution Share

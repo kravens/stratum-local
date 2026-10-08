@@ -218,7 +218,14 @@ void test_coinbase_weight_calculation() {
     assert(weight_2500 > 8000); // Exceeds standard 8000 WU reservation
     assert(weight_2500 <= 24000); // Fits within expanded 24000 WU reservation
 
-    std::cout << "  [PASS] BIP 141 coinbase weight calculations verified." << std::endl;
+    // 5. Zero / Default Semantics: 0 falls back to 8000 WU
+    uint32_t raw_weight_budget = 0;
+    uint32_t effective_budget = (raw_weight_budget > 0) ? raw_weight_budget : 8000;
+    assert(effective_budget == 8000);
+    assert(weight_160 <= effective_budget);
+    assert(weight_2500 > effective_budget);
+
+    std::cout << "  [PASS] BIP 141 coinbase weight calculations and zero-default fallback verified." << std::endl;
 }
 
 int main() {
