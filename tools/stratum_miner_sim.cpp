@@ -135,7 +135,7 @@ int main(int argc, char* argv[]) {
 
         std::cout << "[MINER] Received MiningJob: job_id=" << job_id
                   << " height=" << job.getHeight()
-                  << " merkle_branches=" << job.getMerklePath().size()
+                  << " merkle_branches=" << (job.getMerklePath().size() / 32)
                   << " unallocatedReward=" << unallocated_reward << " sats"
                   << " coinbaseWeightBudget=" << cb_weight_budget << " WU" << std::endl;
     }

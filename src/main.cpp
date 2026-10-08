@@ -72,9 +72,12 @@ std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
     mjob.setCoinbaseLockTime(job.coinbase_lock_time);
 
     // --- 3. Merkle Root Construction ---
-    auto merkle_path = mjob.initMerklePath(static_cast<uint32_t>(job.merkle_path.size()));
-    for (size_t i = 0; i < job.merkle_path.size(); ++i) {
-        merkle_path.set(static_cast<uint32_t>(i), kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.merkle_path[i].data()), 32));
+    if (!job.merkle_path.empty()) {
+        mjob.setMerklePath(kj::arrayPtr(
+            reinterpret_cast<const capnp::byte*>(job.merkle_path.data()),
+            job.merkle_path.size() * sizeof(std::array<uint8_t, 32>)));
+    } else {
+        mjob.setMerklePath(kj::arrayPtr(static_cast<const capnp::byte*>(nullptr), 0));
     }
 
     // --- 4. Block Header Consensus Fields (80-Byte Block Header) ---

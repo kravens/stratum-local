@@ -31,11 +31,11 @@ void test_mining_job_wire_size_and_mtu() {
     job.setCoinbaseWeightBudget(7400);
 
     // 14 Merkle branches (supporting 16,384 transactions)
-    auto merkle_path = job.initMerklePath(14);
+    std::vector<uint8_t> flat_merkle(14 * 32, 0);
     for (size_t i = 0; i < 14; ++i) {
-        std::array<uint8_t, 32> branch_hash = {static_cast<uint8_t>(i + 1)};
-        merkle_path.set(static_cast<uint32_t>(i), ::capnp::Data::Reader(branch_hash.data(), branch_hash.size()));
+        flat_merkle[i * 32] = static_cast<uint8_t>(i + 1);
     }
+    job.setMerklePath(::capnp::Data::Reader(flat_merkle.data(), flat_merkle.size()));
 
     job.setTotalRewardSats(312500000ULL + 50000000ULL);
     job.setUnallocatedRewardSats(312500000ULL + 50000000ULL); // Subsidy + mempool fees
@@ -62,8 +62,8 @@ void test_mining_job_wire_size_and_mtu() {
 
     // Must be well within standard Ethernet TCP MSS (1,448 bytes)
     assert(byte_size <= 1448);
-    // Typical expected size with 14 branches is ~800-850 bytes
-    assert(byte_size >= 750 && byte_size <= 900);
+    // Typical expected size with 14 branches is ~650-800 bytes
+    assert(byte_size >= 650 && byte_size <= 850);
 
     // Verify roundtrip deserialization
     ::capnp::FlatArrayMessageReader reader(words);
@@ -80,7 +80,8 @@ void test_mining_job_wire_size_and_mtu() {
     assert(read_job.getCoinbaseWeightBudget() == 7400);
     assert(read_job.getTotalRewardSats() == 312500000ULL + 50000000ULL);
     assert(read_job.getUnallocatedRewardSats() == 312500000ULL + 50000000ULL);
-    assert(read_job.getMerklePath().size() == 14);
+    assert(read_job.getMerklePath().size() == 14 * 32);
+    assert(read_job.getMerklePath().size() / 32 == 14);
     assert(read_job.getTemplateVouts().size() == 38);
     assert(read_job.getTemplateVoutCount() == 1);
 

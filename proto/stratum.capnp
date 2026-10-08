@@ -67,13 +67,13 @@ struct MiningJob {
     coinbaseLockTime      @5 :UInt32;      # Coinbase transaction nLockTime in consensus wire order (LE; e.g. 0, or height - 1 for BIP 54)
 
     # --- 3. Merkle Root Construction ---
-    merklePath            @6 :List(Data);  # Array of 32-byte intermediate transaction hashes in internal SHA256d order
-                                           # (Ordered from deepest leaf to Merkle root)
+    merklePath            @6 :Data;        # Contiguous concatenation of 32-byte intermediate transaction hashes in internal SHA256d order
+                                           # (Ordered from deepest leaf to Merkle root; branch count is len(merklePath) / 32)
 
     # --- 4. Block Header Consensus Fields (80-Byte Block Header) ---
     version               @7 :UInt32;      # Base block version (little-endian)
     prevHash              @8 :Data;        # 32-byte previous block hash in consensus wire order (LE)
-    ntime                 @9 :UInt32;      # Block header timestamp / minimum allowable timestamp (unix seconds, LE)
+    ntime                 @9 :UInt32;      # Base block header timestamp in consensus wire order (LE)
     nbits                 @10 :UInt32;     # Network difficulty target in compact format (LE)
 
     # --- 5. Block Template Telemetry & Reward Accounting ---
@@ -100,7 +100,7 @@ struct SubmitShare {
     
     # --- Solved Block Header Fields ---
     nonce             @2 :UInt32;      # Winning 32-bit nonce discovered by ASIC (LE)
-    ntime             @3 :UInt32;      # Block timestamp used (within template ntime and skew window, LE)
+    ntime             @3 :UInt32;      # Block timestamp used (>= job.ntime, LE)
     version           @4 :UInt32;      # Full 32-bit candidate header version (LE) conforming to versionRollingMask
     minerVoutCount    @5 :UInt16;      # Number of serialized TxOuts in minerVouts (0 if minerVouts is empty)
 
@@ -129,7 +129,7 @@ enum ShareStatus {
     lowDifficulty     @3;              # Share does not meet worker share target
     invalidCoinbase   @4;              # Coinbase violates reward, scriptSig, or consensus rules
     invalidVersion    @5;              # Version roll exceeds versionRollingMask
-    invalidTime       @6;              # Header ntime violates template ntime or exceeds timestamp forward skew
+    invalidTime       @6;              # Header ntime violates job.ntime or exceeds forward clock skew
     otherError        @7;
 }
 
