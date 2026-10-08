@@ -1,4 +1,5 @@
 #include "stratum-local/config.h"
+#include "stratum-local/common.h"
 #include <cassert>
 #include <iostream>
 #include <fstream>
@@ -209,11 +210,6 @@ void test_sectioned_config_file_loader() {
           << "port = 18338\n"
           << "enable_json_mining = true\n"
           << "allowed_origins = umbrel.lan, start9.local\n"
-          << "[tls]\n"
-          << "port = 18337\n"
-          << "enable = true\n"
-          << "cert = /etc/ssl/cert.pem\n"
-          << "key = /etc/ssl/key.pem\n"
           << "[multicast]\n"
           << "port = 18339\n"
           << "group = 239.255.83.36\n"
@@ -236,10 +232,6 @@ void test_sectioned_config_file_loader() {
     assert(config.allowed_origins.size() == 2);
     assert(config.allowed_origins[0] == "umbrel.lan");
     assert(config.allowed_origins[1] == "start9.local");
-    assert(config.tls_port == 18337);
-    assert(config.enable_tls == true);
-    assert(config.tls_cert_path == "/etc/ssl/cert.pem");
-    assert(config.tls_key_path == "/etc/ssl/key.pem");
     assert(config.mcast_port == 18339);
     assert(config.mcast_group == "239.255.83.36");
     assert(config.mcast_ttl == 2);
@@ -275,8 +267,6 @@ void test_bitcoin_core_style_config() {
           << "port=8336\n"
           << "ipcsocket=/var/run/default/mining.sock\n"
           << "httpport=8338\n"
-          << "tls=1\n"
-          << "tlsport=8337\n"
           << "disallowunallocated=1\n"
           << "valcachesize=2500\n"
           << "\n"
@@ -304,8 +294,6 @@ void test_bitcoin_core_style_config() {
         assert(config.tcp_port == 8336);
         assert(config.socket_path == "/var/run/mainnet/mining.sock");
         assert(config.http_port == 8338);
-        assert(config.enable_tls == true);
-        assert(config.tls_port == 8337);
         assert(config.disallow_unallocated_funds == true);
         assert(config.val_cache_size == 2500);
         assert(config.payouts.size() == 1);
@@ -336,13 +324,11 @@ void test_bitcoin_core_style_config() {
         assert(config.payouts[0].address == "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx");
     }
 
-    // 4. Test bare boolean flags and negation (notls, nomcast)
+    // 4. Test bare boolean flags and negation (nomcast, disallowunallocated)
     std::string test_flags_conf = "test_flags.conf";
     {
         std::ofstream f(test_flags_conf);
-        f << "tls\n"
-          << "notls\n"
-          << "nomcast\n"
+        f << "nomcast\n"
           << "disallowunallocated=0\n";
     }
     {
@@ -350,7 +336,7 @@ void test_bitcoin_core_style_config() {
         std::string err;
         const char* argv[] = {"stratum-locald", "-conf", test_flags_conf.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
-        assert(config.enable_tls == false);
+        assert(config.enable_multicast == false);
         assert(config.enable_multicast == false);
         assert(config.disallow_unallocated_funds == false);
     }
@@ -411,6 +397,80 @@ void test_workers_config() {
     std::cout << "  [✓] Workers configuration (file, --workers=N, -workers N, auto) verified" << std::endl;
 }
 
+void test_hashrate_and_difficulty_config() {
+    std::cout << "[TEST] Running test_hashrate_and_difficulty_config..." << std::endl;
+
+    // 1. Test parse_hashrate function
+    uint64_t rate = 0;
+    std::string err;
+
+    assert(stratum_local::parse_hashrate("5TH", rate, err));
+    assert(rate == 5000000000000ULL);
+
+    assert(stratum_local::parse_hashrate("500GH/s", rate, err));
+    assert(rate == 500000000000ULL);
+
+    assert(stratum_local::parse_hashrate("100MH", rate, err));
+    assert(rate == 100000000ULL);
+
+    assert(stratum_local::parse_hashrate("50KH", rate, err));
+    assert(rate == 50000ULL);
+
+    assert(stratum_local::parse_hashrate("1.5TH", rate, err));
+    assert(rate == 1500000000000ULL);
+
+    assert(stratum_local::parse_hashrate("0", rate, err));
+    assert(rate == 0);
+
+    // Scientific notation is rejected
+    assert(!stratum_local::parse_hashrate("5e12", rate, err));
+    assert(!stratum_local::parse_hashrate("1.5E+09", rate, err));
+
+    assert(!stratum_local::parse_hashrate("invalid", rate, err));
+    assert(!stratum_local::parse_hashrate("", rate, err));
+
+    // 2. Test INI config loading
+    std::string test_conf = "/tmp/test_diff_pool.conf";
+    {
+        std::ofstream f(test_conf);
+        f << "mindiff = 0.001\n";
+        f << "initialdiff = 0.01\n";
+        f << "maxhashrate = 5TH\n";
+        f << "maxdiff = 50000\n";
+        f << "inactivitytimeout = 120\n";
+    }
+
+    {
+        stratum_local::ServerConfig config;
+        const char* argv[] = {"stratum-locald", "-conf", test_conf.c_str()};
+        assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
+        assert(std::abs(config.min_difficulty - 0.001) < 1e-6);
+        assert(config.initial_difficulty.has_value());
+        assert(std::abs(*config.initial_difficulty - 0.01) < 1e-6);
+        assert(config.max_hashrate == 5000000000000ULL);
+        assert(std::abs(config.max_difficulty - 50000.0) < 1e-3);
+        assert(config.inactivity_timeout_seconds == 120);
+    }
+
+    // 3. Test CLI overrides (e.g. high hashrate pool)
+    {
+        stratum_local::ServerConfig config;
+        const char* argv[] = {
+            "stratum-locald",
+            "--min-diff=5000",
+            "--max-hashrate=100TH",
+            "--inactivity-timeout=300"
+        };
+        assert(stratum_local::load_server_config(4, const_cast<char**>(argv), config, err));
+        assert(std::abs(config.min_difficulty - 5000.0) < 1e-3);
+        assert(config.max_hashrate == 100000000000000ULL);
+        assert(config.inactivity_timeout_seconds == 300);
+    }
+
+    std::filesystem::remove(test_conf);
+    std::cout << "  [✓] Micro-miner and high hashrate pool config & CLI overrides verified" << std::endl;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Running Stratum Local Config Unit Tests" << std::endl;
@@ -423,6 +483,7 @@ int main() {
     test_sectioned_config_file_loader();
     test_bitcoin_core_style_config();
     test_workers_config();
+    test_hashrate_and_difficulty_config();
 
     std::cout << "========================================" << std::endl;
     std::cout << " All Config Unit Tests PASSED!          " << std::endl;

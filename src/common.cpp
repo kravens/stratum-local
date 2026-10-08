@@ -499,4 +499,109 @@ std::string format_hashrate(double hashrate_h_s) {
     return ss.str();
 }
 
+bool parse_hashrate(std::string_view str, uint64_t& out_h_s, std::string& err_msg) {
+    while (!str.empty() && std::isspace(static_cast<unsigned char>(str.front()))) {
+        str.remove_prefix(1);
+    }
+    while (!str.empty() && std::isspace(static_cast<unsigned char>(str.back()))) {
+        str.remove_suffix(1);
+    }
+    if (str.empty()) {
+        err_msg = "empty hashrate string";
+        return false;
+    }
+
+    std::string s(str);
+    std::string lower_s;
+    lower_s.reserve(s.size());
+    for (char c : s) {
+        lower_s.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+
+    // Strip optional "/s" or "ps" (e.g. "5th/s" -> "5th")
+    if (lower_s.ends_with("/s")) {
+        lower_s = lower_s.substr(0, lower_s.size() - 2);
+    } else if (lower_s.ends_with("ps")) {
+        lower_s = lower_s.substr(0, lower_s.size() - 2);
+    }
+
+    double multiplier = 1.0;
+    std::string num_part = lower_s;
+
+    if (lower_s.ends_with("eh")) {
+        multiplier = 1e18;
+        num_part = lower_s.substr(0, lower_s.size() - 2);
+    } else if (lower_s.ends_with("ph")) {
+        multiplier = 1e15;
+        num_part = lower_s.substr(0, lower_s.size() - 2);
+    } else if (lower_s.ends_with("th")) {
+        multiplier = 1e12;
+        num_part = lower_s.substr(0, lower_s.size() - 2);
+    } else if (lower_s.ends_with("gh")) {
+        multiplier = 1e9;
+        num_part = lower_s.substr(0, lower_s.size() - 2);
+    } else if (lower_s.ends_with("mh")) {
+        multiplier = 1e6;
+        num_part = lower_s.substr(0, lower_s.size() - 2);
+    } else if (lower_s.ends_with("kh")) {
+        multiplier = 1e3;
+        num_part = lower_s.substr(0, lower_s.size() - 2);
+    } else if (lower_s.ends_with("k")) {
+        multiplier = 1e3;
+        num_part = lower_s.substr(0, lower_s.size() - 1);
+    } else if (lower_s.ends_with("m")) {
+        multiplier = 1e6;
+        num_part = lower_s.substr(0, lower_s.size() - 1);
+    } else if (lower_s.ends_with("g")) {
+        multiplier = 1e9;
+        num_part = lower_s.substr(0, lower_s.size() - 1);
+    } else if (lower_s.ends_with("t")) {
+        multiplier = 1e12;
+        num_part = lower_s.substr(0, lower_s.size() - 1);
+    } else if (lower_s.ends_with("p")) {
+        multiplier = 1e15;
+        num_part = lower_s.substr(0, lower_s.size() - 1);
+    } else if (lower_s.ends_with("e")) {
+        multiplier = 1e18;
+        num_part = lower_s.substr(0, lower_s.size() - 1);
+    } else if (lower_s.ends_with("h")) {
+        multiplier = 1.0;
+        num_part = lower_s.substr(0, lower_s.size() - 1);
+    }
+
+    if (num_part.empty()) {
+        err_msg = "missing numeric value before suffix";
+        return false;
+    }
+
+    bool has_dot = false;
+    for (char c : num_part) {
+        if (c == '.') {
+            if (has_dot) {
+                err_msg = "multiple decimal points in hashrate: " + std::string(str);
+                return false;
+            }
+            has_dot = true;
+        } else if (!std::isdigit(static_cast<unsigned char>(c))) {
+            err_msg = "invalid character in hashrate: " + std::string(str);
+            return false;
+        }
+    }
+
+    try {
+        double val = std::stod(num_part);
+        if (val < 0.0) {
+            err_msg = "hashrate cannot be negative";
+            return false;
+        }
+        double total_h_s = val * multiplier;
+        out_h_s = static_cast<uint64_t>(std::round(total_h_s));
+        return true;
+    } catch (...) {
+        err_msg = "invalid hashrate value: " + std::string(str);
+        return false;
+    }
+}
+
 } // namespace stratum_local
+

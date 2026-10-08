@@ -118,13 +118,17 @@ VardiffSessionState VardiffEngine::initSession(
         double nominal_h_s = static_cast<double>(nominal_hashrate);
         state.current_difficulty = difficulty_for_hashrate(nominal_h_s, m_config.target_share_interval_s);
     } else {
-        // Default initial difficulty: 1.0, but if network difficulty is lower (e.g. regtest), use net_diff
-        state.current_difficulty = (net_diff < 1.0 && net_diff > 0.0) ? net_diff : 1.0;
+        // Initial difficulty: if network difficulty is lower (e.g. regtest), use net_diff, otherwise use initial_difficulty
+        state.current_difficulty = (net_diff < 1.0 && net_diff > 0.0) ? net_diff : m_config.initial_difficulty;
     }
 
     // Clamp difficulty to configured limits
-    if (state.current_difficulty < m_config.min_difficulty) {
-        state.current_difficulty = m_config.min_difficulty;
+    double effective_min_diff = (net_diff < 1.0 && net_diff > 0.0)
+        ? std::min(m_config.min_difficulty, net_diff)
+        : m_config.min_difficulty;
+
+    if (state.current_difficulty < effective_min_diff) {
+        state.current_difficulty = effective_min_diff;
     }
     if (state.current_difficulty > m_config.max_difficulty) {
         state.current_difficulty = m_config.max_difficulty;
@@ -213,8 +217,15 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
 
     double avg_interval = elapsed_s / static_cast<double>(state.window_shares);
 
-    // Fast-ramp flood detection for cold-start / sub-diff 1 miners (e.g. regtest) or severe floods (<0.2s interval)
-    bool is_flood = (state.current_difficulty < 1.0 && state.window_shares >= 2) || (avg_interval < 0.2 && state.window_shares >= 4);
+    // Fast-ramp flood detection for cold-start (below effective_min_diff) or severe floods (<0.2s interval)
+    double net_diff = difficulty_from_target(max_target);
+    double effective_min_diff = (net_diff < 1.0 && net_diff > 0.0)
+        ? std::min(m_config.min_difficulty, net_diff)
+        : m_config.min_difficulty;
+
+    bool is_flood = (state.current_difficulty < effective_min_diff && state.window_shares >= 2) ||
+                    (avg_interval < 0.2 && state.window_shares >= 4) ||
+                    (m_config.target_share_interval_s > 0.0 && avg_interval < m_config.target_share_interval_s * 0.1 && state.window_shares >= 2);
 
     if (!is_flood && state.window_shares < m_config.min_shares_for_retarget) {
         return std::nullopt;
@@ -253,7 +264,7 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
 
     double new_diff = state.current_difficulty * factor;
     if (new_diff > m_config.max_difficulty) new_diff = m_config.max_difficulty;
-    if (new_diff < m_config.min_difficulty) new_diff = m_config.min_difficulty;
+    if (new_diff < effective_min_diff) new_diff = effective_min_diff;
 
     if (new_diff == state.current_difficulty) {
         return std::nullopt;

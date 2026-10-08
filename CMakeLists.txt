@@ -23,8 +23,7 @@ endif()
 
 # Dependencies
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(CAPNP REQUIRED IMPORTED_TARGET capnp capnp-rpc capnp-json kj kj-async kj-http kj-tls)
-find_package(OpenSSL REQUIRED)
+pkg_check_modules(CAPNP REQUIRED IMPORTED_TARGET capnp capnp-rpc capnp-json kj kj-async kj-http)
 find_package(Threads REQUIRED)
 
 # Include directories
@@ -109,27 +108,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 # ------------------------------------------------------------------------------
-# 2. Vendored Compatibility Library (stratum_compat)
-#    Pieter Wuille's segwit_addr and Luke Dashjr's libbase58
-# ------------------------------------------------------------------------------
-add_library(stratum_compat STATIC
-    src/compat/segwit_addr.c
-    src/compat/base58.c
-    src/compat/script_builder.c
-)
-target_include_directories(stratum_compat PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include/stratum-local/compat
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-)
-target_link_libraries(stratum_compat PUBLIC
-    OpenSSL::Crypto
-)
-if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(stratum_compat PRIVATE -Wno-conversion -Wno-sign-conversion -Wno-unused-parameter)
-endif()
-
-# ------------------------------------------------------------------------------
-# 2b. Vendored Bitcoin Core SHA-256 Hardware Acceleration (stratum_crypto)
+# 2. Vendored Bitcoin Core SHA-256 Hardware Acceleration (stratum_crypto)
 # ------------------------------------------------------------------------------
 include(CheckCXXSourceCompiles)
 
@@ -225,6 +204,26 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 # ------------------------------------------------------------------------------
+# 2b. Vendored Compatibility Library (stratum_compat)
+#     Pieter Wuille's segwit_addr and Luke Dashjr's libbase58
+# ------------------------------------------------------------------------------
+add_library(stratum_compat STATIC
+    src/compat/segwit_addr.c
+    src/compat/base58.c
+    src/compat/script_builder.c
+)
+target_include_directories(stratum_compat PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/stratum-local/compat
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_link_libraries(stratum_compat PUBLIC
+    stratum_crypto
+)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(stratum_compat PRIVATE -Wno-conversion -Wno-sign-conversion -Wno-unused-parameter)
+endif()
+
+# ------------------------------------------------------------------------------
 # 3. Core Domain Library (stratum_common)
 # ------------------------------------------------------------------------------
 add_library(stratum_common STATIC
@@ -234,7 +233,6 @@ add_library(stratum_common STATIC
     src/net/tcp_server.cpp
     src/net/ws_server.cpp
     src/net/multicast.cpp
-    src/net/tls.cpp
     src/ipc/mining_client.cpp
     src/mining/vardiff.cpp
     src/proto/json_codec.cpp
@@ -250,8 +248,6 @@ target_link_libraries(stratum_common PUBLIC
     stratum_compat
     stratum_crypto
     stratum_proto
-    OpenSSL::Crypto
-    OpenSSL::SSL
     PkgConfig::CAPNP
 )
 
@@ -272,6 +268,18 @@ add_executable(stratum_miner_sim
 )
 
 target_link_libraries(stratum_miner_sim PRIVATE
+    stratum_common
+    stratum_proto
+)
+
+# ------------------------------------------------------------------------------
+# 3b. WebSocket & Observability Proxy (stratum-ws-proxy)
+# ------------------------------------------------------------------------------
+add_executable(stratum-ws-proxy
+    src/proxies/ws_proxy_main.cpp
+)
+
+target_link_libraries(stratum-ws-proxy PRIVATE
     stratum_common
     stratum_proto
 )

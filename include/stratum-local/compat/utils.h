@@ -5,15 +5,11 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include <ctype.h>
-#include <openssl/sha.h>
-
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-static inline void sha256_bin(const uint8_t *data, size_t data_len, uint8_t dest[32]) {
-    SHA256(data, data_len, dest);
-}
+void sha256_bin(const uint8_t *data, size_t data_len, uint8_t dest[32]);
 
 static inline int hex_decode_byte(const char *hex) {
     if (!hex[0] || !hex[1]) return -1;

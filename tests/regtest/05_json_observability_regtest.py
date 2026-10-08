@@ -39,12 +39,14 @@ from framework.constants import (
 )
 from framework.btc_node import RegtestNode
 from framework.stratum_locald_proc import StratumLocaldProcess as StratumLocaldDaemon
+from framework.ws_proxy_proc import StratumWsProxyProcess
 from framework.ws_client import SimpleWebSocketClient
 
 def run_test():
     ipc_sock = os.path.join(REGTEST_DIR, "data", "mining.sock")
     node = RegtestNode()
     daemon = None
+    ws_proxy = None
 
     try:
         # Step 1: Initialize Bitcoin Core Chain
@@ -55,17 +57,21 @@ def run_test():
         assert initial_height == 101, f"Expected height 101, got {initial_height}"
         log_pass(f"Bitcoin Core initialized at height {initial_height}")
 
-        # Step 2: Start stratum-locald with HTTP Port 18338
-        log_step(2, "Launching stratum-locald with HTTP & JSON Companion Enabled")
-        extra_args = [
-            f"--http-port={HTTP_PORT}",
+        # Step 2: Start stratum-locald (core TCP) and stratum-ws-proxy (HTTP/WS)
+        log_step(2, "Launching stratum-locald and decoupled stratum-ws-proxy")
+        daemon = StratumLocaldDaemon(ipc_sock=ipc_sock, tcp_port=TCP_PORT)
+        daemon.start()
+        time.sleep(0.5)
+        log_pass(f"stratum-locald daemon is live on Direct Framed TCP port {TCP_PORT}!")
+
+        ws_proxy_args = [
             "--enable-json-mining",
             "--allowed-origins=umbrel.lan,dashboard.example"
         ]
-        daemon = StratumLocaldDaemon(ipc_sock=ipc_sock, tcp_port=TCP_PORT, extra_args=extra_args)
-        daemon.start()
-        time.sleep(1.0)
-        log_pass("stratum-locald daemon is live with HTTP/WS on port 18338!")
+        ws_proxy = StratumWsProxyProcess(upstream_port=TCP_PORT, http_port=HTTP_PORT, extra_args=ws_proxy_args)
+        ws_proxy.start()
+        time.sleep(0.5)
+        log_pass(f"stratum-ws-proxy gateway is live on HTTP/WS port {HTTP_PORT}!")
 
         # Step 3: Test HTTP REST Endpoints
         log_step(3, "Testing HTTP REST Endpoints (GET /, /metrics, /job.json)")
@@ -198,6 +204,8 @@ def run_test():
         print(f"{BOLD}{GREEN}======================================================================{RESET}\n")
 
     finally:
+        if ws_proxy:
+            ws_proxy.stop()
         if daemon:
             daemon.stop()
         node.stop()

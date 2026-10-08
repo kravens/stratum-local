@@ -45,6 +45,7 @@ struct VardiffConfig {
     double target_share_interval_s{10.0};   // Target interval between shares (nominal 10s)
     double min_difficulty{0.00001};         // Minimum allowed difficulty
     double max_difficulty{1e15};            // Maximum allowed difficulty
+    double initial_difficulty{1.0};         // Initial starting difficulty for undeclared workers
     double low_threshold_factor{0.50};      // Share interval < (target * low_factor) triggers step-up
     double high_threshold_factor{1.75};     // Share interval > (target * high_factor) triggers step-down
     size_t min_shares_for_retarget{4};      // Minimum shares in window before evaluating retarget

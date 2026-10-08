@@ -143,8 +143,60 @@ void test_tcp_server_lifecycle() {
     std::cout << "  [PASS] TCP server lifecycle roundtrip completed." << std::endl;
 }
 
+void test_tcp_server_hashrate_cap() {
+    std::cout << "[RUN] test_tcp_server_hashrate_cap..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    stratum_local::StratumTcpServer server(8336);
+    // Cap pool at 1 TH/s
+    server.setMaxHashrate(1000000000000ULL);
+
+    auto pipe = io_context.provider->newTwoWayPipe();
+    auto server_stream = kj::mv(pipe.ends[0]);
+    auto client_stream = kj::mv(pipe.ends[1]);
+
+    auto server_promise = server.acceptSession(kj::mv(server_stream)).eagerlyEvaluate(nullptr);
+
+    // Client registers with 5 TH/s (exceeding 1 TH/s pool cap)
+    {
+        ::capnp::MallocMessageBuilder reg_msg;
+        auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto req = root.initRegisterRequest();
+        req.setUserIdentity("whale-miner");
+        req.setUserAgent("Antminer/S19");
+        req.setNominalHashRate(5000000000000ULL);
+
+        auto words = capnp::messageToFlatArray(reg_msg);
+        auto bytes = words.asBytes();
+        uint32_t len = htonl(static_cast<uint32_t>(bytes.size()));
+
+        client_stream->write(&len, 4).wait(waitScope);
+        client_stream->write(bytes.begin(), bytes.size()).wait(waitScope);
+
+        // Read RegisterResponse
+        uint8_t resp_len_buf[4];
+        readExact(*client_stream, resp_len_buf, 4).wait(waitScope);
+        uint32_t resp_len = ntohl(*reinterpret_cast<uint32_t*>(resp_len_buf));
+        assert(resp_len > 0);
+
+        auto resp_words = kj::heapArray<capnp::word>(resp_len / sizeof(capnp::word));
+        readExact(*client_stream, reinterpret_cast<uint8_t*>(resp_words.begin()), resp_len).wait(waitScope);
+
+        capnp::FlatArrayMessageReader resp_reader(resp_words);
+        auto msg = resp_reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(msg.isRegisterResponse());
+        auto resp = msg.getRegisterResponse();
+        assert(resp.getStatus() == stratum::capnp::RegisterStatus::REJECTED);
+        assert(std::string(resp.getRejectReason().cStr()) == "nominal-hashrate-exceeds-pool-cap");
+        std::cout << "  [PASS] Excessive nominal hashrate rejected by pool cap" << std::endl;
+    }
+}
+
 int main() {
     test_tcp_server_lifecycle();
+    test_tcp_server_hashrate_cap();
     std::cout << "[SUCCESS] test_tcp_server completed successfully." << std::endl;
     return 0;
 }

@@ -32,6 +32,7 @@ kj::Own<kj::ConnectionReceiver> create_reuseport_listener(
 
 struct ClientSession {
     uint32_t session_id{0};
+    bool registered{false};
     std::string user_identity;
     uint64_t nominal_hash_rate{0};
     std::string user_agent;
@@ -67,6 +68,16 @@ public:
     // Vardiff engine management
     void setVardiffEngine(std::shared_ptr<VardiffEngine> engine);
     std::shared_ptr<VardiffEngine> getVardiffEngine() const;
+
+    // Hashrate cap policy (micro-miner pool support)
+    void setMaxHashrate(uint64_t max_hashrate) { m_max_hashrate = max_hashrate; }
+    uint64_t getMaxHashrate() const { return m_max_hashrate; }
+
+    // Async timer for socket inactivity / handshake timeouts
+    void setTimer(kj::Timer* timer) { m_timer = timer; }
+    kj::Timer* getTimer() const { return m_timer; }
+    void setInactivityTimeout(uint32_t seconds) { m_inactivity_timeout_seconds = seconds; }
+    uint32_t getInactivityTimeout() const { return m_inactivity_timeout_seconds; }
 
     // Thread-safe broadcast queuing and processing on the event loop thread
     void queueBroadcast(std::vector<uint8_t> serialized_job);
@@ -109,6 +120,9 @@ private:
     std::shared_ptr<VardiffEngine> m_vardiff;
     std::array<uint8_t, 32> m_network_target{};
     uint32_t m_network_magic{0xD9B4BEF9};
+    uint64_t m_max_hashrate{0};
+    kj::Timer* m_timer{nullptr};
+    uint32_t m_inactivity_timeout_seconds{180};
 
     // Message dispatch
     kj::Promise<void> dispatchMessage(

@@ -83,6 +83,24 @@ kj::Promise<void> StratumTcpServer::acceptSession(kj::Own<kj::AsyncIoStream> str
     }
     KJ_IF_MAYBE(fd, stream->getFd()) {
         ::setsockopt(*fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+        int keepalive = 1;
+        ::setsockopt(*fd, SOL_SOCKET, SO_KEEPALIVE, &keepalive, sizeof(keepalive));
+#ifdef TCP_KEEPIDLE
+        int idle = 60;
+        ::setsockopt(*fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+#endif
+#ifdef TCP_KEEPINTVL
+        int intvl = 10;
+        ::setsockopt(*fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
+#endif
+#ifdef TCP_KEEPCNT
+        int cnt = 3;
+        ::setsockopt(*fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof(cnt));
+#endif
+#ifdef TCP_USER_TIMEOUT
+        unsigned int utimeout = 30000; // 30s
+        ::setsockopt(*fd, IPPROTO_TCP, TCP_USER_TIMEOUT, &utimeout, sizeof(utimeout));
+#endif
     }
 
     uint64_t client_num = s_next_client_id.fetch_add(1);
@@ -136,8 +154,14 @@ kj::Promise<void> StratumTcpServer::handleConnection(kj::Own<kj::AsyncIoStream> 
         uint8_t len_buf[4];
 
         kj::Promise<void> loop() {
-            // 1. Read 4-byte big-endian length prefix
-            return readExact(*stream, len_buf, 4).then([this]() mutable -> kj::Promise<void> {
+            // 1. Read 4-byte big-endian length prefix with inactivity / handshake timeout
+            auto timer = server->getTimer();
+            auto timeout = session->registered ? (server->getInactivityTimeout() * kj::SECONDS) : (30 * kj::SECONDS);
+
+            auto readLenPromise = readExact(*stream, len_buf, 4);
+            auto waitPromise = (timer != nullptr) ? timer->timeoutAfter(timeout, kj::mv(readLenPromise)) : kj::mv(readLenPromise);
+
+            return waitPromise.then([this]() mutable -> kj::Promise<void> {
                 uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
                 if (length == 0 || length > MAX_FRAME_SIZE || length % sizeof(capnp::word) != 0) {
                     return KJ_EXCEPTION(FAILED, "Invalid frame length");
@@ -164,8 +188,8 @@ kj::Promise<void> StratumTcpServer::handleConnection(kj::Own<kj::AsyncIoStream> 
         session->stream = nullptr;
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(session_id);
-    }).catch_([this, session, session_id](kj::Exception&&) {
-        SL_LOG_INFO("[CLIENT DISCONNECT] Session ID=" << session_id);
+    }).catch_([this, session, session_id](kj::Exception&& e) {
+        SL_LOG_INFO("[CLIENT DISCONNECT] Session ID=" << session_id << " (" << e.getDescription().cStr() << ")");
         session->stream = nullptr;
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(session_id);
@@ -200,9 +224,39 @@ kj::Promise<void> StratumTcpServer::handleRegister(
     std::shared_ptr<ClientSession> session,
     const stratum::capnp::RegisterRequest::Reader& req) {
 
-    session->user_identity = req.getUserIdentity().cStr();
+    if (session->registered) {
+        SL_LOG_WARN("[CLIENT REGISTER] Ignoring duplicate registration for session ID=" << session->session_id);
+        return kj::READY_NOW;
+    }
+
+    std::string user_id = req.getUserIdentity().cStr();
+    if (user_id.size() > 64) user_id.resize(64);
+    session->user_identity = std::move(user_id);
+
     session->nominal_hash_rate = req.getNominalHashRate();
-    session->user_agent = req.getUserAgent().cStr();
+
+    std::string agent = req.getUserAgent().cStr();
+    if (agent.size() > 128) agent.resize(128);
+    session->user_agent = std::move(agent);
+
+    // Enforce configured pool hashrate cap
+    if (m_max_hashrate > 0 && session->nominal_hash_rate > m_max_hashrate) {
+        SL_LOG_WARN("[CLIENT REGISTER REJECT] Session ID=" << session->session_id
+                    << " user=" << session->user_identity
+                    << " nominal hashrate " << format_hashrate(static_cast<double>(session->nominal_hash_rate))
+                    << " exceeds pool cap " << format_hashrate(static_cast<double>(m_max_hashrate)));
+        capnp::MallocMessageBuilder msg;
+        auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+        auto resp = root.initRegisterResponse();
+        resp.setStatus(stratum::capnp::RegisterStatus::REJECTED);
+        resp.setServerAgent("stratum-locald/0.1.0");
+        resp.setNetworkMagic(m_network_magic);
+        resp.setSessionId(session->session_id);
+        resp.setRejectReason("nominal-hashrate-exceeds-pool-cap");
+        return writeFrame(stream, msg);
+    }
+
+    session->registered = true;
 
     std::array<uint8_t, 32> net_target;
     std::shared_ptr<VardiffEngine> vardiff;
@@ -218,7 +272,7 @@ kj::Promise<void> StratumTcpServer::handleRegister(
 
     SL_LOG_INFO("[CLIENT REGISTER] ID=" << session->session_id
                 << " user=" << session->user_identity
-                << " nominal=" << (static_cast<double>(session->nominal_hash_rate) / 1e9) << " GH/s"
+                << " nominal=" << format_hashrate(static_cast<double>(session->nominal_hash_rate))
                 << " agent=" << session->user_agent
                 << " initial_diff=" << format_difficulty(vardiff ? session->vardiff_state.current_difficulty : 1.0));
 

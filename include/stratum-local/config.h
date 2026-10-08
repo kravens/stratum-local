@@ -42,17 +42,19 @@ struct ServerConfig {
     uint32_t template_expiry_seconds = 60; // Max age in seconds to retain same-tip templates (default 60s)
     uint32_t workers = 1; // Number of SO_REUSEPORT worker reactor threads (default: 1)
 
+    // Mining Difficulty & Hashrate Policy (micro-miner pool support)
+    double min_difficulty = 1.0; // Valid PoW threshold & vardiff floor (default: 1.0)
+    std::optional<double> initial_difficulty; // Initial difficulty for undeclared workers
+    uint64_t max_hashrate = 0; // 0 = unlimited, otherwise maximum allowed worker hashrate in H/s
+    double max_difficulty = 1e15; // Vardiff difficulty ceiling (default: 1e15)
+    uint32_t inactivity_timeout_seconds = 180; // Inactivity disconnect timeout in seconds (default: 180s)
+
     // Multicast job distribution (BIP Section A.2)
     bool enable_multicast = false;
     std::string mcast_group = "239.255.83.36";
     uint16_t mcast_port = 8336;
     uint8_t mcast_ttl = 1;
 
-    // Direct Framed TCP over TLS (BIP Section 4 & Appendix A: stratum+tcps://)
-    bool enable_tls = false;
-    uint16_t tls_port = 8337;
-    std::string tls_cert_path;
-    std::string tls_key_path;
 
     // Companion HTTP REST & JSON Observability Stream (BIP Appendix C)
     uint16_t http_port = 8338; // 0 to disable

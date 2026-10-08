@@ -779,3 +779,7 @@ void SHA256D64(unsigned char* out, const unsigned char* in, size_t blocks)
         --blocks;
     }
 }
+
+extern "C" void sha256_bin(const uint8_t* data, size_t data_len, uint8_t dest[32]) {
+    CSHA256().Write(data, data_len).Finalize(dest);
+}

@@ -10,9 +10,10 @@ It bridges Bitcoin Core v32+ (and v31.1) multiprocess Cap'n Proto IPC (`interfac
 
 ## Key Features
 
-* **Default Transport: Direct Framed TCP (`stratum+tcp://`):** Uses port `8336` (cleartext LAN) or `8337` (`stratum+tcp+tls://`) with a simple 4-byte big-endian length prefix and unpacked Cap'n Proto messages. No HTTP upgrade handshake or WebSocket frame masking required.
+* **Default Transport: Direct Framed TCP (`stratum+tcp://`):** Uses port `8336` with a simple 4-byte big-endian length prefix and unpacked Cap'n Proto messages. Cleanly decoupled from TLS; wide-area public deployments encapsulate port `8337` (`stratum+tcp+tls://`) via standard reverse proxies (HAProxy, stunnel, Caddy).
 * **Optional Multicast Job Distribution (`stratum+mcast://`):** UDP multicast job distribution fits an entire candidate block template into a single ~800–850 byte datagram for $\mathcal{O}(1)$ distribution across dense mining farms.
-* **Optional WebSocket Transport (Appendix A):** Binary WebSocket binding (`stratum+ws://`, `stratum+wss://`) with subprotocol `stratum-local.capnp.v1` for browser dashboards and HTTP proxy environments.
+* **Standalone Companion Proxies:** Edge gateways such as `stratum-ws-proxy` decouple browser WebSockets and JSON observability, keeping the core mining engine isolated.
+* **Vendored Bitcoin Core SHA-256 & Zero Crypto Dependencies:** Incorporates Bitcoin Core's hardware-accelerated `CSHA256` (AVX2, SSE4.1, x86 SHA-NI, ARMv8 Crypto), eliminating all external `libssl`/`libcrypto` dependencies.
 * **Cap'n Proto Zero-Copy Serialization:** Embedded-friendly binary schema that eliminates JSON heap fragmentation, ASCII string parsing, and hexadecimal decoding on microcontrollers.
 * **Open & Delegated Templates:** Autonomous miners can specify custom payout addresses and soft-fork versionbits, while fleet managers can configure centralized cold-storage payouts with `unallocatedRewardSats = 0`.
 * **Consensus Pre-Validation:** Leverages Bitcoin Core's `Mining.checkBlock(checkPow = false)` IPC interface to validate custom coinbase constructions, BIP 34 height commitments, and BIP 141 SegWit commitments on lower-difficulty shares before a block is solved.
@@ -26,11 +27,13 @@ It bridges Bitcoin Core v32+ (and v31.1) multiprocess Cap'n Proto IPC (`interfac
 
 * [`proto/stratum.capnp`](proto/stratum.capnp): Canonical Cap'n Proto wire protocol definition conforming to `bip-stratum-local`.
 * `include/stratum-local/`: Public C++ headers (`tcp_server.h`, `mining_client.h`, `common.h`).
-* `src/net/`: Direct Framed TCP server (`tcp_server.cpp`) and WebSocket server (`ws_server.cpp`).
+* `src/net/`: Direct Framed TCP server (`tcp_server.cpp`) and UDP multicast publisher (`multicast.cpp`).
 * `src/ipc/`: Bitcoin Core IPC bridge (`mining_client.cpp`).
+* `src/crypto/`: Vendored Bitcoin Core SHA-256 with SIMD acceleration (`CSHA256`, `SHA256D64`).
+* `src/proxies/`: Companion gateways (`ws_proxy_main.cpp` -> `stratum-ws-proxy`).
 * `src/main.cpp`: Main companion daemon executable (`stratum-locald`).
 * `tools/stratum_miner_sim.cpp`: Simulated hardware miner client for testing and verification.
-* `tests/unit/`: Unit test suite (Cap'n Proto wire serialization, TCP server, WebSocket server, IPC bridge, varints).
+* `tests/unit/`: Unit test suite (Cap'n Proto wire serialization, TCP server, IPC bridge, varints).
 * `tests/regtest/`: Python regtest integration suite with Bitcoin Core multiprocess node.
 
 ---
@@ -41,7 +44,6 @@ It bridges Bitcoin Core v32+ (and v31.1) multiprocess Cap'n Proto IPC (`interfac
 * CMake 3.20+
 * Clang 14+ or GCC 11+ (C++20 support)
 * Cap'n Proto compiler and C++ runtime (`capnproto`, `libcapnp-dev`)
-* OpenSSL (`libssl-dev`)
 
 ### Compiling & Testing
 ```bash

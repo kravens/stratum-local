@@ -291,6 +291,12 @@ std::string format_difficulty(double diff);
 std::string format_hashrate(double hashrate_h_s);
 
 /**
+ * Parses hashrate strings with metric suffixes into raw hashes/sec:
+ * e.g. "5TH", "500GH", "100MH/s", "50KH", "5000000000"
+ */
+bool parse_hashrate(std::string_view str, uint64_t& out_h_s, std::string& err_msg);
+
+/**
  * Returns the 4-byte Bitcoin P2P network magic in consensus wire order (LE)
  * for a given network chain name.
  * 0xD9B4BEF9 = mainnet

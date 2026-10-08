@@ -497,25 +497,6 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                             }
                             continue;
                         }
-                    } else if (current_section == "tls") {
-                        if (norm == "port" || norm == "tlsport") {
-                            config.tls_port = static_cast<uint16_t>(std::stoi(raw_val));
-                            config.enable_tls = true;
-                            continue;
-                        } else if (norm == "enable" || norm == "enabletls" || norm == "tls") {
-                            bool b = false;
-                            parse_bool_val(raw_val, b);
-                            config.enable_tls = b;
-                            continue;
-                        } else if (norm == "cert" || norm == "tlscert" || norm == "tlscertpath") {
-                            config.tls_cert_path = raw_val;
-                            config.enable_tls = true;
-                            continue;
-                        } else if (norm == "key" || norm == "tlskey" || norm == "tlskeypath") {
-                            config.tls_key_path = raw_val;
-                            config.enable_tls = true;
-                            continue;
-                        }
                     } else if (current_section == "multicast" || current_section == "mcast") {
                         if (norm == "port" || norm == "mcastport") {
                             config.mcast_port = static_cast<uint16_t>(std::stoi(raw_val));
@@ -587,6 +568,32 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                             config.workers = (w <= 0) ? std::max(1u, std::thread::hardware_concurrency()) : static_cast<uint32_t>(w);
                         } catch (...) {}
                     }
+                } else if (norm == "mindiff" || norm == "mindifficulty" || norm == "min_diff" || norm == "min_difficulty") {
+                    try {
+                        double d = std::stod(raw_val);
+                        if (d > 0.0) config.min_difficulty = d;
+                    } catch (...) {}
+                } else if (norm == "initialdiff" || norm == "initialdifficulty" || norm == "initial_diff" || norm == "initial_difficulty") {
+                    try {
+                        double d = std::stod(raw_val);
+                        if (d > 0.0) config.initial_difficulty = d;
+                    } catch (...) {}
+                } else if (norm == "maxhashrate" || norm == "max_hashrate" || norm == "hashratecap") {
+                    uint64_t rate = 0;
+                    std::string err;
+                    if (parse_hashrate(raw_val, rate, err)) {
+                        config.max_hashrate = rate;
+                    }
+                } else if (norm == "maxdiff" || norm == "maxdifficulty" || norm == "max_diff" || norm == "max_difficulty") {
+                    try {
+                        double d = std::stod(raw_val);
+                        if (d > 0.0) config.max_difficulty = d;
+                    } catch (...) {}
+                } else if (norm == "inactivitytimeout" || norm == "inactivity_timeout" || norm == "timeout") {
+                    try {
+                        uint32_t to = static_cast<uint32_t>(std::stoul(raw_val));
+                        if (to >= 10 && to <= 86400) config.inactivity_timeout_seconds = to;
+                    } catch (...) {}
                 } else if (norm == "allowunallocated" || norm == "allowunallocatedfunds") {
                     bool b = true;
                     parse_bool_val(raw_val, b);
@@ -614,19 +621,6 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                     config.mcast_port = static_cast<uint16_t>(std::stoi(raw_val));
                 } else if (norm == "mcastttl") {
                     config.mcast_ttl = static_cast<uint8_t>(std::stoi(raw_val));
-                } else if (norm == "tls" || norm == "enabletls") {
-                    bool b = false;
-                    parse_bool_val(raw_val, b);
-                    config.enable_tls = b;
-                } else if (norm == "tlsport") {
-                    config.tls_port = static_cast<uint16_t>(std::stoi(raw_val));
-                    config.enable_tls = true;
-                } else if (norm == "tlscert" || norm == "tlscertpath" || norm == "cert") {
-                    config.tls_cert_path = raw_val;
-                    config.enable_tls = true;
-                } else if (norm == "tlskey" || norm == "tlskeypath" || norm == "key") {
-                    config.tls_key_path = raw_val;
-                    config.enable_tls = true;
                 } else if (norm == "httpport") {
                     config.http_port = static_cast<uint16_t>(std::stoi(raw_val));
                 } else if (norm == "jsonmining" || norm == "enablejsonmining") {
@@ -755,6 +749,50 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                     } catch (...) {}
                 }
             }
+        } else if (norm == "mindiff" || norm == "mindifficulty" || norm == "min_diff" || norm == "min_difficulty") {
+            std::string val;
+            if (get_val(val)) {
+                try {
+                    double d = std::stod(val);
+                    if (d > 0.0) config.min_difficulty = d;
+                } catch (...) {}
+            }
+        } else if (norm == "initialdiff" || norm == "initialdifficulty" || norm == "initial_diff" || norm == "initial_difficulty") {
+            std::string val;
+            if (get_val(val)) {
+                try {
+                    double d = std::stod(val);
+                    if (d > 0.0) config.initial_difficulty = d;
+                } catch (...) {}
+            }
+        } else if (norm == "maxhashrate" || norm == "max_hashrate" || norm == "hashratecap") {
+            std::string val;
+            if (get_val(val)) {
+                uint64_t rate = 0;
+                std::string err;
+                if (parse_hashrate(val, rate, err)) {
+                    config.max_hashrate = rate;
+                } else {
+                    err_msg = "invalid -max-hashrate: " + err;
+                    return false;
+                }
+            }
+        } else if (norm == "maxdiff" || norm == "maxdifficulty" || norm == "max_diff" || norm == "max_difficulty") {
+            std::string val;
+            if (get_val(val)) {
+                try {
+                    double d = std::stod(val);
+                    if (d > 0.0) config.max_difficulty = d;
+                } catch (...) {}
+            }
+        } else if (norm == "inactivitytimeout" || norm == "inactivity_timeout" || norm == "timeout") {
+            std::string val;
+            if (get_val(val)) {
+                try {
+                    uint32_t to = static_cast<uint32_t>(std::stoul(val));
+                    if (to >= 10 && to <= 86400) config.inactivity_timeout_seconds = to;
+                } catch (...) {}
+            }
         } else if (norm == "allowunallocatedfunds" || norm == "allowunallocated") {
             config.disallow_unallocated_funds = false;
         } else if (norm == "disallowunallocatedfunds" || norm == "disallowunallocated") {
@@ -781,28 +819,6 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
         } else if (norm == "mcastttl") {
             std::string val;
             if (get_val(val)) config.mcast_ttl = static_cast<uint8_t>(std::stoi(val));
-        } else if (norm == "tls" || norm == "enabletls") {
-            config.enable_tls = true;
-        } else if (norm == "notls" || norm == "disabletls") {
-            config.enable_tls = false;
-        } else if (norm == "tlsport") {
-            std::string val;
-            if (get_val(val)) {
-                config.tls_port = static_cast<uint16_t>(std::stoi(val));
-                config.enable_tls = true;
-            }
-        } else if (norm == "tlscert" || norm == "tlscertpath") {
-            std::string val;
-            if (get_val(val)) {
-                config.tls_cert_path = val;
-                config.enable_tls = true;
-            }
-        } else if (norm == "tlskey" || norm == "tlskeypath") {
-            std::string val;
-            if (get_val(val)) {
-                config.tls_key_path = val;
-                config.enable_tls = true;
-            }
         } else if (norm == "httpport") {
             std::string val;
             if (get_val(val)) config.http_port = static_cast<uint16_t>(std::stoi(val));

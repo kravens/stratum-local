@@ -342,6 +342,74 @@ void test_adaptive_ewma_statistics() {
     std::cout << "  [✓] Estimated hashrate, confidence margin, and drought probability verified" << std::endl;
 }
 
+void test_micro_miner_pool_vardiff() {
+    std::cout << "[TEST] Running test_micro_miner_pool_vardiff..." << std::endl;
+
+    stratum_local::VardiffConfig config;
+    config.target_share_interval_s = 10.0;
+    config.min_difficulty = 0.001;
+    config.initial_difficulty = 0.005;
+    stratum_local::VardiffEngine engine(config);
+
+    auto net_target = stratum_local::target_from_nbits(0x1d00ffff); // mainnet diff 1.0 net target
+
+    // 1. Worker with undeclared nominal hashrate starts at initial_difficulty = 0.005
+    auto session = engine.initSession(1, 0, net_target);
+    assert(session.session_id == 1);
+    assert(std::abs(session.current_difficulty - 0.005) < 1e-6);
+
+    // 2. Toy miner (e.g. 50 KH/s = 50,000 H/s)
+    // 50,000 * 10 / 4294967296 = 0.000116 -> clamped to min_difficulty (0.001)
+    auto session_toy = engine.initSession(2, 50000, net_target);
+    assert(std::abs(session_toy.current_difficulty - 0.001) < 1e-6);
+
+    // 3. Toy miner produces 4 shares at normal cadence (every 10s)
+    // Must NOT trip is_flood and must remain stable at diff 0.001
+    auto t0 = std::chrono::steady_clock::now();
+    session_toy.window_start = t0;
+    std::optional<std::array<uint8_t, 32>> retarget;
+    for (int i = 1; i <= 4; ++i) {
+        auto share_time = t0 + std::chrono::seconds(i * 10);
+        retarget = engine.recordShare(session_toy, net_target, share_time);
+    }
+    assert(!retarget.has_value());
+    assert(std::abs(session_toy.current_difficulty - 0.001) < 1e-6);
+
+    std::cout << "  [✓] Micro-miner pool: sub-1.0 difficulty start and deadband stability verified" << std::endl;
+}
+
+void test_high_hashrate_pool_vardiff() {
+    std::cout << "[TEST] Running test_high_hashrate_pool_vardiff..." << std::endl;
+
+    stratum_local::VardiffConfig config;
+    config.target_share_interval_s = 10.0;
+    config.min_difficulty = 5000.0; // High minimum vardiff floor
+    config.initial_difficulty = 5000.0;
+    config.dampening_factor = 1.0;
+    stratum_local::VardiffEngine engine(config);
+
+    auto net_target = stratum_local::target_from_nbits(0x1d00ffff);
+
+    // 1. Slow miner connecting with 1 GH/s
+    // 1e9 * 10 / 4294967296 = ~2.32 -> must be clamped to min_difficulty = 5000.0
+    auto session = engine.initSession(1, 1000000000ULL, net_target);
+    assert(std::abs(session.current_difficulty - 5000.0) < 1e-3);
+
+    // 2. Slow miner struggles, takes 30s per share (attempting to trigger step-down)
+    auto t0 = std::chrono::steady_clock::now();
+    session.window_start = t0;
+    std::optional<std::array<uint8_t, 32>> retarget;
+    for (int i = 1; i <= 4; ++i) {
+        auto share_time = t0 + std::chrono::seconds(i * 30);
+        retarget = engine.recordShare(session, net_target, share_time);
+    }
+    // Since difficulty cannot drop below min_difficulty (5000.0), new_diff is clamped to 5000.0
+    // and no retarget is issued (remains at floor 5000.0)
+    assert(std::abs(session.current_difficulty - 5000.0) < 1e-3);
+
+    std::cout << "  [✓] High hashrate pool: minimum vardiff floor clamping verified" << std::endl;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Running Stratum Local Vardiff Unit Tests" << std::endl;
@@ -358,6 +426,8 @@ int main() {
     test_luck_and_health_metrics();
     test_adaptive_ewma_statistics();
     test_grace_period_bip_section_8();
+    test_micro_miner_pool_vardiff();
+    test_high_hashrate_pool_vardiff();
 
     std::cout << "========================================" << std::endl;
     std::cout << " 🎉 ALL VARDIFF UNIT TESTS PASSED!" << std::endl;
