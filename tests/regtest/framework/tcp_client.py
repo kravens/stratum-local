@@ -3,7 +3,7 @@ import struct
 import hashlib
 import os
 import capnp
-from typing import List, Tuple, Dict, Any, Optional
+from typing import List, Tuple, Dict, Any, Optional, Union
 
 from framework.constants import TCP_PORT, log_info, log_pass, log_fail
 
@@ -45,12 +45,28 @@ def assemble_legacy_coinbase(
     script_sig_head: bytes,
     script_sig_body: bytes,
     script_sig_tail: bytes,
-    payout_outputs: List[bytes],
-    required_outputs: List[bytes],
+    miner_vouts: Union[bytes, List[bytes]],
+    template_vouts: Union[bytes, List[bytes]],
+    miner_vout_count: Optional[int] = None,
+    template_vout_count: Optional[int] = None,
     coinbase_sequence: int = 0xffffffff,
     coinbase_lock_time: int = 0
 ) -> bytes:
     """Assembles candidate legacy coinbase transaction (BIP Section 3.1)."""
+    if isinstance(miner_vouts, list):
+        miner_bytes = b"".join(miner_vouts)
+        miner_count = len(miner_vouts)
+    else:
+        miner_bytes = miner_vouts
+        miner_count = miner_vout_count if miner_vout_count is not None else (1 if len(miner_bytes) > 0 else 0)
+
+    if isinstance(template_vouts, list):
+        template_bytes = b"".join(template_vouts)
+        template_count = len(template_vouts)
+    else:
+        template_bytes = template_vouts
+        template_count = template_vout_count if template_vout_count is not None else (1 if len(template_bytes) > 0 else 0)
+
     script_sig = script_sig_head + script_sig_body + script_sig_tail
     tx = bytearray()
     tx += struct.pack("<I", 2)  # Version = 2
@@ -61,11 +77,9 @@ def assemble_legacy_coinbase(
     tx += script_sig
     tx += struct.pack("<I", coinbase_sequence) # Sequence
 
-    tx += write_compact_size(len(payout_outputs) + len(required_outputs))
-    for po in payout_outputs:
-        tx += po
-    for ro in required_outputs:
-        tx += ro
+    tx += write_compact_size(miner_count + template_count)
+    tx += miner_bytes
+    tx += template_bytes
 
     tx += struct.pack("<I", coinbase_lock_time)  # Locktime
     return bytes(tx)
@@ -145,7 +159,7 @@ class StratumLocalTcpClient:
             if which != "registerResponse":
                 raise ValueError(f"Expected registerResponse, got {which}")
             resp = resp_msg.registerResponse
-            self.session_id = resp.sessionId
+            self.session_id = 0
             self.script_sig_body = bytes(resp.scriptSigBody)
             self.extranonce_prefix = self.script_sig_body
             self.target = bytes(resp.initialTarget)
@@ -156,7 +170,6 @@ class StratumLocalTcpClient:
                 "reason": str(resp.rejectReason),
                 "rejectReason": str(resp.rejectReason),
                 "networkMagic": resp.networkMagic,
-                "sessionId": resp.sessionId,
                 "scriptSigBody": self.script_sig_body,
                 "extranoncePrefix": self.script_sig_body,
                 "initialTarget": self.target,
@@ -189,7 +202,9 @@ class StratumLocalTcpClient:
                 "unallocatedRewardSats": job.unallocatedRewardSats,
                 "scriptSigHead": head,
                 "scriptSigPrefix": head,
-                "requiredOutputs": [bytes(ro) for ro in job.requiredOutputs],
+                "templateVouts": bytes(job.templateVouts),
+                "templateVoutCount": job.templateVoutCount,
+                "requiredOutputs": bytes(job.templateVouts),
                 "coinbaseSequence": job.coinbaseSequence,
                 "coinbaseLockTime": job.coinbaseLockTime,
             }
@@ -203,13 +218,22 @@ class StratumLocalTcpClient:
         version: int,
         script_sig_tail: bytes = b"\x00\x00\x00\x00",
         payout_outputs: Optional[List[bytes]] = None,
+        miner_vouts: Optional[bytes] = None,
+        miner_vout_count: Optional[int] = None,
         extranonce: Optional[bytes] = None
     ) -> Dict[str, Any]:
-        if payout_outputs is None:
-            if getattr(self, "last_unallocated_reward", 0) > 0:
-                payout_outputs = [build_p2wpkh_payout(self.last_unallocated_reward)]
+        if miner_vouts is None:
+            if payout_outputs is not None:
+                miner_vouts = b"".join(payout_outputs)
+                miner_vout_count = len(payout_outputs)
+            elif getattr(self, "last_unallocated_reward", 0) > 0:
+                miner_vouts = build_p2wpkh_payout(self.last_unallocated_reward)
+                miner_vout_count = 1
             else:
-                payout_outputs = []
+                miner_vouts = b""
+                miner_vout_count = 0
+        elif miner_vout_count is None:
+            miner_vout_count = 1 if len(miner_vouts) > 0 else 0
 
         tail = extranonce if extranonce is not None else script_sig_tail
 
@@ -220,10 +244,10 @@ class StratumLocalTcpClient:
         sub.nonce = nonce
         sub.ntime = ntime
         sub.version = version
+        sub.minerVoutCount = miner_vout_count
         sub.scriptSigTail = tail
-        sub_outs = sub.init("payoutOutputs", len(payout_outputs))
-        for i, po in enumerate(payout_outputs):
-            sub_outs[i] = po
+        if len(miner_vouts) > 0:
+            sub.minerVouts = miner_vouts
 
         self.send_frame(msg)
 
@@ -253,7 +277,9 @@ class StratumLocalTcpClient:
                         "unallocatedRewardSats": job.unallocatedRewardSats,
                         "scriptSigHead": head,
                         "scriptSigPrefix": head,
-                        "requiredOutputs": [bytes(o) for o in job.requiredOutputs],
+                        "templateVouts": bytes(job.templateVouts),
+                        "templateVoutCount": job.templateVoutCount,
+                        "requiredOutputs": bytes(job.templateVouts),
                         "coinbaseSequence": job.coinbaseSequence,
                         "coinbaseLockTime": job.coinbaseLockTime,
                     }
@@ -277,28 +303,42 @@ class StratumLocalTcpClient:
         job: Dict[str, Any],
         script_sig_tail: Optional[bytes] = None,
         payout_outputs: Optional[List[bytes]] = None,
+        miner_vouts: Optional[bytes] = None,
+        miner_vout_count: Optional[int] = None,
         version: Optional[int] = None,
         use_network_target: bool = False,
         extranonce: Optional[bytes] = None
     ) -> Tuple[int, bytes, bytes]:
         """Finds a nonce meeting the target. Returns (nonce, header_hash, legacy_cb)."""
-        if payout_outputs is None:
-            if job.get("unallocatedRewardSats", 0) > 0:
-                payout_outputs = [build_p2wpkh_payout(job["unallocatedRewardSats"])]
+        if miner_vouts is None:
+            if payout_outputs is not None:
+                miner_vouts = b"".join(payout_outputs)
+                miner_vout_count = len(payout_outputs)
+            elif job.get("unallocatedRewardSats", 0) > 0:
+                miner_vouts = build_p2wpkh_payout(job["unallocatedRewardSats"])
+                miner_vout_count = 1
             else:
-                payout_outputs = []
+                miner_vouts = b""
+                miner_vout_count = 0
+        elif miner_vout_count is None:
+            miner_vout_count = 1 if len(miner_vouts) > 0 else 0
 
         tail = extranonce if extranonce is not None else (script_sig_tail if script_sig_tail is not None else b"\x00\x00\x00\x00")
         head = job.get("scriptSigHead", job.get("scriptSigPrefix"))
         hdr_version = version if version is not None else job["version"]
         target = target_from_nbits(job["nbits"]) if use_network_target else self.target_int
 
+        template_vouts = job.get("templateVouts", job.get("requiredOutputs", b""))
+        template_vout_count = job.get("templateVoutCount", 1 if len(template_vouts) > 0 else 0)
+
         legacy_cb = assemble_legacy_coinbase(
             head,
             self.script_sig_body,
             tail,
-            payout_outputs,
-            job["requiredOutputs"],
+            miner_vouts,
+            template_vouts,
+            miner_vout_count=miner_vout_count,
+            template_vout_count=template_vout_count,
             coinbase_sequence=job.get("coinbaseSequence", 0xffffffff),
             coinbase_lock_time=job.get("coinbaseLockTime", 0)
         )

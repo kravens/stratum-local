@@ -44,15 +44,15 @@ void test_mining_job_wire_size_and_mtu() {
     auto bip34 = stratum_local::encode_bip34_height(840000);
     job.setScriptSigHead(::capnp::Data::Reader(bip34.data(), bip34.size()));
 
-    // Mandatory SegWit commitment output in requiredOutputs (38 bytes)
-    auto req_outs = job.initRequiredOutputs(1);
+    // Mandatory SegWit commitment output in templateVouts (38 bytes)
     std::vector<uint8_t> segwit_out = {
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // 0 satoshis
         0x26,                                           // scriptLen 38
         0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed              // OP_RETURN 0xaa21a9ed...
     };
     segwit_out.resize(38, 0x11);
-    req_outs.set(0, ::capnp::Data::Reader(segwit_out.data(), segwit_out.size()));
+    job.setTemplateVouts(::capnp::Data::Reader(segwit_out.data(), segwit_out.size()));
+    job.setTemplateVoutCount(1);
 
     // Serialize to flat array (simulating binary WebSocket frame)
     kj::Array<capnp::word> words = capnp::messageToFlatArray(message);
@@ -81,7 +81,8 @@ void test_mining_job_wire_size_and_mtu() {
     assert(read_job.getTotalRewardSats() == 312500000ULL + 50000000ULL);
     assert(read_job.getUnallocatedRewardSats() == 312500000ULL + 50000000ULL);
     assert(read_job.getMerklePath().size() == 14);
-    assert(read_job.getRequiredOutputs().size() == 1);
+    assert(read_job.getTemplateVouts().size() == 38);
+    assert(read_job.getTemplateVoutCount() == 1);
 
     std::cout << "  -> Single-packet MTU proof verified: " 
               << (static_cast<double>(byte_size) * 100.0 / 1448.0) << "% of 1,448B MSS!" << std::endl;
@@ -117,7 +118,6 @@ void test_register_and_share_cycle() {
         resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
         resp.setServerAgent("stratum-locald/0.1.0");
         resp.setNetworkMagic(0xD9B4BEF9);
-        resp.setSessionId(42);
         
         // 1-byte assigned prefix (LEB128 for first worker: 0x01)
         uint8_t prefix[1] = {0x01};
@@ -136,7 +136,6 @@ void test_register_and_share_cycle() {
         auto r = read_root.getRegisterResponse();
         assert(r.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
         assert(r.getServerAgent() == "stratum-locald/0.1.0");
-        assert(r.getSessionId() == 42);
         assert(r.getScriptSigBody().size() == 1);
         assert(r.getMaxScriptSigLen() == 100);
         assert(r.getNetworkMagic() == 0xD9B4BEF9);
@@ -152,6 +151,7 @@ void test_register_and_share_cycle() {
         share.setNonce(0x12345678);
         share.setNtime(1700000010);
         share.setVersion(0x20000000);
+        share.setMinerVoutCount(0);
 
         uint8_t tail[4] = {0x01, 0x02, 0x03, 0x04};
         share.setScriptSigTail(::capnp::Data::Reader(tail, 4));
@@ -163,6 +163,7 @@ void test_register_and_share_cycle() {
         auto s = read_root.getSubmitShare();
         assert(s.getShareId() == 7);
         assert(s.getNonce() == 0x12345678);
+        assert(s.getMinerVoutCount() == 0);
         assert(s.getScriptSigTail().size() == 4);
     }
 

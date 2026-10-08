@@ -191,8 +191,8 @@ void test_mining_client_ipc_flow() {
     assert(job.version == 0x20000000);
     assert(job.block_reward_remaining == 312500000LL);
     assert(job.total_reward_sats == 312500000ULL);
-    assert(job.required_outputs.size() == 1);
-    assert(job.required_outputs[0].size() == 38);
+    assert(job.template_vout_count == 1);
+    assert(job.template_vouts.size() == 38);
     assert(job.merkle_path.size() == 2);
     std::cout << "  [PASS] createNewBlock() extracted structured MiningJobData." << std::endl;
 

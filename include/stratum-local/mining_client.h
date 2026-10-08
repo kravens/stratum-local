@@ -36,7 +36,8 @@ struct MiningJobData {
     uint64_t total_reward_sats{0};
     std::vector<uint8_t> script_sig_head;
     std::vector<uint8_t> witness_reserved;
-    std::vector<std::vector<uint8_t>> required_outputs;
+    std::vector<uint8_t> template_vouts;
+    uint16_t template_vout_count{0};
     std::vector<std::array<uint8_t, 32>> merkle_path;
 
     // Consensus pre-validation template block data

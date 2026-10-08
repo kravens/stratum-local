@@ -167,8 +167,8 @@ def run_test():
         assert "registerResponse" in reg_resp_json, f"Expected registerResponse, got: {reg_resp_raw}"
         r_resp = reg_resp_json["registerResponse"]
         assert r_resp.get("status") == "accepted"
-        assert r_resp.get("sessionId") is not None and r_resp.get("sessionId") >= 1
-        log_pass(f"JSON WebSocket: registerResponse received (sessionId={r_resp.get('sessionId')})")
+        assert r_resp.get("scriptSigBody") is not None
+        log_pass(f"JSON WebSocket: registerResponse received (serverAgent={r_resp.get('serverAgent')})")
 
         # 5.3 Receive Cached Candidate MiningJob JSON
         job_raw = ws_client.receive_text(timeout=5.0)

@@ -251,7 +251,6 @@ kj::Promise<void> StratumTcpServer::handleRegister(
         resp.setStatus(stratum::capnp::RegisterStatus::REJECTED);
         resp.setServerAgent("stratum-locald/0.1.0");
         resp.setNetworkMagic(m_network_magic);
-        resp.setSessionId(session->session_id);
         resp.setRejectReason("nominal-hashrate-exceeds-pool-cap");
         return writeFrame(stream, msg);
     }
@@ -284,7 +283,6 @@ kj::Promise<void> StratumTcpServer::handleRegister(
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
     resp.setServerAgent("stratum-locald/0.1.0");
     resp.setNetworkMagic(m_network_magic);
-    resp.setSessionId(session->session_id);
     resp.setInitialTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
     resp.setScriptSigBody(capnp::Data::Reader(session->script_sig_body.data(), session->script_sig_body.size()));
     resp.setMaxScriptSigLen(100);

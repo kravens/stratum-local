@@ -116,8 +116,10 @@ std::vector<uint8_t> assemble_legacy_coinbase(
     std::span<const uint8_t> script_sig_head,
     std::span<const uint8_t> script_sig_body,
     std::span<const uint8_t> script_sig_tail,
-    const std::vector<std::vector<uint8_t>>& payout_outputs,
-    const std::vector<std::vector<uint8_t>>& required_outputs,
+    std::span<const uint8_t> miner_vouts,
+    uint16_t miner_vout_count,
+    std::span<const uint8_t> template_vouts,
+    uint16_t template_vout_count,
     uint32_t coinbase_sequence = 0xFFFFFFFF,
     uint32_t coinbase_lock_time = 0);
 
@@ -128,8 +130,10 @@ std::vector<uint8_t> assemble_extended_coinbase(
     std::span<const uint8_t> script_sig_head,
     std::span<const uint8_t> script_sig_body,
     std::span<const uint8_t> script_sig_tail,
-    const std::vector<std::vector<uint8_t>>& payout_outputs,
-    const std::vector<std::vector<uint8_t>>& required_outputs,
+    std::span<const uint8_t> miner_vouts,
+    uint16_t miner_vout_count,
+    std::span<const uint8_t> template_vouts,
+    uint16_t template_vout_count,
     std::span<const uint8_t> witness_reserved,
     uint32_t coinbase_sequence = 0xFFFFFFFF,
     uint32_t coinbase_lock_time = 0);
@@ -156,19 +160,19 @@ std::vector<uint8_t> assemble_raw_block(
     size_t vtx1_offset);
 
 /**
- * Computes validation caching key: SHA256(jobId || sessionId || payoutOutputs) (BIP Section 5.1).
+ * Computes validation caching key: SHA256(jobId || scriptSigBody || minerVouts) (BIP Section 5.1).
  */
 std::array<uint8_t, 32> compute_validation_key(
     uint64_t job_id,
-    uint32_t session_id,
-    const std::vector<std::vector<uint8_t>>& payout_outputs);
+    std::span<const uint8_t> script_sig_body,
+    std::span<const uint8_t> miner_vouts);
 
 /**
  * Computes invariant payout script validation key: SHA256(scriptPubKeys...).
  * Only hashes the scriptPubKeys, ignoring variable amounts, session IDs, and job IDs.
  */
 std::array<uint8_t, 32> compute_payout_script_key(
-    const std::vector<std::vector<uint8_t>>& payout_outputs);
+    std::span<const uint8_t> miner_vouts);
 
 enum class ScriptValidationStatus {
     VALID,

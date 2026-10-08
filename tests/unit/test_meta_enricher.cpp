@@ -90,12 +90,12 @@ void test_enrich_mining_job() {
     job.setTotalRewardSats(362500000); // 3.625 BTC (3.125 subsidy + 0.5 fees)
     job.setUnallocatedRewardSats(362500000);
 
-    auto req = job.initRequiredOutputs(1);
     const char* txout_hex = "0000000000000000266a24aa21a9ed0000000000000000000000000000000000000000000000000000000000000000";
     std::vector<uint8_t> txout = from_hex_string(
         kj::arrayPtr(txout_hex, strlen(txout_hex))
     );
-    req.set(0, capnp::Data::Reader(txout.data(), static_cast<uint32_t>(txout.size())));
+    job.setTemplateVouts(capnp::Data::Reader(txout.data(), static_cast<uint32_t>(txout.size())));
+    job.setTemplateVoutCount(1);
 
     kj::String base_json = transcoder.encodeMessage(root.asReader());
     std::string enriched = enricher.enrichMiningJobJson(job.asReader(), base_json.cStr());
@@ -125,7 +125,6 @@ void test_enrich_register_response() {
     auto resp = root.initRegisterResponse();
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
     resp.setServerAgent("stratum-locald/0.1.0");
-    resp.setSessionId(42);
     resp.setNetworkMagic(0xD9B4BEF9); // Mainnet
 
     std::array<uint8_t, 32> target = {0};

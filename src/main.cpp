@@ -67,10 +67,8 @@ std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
     // --- 2. Candidate Coinbase Assembly (Leaf 0) ---
     mjob.setScriptSigHead(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.script_sig_head.data()), job.script_sig_head.size()));
     mjob.setCoinbaseSequence(job.coinbase_sequence);
-    auto req_outs = mjob.initRequiredOutputs(static_cast<uint32_t>(job.required_outputs.size()));
-    for (size_t i = 0; i < job.required_outputs.size(); ++i) {
-        req_outs.set(static_cast<uint32_t>(i), kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.required_outputs[i].data()), job.required_outputs[i].size()));
-    }
+    mjob.setTemplateVouts(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.template_vouts.data()), job.template_vouts.size()));
+    mjob.setTemplateVoutCount(job.template_vout_count);
     mjob.setCoinbaseLockTime(job.coinbase_lock_time);
 
     // --- 3. Merkle Root Construction ---
@@ -348,34 +346,46 @@ int main(int argc, char* argv[]) {
             return reject_share(stratum::capnp::ShareStatus::INVALID_TIME, "time-too-new", "ntime=" + std::to_string(share.getNtime()) + " max=" + std::to_string(now + 7200));
         }
 
-        // 4. Extract and Validate Payout Outputs (Defensive Node Shielding)
-        std::vector<std::vector<uint8_t>> payout_outputs;
+        // 4. Extract and Validate Miner Payout Outputs (Defensive Node Shielding)
+        uint16_t miner_vout_count = share.getMinerVoutCount();
+        auto miner_vouts_capnp = share.getMinerVouts();
+        std::span<const uint8_t> miner_vouts(reinterpret_cast<const uint8_t*>(miner_vouts_capnp.begin()), miner_vouts_capnp.size());
+
+        if (miner_vout_count == 0 && !miner_vouts.empty()) {
+            return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "unexpected-miner-vouts", "minerVoutCount is 0 but minerVouts is non-empty");
+        }
+
         uint64_t payout_total_sats = 0;
-        for (auto out_reader : share.getPayoutOutputs()) {
-            std::vector<uint8_t> out_bytes(out_reader.begin(), out_reader.end());
-            if (out_bytes.size() < 9) {
-                return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "malformed-payout-output", "size=" + std::to_string(out_bytes.size()) + " < 9");
+        size_t offset = 0;
+        for (uint16_t i = 0; i < miner_vout_count; ++i) {
+            if (offset + 9 > miner_vouts.size()) {
+                return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "malformed-payout-output", "offset=" + std::to_string(offset) + " >= size=" + std::to_string(miner_vouts.size()));
             }
             // Extract nValue (8 bytes LE)
             uint64_t n_val = 0;
-            for (size_t i = 0; i < 8; ++i) {
-                n_val |= static_cast<uint64_t>(out_bytes[i]) << (8 * i);
+            for (size_t b = 0; b < 8; ++b) {
+                n_val |= static_cast<uint64_t>(miner_vouts[offset + b]) << (8 * b);
             }
             payout_total_sats += n_val;
+            offset += 8;
 
             // ScriptPubKey length & Script {0} prohibition
             uint64_t spk_len = 0;
             size_t cs_len = 0;
-            if (!stratum_local::read_compact_size(std::span<const uint8_t>(out_bytes.data() + 8, out_bytes.size() - 8), spk_len, cs_len)) {
+            if (!stratum_local::read_compact_size(miner_vouts.subspan(offset), spk_len, cs_len)) {
                 return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "malformed-payout-script");
             }
+            offset += cs_len;
             if (spk_len == 0) {
                 return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "script0-prohibited", "zero-length scriptPubKey");
             }
-            if (8 + cs_len + spk_len != out_bytes.size()) {
+            if (offset + spk_len > miner_vouts.size()) {
                 return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "payout-output-size-mismatch");
             }
-            payout_outputs.push_back(std::move(out_bytes));
+            offset += spk_len;
+        }
+        if (offset != miner_vouts.size()) {
+            return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "payout-output-size-mismatch", "consumed=" + std::to_string(offset) + " total=" + std::to_string(miner_vouts.size()));
         }
 
         // Reward bounds check
@@ -393,17 +403,16 @@ int main(int argc, char* argv[]) {
             job.script_sig_head,
             script_sig_body,
             tail_vec,
-            payout_outputs,
-            job.required_outputs,
+            miner_vouts,
+            miner_vout_count,
+            job.template_vouts,
+            job.template_vout_count,
             job.coinbase_sequence,
             job.coinbase_lock_time
         );
 
         // Coinbase Weight Budget Check (BIP 141 & Section 1.2)
-        size_t miner_additions_bytes = miner_tail.size();
-        for (const auto& po : payout_outputs) {
-            miner_additions_bytes += po.size();
-        }
+        size_t miner_additions_bytes = miner_tail.size() + miner_vouts.size();
         size_t miner_additions_wu = miner_additions_bytes * 4;
         uint32_t effective_budget = (job.coinbase_weight_budget > 0) ? job.coinbase_weight_budget : 4000;
         if (miner_additions_wu > effective_budget) {
@@ -473,15 +482,17 @@ int main(int argc, char* argv[]) {
             job.script_sig_head,
             script_sig_body,
             tail_vec,
-            payout_outputs,
-            job.required_outputs,
+            miner_vouts,
+            miner_vout_count,
+            job.template_vouts,
+            job.template_vout_count,
             job.witness_reserved,
             job.coinbase_sequence,
             job.coinbase_lock_time
         );
 
         // 9. Consensus Pre-Validation Caching (ScriptPubKey Invariant Caching)
-        auto val_key = stratum_local::compute_payout_script_key(payout_outputs);
+        auto val_key = stratum_local::compute_payout_script_key(miner_vouts);
         std::string val_key_hex = stratum_local::to_hex(val_key);
 
         {
@@ -832,7 +843,8 @@ int main(int argc, char* argv[]) {
                     : static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0);
                 if (stratum_local::calculate_server_payouts(total_sats, config.payouts, plan, err)) {
                     for (const auto& txout : plan.server_txouts) {
-                        job.required_outputs.push_back(txout);
+                        job.template_vouts.insert(job.template_vouts.end(), txout.begin(), txout.end());
+                        job.template_vout_count++;
                     }
                     job.block_reward_remaining = static_cast<int64_t>(plan.miner_remaining_sats);
                 } else {
@@ -949,15 +961,15 @@ int main(int argc, char* argv[]) {
 
                         // If server payouts are configured, verify candidate coinbase with Bitcoin Core checkBlock!
                         if (!config.payouts.empty()) {
-                            std::vector<std::vector<uint8_t>> dummy_payouts;
+                            std::vector<uint8_t> dummy_miner_vouts;
+                            uint16_t dummy_miner_vout_count = 0;
                             if (job_opt->block_reward_remaining > 0) {
+                                dummy_miner_vout_count = 1;
                                 uint64_t miner_sats = static_cast<uint64_t>(job_opt->block_reward_remaining);
-                                std::vector<uint8_t> dummy_out;
-                                for (int b = 0; b < 8; ++b) dummy_out.push_back(static_cast<uint8_t>((miner_sats >> (8 * b)) & 0xff));
-                                dummy_out.push_back(22); // CompactSize len
-                                dummy_out.push_back(0x00); dummy_out.push_back(0x14); // P2WPKH
-                                dummy_out.insert(dummy_out.end(), 20, 0x11); // dummy 20-byte hash
-                                dummy_payouts.push_back(std::move(dummy_out));
+                                for (int b = 0; b < 8; ++b) dummy_miner_vouts.push_back(static_cast<uint8_t>((miner_sats >> (8 * b)) & 0xff));
+                                dummy_miner_vouts.push_back(22); // CompactSize len
+                                dummy_miner_vouts.push_back(0x00); dummy_miner_vouts.push_back(0x14); // P2WPKH
+                                dummy_miner_vouts.insert(dummy_miner_vouts.end(), 20, 0x11); // dummy 20-byte hash
                             }
 
                             uint8_t dummy_b = 0x00;
@@ -967,8 +979,10 @@ int main(int argc, char* argv[]) {
                                 job_opt->script_sig_head,
                                 std::span<const uint8_t>(&dummy_b, 1),
                                 dummy_t,
-                                dummy_payouts,
-                                job_opt->required_outputs,
+                                dummy_miner_vouts,
+                                dummy_miner_vout_count,
+                                job_opt->template_vouts,
+                                job_opt->template_vout_count,
                                 job_opt->witness_reserved,
                                 job_opt->coinbase_sequence,
                                 job_opt->coinbase_lock_time
@@ -977,8 +991,10 @@ int main(int argc, char* argv[]) {
                                 job_opt->script_sig_head,
                                 std::span<const uint8_t>(&dummy_b, 1),
                                 dummy_t,
-                                dummy_payouts,
-                                job_opt->required_outputs,
+                                dummy_miner_vouts,
+                                dummy_miner_vout_count,
+                                job_opt->template_vouts,
+                                job_opt->template_vout_count,
                                 job_opt->coinbase_sequence,
                                 job_opt->coinbase_lock_time
                             );

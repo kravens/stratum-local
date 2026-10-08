@@ -73,13 +73,15 @@ def main():
         merkle_path.append(tx_hashes[1].hex())
         tx_hashes = [sha256d(tx_hashes[i] + tx_hashes[i+1]) for i in range(0, len(tx_hashes), 2)]
 
-    # 2. Format required witness commitment TxOut (0 sats + CompactSize len + scriptPubKey)
+    # 2. Format template witness commitment TxOut (0 sats + CompactSize len + scriptPubKey)
     wc_hex = gbt.get("default_witness_commitment", "")
-    req_outputs = []
+    template_vouts_hex = ""
+    template_vout_count = 0
     if wc_hex:
         wc_script = bytes.fromhex(wc_hex)
         req_txout = b"\x00" * 8 + compact_size(len(wc_script)) + wc_script
-        req_outputs.append(req_txout.hex())
+        template_vouts_hex = req_txout.hex()
+        template_vout_count = 1
 
     # 3. Assemble canonical MiningJob JSON
     prev_hash_wire = bytes.fromhex(gbt["previousblockhash"])[::-1].hex()
@@ -103,7 +105,8 @@ def main():
         "totalRewardSats": str(gbt["coinbasevalue"]),
         "unallocatedRewardSats": str(gbt["coinbasevalue"]),
         "scriptSigHead": bip34_height_script(gbt["height"]),
-        "requiredOutputs": req_outputs
+        "templateVouts": template_vouts_hex,
+        "templateVoutCount": template_vout_count
     }
 
     # 4. Optional _meta helper annotations (Appendix C)

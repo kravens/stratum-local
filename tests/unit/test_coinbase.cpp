@@ -69,7 +69,8 @@ void test_coinbase_assembly() {
     write_compact_size(spk.size(), payout_out);
     payout_out.insert(payout_out.end(), spk.begin(), spk.end());
 
-    std::vector<std::vector<uint8_t>> payout_outputs = {payout_out};
+    std::vector<uint8_t> miner_vouts = payout_out;
+    uint16_t miner_vout_count = 1;
 
     // Required output (Witness commitment OP_RETURN 0xaa21a9ed <32 bytes>)
     std::vector<uint8_t> req_out;
@@ -79,13 +80,14 @@ void test_coinbase_assembly() {
     write_compact_size(req_spk.size(), req_out);
     req_out.insert(req_out.end(), req_spk.begin(), req_spk.end());
 
-    std::vector<std::vector<uint8_t>> required_outputs = {req_out};
+    std::vector<uint8_t> template_vouts = req_out;
+    uint16_t template_vout_count = 1;
 
     std::vector<uint8_t> witness_reserved(32, 0x00);
 
     // Legacy coinbase
     auto legacy_cb = assemble_legacy_coinbase(
-        script_sig_head, script_sig_body, script_sig_tail, payout_outputs, required_outputs
+        script_sig_head, script_sig_body, script_sig_tail, miner_vouts, miner_vout_count, template_vouts, template_vout_count
     );
     assert(legacy_cb.size() > 60);
     // Version = 2
@@ -93,7 +95,7 @@ void test_coinbase_assembly() {
 
     // Extended coinbase
     auto extended_cb = assemble_extended_coinbase(
-        script_sig_head, script_sig_body, script_sig_tail, payout_outputs, required_outputs, witness_reserved
+        script_sig_head, script_sig_body, script_sig_tail, miner_vouts, miner_vout_count, template_vouts, template_vout_count, witness_reserved
     );
     assert(extended_cb.size() > legacy_cb.size());
     // Marker 0x00 and Flag 0x01 at index 4 and 5
@@ -110,7 +112,7 @@ void test_coinbase_assembly() {
     assert(root != cb_txid);
 
     // Validation key calculation
-    auto val_key = compute_validation_key(1, 100, payout_outputs);
+    auto val_key = compute_validation_key(1, script_sig_body, miner_vouts);
     for (auto b : val_key) assert(b != 0 || true); // non-empty
 
     std::cout << "  [PASS] Legacy and Extended coinbase assembled and verified." << std::endl;
@@ -145,9 +147,9 @@ void test_payout_script_key() {
     write_compact_size(p2tr_spk.size(), out_C);
     out_C.insert(out_C.end(), p2tr_spk.begin(), p2tr_spk.end());
 
-    auto key_A = compute_payout_script_key({out_A});
-    auto key_B = compute_payout_script_key({out_B});
-    auto key_C = compute_payout_script_key({out_C});
+    auto key_A = compute_payout_script_key(out_A);
+    auto key_B = compute_payout_script_key(out_B);
+    auto key_C = compute_payout_script_key(out_C);
     auto key_empty = compute_payout_script_key({});
 
     // Same scriptPubKeys with different amounts MUST yield identical validation keys!

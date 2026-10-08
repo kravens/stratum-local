@@ -173,8 +173,10 @@ std::vector<uint8_t> assemble_legacy_coinbase(
     std::span<const uint8_t> script_sig_head,
     std::span<const uint8_t> script_sig_body,
     std::span<const uint8_t> script_sig_tail,
-    const std::vector<std::vector<uint8_t>>& payout_outputs,
-    const std::vector<std::vector<uint8_t>>& required_outputs,
+    std::span<const uint8_t> miner_vouts,
+    uint16_t miner_vout_count,
+    std::span<const uint8_t> template_vouts,
+    uint16_t template_vout_count,
     uint32_t coinbase_sequence,
     uint32_t coinbase_lock_time) {
 
@@ -209,14 +211,10 @@ std::vector<uint8_t> assemble_legacy_coinbase(
     tx.push_back(static_cast<uint8_t>((coinbase_sequence >> 16) & 0xff));
     tx.push_back(static_cast<uint8_t>((coinbase_sequence >> 24) & 0xff));
 
-    // 4. Vout count = payout_outputs.size() + required_outputs.size()
-    write_compact_size(payout_outputs.size() + required_outputs.size(), tx);
-    for (const auto& po : payout_outputs) {
-        tx.insert(tx.end(), po.begin(), po.end());
-    }
-    for (const auto& ro : required_outputs) {
-        tx.insert(tx.end(), ro.begin(), ro.end());
-    }
+    // 4. Vout count = miner_vout_count + template_vout_count
+    write_compact_size(static_cast<uint64_t>(miner_vout_count) + template_vout_count, tx);
+    tx.insert(tx.end(), miner_vouts.begin(), miner_vouts.end());
+    tx.insert(tx.end(), template_vouts.begin(), template_vouts.end());
 
     // 5. Locktime (LE)
     tx.push_back(static_cast<uint8_t>(coinbase_lock_time & 0xff));
@@ -231,8 +229,10 @@ std::vector<uint8_t> assemble_extended_coinbase(
     std::span<const uint8_t> script_sig_head,
     std::span<const uint8_t> script_sig_body,
     std::span<const uint8_t> script_sig_tail,
-    const std::vector<std::vector<uint8_t>>& payout_outputs,
-    const std::vector<std::vector<uint8_t>>& required_outputs,
+    std::span<const uint8_t> miner_vouts,
+    uint16_t miner_vout_count,
+    std::span<const uint8_t> template_vouts,
+    uint16_t template_vout_count,
     std::span<const uint8_t> witness_reserved,
     uint32_t coinbase_sequence,
     uint32_t coinbase_lock_time) {
@@ -272,14 +272,10 @@ std::vector<uint8_t> assemble_extended_coinbase(
     tx.push_back(static_cast<uint8_t>((coinbase_sequence >> 16) & 0xff));
     tx.push_back(static_cast<uint8_t>((coinbase_sequence >> 24) & 0xff));
 
-    // 4. Vout count = payout_outputs.size() + required_outputs.size()
-    write_compact_size(payout_outputs.size() + required_outputs.size(), tx);
-    for (const auto& po : payout_outputs) {
-        tx.insert(tx.end(), po.begin(), po.end());
-    }
-    for (const auto& ro : required_outputs) {
-        tx.insert(tx.end(), ro.begin(), ro.end());
-    }
+    // 4. Vout count = miner_vout_count + template_vout_count
+    write_compact_size(static_cast<uint64_t>(miner_vout_count) + template_vout_count, tx);
+    tx.insert(tx.end(), miner_vouts.begin(), miner_vouts.end());
+    tx.insert(tx.end(), template_vouts.begin(), template_vouts.end());
 
     // 5. Witness data for vin[0]:
     // 1 item in stack
@@ -351,19 +347,15 @@ std::vector<uint8_t> assemble_raw_block(
 
 std::array<uint8_t, 32> compute_validation_key(
     uint64_t job_id,
-    uint32_t session_id,
-    const std::vector<std::vector<uint8_t>>& payout_outputs) {
+    std::span<const uint8_t> script_sig_body,
+    std::span<const uint8_t> miner_vouts) {
 
     std::vector<uint8_t> data;
     for (int i = 0; i < 8; ++i) {
         data.push_back(static_cast<uint8_t>((job_id >> (8 * i)) & 0xff));
     }
-    for (int i = 0; i < 4; ++i) {
-        data.push_back(static_cast<uint8_t>((session_id >> (8 * i)) & 0xff));
-    }
-    for (const auto& po : payout_outputs) {
-        data.insert(data.end(), po.begin(), po.end());
-    }
+    data.insert(data.end(), script_sig_body.begin(), script_sig_body.end());
+    data.insert(data.end(), miner_vouts.begin(), miner_vouts.end());
 
     std::array<uint8_t, 32> out{};
     CSHA256().Write(data.data(), data.size()).Finalize(out.data());
@@ -371,21 +363,25 @@ std::array<uint8_t, 32> compute_validation_key(
 }
 
 std::array<uint8_t, 32> compute_payout_script_key(
-    const std::vector<std::vector<uint8_t>>& payout_outputs) {
+    std::span<const uint8_t> miner_vouts) {
 
     std::vector<uint8_t> scripts_data;
-    for (const auto& out : payout_outputs) {
-        if (out.size() > 8) {
-            uint64_t spk_len = 0;
-            size_t cs_len = 0;
-            if (read_compact_size(std::span<const uint8_t>(out.data() + 8, out.size() - 8), spk_len, cs_len)) {
-                if (8 + cs_len + spk_len <= out.size()) {
-                    auto start_it = out.begin() + static_cast<std::ptrdiff_t>(8 + cs_len);
-                    auto end_it = start_it + static_cast<std::ptrdiff_t>(spk_len);
-                    scripts_data.insert(scripts_data.end(), start_it, end_it);
-                }
-            }
+    size_t offset = 0;
+    while (offset + 8 < miner_vouts.size()) {
+        offset += 8; // skip nValue
+        uint64_t spk_len = 0;
+        size_t cs_len = 0;
+        if (!read_compact_size(miner_vouts.subspan(offset), spk_len, cs_len)) {
+            break;
         }
+        offset += cs_len;
+        if (offset + spk_len > miner_vouts.size()) {
+            break;
+        }
+        scripts_data.insert(scripts_data.end(),
+                            miner_vouts.begin() + static_cast<std::ptrdiff_t>(offset),
+                            miner_vouts.begin() + static_cast<std::ptrdiff_t>(offset + spk_len));
+        offset += static_cast<size_t>(spk_len);
     }
 
     std::array<uint8_t, 32> out{};

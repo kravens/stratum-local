@@ -133,8 +133,8 @@ private:
                         }
                         uint32_t magic = resp.getNetworkMagic();
                         m_ws_server.setNetworkMagic(magic);
-                        SL_LOG_INFO("[UPSTREAM] Registered successfully! Session ID=" << resp.getSessionId()
-                                    << " NetworkMagic=0x" << std::hex << magic << std::dec);
+                        SL_LOG_INFO("[UPSTREAM] Registered successfully! NetworkMagic=0x"
+                                    << std::hex << magic << std::dec);
                     });
             })
             .then([this]() -> kj::Promise<void> {

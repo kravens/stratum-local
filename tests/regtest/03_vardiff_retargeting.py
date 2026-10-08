@@ -59,7 +59,7 @@ def run_test():
             vendor="Bitaxe Ultra BM1366"
         )
 
-        log_info(f"Assigned Session ID: {reg_info['sessionId']}")
+        log_info(f"Assigned ScriptSig Body: {reg_info['scriptSigBody'].hex()}")
         target_int = miner_nominal.target_int
         # Target for ~1164 difficulty should be significantly harder than diff 1
         # Diff 1 target = 0x00000000ffff0000000000000000000000000000000000000000000000000000

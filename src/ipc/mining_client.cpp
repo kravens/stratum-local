@@ -366,8 +366,11 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
         job.block_reward_remaining = cb.getBlockRewardRemaining();
 
         uint64_t initial_required_sats = 0;
+        job.template_vouts.clear();
+        job.template_vout_count = 0;
         for (auto out : cb.getRequiredOutputs()) {
-            job.required_outputs.emplace_back(out.begin(), out.end());
+            job.template_vouts.insert(job.template_vouts.end(), out.begin(), out.end());
+            job.template_vout_count++;
             if (out.size() >= 8) {
                 uint64_t val = 0;
                 for (size_t b = 0; b < 8; ++b) {
@@ -396,7 +399,9 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
             {},
             {},
             {},
-            job.required_outputs,
+            0,
+            job.template_vouts,
+            job.template_vout_count,
             job.coinbase_sequence,
             job.coinbase_lock_time
         );

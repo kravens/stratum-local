@@ -248,11 +248,24 @@ std::string MetaEnricher::enrichMiningJobJson(const stratum::capnp::MiningJob::R
 
     // decodedOutputs
     meta << ",\"decodedOutputs\":[";
-    auto req_outputs = job.getRequiredOutputs();
-    for (size_t i = 0; i < req_outputs.size(); ++i) {
-        if (i > 0) meta << ",";
-        auto out_bytes = req_outputs[static_cast<capnp::uint>(i)];
-        auto decoded = parseTxOut(out_bytes.begin(), out_bytes.size());
+    auto template_vouts_data = job.getTemplateVouts();
+    uint16_t vout_count = job.getTemplateVoutCount();
+    const uint8_t* ptr = template_vouts_data.begin();
+    size_t remaining = template_vouts_data.size();
+    bool first = true;
+    for (uint16_t i = 0; i < vout_count && remaining >= 9; ++i) {
+        uint64_t script_len = 0;
+        size_t consumed = 0;
+        if (!read_compact_size(std::span<const uint8_t>(ptr + 8, remaining - 8), script_len, consumed)) {
+            break;
+        }
+        size_t txout_size = 8 + consumed + script_len;
+        if (remaining < txout_size) {
+            break;
+        }
+        if (!first) meta << ",";
+        first = false;
+        auto decoded = parseTxOut(ptr, txout_size);
         meta << "{";
         meta << "\"type\":\"" << decoded.type << "\"";
         meta << ",\"valueSats\":\"" << decoded.value_sats << "\"";
@@ -264,6 +277,8 @@ std::string MetaEnricher::enrichMiningJobJson(const stratum::capnp::MiningJob::R
             meta << ",\"commitment\":\"" << decoded.commitment << "\"";
         }
         meta << "}";
+        ptr += txout_size;
+        remaining -= txout_size;
     }
     meta << "]";
 

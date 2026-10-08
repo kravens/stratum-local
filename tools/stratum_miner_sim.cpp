@@ -83,7 +83,6 @@ int main(int argc, char* argv[]) {
     }
 
     // 2. Receive framed RegisterResponse
-    uint32_t session_id = 0;
     {
         uint8_t len_buf[4];
         readExact(*stream, len_buf, 4).wait(waitScope);
@@ -100,8 +99,7 @@ int main(int argc, char* argv[]) {
         }
 
         auto resp = msg.getRegisterResponse();
-        session_id = resp.getSessionId();
-        std::cout << "[MINER] Registered successfully: session_id=" << session_id
+        std::cout << "[MINER] Registered successfully:"
                   << " status=" << static_cast<int>(resp.getStatus())
                   << " body_len=" << resp.getScriptSigBody().size() << std::endl;
     }
@@ -156,28 +154,29 @@ int main(int argc, char* argv[]) {
         std::vector<uint8_t> script_sig_tail = {0x01, 0x02, 0x03, 0x04};
         submit.setScriptSigTail(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(script_sig_tail.data()), script_sig_tail.size()));
 
-        std::vector<std::vector<uint8_t>> payout_outs;
+        std::vector<uint8_t> miner_vouts;
+        uint16_t miner_vout_count = 0;
         if (unallocated_reward > 0) {
-            std::vector<uint8_t> out(31);
+            miner_vout_count = 1;
+            miner_vouts.resize(31);
             for (size_t i = 0; i < 8; ++i) {
-                out[i] = static_cast<uint8_t>((unallocated_reward >> (8 * i)) & 0xFF);
+                miner_vouts[i] = static_cast<uint8_t>((unallocated_reward >> (8 * i)) & 0xFF);
             }
-            out[8] = 22; // CompactSize scriptPubKey length (22 bytes)
-            out[9] = 0x00; // OP_0
-            out[10] = 0x14; // PUSH 20
+            miner_vouts[8] = 22; // CompactSize scriptPubKey length (22 bytes)
+            miner_vouts[9] = 0x00; // OP_0
+            miner_vouts[10] = 0x14; // PUSH 20
             for (size_t i = 0; i < 20; ++i) {
-                out[11 + i] = 0x42; // dummy pubkeyhash
+                miner_vouts[11 + i] = 0x42; // dummy pubkeyhash
             }
-            payout_outs.push_back(std::move(out));
         }
 
-        auto payouts = submit.initPayoutOutputs(static_cast<uint32_t>(payout_outs.size()));
-        for (uint32_t i = 0; i < payout_outs.size(); ++i) {
-            payouts.set(i, kj::arrayPtr(reinterpret_cast<const capnp::byte*>(payout_outs[i].data()), payout_outs[i].size()));
+        submit.setMinerVoutCount(miner_vout_count);
+        if (!miner_vouts.empty()) {
+            submit.setMinerVouts(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(miner_vouts.data()), miner_vouts.size()));
         }
 
         writeFrame(*stream, share_msg).wait(waitScope);
-        std::cout << "[MINER] Submitted share #1 for job_id=" << job_id << " nonce=0x12345678 (payouts=" << payout_outs.size() << ")" << std::endl;
+        std::cout << "[MINER] Submitted share #1 for job_id=" << job_id << " nonce=0x12345678 (miner_vout_count=" << miner_vout_count << ")" << std::endl;
     }
 
     // 5. Receive ShareResponse

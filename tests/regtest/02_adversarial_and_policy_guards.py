@@ -79,7 +79,6 @@ def run_test():
         assert ack_b["status"] == 0
         assert len(ack_b["extranoncePrefix"]) > 0
 
-        assert ack_a["sessionId"] != ack_b["sessionId"], "Session IDs must be unique!"
         assert ack_a["extranoncePrefix"] != ack_b["extranoncePrefix"], "Extranonce prefixes must not collide!"
         log_pass(f"Assigned non-overlapping prefixes: Worker A={ack_a['extranoncePrefix'].hex()}, Worker B={ack_b['extranoncePrefix'].hex()}")
 
