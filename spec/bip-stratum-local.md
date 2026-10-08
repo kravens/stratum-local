@@ -145,8 +145,8 @@ struct MiningJob {
     coinbaseLockTime      @5 :UInt32;      # Coinbase transaction nLockTime in consensus wire order (LE; e.g. 0, or height - 1 for BIP 54)
 
     # --- 3. Merkle Root Construction ---
-    merklePath            @6 :List(Data);  # Array of 32-byte intermediate transaction hashes in internal SHA256d order
-                                           # (Ordered from deepest leaf to Merkle root)
+    merklePath            @6 :Data;        # Contiguous concatenation of 32-byte intermediate transaction hashes in internal SHA256d order
+                                           # (Ordered from deepest leaf to Merkle root; branch count is len(merklePath) / 32)
 
     # --- 4. Block Header Consensus Fields (80-Byte Block Header) ---
     version               @7 :UInt32;      # Base block version (little-endian)
@@ -221,7 +221,7 @@ To prevent inter-platform inconsistencies and byte-swapping errors, all numerica
 * **`target` (32 bytes):** Encoded in 256-bit little-endian byte order. A proof-of-work share satisfies difficulty if and only if:
   $$\text{SHA256d}(\text{header}) \le \text{target}$$
   where both $\text{SHA256d}(\text{header})$ and $\text{target}$ are evaluated as 256-bit little-endian unsigned integers.
-* **`merklePath`:** An ordered array of 32-byte intermediate Merkle branch hashes provided in internal SHA256d byte order (little-endian, matching the direct digest output of pairwise SHA256d hashing without byte reversal).
+* **`merklePath`:** A contiguous byte buffer of concatenated 32-byte intermediate Merkle branch hashes provided in internal SHA256d byte order (little-endian, matching the direct digest output of pairwise SHA256d hashing without byte reversal). The branch count is derived as `len(merklePath) / 32`, and the byte length MUST be an exact multiple of 32 bytes.
 
 #### 1.2 Wire Precision and Field Invariants
 
@@ -731,7 +731,7 @@ When operating in delegated fleet mode (`unallocatedRewardSats == 0`), an embedd
 | `templateVouts` | `Data` | Pass-Through | Opaque contiguous byte slice of serialized `TxOut`s. Concatenated directly into coinbase `vout` array without parsing individual `TxOut`s. |
 | `templateVoutCount` | `UInt16` | Parse / Sum | Number of serialized `TxOut` records in `templateVouts`; added to `minerVoutCount` to form coinbase `vout` count. |
 | `coinbaseLockTime` | `UInt32` | Parse / Copy | Candidate coinbase transaction `nLockTime` (e.g., `0`, or `height - 1` for BIP 54); copied to coinbase transaction locktime. |
-| `merklePath` | `List(Data)` | Parse | Array of 32-byte intermediate branch hashes; folded with Leaf 0 (`hash0`) to compute `merkleRoot`. |
+| `merklePath` | `Data` | Parse | Contiguous buffer of 32-byte intermediate branch hashes; branch count is `len / 32`. Folded with Leaf 0 (`hash0`) to compute `merkleRoot`. |
 | `version` | `UInt32` | Parse | Base block header version; copied to bytes 0..3 of the 80-byte candidate header. |
 | `prevHash` | `Data` (32B) | Parse | Previous block hash; copied to bytes 4..35 of the 80-byte candidate header. |
 | `ntime` | `UInt32` | Parse / Copy | Base block header timestamp; copied directly to bytes 68..71 of candidate header. Miners MAY roll forward as seconds tick. |
@@ -803,7 +803,7 @@ Exact word and bit offsets are determined by the compiled schema (`stratum.capnp
 | | `d + 70..71` | `UInt16` | *(Reserved)* | Zero-initialized padding |
 | **Word 9** | `ptr + 0` | `Data` | `scriptSigHead` | Pointer to BIP 34 height push + graffiti |
 | **Word 10** | `ptr + 1` | `Data` | `templateVouts` | Pointer to contiguous buffer of serialized `TxOut`s |
-| **Word 11** | `ptr + 2` | `List(Data)` | `merklePath` | Pointer to list of 32-byte Merkle branch hashes |
+| **Word 11** | `ptr + 2` | `Data` | `merklePath` | Pointer to contiguous buffer of 32-byte Merkle branch hashes |
 | **Word 12** | `ptr + 3` | `Data` | `prevHash` | Pointer to 32-byte previous block hash (LE) |
 
 * **Scalar Fields & Direct Reading:** Scalar values reside in the struct's data section and are read directly as little-endian integers. Because `stratum.capnp` defines no non-zero schema defaults, scalar fields are stored verbatim without XOR masking, allowing firmware to read values using standard little-endian pointer dereferences (e.g., `*(const uint32_t*)data_ptr`) without performing XOR decoding.
