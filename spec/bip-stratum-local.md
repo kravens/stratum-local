@@ -165,7 +165,7 @@ struct MiningJob {
                                            # If > 0: miner specifies payoutOutputs up to this budget
     txCount               @15 :UInt32;     # Total transactions included in candidate block
     maxCoinbaseWeight     @16 :UInt32;     # Maximum allowable coinbase transaction weight in Weight Units (BIP 141 WU)
-                                           # (Enforces template blockReservedWeight, e.g. 8000 WU)
+                                           # (Enforces template blockReservedWeight, e.g. 8000 WU; 0 defaults to 8000 WU)
 }
 
 # 3. Share Submission
@@ -229,9 +229,14 @@ To prevent inter-platform inconsistencies and byte-swapping errors, all numerica
   $$\text{unallocatedRewardSats} = \text{totalRewardSats} - \sum_{i} \text{requiredOutputs}[i].nValue$$
   Downstream miners MAY verify that $\text{totalRewardSats} \ge \text{unallocatedRewardSats}$. In delegated mode, $\text{unallocatedRewardSats} = 0$, meaning the server allocates the entire candidate reward across required outputs.
 * **Coinbase Weight Budget Invariant:** The candidate coinbase transaction assembled from `scriptSigHead`, `scriptSigBody`, `scriptSigTail`, `payoutOutputs`, `requiredOutputs`, and witness data MUST NOT exceed `MiningJob.maxCoinbaseWeight` in total BIP 141 Weight Units:
-  $$\text{Weight}(\text{CoinbaseTx}) = \text{len}(\text{LegacyCoinbase}) \times 4 + \text{len}(\text{WitnessData}) \le \text{maxCoinbaseWeight}$$
+  $$\text{Weight}(\text{CoinbaseTx}) = \text{len}(\text{LegacyCoinbase}) \times 4 + \text{len}(\text{WitnessData}) \le \text{effectiveMaxCoinbaseWeight}$$
   where $\text{len}(\text{WitnessData})$ accounts for the witness marker, flag, and witness reserved value stack ($2 + 1 + \text{CompactSize}(\text{witness}) + \text{len}(\text{witness})$).
-  If a submitted share's coinbase exceeds `maxCoinbaseWeight`, the server MUST reject the share with `ShareStatus.invalidCoinbase` (`reason = "coinbase-weight-exceeded"`).
+
+  **Default / Zero Semantics:** If `MiningJob.maxCoinbaseWeight` is omitted on the wire (e.g. legacy or minimalist framing with data section size $D < 9$) or explicitly set to `0`, compliant implementations MUST interpret the budget as the consensus default reservation of **`8000` Weight Units (WU)**. A value of `0` MUST NOT be interpreted as a literal 0 WU limit or as disabling validation.
+
+  **Client-Side Weight Budgeting:** Autonomous and solo miners constructing custom `payoutOutputs` SHOULD verify that their assembled candidate coinbase transaction weight does not exceed `maxCoinbaseWeight` (or the 8000 WU default) before submitting shares, dropping or consolidating optional payout outputs if the budget would be exceeded.
+
+  If a submitted share's coinbase exceeds `effectiveMaxCoinbaseWeight`, the server MUST reject the share with `ShareStatus.invalidCoinbase` (`reason = "coinbase-weight-exceeded"`).
 * **Output Serialization (`requiredOutputs`, `payoutOutputs`):** Every element in `requiredOutputs` and `payoutOutputs` MUST be serialized as a standard Bitcoin `TxOut` structure without witness data:
   $$\text{TxOut} = [8\text{ bytes: } nValue \text{ (UInt64 LE)}] \,||\, [\text{CompactSize: } scriptPubKey\text{ length}] \,||\, [scriptPubKey\text{ bytes}]$$
 * **Handling of Null vs. Empty Data Fields:** Cap'n Proto differentiates between null and zero-length `Data` pointers. In Stratum Local, implementations MUST treat null `Data` fields identically to empty byte slices (`[]`). Specifically:
@@ -697,9 +702,9 @@ Because Stratum Local frames are self-delimiting and bounded in size, embedded f
 | **Transmit (TX)** | **256 bytes** | **512 bytes** | Holds serialized `RegisterRequest` and `SubmitShare` payloads. |
 
 #### Message Size Breakdown (`MiningJob`)
-A canonical `MiningJob` with 12 to 14 Merkle branches and 1 to 3 required outputs serializes to approximately 780 to 830 bytes:
+A canonical `MiningJob` with 12 to 14 Merkle branches and 1 to 3 required outputs serializes to approximately 788 to 838 bytes:
 * **Cap'n Proto Framing & Envelope:** ~88 bytes
-* **Scalar Header Fields & Job Metadata:** 64 bytes (8 words)
+* **Scalar Header Fields & Job Metadata:** 72 bytes (9 words, including `maxCoinbaseWeight`)
 * **PrevHash:** 32 bytes
 * **ScriptSigHead:** ~8 to 40 bytes (BIP 34 height push + optional banner)
 * **MerklePath (12–14 branches $\times$ 32 bytes + list pointers):** ~450 to 560 bytes
@@ -729,6 +734,7 @@ When operating in delegated fleet mode (`unallocatedRewardSats == 0`), an embedd
 | `feesSats` | `UInt64` | Ignore / Display | Total candidate transaction fees in satoshis; enables fee breakdown display. |
 | `unallocatedRewardSats` | `UInt64` | Verify | MUST be `0`. If `> 0`, delegated client lacks configured payout output scripts and SHOULD NOT hash. |
 | `txCount` | `UInt32` | Ignore / Display | Candidate block transaction count for OLED/dashboard displays. |
+| `maxCoinbaseWeight` | `UInt32` | Parse / Verify | Maximum allowable coinbase transaction weight in Weight Units (WU). Word 8, bytes 0..3 (`d + 64`). A value of `0` or omitted field defaults to `8000` WU. When constructing custom `payoutOutputs`, the client MUST ensure assembled coinbase weight does not exceed this budget. |
 
 ### B.3 Cap'n Proto Micro-Reader Outline (Informative)
 
@@ -765,9 +771,39 @@ The `StratumMessage` struct body begins at Word 1:
 * **Payload Pointer:** Pointer 0 of `StratumMessage` is located at Word $1 + D$ (Word 2) and references the `MiningJob` struct body.
 
 #### 4. Field Access and Struct Traversal
-Exact word and bit offsets are determined by the compiled schema (`stratum.capnp`) and the official Cap'n Proto binary encoding specification; the outline below is illustrative only. Implementers SHOULD consult the normative test vectors ([Test Vectors](#test-vectors)) as the golden reference for wire packing—specifically [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for `RegisterResponse` scalar packing (`status`, `sessionId`, `maxScriptSigLen`, and `networkMagic`) and [Test Vector 3](bip-stratum-local/test-vectors.md#3-miningjob) for `MiningJob` (`dataWordCount = 8`).
+Exact word and bit offsets are determined by the compiled schema (`stratum.capnp`) and the official Cap'n Proto binary encoding specification; the outline below is illustrative only. Implementers SHOULD consult the normative test vectors ([Test Vectors](#test-vectors)) as the golden reference for wire packing—specifically [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for `RegisterResponse` scalar packing (`status`, `sessionId`, `maxScriptSigLen`, and `networkMagic`) and [Test Vector 3](bip-stratum-local/test-vectors.md#3-miningjob) for `MiningJob` (`dataWordCount = 9`).
+
+##### MiningJob Wire Memory Layout & Word Offsets
+
+`MiningJob` contains 9 data words ($D = 9$, 72 bytes) and 4 pointer words ($P = 4$):
+
+| Word Index | Byte Offset | Type | Field Name | Consensus Encoding & Content |
+| :--- | :--- | :--- | :--- | :--- |
+| **Word 0** | `d + 0..7` | `UInt64` | `jobId` | Monotonic 64-bit template sequence ID (LE) |
+| **Word 1** | `d + 8..11` | `UInt32` | `versionRollingMask` | Permitted rollable version bits (BIP 320, LE) |
+| | `d + 12..15` | `UInt32` | `coinbaseSequence` | Input `nSequence` for coinbase vin 0 (LE) |
+| **Word 2** | `d + 16..19` | `UInt32` | `coinbaseLockTime` | Coinbase transaction `nLockTime` (LE) |
+| | `d + 20..23` | `UInt32` | `version` | Candidate block header `nVersion` (LE) |
+| **Word 3** | `d + 24..27` | `UInt32` | `ntime` | Candidate block header `nTime` (LE) |
+| | `d + 28..31` | `UInt32` | `nbits` | Target difficulty in compact format (LE) |
+| **Word 4** | `d + 32..35` | `UInt32` | `height` | Candidate block height (LE) |
+| | `d + 36..39` | `UInt32` | `txCount` | Total transactions in candidate block (LE) |
+| **Word 5** | `d + 40..47` | `UInt64` | `totalRewardSats` | Total candidate block subsidy + fees (LE) |
+| **Word 6** | `d + 48..55` | `UInt64` | `feesSats` | Mempool transaction fees (LE) |
+| **Word 7** | `d + 56..63` | `UInt64` | `unallocatedRewardSats` | Unallocated payout budget in satoshis (LE) |
+| **Word 8** | `d + 64..67` | `UInt32` | `maxCoinbaseWeight` | Coinbase weight ceiling in WU (LE, 0 = 8000 WU) |
+| | `d + 68..71` | `UInt32` | *(Reserved)* | Zero-initialized padding word |
+| **Word 9** | `ptr + 0` | `Data` | `scriptSigHead` | Pointer to BIP 34 height push + graffiti |
+| **Word 10** | `ptr + 1` | `List(Data)` | `requiredOutputs` | Pointer to list of mandatory serialized `TxOut`s |
+| **Word 11** | `ptr + 2` | `List(Data)` | `merklePath` | Pointer to list of 32-byte Merkle branch hashes |
+| **Word 12** | `ptr + 3` | `Data` | `prevHash` | Pointer to 32-byte previous block hash (LE) |
 
 * **Scalar Fields & Direct Reading:** Scalar values reside in the struct's data section and are read directly as little-endian integers. Because `stratum.capnp` defines no non-zero schema defaults, scalar fields are stored verbatim without XOR masking, allowing firmware to read values using standard little-endian pointer dereferences (e.g., `*(const uint32_t*)data_ptr`) without performing XOR decoding.
+* **Decoder Guidelines for Dynamic Pointers & Defaults:**
+  - The pointer section base is dynamically calculated as:
+    $$\text{ptr\_base} = \text{struct\_idx} + \text{data\_words}$$
+  - Decoders MUST read `maxCoinbaseWeight` at `d + 64` when `data_words >= 9`.
+  - If `data_words < 9` (e.g. legacy emitters with 8 data words) or if the decoded value is `0`, decoders MUST treat the budget as `8000` WU.
 * **Pointer Fields:** References to variable-length elements (e.g., `prevHash`, `scriptSigHead`, `merklePath`, `requiredOutputs`) reside in the struct's pointer section. A pointer at word index $W$ targeting offset $A$ resolves to:
   $$\text{target\_word} = W + 1 + A$$
 * **Blob Data Length:** For 1-byte element list pointers (`Data`), bits 35..63 indicate the byte length $N$, allowing verification without deserialization (e.g., asserting $N == 32$ for `prevHash`).
