@@ -56,16 +56,16 @@ Each message on the wire is transmitted as:
 ---
 ## 2. RegisterResponse
 
-- **Payload Size**: 128 bytes (16 words)
-- **4-Byte BE Length Prefix**: `0x00000080` (`00000080`)
-- **Total Framed Wire Size**: 132 bytes
+- **Payload Size**: 120 bytes (15 words)
+- **4-Byte BE Length Prefix**: `0x00000078` (`00000078`)
+- **Total Framed Wire Size**: 124 bytes
 
 ### Full Framed Wire Hex
 
 ```hex
-00000080000000000f0000000000000001000100010000000000000000000000
-0200040000006400f9beb4d92a000000000000000d000000320000000d000000
-02010000190000001a0000000000000000000000726561647900000000000000
+00000078000000000e0000000000000001000100010000000000000000000000
+0100040000006400f9beb4d90d000000320000000d0000000201000019000000
+1a00000000000000000000007265616479000000000000000000000000000000
 0000000000000000000000000000000000000000000000000000010001020300
 00000000
 ```
@@ -74,23 +74,22 @@ Each message on the wire is transmitted as:
 
 | Word | Bytes | 64-bit Hex (LE) | Byte Sequence | Annotation |
 |:---:|:---:|:---|:---|:---|
-| Prefix | -4..-1 | `0x00000080` | `00 00 00 80` | **Transport Frame Length Prefix** (Big-Endian `128` bytes) |
-| Word  0 |   0..  7 | `0x0000000f00000000` | `00 00 00 00 0f 00 00 00` | **Stream Header**: Single segment, `seg0_words = 15` (0x0f) |
+| Prefix | -4..-1 | `0x00000078` | `00 00 00 78` | **Transport Frame Length Prefix** (Big-Endian `120` bytes) |
+| Word  0 |   0..  7 | `0x0000000e00000000` | `00 00 00 00 0e 00 00 00` | **Stream Header**: Single segment, `seg0_words = 14` (0x0e) |
 | Word  1 |   8.. 15 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **Root Struct Pointer**: points to `StratumMessage` (data=1, ptr=1, offset=0) |
 | Word  2 |  16.. 23 | `0x0000000000000001` | `01 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `1` (`registerResponse`) |
-| Word  3 |  24.. 31 | `0x0004000200000000` | `00 00 00 00 02 00 04 00` | **StratumMessage Struct Pointer**: points to `RegisterResponse` struct (data=2, ptr=4, offset=0) |
+| Word  3 |  24.. 31 | `0x0004000100000000` | `00 00 00 00 01 00 04 00` | **StratumMessage Struct Pointer**: points to `RegisterResponse` struct (data=1, ptr=4, offset=0) |
 | Word  4 |  32.. 39 | `0xd9b4bef900640000` | `00 00 64 00 f9 be b4 d9` | **RegisterResponse Data Word 0**: `status=0` (accepted), `maxScriptSigLen=100` (0x64), `networkMagic=0xD9B4BEF9` |
-| Word  5 |  40.. 47 | `0x000000000000002a` | `2a 00 00 00 00 00 00 00` | **RegisterResponse Data Word 1**: `sessionId = 42` (0x2a) |
-| Word  6 |  48.. 55 | `0x000000320000000d` | `0d 00 00 00 32 00 00 00` | **serverAgent Pointer**: List(1-byte, Text), offset=3 (Word 10), len=6 bytes (`"ready\0"`) |
-| Word  7 |  56.. 63 | `0x000001020000000d` | `0d 00 00 00 02 01 00 00` | **initialTarget Pointer**: List(1-byte, Data), offset=3 (Word 11), len=32 bytes |
-| Word  8 |  64.. 71 | `0x0000001a00000019` | `19 00 00 00 1a 00 00 00` | **scriptSigBody Pointer**: List(1-byte, Data), offset=6 (Word 15), len=3 bytes (`0x010203`) |
-| Word  9 |  72.. 79 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **rejectReason Pointer**: null pointer (omitted when status == accepted) |
-| Word 10 |  80.. 87 | `0x0000007964616572` | `72 65 61 64 79 00 00 00` | **serverAgent String**: `"ready\0"` padded to 8 bytes |
-| Word 11 |  88.. 95 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **initialTarget Data (bytes 0..7)** |
-| Word 12 |  96..103 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **initialTarget Data (bytes 8..15)** |
-| Word 13 | 104..111 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **initialTarget Data (bytes 16..23)** |
-| Word 14 | 112..119 | `0x0001000000000000` | `00 00 00 00 00 00 01 00` | **initialTarget Data (bytes 24..31)**: byte 30 = `0x01` |
-| Word 15 | 120..127 | `0x0000000000030201` | `01 02 03 00 00 00 00 00` | **scriptSigBody Bytes**: `0x01, 0x02, 0x03` padded to 8 bytes |
+| Word  5 |  40.. 47 | `0x000000320000000d` | `0d 00 00 00 32 00 00 00` | **serverAgent Pointer**: List(1-byte, Text), offset=3 (Word 9), len=6 bytes (`"ready\0"`) |
+| Word  6 |  48.. 55 | `0x000001020000000d` | `0d 00 00 00 02 01 00 00` | **initialTarget Pointer**: List(1-byte, Data), offset=3 (Word 10), len=32 bytes |
+| Word  7 |  56.. 63 | `0x0000001a00000019` | `19 00 00 00 1a 00 00 00` | **scriptSigBody Pointer**: List(1-byte, Data), offset=6 (Word 14), len=3 bytes (`0x010203`) |
+| Word  8 |  64.. 71 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **rejectReason Pointer**: null pointer (omitted when status == accepted) |
+| Word  9 |  72.. 79 | `0x0000007964616572` | `72 65 61 64 79 00 00 00` | **serverAgent String**: `"ready\0"` padded to 8 bytes |
+| Word 10 |  80.. 87 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **initialTarget Data (bytes 0..7)** |
+| Word 11 |  88.. 95 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **initialTarget Data (bytes 8..15)** |
+| Word 12 |  96..103 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **initialTarget Data (bytes 16..23)** |
+| Word 13 | 104..111 | `0x0001000000000000` | `00 00 00 00 00 00 01 00` | **initialTarget Data (bytes 24..31)**: byte 30 = `0x01` |
+| Word 14 | 112..119 | `0x0000000000030201` | `01 02 03 00 00 00 00 00` | **scriptSigBody Bytes**: `0x01, 0x02, 0x03` padded to 8 bytes |
 
 ---
 ## 3. MiningJob
