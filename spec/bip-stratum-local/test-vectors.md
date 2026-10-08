@@ -94,31 +94,31 @@ Each message on the wire is transmitted as:
 ---
 ## 3. MiningJob
 
-- **Payload Size**: 312 bytes (39 words)
-- **4-Byte BE Length Prefix**: `0x00000138` (`00000138`)
-- **Total Framed Wire Size**: 316 bytes
+- **Payload Size**: 304 bytes (38 words)
+- **4-Byte BE Length Prefix**: `0x00000130` (`00000130`)
+- **Total Framed Wire Size**: 308 bytes
 
 ### Full Framed Wire Hex
 
 ```hex
-0000013800000000260000000000000001000100020000000000000000000000
+0000013000000000250000000000000001000100020000000000000000000000
 09000400650000000000000000e0ff1fffffffff000000000000002000f15365
 978a051740d10c009a0d0000a04f9b150000000080f0fa0200000000a04f9b15
-00000000401f0000000000000d000000220000000d0000000e00000025000000
-1600000049000000020100000320a10700000000010000007a01000000000000
-00000000266a24aa21a9ed000000000000000000000000000000000000000000
-00000000000000000000000005000000020100001100000002010000aaaaaaaa
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbb
-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbab948491
-071265ad552351d0ad625745668da54b017201000000000000000000
+00000000401f0000010000000d000000220000000d0000007a01000021000000
+1600000045000000020100000320a107000000000000000000000000266a24aa
+21a9ed0000000000000000000000000000000000000000000000000000000000
+0000000005000000020100001100000002010000aaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745
+668da54b017201000000000000000000
 ```
 
 ### Deconstructed Word-by-Word Breakdown
 
 | Word | Bytes | 64-bit Hex (LE) | Byte Sequence | Annotation |
 |:---:|:---:|:---|:---|:---|
-| Prefix | -4..-1 | `0x00000138` | `00 00 01 38` | **Transport Frame Length Prefix** (Big-Endian `312` bytes) |
-| Word  0 |   0..  7 | `0x0000002600000000` | `00 00 00 00 26 00 00 00` | **Stream Header**: Single segment, `seg0_words = 38` (0x26) |
+| Prefix | -4..-1 | `0x00000130` | `00 00 01 30` | **Transport Frame Length Prefix** (Big-Endian `304` bytes) |
+| Word  0 |   0..  7 | `0x0000002500000000` | `00 00 00 00 25 00 00 00` | **Stream Header**: Single segment, `seg0_words = 37` (0x25) |
 | Word  1 |   8.. 15 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **Root Struct Pointer**: points to `StratumMessage` (data=1, ptr=1, offset=0) |
 | Word  2 |  16.. 23 | `0x0000000000000002` | `02 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `2` (`miningJob`) |
 | Word  3 |  24.. 31 | `0x0004000900000000` | `00 00 00 00 09 00 04 00` | **StratumMessage Struct Pointer**: points to `MiningJob` struct (data=9, ptr=4, offset=0) |
@@ -130,67 +130,67 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbab948491
 | Word  9 |  72.. 79 | `0x00000000159b4fa0` | `a0 4f 9b 15 00 00 00 00` | **MiningJob Data Word 5**: `totalRewardSats = 362500000` (uint64, 3.625 BTC = 3.125 BTC subsidy + 0.5 BTC fees) |
 | Word 10 |  80.. 87 | `0x0000000002faf080` | `80 f0 fa 02 00 00 00 00` | **MiningJob Data Word 6**: `feesSats = 50000000` (uint64, 0.5 BTC) |
 | Word 11 |  88.. 95 | `0x00000000159b4fa0` | `a0 4f 9b 15 00 00 00 00` | **MiningJob Data Word 7**: `unallocatedRewardSats = 362500000` (uint64, 3.625 BTC) |
-| Word 12 |  96..103 | `0x0000000000001f40` | `40 1f 00 00 00 00 00 00` | **MiningJob Data Word 8**: `coinbaseWeightBudget = 8000` (uint32, LE), reserved/padding (uint32 = 0) |
+| Word 12 |  96..103 | `0x0000000100001f40` | `40 1f 00 00 01 00 00 00` | **MiningJob Data Word 8**: `coinbaseWeightBudget = 8000` (uint32, LE), `templateVoutCount = 1` (uint16, LE), reserved/padding (uint16 = 0) |
 | Word 13 | 104..111 | `0x000000220000000d` | `0d 00 00 00 22 00 00 00` | **scriptSigHead Pointer**: List(1-byte, Data, len=4), points to Word 17 |
-| Word 14 | 112..119 | `0x0000000e0000000d` | `0d 00 00 00 0e 00 00 00` | **requiredOutputs Pointer**: List(POINTER=6, count=1), points to Word 18 |
-| Word 15 | 120..127 | `0x0000001600000025` | `25 00 00 00 16 00 00 00` | **merklePath Pointer**: List(POINTER=6, count=2), points to Word 25 |
-| Word 16 | 128..135 | `0x0000010200000049` | `49 00 00 00 02 01 00 00` | **prevHash Pointer**: List(1-byte, Data, len=32), points to Word 35 |
+| Word 14 | 112..119 | `0x0000017a0000000d` | `0d 00 00 00 7a 01 00 00` | **templateVouts Pointer**: List(1-byte, Data, len=47), points to Word 18 |
+| Word 15 | 120..127 | `0x0000001600000021` | `21 00 00 00 16 00 00 00` | **merklePath Pointer**: List(POINTER=6, count=2), points to Word 24 |
+| Word 16 | 128..135 | `0x0000010200000045` | `45 00 00 00 02 01 00 00` | **prevHash Pointer**: List(1-byte, Data, len=32), points to Word 34 |
 | Word 17 | 136..143 | `0x0000000007a12003` | `03 20 a1 07 00 00 00 00` | **scriptSigHead Data**: `0x03 0x20 0xa1 0x07` (BIP 34 height 840000 push) |
-| Word 18 | 144..151 | `0x0000017a00000001` | `01 00 00 00 7a 01 00 00` | **requiredOutputs[0] Pointer**: points to output 0 TxOut (Word 20, len=47) |
-| Word 19 | 152..159 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **requiredOutputs[0] TxOut**: 0 satoshis + SegWit commitment OP_RETURN... |
-| Word 20 | 160..167 | `0x00eda921aa246a26` | `26 6a 24 aa 21 a9 ed 00` |  |
-| Word 21 | 168..175 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` |  |
-| Word 22 | 176..183 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` |  |
-| Word 23 | 184..191 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` |  |
-| Word 24 | 192..199 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` |  |
-| Word 25 | 200..207 | `0x0000010200000005` | `05 00 00 00 02 01 00 00` | **merklePath[0] Pointer**: points to branch 0 (Word 27, len=32) |
-| Word 26 | 208..215 | `0x0000010200000011` | `11 00 00 00 02 01 00 00` | **merklePath[1] Pointer**: points to branch 1 (Word 31, len=32) |
-| Word 27 | 216..223 | `0xaaaaaaaaaaaaaaaa` | `aa aa aa aa aa aa aa aa` | **merklePath[0] Hash (bytes 0..7)** |
-| Word 28 | 224..231 | `0xaaaaaaaaaaaaaaaa` | `aa aa aa aa aa aa aa aa` | **merklePath[0] Hash (bytes 8..15)** |
-| Word 29 | 232..239 | `0xaaaaaaaaaaaaaaaa` | `aa aa aa aa aa aa aa aa` | **merklePath[0] Hash (bytes 16..23)** |
-| Word 30 | 240..247 | `0xaaaaaaaaaaaaaaaa` | `aa aa aa aa aa aa aa aa` | **merklePath[0] Hash (bytes 24..31)** |
-| Word 31 | 248..255 | `0xbbbbbbbbbbbbbbbb` | `bb bb bb bb bb bb bb bb` | **merklePath[1] Hash (bytes 0..7)** |
-| Word 32 | 256..263 | `0xbbbbbbbbbbbbbbbb` | `bb bb bb bb bb bb bb bb` | **merklePath[1] Hash (bytes 8..15)** |
-| Word 33 | 264..271 | `0xbbbbbbbbbbbbbbbb` | `bb bb bb bb bb bb bb bb` | **merklePath[1] Hash (bytes 16..23)** |
-| Word 34 | 272..279 | `0xbbbbbbbbbbbbbbbb` | `bb bb bb bb bb bb bb bb` | **merklePath[1] Hash (bytes 24..31)** |
-| Word 35 | 280..287 | `0xad651207918494ab` | `ab 94 84 91 07 12 65 ad` | **prevHash Data (bytes 0..7)** |
-| Word 36 | 288..295 | `0x455762add0512355` | `55 23 51 d0 ad 62 57 45` | **prevHash Data (bytes 8..15)** |
-| Word 37 | 296..303 | `0x000172014ba58d66` | `66 8d a5 4b 01 72 01 00` | **prevHash Data (bytes 16..23)** |
-| Word 38 | 304..311 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **prevHash Data (bytes 24..31)**: trailing zeros in consensus order |
+| Word 18 | 144..151 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **templateVouts TxOut (bytes 0..7)**: 0 satoshis |
+| Word 19 | 152..159 | `0x00eda921aa246a26` | `26 6a 24 aa 21 a9 ed 00` | **templateVouts TxOut (bytes 8..15)**: `0x26` (script len=38) + SegWit commitment header `OP_RETURN 0xaa21a9ed` |
+| Word 20 | 160..167 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **templateVouts TxOut (bytes 16..23)**: 32-byte witness commitment bytes (part 1) |
+| Word 21 | 168..175 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **templateVouts TxOut (bytes 24..31)**: 32-byte witness commitment bytes (part 2) |
+| Word 22 | 176..183 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **templateVouts TxOut (bytes 32..39)**: 32-byte witness commitment bytes (part 3) |
+| Word 23 | 184..191 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **templateVouts TxOut (bytes 40..46)**: 32-byte witness commitment bytes (part 4, padded to 8 bytes) |
+| Word 24 | 192..199 | `0x0000010200000005` | `05 00 00 00 02 01 00 00` | **merklePath[0] Pointer**: points to branch 0 (Word 26, len=32) |
+| Word 25 | 200..207 | `0x0000010200000011` | `11 00 00 00 02 01 00 00` | **merklePath[1] Pointer**: points to branch 1 (Word 30, len=32) |
+| Word 26 | 208..215 | `0xaaaaaaaaaaaaaaaa` | `aa aa aa aa aa aa aa aa` | **merklePath[0] Hash (bytes 0..7)** |
+| Word 27 | 216..223 | `0xaaaaaaaaaaaaaaaa` | `aa aa aa aa aa aa aa aa` | **merklePath[0] Hash (bytes 8..15)** |
+| Word 28 | 224..231 | `0xaaaaaaaaaaaaaaaa` | `aa aa aa aa aa aa aa aa` | **merklePath[0] Hash (bytes 16..23)** |
+| Word 29 | 232..239 | `0xaaaaaaaaaaaaaaaa` | `aa aa aa aa aa aa aa aa` | **merklePath[0] Hash (bytes 24..31)** |
+| Word 30 | 240..247 | `0xbbbbbbbbbbbbbbbb` | `bb bb bb bb bb bb bb bb` | **merklePath[1] Hash (bytes 0..7)** |
+| Word 31 | 248..255 | `0xbbbbbbbbbbbbbbbb` | `bb bb bb bb bb bb bb bb` | **merklePath[1] Hash (bytes 8..15)** |
+| Word 32 | 256..263 | `0xbbbbbbbbbbbbbbbb` | `bb bb bb bb bb bb bb bb` | **merklePath[1] Hash (bytes 16..23)** |
+| Word 33 | 264..271 | `0xbbbbbbbbbbbbbbbb` | `bb bb bb bb bb bb bb bb` | **merklePath[1] Hash (bytes 24..31)** |
+| Word 34 | 272..279 | `0xad651207918494ab` | `ab 94 84 91 07 12 65 ad` | **prevHash Data (bytes 0..7)** |
+| Word 35 | 280..287 | `0x455762add0512355` | `55 23 51 d0 ad 62 57 45` | **prevHash Data (bytes 8..15)** |
+| Word 36 | 288..295 | `0x000172014ba58d66` | `66 8d a5 4b 01 72 01 00` | **prevHash Data (bytes 16..23)** |
+| Word 37 | 296..303 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **prevHash Data (bytes 24..31)**: trailing zeros in consensus order |
 
 ---
-## 4. SubmitShare (Delegated Mode - Empty payoutOutputs)
+## 4. SubmitShare (Delegated Mode - Empty minerVouts)
 
-- **Payload Size**: 80 bytes (10 words)
-- **4-Byte BE Length Prefix**: `0x00000050` (`00000050`)
-- **Total Framed Wire Size**: 84 bytes
+- **Payload Size**: 88 bytes (11 words)
+- **4-Byte BE Length Prefix**: `0x00000058` (`00000058`)
+- **Total Framed Wire Size**: 92 bytes
 
 ### Full Framed Wire Hex
 
 ```hex
-0000005000000000090000000000000001000100030000000000000000000000
-03000200530000007856341265000000000000000af153650020002005000000
-2200000005000000060000000102030400000000
+00000058000000000a0000000000000001000100030000000000000000000000
+04000200530000007856341265000000000000000af153650020002000000000
+00000000050000002200000000000000000000000102030400000000
 ```
 
 ### Deconstructed Word-by-Word Breakdown
 
 | Word | Bytes | 64-bit Hex (LE) | Byte Sequence | Annotation |
 |:---:|:---:|:---|:---|:---|
-| Prefix | -4..-1 | `0x00000050` | `00 00 00 50` | **Transport Frame Length Prefix** (Big-Endian `80` bytes) |
-| Word  0 |   0..  7 | `0x0000000900000000` | `00 00 00 00 09 00 00 00` | **Stream Header**: Single segment, `seg0_words = 9` (0x09) |
+| Prefix | -4..-1 | `0x00000058` | `00 00 00 58` | **Transport Frame Length Prefix** (Big-Endian `88` bytes) |
+| Word  0 |   0..  7 | `0x0000000a00000000` | `00 00 00 00 0a 00 00 00` | **Stream Header**: Single segment, `seg0_words = 10` (0x0a) |
 | Word  1 |   8.. 15 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **Root Struct Pointer**: points to `StratumMessage` (data=1, ptr=1, offset=0) |
 | Word  2 |  16.. 23 | `0x0000000000000003` | `03 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `3` (`submitShare`) |
-| Word  3 |  24.. 31 | `0x0002000300000000` | `00 00 00 00 03 00 02 00` | **StratumMessage Struct Pointer**: points to `SubmitShare` struct (data=3, ptr=2, offset=0) |
+| Word  3 |  24.. 31 | `0x0002000400000000` | `00 00 00 00 04 00 02 00` | **StratumMessage Struct Pointer**: points to `SubmitShare` struct (data=4, ptr=2, offset=0) |
 | Word  4 |  32.. 39 | `0x1234567800000053` | `53 00 00 00 78 56 34 12` | **SubmitShare Data Word 0**: `shareId = 83` (bytes 0..3), `nonce = 0x12345678` (bytes 4..7) |
 | Word  5 |  40.. 47 | `0x0000000000000065` | `65 00 00 00 00 00 00 00` | **SubmitShare Data Word 1**: `jobId = 101` (uint64) |
 | Word  6 |  48.. 55 | `0x200020006553f10a` | `0a f1 53 65 00 20 00 20` | **SubmitShare Data Word 2**: `ntime = 1700000010` (bytes 0..3), `version = 0x20002000` (bytes 4..7) |
-| Word  7 |  56.. 63 | `0x0000002200000005` | `05 00 00 00 22 00 00 00` | **scriptSigTail Pointer**: List(1-byte, Data, len=4), offset=1 (Word 9) |
-| Word  8 |  64.. 71 | `0x0000000600000005` | `05 00 00 00 06 00 00 00` | **payoutOutputs Pointer**: Empty list (`count=0`, element size POINTER=6) |
-| Word  9 |  72.. 79 | `0x0000000004030201` | `01 02 03 04 00 00 00 00` | **scriptSigTail Data**: `0x01, 0x02, 0x03, 0x04` padded to 8 bytes |
+| Word  7 |  56.. 63 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **SubmitShare Data Word 3**: `minerVoutCount = 0` (bytes 0..1), padding (bytes 2..7) |
+| Word  8 |  64.. 71 | `0x0000002200000005` | `05 00 00 00 22 00 00 00` | **scriptSigTail Pointer**: List(1-byte, Data, len=4), offset=1 (Word 10) |
+| Word  9 |  72.. 79 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **minerVouts Pointer**: Null pointer (omitted when `minerVoutCount == 0`) |
+| Word 10 |  80.. 87 | `0x0000000004030201` | `01 02 03 04 00 00 00 00` | **scriptSigTail Data**: `0x01, 0x02, 0x03, 0x04` padded to 8 bytes |
 
 ---
-## 5. SubmitShare (Decentralized / Solo Mode - With Payout Output)
+## 5. SubmitShare (Decentralized / Solo Mode - With minerVouts)
 
 - **Payload Size**: 128 bytes (16 words)
 - **4-Byte BE Length Prefix**: `0x00000080` (`00000080`)
@@ -200,8 +200,8 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbab948491
 
 ```hex
 00000080000000000f0000000000000001000100030000000000000000000000
-03000200540000007956341265000000000000000af153650020002005000000
-22000000050000000e00000001020304000000000100000012010000205fa012
+04000200540000007956341265000000000000000af153650020002001000000
+00000000050000002200000005000000120100000102030400000000205fa012
 000000001976a914111111111111111111111111111111111111111188ac0000
 00000000
 ```
@@ -214,19 +214,19 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbab948491
 | Word  0 |   0..  7 | `0x0000000f00000000` | `00 00 00 00 0f 00 00 00` | **Stream Header**: Single segment, `seg0_words = 15` (0x0f) |
 | Word  1 |   8.. 15 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **Root Struct Pointer**: points to `StratumMessage` (data=1, ptr=1, offset=0) |
 | Word  2 |  16.. 23 | `0x0000000000000003` | `03 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `3` (`submitShare`) |
-| Word  3 |  24.. 31 | `0x0002000300000000` | `00 00 00 00 03 00 02 00` | **StratumMessage Struct Pointer**: points to `SubmitShare` struct (data=3, ptr=2, offset=0) |
+| Word  3 |  24.. 31 | `0x0002000400000000` | `00 00 00 00 04 00 02 00` | **StratumMessage Struct Pointer**: points to `SubmitShare` struct (data=4, ptr=2, offset=0) |
 | Word  4 |  32.. 39 | `0x1234567900000054` | `54 00 00 00 79 56 34 12` | **SubmitShare Data Word 0**: `shareId = 84` (bytes 0..3), `nonce = 0x12345679` (bytes 4..7) |
 | Word  5 |  40.. 47 | `0x0000000000000065` | `65 00 00 00 00 00 00 00` | **SubmitShare Data Word 1**: `jobId = 101` (uint64) |
 | Word  6 |  48.. 55 | `0x200020006553f10a` | `0a f1 53 65 00 20 00 20` | **SubmitShare Data Word 2**: `ntime = 1700000010` (bytes 0..3), `version = 0x20002000` (bytes 4..7) |
-| Word  7 |  56.. 63 | `0x0000002200000005` | `05 00 00 00 22 00 00 00` | **scriptSigTail Pointer**: List(1-byte, Data, len=4), offset=1 (Word 9) |
-| Word  8 |  64.. 71 | `0x0000000e00000005` | `05 00 00 00 0e 00 00 00` | **payoutOutputs Pointer**: List(POINTER=6, count=1), offset=1 (Word 10) |
-| Word  9 |  72.. 79 | `0x0000000004030201` | `01 02 03 04 00 00 00 00` | **scriptSigTail Data**: `0x01, 0x02, 0x03, 0x04` padded to 8 bytes |
-| Word 10 |  80.. 87 | `0x0000011200000001` | `01 00 00 00 12 01 00 00` | **payoutOutputs[0] Pointer**: List(1-byte, Data, len=34), offset=0 (Word 11) |
-| Word 11 |  88.. 95 | `0x0000000012a05f20` | `20 5f a0 12 00 00 00 00` | **payoutOutputs[0] TxOut (bytes 0..7)**: `312500000 sats` (0x12a05f20 in LE) |
-| Word 12 |  96..103 | `0x1111111114a97619` | `19 76 a9 14 11 11 11 11` | **payoutOutputs[0] TxOut (bytes 8..15)**: `0x19` (script len=25) + `0x76a914` (OP_DUP OP_HASH160 20B) |
-| Word 13 | 104..111 | `0x1111111111111111` | `11 11 11 11 11 11 11 11` | **payoutOutputs[0] TxOut (bytes 16..23)**: 20-byte pubkey hash bytes |
-| Word 14 | 112..119 | `0x1111111111111111` | `11 11 11 11 11 11 11 11` | **payoutOutputs[0] TxOut (bytes 24..31)**: 20-byte pubkey hash bytes |
-| Word 15 | 120..127 | `0x000000000000ac88` | `88 ac 00 00 00 00 00 00` | **payoutOutputs[0] TxOut (bytes 32..33)**: `0x88ac` (OP_EQUALVERIFY OP_CHECKSIG) padded with zeroes |
+| Word  7 |  56.. 63 | `0x0000000000000001` | `01 00 00 00 00 00 00 00` | **SubmitShare Data Word 3**: `minerVoutCount = 1` (bytes 0..1), padding (bytes 2..7) |
+| Word  8 |  64.. 71 | `0x0000002200000005` | `05 00 00 00 22 00 00 00` | **scriptSigTail Pointer**: List(1-byte, Data, len=4), offset=1 (Word 10) |
+| Word  9 |  72.. 79 | `0x0000011200000005` | `05 00 00 00 12 01 00 00` | **minerVouts Pointer**: List(1-byte, Data, len=34), offset=1 (Word 11) |
+| Word 10 |  80.. 87 | `0x0000000004030201` | `01 02 03 04 00 00 00 00` | **scriptSigTail Data**: `0x01, 0x02, 0x03, 0x04` padded to 8 bytes |
+| Word 11 |  88.. 95 | `0x0000000012a05f20` | `20 5f a0 12 00 00 00 00` | **minerVouts TxOut (bytes 0..7)**: `312500000 sats` (0x12a05f20 in LE) |
+| Word 12 |  96..103 | `0x1111111114a97619` | `19 76 a9 14 11 11 11 11` | **minerVouts TxOut (bytes 8..15)**: `0x19` (script len=25) + `0x76a914` (OP_DUP OP_HASH160 20B) |
+| Word 13 | 104..111 | `0x1111111111111111` | `11 11 11 11 11 11 11 11` | **minerVouts TxOut (bytes 16..23)**: 20-byte pubkey hash bytes |
+| Word 14 | 112..119 | `0x1111111111111111` | `11 11 11 11 11 11 11 11` | **minerVouts TxOut (bytes 24..31)**: 20-byte pubkey hash bytes |
+| Word 15 | 120..127 | `0x000000000000ac88` | `88 ac 00 00 00 00 00 00` | **minerVouts TxOut (bytes 32..33)**: `0x88ac` (OP_EQUALVERIFY OP_CHECKSIG) padded with zeroes |
 
 ---
 ## 6. ShareResponse
