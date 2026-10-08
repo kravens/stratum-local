@@ -28,7 +28,7 @@ void test_mining_job_wire_size_and_mtu() {
     job.setHeight(840000);
     job.setTxCount(3482);
     job.setFeesSats(50000000);
-    job.setMaxCoinbaseWeight(8000);
+    job.setCoinbaseWeightBudget(7400);
 
     // 14 Merkle branches (supporting 16,384 transactions)
     auto merkle_path = job.initMerklePath(14);
@@ -77,7 +77,7 @@ void test_mining_job_wire_size_and_mtu() {
     assert(read_job.getHeight() == 840000);
     assert(read_job.getTxCount() == 3482);
     assert(read_job.getFeesSats() == 50000000);
-    assert(read_job.getMaxCoinbaseWeight() == 8000);
+    assert(read_job.getCoinbaseWeightBudget() == 7400);
     assert(read_job.getTotalRewardSats() == 312500000ULL + 50000000ULL);
     assert(read_job.getUnallocatedRewardSats() == 312500000ULL + 50000000ULL);
     assert(read_job.getMerklePath().size() == 14);

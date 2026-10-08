@@ -389,6 +389,21 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
                 job.height = h;
             }
         }
+
+        // Compute base template coinbase weight and calculate remaining weight budget
+        auto base_cb = stratum_local::assemble_legacy_coinbase(
+            job.script_sig_head,
+            {},
+            {},
+            {},
+            job.required_outputs,
+            job.coinbase_sequence,
+            job.coinbase_lock_time
+        );
+        // Include conservative headroom for worker scriptSigBody (16 bytes = 64 WU)
+        size_t base_weight = stratum_local::compute_coinbase_weight(base_cb.size() + 16, job.witness_reserved);
+        uint32_t total_max_weight = (m_block_reserved_weight > 0) ? m_block_reserved_weight : 8000;
+        job.coinbase_weight_budget = (total_max_weight > base_weight) ? static_cast<uint32_t>(total_max_weight - base_weight) : 0;
     }
 
     // 3. Extract Merkle Path

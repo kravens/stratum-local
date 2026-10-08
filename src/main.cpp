@@ -91,7 +91,7 @@ std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
     mjob.setFeesSats(job.fees_sats);
     mjob.setUnallocatedRewardSats(static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0));
     mjob.setTxCount(job.tx_count);
-    mjob.setMaxCoinbaseWeight(job.max_coinbase_weight);
+    mjob.setCoinbaseWeightBudget(job.coinbase_weight_budget);
 
     auto flat = capnp::messageToFlatArray(msg);
     auto bytes = flat.asBytes();
@@ -399,7 +399,19 @@ int main(int argc, char* argv[]) {
             job.coinbase_lock_time
         );
 
-        // Coinbase Weight Ceiling Check (BIP 141 & Section 1.2)
+        // Coinbase Weight Budget Check (BIP 141 & Section 1.2)
+        size_t miner_additions_bytes = miner_tail.size();
+        for (const auto& po : payout_outputs) {
+            miner_additions_bytes += po.size();
+        }
+        size_t miner_additions_wu = miner_additions_bytes * 4;
+        uint32_t effective_budget = (job.coinbase_weight_budget > 0) ? job.coinbase_weight_budget : 4000;
+        if (miner_additions_wu > effective_budget) {
+            return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "coinbase-weight-exceeded",
+                                "additions_weight=" + std::to_string(miner_additions_wu) + " budget=" + std::to_string(effective_budget));
+        }
+
+        // Consensus Template Weight Ceiling Check (BIP 141 & Section 1.2)
         uint32_t effective_max_cb_weight = (job.max_coinbase_weight > 0) ? job.max_coinbase_weight : 8000;
         size_t cb_weight = stratum_local::compute_coinbase_weight(legacy_cb.size(), job.witness_reserved);
         if (cb_weight > effective_max_cb_weight) {
