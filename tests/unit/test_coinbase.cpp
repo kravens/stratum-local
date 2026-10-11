@@ -220,18 +220,16 @@ void test_coinbase_weight_calculation() {
     assert(weight_2500 > 8000); // Exceeds standard 8000 WU reservation
     assert(weight_2500 <= 24000); // Fits within expanded 24000 WU reservation
 
-    // 5. Zero / Default Semantics: 0 falls back to 4000 WU operational budget
-    uint32_t raw_weight_budget = 0;
-    uint32_t effective_budget = (raw_weight_budget > 0) ? raw_weight_budget : 4000;
-    assert(effective_budget == 4000);
+    // 5. Miner Additions Weight Budget Enforcement
+    uint32_t weight_budget = 4000;
     // Typical additions: 4B extranonce2 + 12B graffiti + 34B payout = 50B -> 200 WU
     size_t normal_additions_wu = 50 * 4;
-    assert(normal_additions_wu <= effective_budget);
+    assert(normal_additions_wu <= weight_budget);
     // Excessive additions: 1100B additions -> 4400 WU
     size_t excessive_additions_wu = 1100 * 4;
-    assert(excessive_additions_wu > effective_budget);
+    assert(excessive_additions_wu > weight_budget);
 
-    std::cout << "  [PASS] BIP 141 coinbase weight calculations and zero-default fallback verified." << std::endl;
+    std::cout << "  [PASS] BIP 141 coinbase weight calculations and additions budget verified." << std::endl;
 }
 
 int main() {

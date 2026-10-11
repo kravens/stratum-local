@@ -45,7 +45,7 @@ struct MiningJobData {
     size_t vtx1_offset{0};
     uint64_t total_tx_count{1};
     uint32_t max_coinbase_weight{8000};
-    uint32_t coinbase_weight_budget{4000};
+    uint32_t coinbase_weight_budget{0};
 };
 
 struct CheckBlockResult {

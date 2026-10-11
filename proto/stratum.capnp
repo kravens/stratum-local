@@ -86,7 +86,7 @@ struct MiningJob {
                                            # If > 0: miner specifies minerVouts up to this budget
     txCount               @15 :UInt32;     # Total transactions included in candidate block
     coinbaseWeightBudget  @16 :UInt32;     # Remaining BIP 141 Weight Units (WU) available for miner additions
-                                           # (Invariant: (len(scriptSigTail) + len(minerVouts)) * 4 <= coinbaseWeightBudget; 0 defaults to 4000 WU)
+                                           # (Invariant: (len(scriptSigTail) + len(minerVouts)) * 4 <= coinbaseWeightBudget)
     templateVoutCount     @17 :UInt16;     # Number of serialized TxOuts in templateVouts
 }
 

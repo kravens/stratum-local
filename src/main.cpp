@@ -417,7 +417,7 @@ int main(int argc, char* argv[]) {
         // Coinbase Weight Budget Check (BIP 141 & Section 1.2)
         size_t miner_additions_bytes = miner_tail.size() + miner_vouts.size();
         size_t miner_additions_wu = miner_additions_bytes * 4;
-        uint32_t effective_budget = (job.coinbase_weight_budget > 0) ? job.coinbase_weight_budget : 4000;
+        uint32_t effective_budget = job.coinbase_weight_budget;
         if (miner_additions_wu > effective_budget) {
             return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "coinbase-weight-exceeded",
                                 "additions_weight=" + std::to_string(miner_additions_wu) + " budget=" + std::to_string(effective_budget));

@@ -131,7 +131,6 @@ int main(int argc, char* argv[]) {
         unallocated_reward = job.getUnallocatedRewardSats();
 
         uint32_t cb_weight_budget = job.getCoinbaseWeightBudget();
-        if (cb_weight_budget == 0) cb_weight_budget = 4000;
 
         std::cout << "[MINER] Received MiningJob: job_id=" << job_id
                   << " height=" << job.getHeight()
