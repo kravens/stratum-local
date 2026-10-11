@@ -164,7 +164,7 @@ struct MiningJob {
                                            # If > 0: miner specifies minerVouts up to this budget
     txCount               @15 :UInt32;     # Total transactions included in candidate block
     coinbaseWeightBudget  @16 :UInt32;     # Remaining BIP 141 Weight Units (WU) available for miner additions
-                                           # (Invariant: (len(scriptSigTail) + len(minerVouts)) * 4 <= coinbaseWeightBudget; 0 defaults to 4000 WU)
+                                           # (Invariant: (len(scriptSigTail) + len(minerVouts)) * 4 <= coinbaseWeightBudget)
     templateVoutCount     @17 :UInt16;     # Number of serialized TxOuts in templateVouts
 }
 
@@ -228,12 +228,13 @@ To prevent inter-platform inconsistencies and byte-swapping errors, all numerica
 * **Reward Balance Invariant:** The server MUST ensure that:
   $$\text{unallocatedRewardSats} = \text{totalRewardSats} - \sum_{i} \text{templateVouts}[i].nValue$$
   Downstream miners MAY verify that $\text{totalRewardSats} \ge \text{unallocatedRewardSats}$. In delegated mode, $\text{unallocatedRewardSats} = 0$, meaning the server allocates the entire candidate reward across template outputs.
-* **Coinbase Weight Budget Invariant:** The server constructs a base coinbase transaction from the template (including inputs, `scriptSigHead`, `templateVouts`, sequence, locktime, and witness commitment). The server transmits `MiningJob.coinbaseWeightBudget`: the remaining BIP 141 Weight Units (WU) available for miner-supplied coinbase additions (`scriptSigTail` and optional `minerVouts`).
+* **Coinbase Weight Budget Invariant:** The server constructs a base coinbase transaction from the template (including inputs, `scriptSigHead`, `templateVouts`, sequence, locktime, and witness commitment). The server calculates and transmits `MiningJob.coinbaseWeightBudget`: the exact remaining BIP 141 Weight Units (WU) available for miner-supplied coinbase additions (`scriptSigTail` and optional `minerVouts`), computed as the node's reserved coinbase weight minus the base coinbase weight already consumed by the server:
+  $$\text{coinbaseWeightBudget} = \text{blockReservedWeight} - \text{Weight}(\text{BaseCoinbaseTx})$$
 
   For any candidate coinbase transaction constructed by the downstream miner:
   $$\text{Weight}(\text{MinerAdditions}) = (\text{len}(\text{scriptSigTail}) + \text{len}(\text{minerVouts})) \times 4 \le \text{coinbaseWeightBudget}$$
 
-  **Default / Zero Semantics:** If `MiningJob.coinbaseWeightBudget` is omitted on the wire (e.g. legacy or minimalist framing with data section size $D < 9$) or explicitly set to `0`, compliant implementations MUST interpret the budget as the default operational reservation of **`4000` Weight Units (WU)** (corresponding to 1000 bytes of additions). A value of `0` MUST NOT be interpreted as a literal 0 WU limit or as disabling validation.
+  Because `coinbaseWeightBudget` is derived directly from the node's template reservation, there is no static fallback; a value of `0` indicates that no additional weight budget remains for miner additions.
 
   **Client-Side Weight Budgeting:** Autonomous and solo miners constructing custom `minerVouts` or appending miner graffiti in `scriptSigTail` MUST verify that their additions satisfy $(\text{len}(\text{scriptSigTail}) + \text{len}(\text{minerVouts})) \times 4 \le \text{coinbaseWeightBudget}$ before hashing or submitting shares. If candidate additions exceed `coinbaseWeightBudget`, the client MUST NOT alter or drop payout outputs or graffiti (as dropping payouts would cause the miner to hash on burned/unallocated rewards or trigger share rejection); instead, the client MUST reject the job. This eliminates the need for embedded miners to calculate legacy transaction envelopes, perform runtime trimming, or hardcode SegWit witness overheads.
 
@@ -741,7 +742,7 @@ When operating in delegated fleet mode (`unallocatedRewardSats == 0`), an embedd
 | `feesSats` | `UInt64` | Ignore / Display | Total candidate transaction fees in satoshis; enables fee breakdown display. |
 | `unallocatedRewardSats` | `UInt64` | Verify | MUST be `0`. If `> 0`, delegated client lacks configured payout output scripts and SHOULD NOT hash. |
 | `txCount` | `UInt32` | Ignore / Display | Candidate block transaction count for OLED/dashboard displays. |
-| `coinbaseWeightBudget` | `UInt32` | Parse / Verify | Remaining BIP 141 Weight Units (WU) available for miner additions. Word 8, bytes 0..3 (`d + 64`). A value of `0` or omitted field defaults to `4000` WU. When constructing custom `minerVouts`, the client MUST ensure `(len(scriptSigTail) + len(minerVouts)) * 4 <= coinbaseWeightBudget`. |
+| `coinbaseWeightBudget` | `UInt32` | Parse / Verify | Remaining BIP 141 Weight Units (WU) available for miner additions. Word 8, bytes 0..3 (`d + 64`). A value of `0` indicates that no addition budget remains. When constructing custom `minerVouts`, the client MUST ensure `(len(scriptSigTail) + len(minerVouts)) * 4 <= coinbaseWeightBudget`. |
 
 ### B.3 Cap'n Proto Micro-Reader Outline (Informative)
 
@@ -798,7 +799,7 @@ Exact word and bit offsets are determined by the compiled schema (`stratum.capnp
 | **Word 5** | `d + 40..47` | `UInt64` | `totalRewardSats` | Total candidate block subsidy + fees (LE) |
 | **Word 6** | `d + 48..55` | `UInt64` | `feesSats` | Mempool transaction fees (LE) |
 | **Word 7** | `d + 56..63` | `UInt64` | `unallocatedRewardSats` | Unallocated payout budget in satoshis (LE) |
-| **Word 8** | `d + 64..67` | `UInt32` | `coinbaseWeightBudget` | Remaining weight budget in WU (LE, 0 = 4000 WU) |
+| **Word 8** | `d + 64..67` | `UInt32` | `coinbaseWeightBudget` | Remaining weight budget in WU (LE) |
 | | `d + 68..69` | `UInt16` | `templateVoutCount` | Number of serialized TxOut records in `templateVouts` (LE) |
 | | `d + 70..71` | `UInt16` | *(Reserved)* | Zero-initialized padding |
 | **Word 9** | `ptr + 0` | `Data` | `scriptSigHead` | Pointer to BIP 34 height push + graffiti |
@@ -810,8 +811,7 @@ Exact word and bit offsets are determined by the compiled schema (`stratum.capnp
 * **Decoder Guidelines for Dynamic Pointers & Defaults:**
   - The pointer section base is dynamically calculated as:
     $$\text{ptr\_base} = \text{struct\_idx} + \text{data\_words}$$
-  - Decoders MUST read `coinbaseWeightBudget` at `d + 64` when `data_words >= 9`.
-  - If `data_words < 9` (e.g. legacy emitters with 8 data words) or if the decoded value is `0`, decoders MUST treat the budget as `4000` WU.
+  - Decoders MUST read `coinbaseWeightBudget` at `d + 64` when `data_words >= 9` (defaulting to `0` when omitted).
   - Decoders read `templateVoutCount` at `d + 68` when `data_words >= 9`.
 * **Pointer Fields:** References to variable-length elements (e.g., `prevHash`, `scriptSigHead`, `merklePath`, `templateVouts`) reside in the struct's pointer section. A pointer at word index $W$ targeting offset $A$ resolves to:
   $$\text{target\_word} = W + 1 + A$$
