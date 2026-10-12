@@ -24,7 +24,7 @@ This specification defines **Stratum Local**, a transport-agnostic binary mining
 
 Stratum Local separates message serialization from transport framing:
 * **Message Layer:** All messages use unpacked Cap'n Proto binary serialization (`stratum.capnp`), decoupled from Bitcoin Core's internal node IPC.
-* **Transport Bindings:** Direct Framed TCP (`stratum-local://`, `stratum-local+tls://`) on ports `8336` / `8337` is the normative default, with an optional farm multicast binding (`stratum-local+mcast://`) specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
+* **Transport Bindings:** Direct Framed TCP (`stratum-local://`, `stratum-local+tls://`) on ports `3332` / `4332` is the normative default, with an optional farm multicast binding (`stratum-local+mcast://`) specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
 
 Stratum Local specifies:
 1. **Autonomous and Delegated Modes:** Work distribution supports custom miner payouts, scriptSig tagging, and soft-fork version signaling, alongside delegated operation where devices require no local payout configuration.
@@ -270,7 +270,7 @@ sequenceDiagram
     participant S as Mining Daemon (Server)
     participant N as Bitcoin Core (Node)
 
-    Note over M,S: 1. TCP Connection (Default Port 8336)
+    Note over M,S: 1. TCP Connection (Default Port 3332)
     M->>S: RegisterRequest(userIdentity, userAgent, nominalHashRate)
     S-->>M: RegisterResponse(status=accepted, serverAgent, networkMagic, initialTarget, scriptSigBody)
 
@@ -570,7 +570,7 @@ Stratum Local enables pools and intermediary proxies to inject coordination fee 
 
 ### 8. Transport Layer
 
-Stratum Local strictly decouples application-layer message serialization from network transport framing. Direct Framed TCP (`stratum-local://`) on port `8336` is the normative default transport for mining hardware and mining daemons.
+Stratum Local strictly decouples application-layer message serialization from network transport framing. Direct Framed TCP (`stratum-local://`) on port `3332` is the normative default transport for mining hardware and mining daemons.
 
 Full framing profiles and network bindings—including Direct Framed TCP and UDP Multicast for high-density mining farms—are specified in [Appendix A: Transport Bindings & Network Framing](#appendix-a-transport-bindings-network-framing).
 
@@ -603,7 +603,7 @@ Stratum Local defines its own schema (`stratum.capnp`) rather than exposing Bitc
 Transmitting template updates sequentially over large numbers of unicast TCP connections introduces propagation delay during chain tip updates. Multicasting `MiningJob` datagrams delivers templates to farm subnets simultaneously, minimizing stale work.
 
 ### 4. Public Network Operation
-While optimized for local networks and mining daemons, Stratum Local MAY be used across public networks by encapsulating connections in TLS (`stratum-local+tls://`) on port `8337`, providing confidentiality and authentication without protocol-level changes.
+While optimized for local networks and mining daemons, Stratum Local MAY be used across public networks by encapsulating connections in TLS (`stratum-local+tls://`) on port `4332`, providing confidentiality and authentication without protocol-level changes.
 
 ---
 
@@ -634,7 +634,7 @@ Normative wire test vectors for all protocol messages (including 4-byte BE lengt
 
 ## Security Considerations
 
-1. **Local Network Scope & WAN Security:** Cleartext framed TCP (`stratum-local://`) and UDP Multicast (`stratum-local+mcast://`) are intended strictly for trusted local area networks. For wide-area or internet routing, TLS encryption (TLS-encapsulated TCP `stratum-local+tls://` on port `8337`) MUST be enforced.
+1. **Local Network Scope & WAN Security:** Cleartext framed TCP (`stratum-local://`) and UDP Multicast (`stratum-local+mcast://`) are intended strictly for trusted local area networks. For wide-area or internet routing, TLS encryption (TLS-encapsulated TCP `stratum-local+tls://` on port `4332`) MUST be enforced.
 2. **Denial-of-Service Limits:** Servers SHOULD enforce a maximum frame size of 64 KiB to prevent malicious clients from exhausting server memory.
 3. **Reward Bounds:** Servers MUST verify that $\sum \text{minerVouts} \le \text{unallocatedRewardSats}$. Submissions exceeding available reward satoshis MUST be rejected with `ShareStatus.invalidCoinbase`.
 4. **Coinbase Weight Ceiling & Budgeting:** Servers MUST enforce that candidate coinbases do not exceed the template weight reservation (`MiningJob.coinbaseWeightBudget`). Submissions that violate the weight ceiling MUST be rejected locally with `ShareStatus.invalidCoinbase` (`reason = "coinbase-weight-exceeded"`) to prevent submitting oversized blocks that violate consensus weight limits (`bad-blk-weight`).
@@ -654,9 +654,9 @@ Mining endpoints and hardware configurations MUST use the following canonical UR
 
 | URI Scheme | Transport Protocol | Default Port | Description |
 | :--- | :--- | :--- | :--- |
-| `stratum-local://[user@]host[:port]` | Direct Framed TCP (Default) | `8336` | Cleartext framed TCP for trusted local area networks. |
-| `stratum-local+tls://[user@]host[:port]` | Direct Framed TCP (TLS) | `8337` | TLS-encapsulated framed TCP for wide-area routing (`stratum-local+tcps://` accepted as alias). |
-| `stratum-local+mcast://group_ip[:port]` | UDP Multicast | `8336` | One-way candidate job distribution across local farm subnets. |
+| `stratum-local://[user@]host[:port]` | Direct Framed TCP (Default) | `3332` | Cleartext framed TCP for trusted local area networks. |
+| `stratum-local+tls://[user@]host[:port]` | Direct Framed TCP (TLS) | `4332` | TLS-encapsulated framed TCP for wide-area routing (`stratum-local+tcps://` accepted as alias). |
+| `stratum-local+mcast://group_ip[:port]` | UDP Multicast | `3332` | One-way candidate job distribution across local farm subnets. |
 
 If the port is omitted from the URI, the client MUST assume the default port specified in the table above.
 
@@ -664,7 +664,7 @@ If the port is omitted from the URI, the client MUST assume the default port spe
 
 Direct Framed TCP is the primary transport for Stratum Local, optimized for resource-constrained microcontrollers, ASIC control boards, and local mining daemons:
 
-* **Default Ports:** `8336` (cleartext on local area networks); `8337` (TLS-encapsulated TCP).
+* **Default Ports:** `3332` (cleartext on local area networks); `4332` (TLS-encapsulated TCP).
 * **Framing:** Every message is framed with a **4-byte big-endian length prefix** (standard network byte order) denoting the byte length $L$ of the payload:
   ```
   [4 bytes: Message Length L (Big-Endian UInt32)] [L bytes: Unpacked Cap'n Proto StratumMessage]
@@ -672,7 +672,7 @@ Direct Framed TCP is the primary transport for Stratum Local, optimized for reso
 * **Serialization:** The payload MUST be serialized as an **unpacked** Cap'n Proto message stream (segment table followed by 64-bit aligned segment words). Unpacked serialization allows microcontrollers to parse fields directly from the receive buffer without decompression or dynamic heap allocations.
 * **Keepalives:** Implementations SHOULD enable TCP keepalives (`SO_KEEPALIVE`). On embedded platforms using lwIP (e.g., ESP32), socket options for idle intervals (`TCP_KEEPIDLE = 60`, `TCP_KEEPINTVL = 10`, `TCP_KEEPCNT = 3`) SHOULD be configured to maintain connections through NAT gateways.
 * **Connection Lifecycle:** 
-  1. The client establishes a TCP socket connection to the server on port `8336` (or `8337` with TLS).
+  1. The client establishes a TCP socket connection to the server on port `3332` (or `4332` with TLS).
   2. The client transmits a framed `RegisterRequest`.
   3. The server responds with a framed `RegisterResponse`.
   4. Work distribution (`MiningJob`), share submission (`SubmitShare`), feedback (`ShareResponse`), and difficulty adjustments (`SetTarget`) are multiplexed over the established bidirectional TCP connection using length-prefixed frames.
@@ -681,7 +681,7 @@ Direct Framed TCP is the primary transport for Stratum Local, optimized for reso
 
 On local networks with many workers, servers MAY broadcast `MiningJob` messages over UDP multicast as a single transmission to all receivers on the subnet:
 
-* **Multicast Group:** Administratively scoped IPv4 multicast (RFC 2365, e.g., `239.255.83.36:8336`) or IPv6 site-local multicast (e.g., `ff05::8336`).
+* **Multicast Group:** Administratively scoped IPv4 multicast (RFC 2365, e.g., `239.255.33.32:3332`) or IPv6 site-local multicast (e.g., `ff05::3332`).
 * **Datagram Framing:** Each UDP datagram encapsulates exactly one **unpacked** Cap'n Proto `StratumMessage` envelope containing a `MiningJob`. The message MUST fit within a single unfragmented Ethernet MTU (1,500 bytes). No length prefix is required as UDP preserves datagram boundaries natively.
 * **Unicast Operations:** Handshake registration (`RegisterRequest` / `RegisterResponse`), share submissions (`SubmitShare`), feedback (`ShareResponse`), and difficulty adjustments (`SetTarget`) remain on the bidirectional unicast TCP connection (`stratum-local://`).
 * **Dual Unicast Stream & Loss Resilience:** Because UDP multicast is unacknowledged and subject to packet loss, servers broadcasting jobs over UDP multicast MUST concurrently transmit candidate `MiningJob` messages over each connected worker's unicast TCP stream. The unicast TCP stream serves as an authoritative, reliable fallback.
