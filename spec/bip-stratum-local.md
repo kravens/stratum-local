@@ -247,41 +247,23 @@ To prevent inter-platform inconsistencies and byte-swapping errors, all numerica
 
 ### 2. Protocol Operations & Lifecycle
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant M as Miner (Client)
-    participant S as Mining Daemon (Server)
-    participant N as Bitcoin Core (Node)
-
-    Note over M,S: 1. TCP Connection (Default Port 3332)
-    M->>S: RegisterRequest
-    S-->>M: RegisterResponse(accepted, scriptSigBody, initialTarget)
-
-    Note over S,N: 2. Template Streaming
-    N->>S: IPC waitNext() -> New Block Template
-
-    Note over M,S: 3. Work Distribution (Identical Across Workers)
-    S->>M: MiningJob(jobId)
-
-    Note over M: 4. Proof-of-Work Search
-    Note over M: Construct candidate coinbase & roll scriptSigTail / nonce
-
-    Note over M,S: 5. Share Submission
-    M->>S: SubmitShare(shareId, jobId)
-
-    opt Consensus Pre-Validation (First Share per Coinbase Shape, Cached Thereafter)
-        S->>N: IPC Mining.checkBlock(checkPow=false)
-        N-->>S: Valid
-    end
-
-    alt Share Meets Network Target (nbits)
-        S->>N: IPC Mining.submitSolution()
-        N-->>S: Submitted
-        S-->>M: ShareResponse(accepted, blockFound=true)
-    else Standard Share
-        S-->>M: ShareResponse(accepted, blockFound=false)
-    end
+```
+Miner (Client)                Mining Daemon (Server)           Bitcoin Core (Node)
+      |                                 |                               |
+      |--- 1. RegisterRequest --------->|                               |
+      |<-- 2. RegisterResponse ---------|                               |
+      |       (scriptSigBody, target)   |                               |
+      |                                 |<-- waitNext() (New Template) -|
+      |<-- 3. MiningJob (jobId) --------|                               |
+      |                                 |                               |
+      |    [Hash & roll scriptSigTail]  |                               |
+      |                                 |                               |
+      |--- 4. SubmitShare ------------->|                               |
+      |                                 |--- checkBlock(no-PoW) ------->| (new coinbase shape)
+      |                                 |--- submitSolution() --------->| (if hash <= nbits)
+      |<-- 5. ShareResponse ------------|                               |
+      |                                 |                               |
+      |<-- 6. SetTarget (vardiff) ------|                               |
 ```
 
 #### 2.1 Registration Handshake
