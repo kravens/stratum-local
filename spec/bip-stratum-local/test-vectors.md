@@ -278,5 +278,107 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad
 | Word  7 |  56.. 63 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **target Data (bytes 16..23)** |
 | Word  8 |  64.. 71 | `0x0001000000000000` | `00 00 00 00 00 00 01 00` | **target Data (bytes 24..31)**: byte 30 = `0x01` |
 
+---
+## 8. End-to-End Coinbase, Merkle Root & Block Header Derivation
 
+This section provides end-to-end cryptographic test vectors combining the session parameters from **Test Vector 2 (`RegisterResponse`)**, the template parameters from **Test Vector 3 (`MiningJob`)**, and the solved share parameters from **Test Vector 4 (Delegated Mode)** and **Test Vector 5 (Autonomous / Solo Mode)**.
 
+### Common Session & Template Inputs
+- **`scriptSigHead` (4 bytes, from TV3)**: `0320a107` (BIP 34 height `840000`)
+- **`scriptSigBody` (3 bytes, from TV2)**: `010203`
+- **`scriptSigTail` (4 bytes, from TV4 / TV5)**: `01020304`
+- **Assembled `scriptSig` (11 bytes, `0x0b`)**: `0320a10701020301020304`
+- **`coinbaseSequence` (4 bytes LE, from TV3)**: `ffffffff` (`0xFFFFFFFF`)
+- **`coinbaseLockTime` (4 bytes LE, from TV3)**: `00000000` (`0`)
+- **`templateVouts` (47 bytes, `templateVoutCount = 1`, from TV3)**:
+  `0000000000000000266a24aa21a9ed0000000000000000000000000000000000000000000000000000000000000000`
+- **`merklePath[0]` (32 bytes, from TV3)**: `aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`
+- **`merklePath[1]` (32 bytes, from TV3)**: `bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb`
+- **Rolled `version` (4 bytes LE, from TV4 / TV5)**: `00200020` (`0x20002000`)
+- **`prevHash` (32 bytes LE, from TV3)**: `ab948491071265ad552351d0ad625745668da54b017201000000000000000000`
+- **`ntime` (4 bytes LE, from TV4 / TV5)**: `0af15365` (`1700000010` = `0x6553f10a`)
+- **`nbits` (4 bytes LE, from TV3)**: `978a0517` (`0x17058a97`)
+
+---
+
+### 8.1 Delegated Mode Derivation (TV2 + TV3 + TV4, Empty `minerVouts`)
+
+When `minerVouts` is empty (`minerVoutCount = 0`, `voutCount = 0 + 1 = 1`) and `nonce = 0x12345678` (`78563412` LE):
+
+#### 1. Candidate Legacy Coinbase Transaction (109 bytes)
+```hex
+0200000001000000000000000000000000000000000000000000000000000000
+0000000000ffffffff0b0320a10701020301020304ffffffff01000000000000
+0000266a24aa21a9ed0000000000000000000000000000000000000000000000
+00000000000000000000000000
+```
+
+| Offset | Length | Hex Bytes | Field Description |
+|:---:|:---:|:---|:---|
+| `0..3` | 4 | `02000000` | `nVersion = 2` (LE) |
+| `4` | 1 | `01` | `vinCount = 1` |
+| `5..36` | 32 | `00...00` | Coinbase `prevout.hash` (32 zero bytes) |
+| `37..40` | 4 | `ffffffff` | Coinbase `prevout.n = 0xFFFFFFFF` |
+| `41` | 1 | `0b` | `scriptSig` CompactSize length (`11` bytes) |
+| `42..52` | 11 | `0320a10701020301020304` | `scriptSigHead` (`0320a107`) $\parallel$ `scriptSigBody` (`010203`) $\parallel$ `scriptSigTail` (`01020304`) |
+| `53..56` | 4 | `ffffffff` | `coinbaseSequence = 0xFFFFFFFF` (LE) |
+| `57` | 1 | `01` | `voutCount = 1` (`minerVoutCount (0) + templateVoutCount (1)`) |
+| `58..104` | 47 | `0000000000000000266a24aa21a9ed00...00` | `templateVouts` (SegWit commitment `TxOut`) |
+| `105..108` | 4 | `00000000` | `coinbaseLockTime = 0` (LE) |
+
+#### 2. Merkle Root Folding (Internal SHA256d Byte Order)
+- **Leaf 0 (`hash0 = SHA256d(legacyCoinbaseTx)`)**:
+  `dd2464f738c7cfe9023cb7b6b6ac84078bf650aecc1612189f4c1f0f9ab14452`
+- **Branch 0 Fold (`hash1 = SHA256d(hash0 || merklePath[0])`)**:
+  `0fdf55703c0adcad225296defd9ad61f6f5da086faae5a9a960193badb72ff4c`
+- **Merkle Root (`merkleRoot = SHA256d(hash1 || merklePath[1])`)**:
+  `df1782dc17143619f97f1a829d79531d28b076b4140f1ac00811782cc8dab649`
+
+#### 3. 80-Byte Candidate Block Header & PoW Hash
+```hex
+00200020ab948491071265ad552351d0ad625745668da54b0172010000000000
+00000000df1782dc17143619f97f1a829d79531d28b076b4140f1ac00811782c
+c8dab6490af15365978a051778563412
+```
+- **`SHA256d(header)` (32 bytes, internal LE byte order)**:
+  `b843b116a63798d498f4ce8b40509b913d13d0acf92892fc5399cadc1c13e37b`
+
+---
+
+### 8.2 Autonomous / Solo Mode Derivation (TV2 + TV3 + TV5, With `minerVouts`)
+
+When `minerVouts` is populated (`minerVoutCount = 1`, `voutCount = 1 + 1 = 2`, claiming `362,500,000 sats` to P2PKH `76a91411...1188ac`) and `nonce = 0x12345679` (`79563412` LE):
+
+#### 1. Candidate Legacy Coinbase Transaction (143 bytes)
+```hex
+0200000001000000000000000000000000000000000000000000000000000000
+0000000000ffffffff0b0320a10701020301020304ffffffff02a04f9b150000
+00001976a914111111111111111111111111111111111111111188ac00000000
+00000000266a24aa21a9ed000000000000000000000000000000000000000000
+000000000000000000000000000000
+```
+
+| Offset | Length | Hex Bytes | Field Description |
+|:---:|:---:|:---|:---|
+| `0..56` | 57 | `02000000...ffffffff` | Identical version, vin, `scriptSig`, and `coinbaseSequence` as Section 8.1 |
+| `57` | 1 | `02` | `voutCount = 2` (`minerVoutCount (1) + templateVoutCount (1)`) |
+| `58..91` | 34 | `a04f9b15000000001976a91411...1188ac` | `minerVouts` (362,500,000 sats to P2PKH script, placed before `templateVouts`) |
+| `92..138` | 47 | `0000000000000000266a24aa21a9ed00...00` | `templateVouts` (SegWit commitment `TxOut`) |
+| `139..142` | 4 | `00000000` | `coinbaseLockTime = 0` (LE) |
+
+#### 2. Merkle Root Folding (Internal SHA256d Byte Order)
+- **Leaf 0 (`hash0 = SHA256d(legacyCoinbaseTx)`)**:
+  `ed1a70dc7aec2d2aff0dd030e14212e172ced83213a90f167624ab94b738909e`
+- **Branch 0 Fold (`hash1 = SHA256d(hash0 || merklePath[0])`)**:
+  `dc9cb5ab15df6fb4b14cd92ca6dbf2f7ed3303eb7b7e6472e908ca5facdf8feb`
+- **Merkle Root (`merkleRoot = SHA256d(hash1 || merklePath[1])`)**:
+  `2e045c7812b041eda873ae022cdbcdf3ac1c4d8225562fabc85bc858e2f678f1`
+
+#### 3. 80-Byte Candidate Block Header & PoW Hash
+```hex
+00200020ab948491071265ad552351d0ad625745668da54b0172010000000000
+000000002e045c7812b041eda873ae022cdbcdf3ac1c4d8225562fabc85bc858
+e2f678f10af15365978a051779563412
+```
+- **`SHA256d(header)` (32 bytes, internal LE byte order)**:
+  `33f90f997bda4bc39dc00fdf5d24049437027dca61aaf329d9453e1a39b45627`
