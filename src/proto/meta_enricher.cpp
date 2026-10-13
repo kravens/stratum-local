@@ -378,17 +378,6 @@ std::string MetaEnricher::enrichRegisterResponseJson(const stratum::capnp::Regis
 
     meta << "\"networkName\":\"" << net_name << "\"";
     meta << ",\"networkMagicHex\":\"" << magic_hex << "\"";
-
-    if (resp.hasInitialTarget()) {
-        auto target_bytes = resp.getInitialTarget();
-        if (target_bytes.size() == 32) {
-            std::array<uint8_t, 32> t_arr{};
-            memcpy(t_arr.data(), target_bytes.begin(), 32);
-            double diff = difficulty_from_target(t_arr);
-            meta << ",\"difficulty\":" << std::defaultfloat << diff;
-        }
-    }
-
     meta << "}}}";
 
     std::string enriched = baseJson.substr(0, baseJson.size() - 2);

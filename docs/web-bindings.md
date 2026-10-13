@@ -87,7 +87,7 @@ To provide human-readable representations (byte-reversed block hashes, difficult
 | `MiningJob` | `decodedOutputs` | List(Object) | Parsed array of `requiredOutputs`: `{ "type", "valueSats", "valueBtc", "address" (Bech32/Base58), "commitment" }`. |
 | `RegisterResponse` | `networkName` | String | Human-readable network name derived from `networkMagic` (e.g., `"mainnet"`, `"testnet4"`, `"signet"`, `"regtest"`). |
 | `RegisterResponse` | `networkMagicHex` | String (Hex) | Hexadecimal representation of 4-byte network magic in consensus wire order (e.g., `"0xd9b4bef9"`). |
-| `SetTarget` / `RegisterResponse` | `difficulty` | Float | Floating-point share difficulty relative to Diff-1 ($\text{diff} = \text{target}_1 / \text{target}$). |
+| `SetTarget` | `difficulty` | Float | Floating-point share difficulty relative to Diff-1 ($\text{diff} = \text{target}_1 / \text{target}$). |
 | `ShareResponse` | `statusDescription` | String | Human-readable diagnostic description of `status`. |
 | `ShareResponse` | `shareHash` | String (Hex) | Byte-reversed double-SHA256 candidate header hash achieving the share target. |
 
@@ -166,15 +166,12 @@ Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, i
     "status": "accepted",
     "serverAgent": "ready",
     "networkMagic": 3652501241,
-    "sessionId": 42,
-    "initialTarget": "0000000000000000000000000000000000000000000000000000000000000100",
     "scriptSigBody": "010203",
     "maxScriptSigLen": 100,
     "rejectReason": "",
     "_meta": {
       "networkName": "mainnet",
-      "networkMagicHex": "0xd9b4bef9",
-      "difficulty": 65536.0
+      "networkMagicHex": "0xd9b4bef9"
     }
   }
 }

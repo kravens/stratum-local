@@ -127,18 +127,12 @@ void test_enrich_register_response() {
     resp.setServerAgent("stratum-locald/0.1.0");
     resp.setNetworkMagic(0xD9B4BEF9); // Mainnet
 
-    std::array<uint8_t, 32> target = {0};
-    target[31] = 0x00;
-    target[30] = 0x01; // Diff 256.0
-    resp.setInitialTarget(capnp::Data::Reader(target.data(), target.size()));
-
     kj::String base_json = transcoder.encodeMessage(root.asReader());
     std::string enriched = enricher.enrichRegisterResponseJson(resp.asReader(), base_json.cStr());
 
     assert(enriched.find("\"_meta\":{") != std::string::npos);
     assert(enriched.find("\"networkName\":\"mainnet\"") != std::string::npos);
     assert(enriched.find("\"networkMagicHex\":\"0xd9b4bef9\"") != std::string::npos);
-    assert(enriched.find("\"difficulty\":") != std::string::npos);
 
     // Also test enrichMessage routing
     std::string enriched_msg = enricher.enrichMessage(root.asReader(), base_json.cStr());

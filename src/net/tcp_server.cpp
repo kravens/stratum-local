@@ -275,7 +275,7 @@ kj::Promise<void> StratumTcpServer::handleRegister(
                 << " agent=" << session->user_agent
                 << " initial_diff=" << format_difficulty(vardiff ? session->vardiff_state.current_difficulty : 1.0));
 
-    // Construct RegisterResponse conforming to bip-stratum-local
+    // 1. Construct RegisterResponse conforming to bip-stratum-local
     capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
     auto resp = root.initRegisterResponse();
@@ -283,26 +283,55 @@ kj::Promise<void> StratumTcpServer::handleRegister(
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
     resp.setServerAgent("stratum-locald/0.1.0");
     resp.setNetworkMagic(m_network_magic);
-    resp.setInitialTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
     resp.setScriptSigBody(capnp::Data::Reader(session->script_sig_body.data(), session->script_sig_body.size()));
     resp.setMaxScriptSigLen(100);
     resp.setRejectReason("");
 
-    auto send_resp = writeFrame(stream, msg);
+    // 2. Construct initial SetTarget frame
+    capnp::MallocMessageBuilder target_msg;
+    auto target_root = target_msg.initRoot<stratum::capnp::StratumMessage>();
+    auto set_target = target_root.initSetTarget();
+    set_target.setTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
 
-    // Deliver cached candidate template immediately upon registration
+    auto resp_words = capnp::messageToFlatArray(msg);
+    auto resp_bytes = resp_words.asBytes();
+    auto target_words = capnp::messageToFlatArray(target_msg);
+    auto target_bytes = target_words.asBytes();
+
+    // 3. Deliver cached candidate template immediately upon registration
+    // Coalesce RegisterResponse, SetTarget, and MiningJob frames into a single TCP write
     std::vector<uint8_t> current_job;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         current_job = m_current_job;
     }
+
+    size_t total_len = (4 + resp_bytes.size()) + (4 + target_bytes.size())
+                     + (current_job.empty() ? 0 : (4 + current_job.size()));
+    auto buffer = kj::heapArray<uint8_t>(total_len);
+    uint8_t* ptr = buffer.begin();
+
+    uint32_t resp_len_be = htonl(static_cast<uint32_t>(resp_bytes.size()));
+    std::memcpy(ptr, &resp_len_be, 4);
+    ptr += 4;
+    std::memcpy(ptr, resp_bytes.begin(), resp_bytes.size());
+    ptr += resp_bytes.size();
+
+    uint32_t target_len_be = htonl(static_cast<uint32_t>(target_bytes.size()));
+    std::memcpy(ptr, &target_len_be, 4);
+    ptr += 4;
+    std::memcpy(ptr, target_bytes.begin(), target_bytes.size());
+    ptr += target_bytes.size();
+
     if (!current_job.empty()) {
-        return send_resp.then([this, &stream, job = std::move(current_job)]() mutable {
-            return writeFrame(stream, job.data(), job.size());
-        });
+        uint32_t job_len_be = htonl(static_cast<uint32_t>(current_job.size()));
+        std::memcpy(ptr, &job_len_be, 4);
+        ptr += 4;
+        std::memcpy(ptr, current_job.data(), current_job.size());
     }
 
-    return send_resp;
+    auto slice = buffer.asPtr();
+    return stream.write(slice.begin(), slice.size()).attach(kj::mv(buffer));
 }
 
 kj::Promise<void> StratumTcpServer::handleSubmitShare(

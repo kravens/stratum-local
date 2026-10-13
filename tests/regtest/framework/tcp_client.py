@@ -159,22 +159,37 @@ class StratumLocalTcpClient:
             if which != "registerResponse":
                 raise ValueError(f"Expected registerResponse, got {which}")
             resp = resp_msg.registerResponse
+            status = int(resp.status.raw)
+            server_agent = str(resp.serverAgent)
+            reject_reason = str(resp.rejectReason)
+            net_magic = resp.networkMagic
+            max_ss_len = resp.maxScriptSigLen
             self.session_id = 0
             self.script_sig_body = bytes(resp.scriptSigBody)
             self.extranonce_prefix = self.script_sig_body
-            self.target = bytes(resp.initialTarget)
-            self.target_int = int.from_bytes(self.target, "little")
-            return {
-                "status": int(resp.status.raw),
-                "serverAgent": str(resp.serverAgent),
-                "reason": str(resp.rejectReason),
-                "rejectReason": str(resp.rejectReason),
-                "networkMagic": resp.networkMagic,
-                "scriptSigBody": self.script_sig_body,
-                "extranoncePrefix": self.script_sig_body,
-                "initialTarget": self.target,
-                "maxScriptSigLen": resp.maxScriptSigLen,
-            }
+
+        if status == 0:
+            with self.recv_frame() as target_msg:
+                t_which = target_msg.which()
+                if t_which != "setTarget":
+                    raise ValueError(f"Expected initial setTarget after accepted registerResponse, got {t_which}")
+                self.target = bytes(target_msg.setTarget.target)
+                self.target_int = int.from_bytes(self.target, "little")
+        else:
+            self.target = b""
+            self.target_int = 0
+
+        return {
+            "status": status,
+            "serverAgent": server_agent,
+            "reason": reject_reason,
+            "rejectReason": reject_reason,
+            "networkMagic": net_magic,
+            "scriptSigBody": self.script_sig_body,
+            "extranoncePrefix": self.script_sig_body,
+            "initialTarget": self.target,
+            "maxScriptSigLen": max_ss_len,
+        }
 
     def recv_job(self) -> Dict[str, Any]:
         with self.recv_frame() as job_msg:

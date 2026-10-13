@@ -123,10 +123,6 @@ void test_register_and_share_cycle() {
         // 1-byte assigned prefix (LEB128 for first worker: 0x01)
         uint8_t prefix[1] = {0x01};
         resp.setScriptSigBody(::capnp::Data::Reader(prefix, 1));
-        
-        std::array<uint8_t, 32> target = {0};
-        target[30] = 0x01;
-        resp.setInitialTarget(::capnp::Data::Reader(target.data(), target.size()));
         resp.setMaxScriptSigLen(100);
         resp.setRejectReason("");
 

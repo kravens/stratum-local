@@ -86,7 +86,22 @@ void test_tcp_server_lifecycle() {
         assert(reg_resp.getServerAgent() == "stratum-locald/0.1.0");
         std::cout << "  [PASS] Received framed RegisterResponse: agent=" << reg_resp.getServerAgent().cStr() << std::endl;
 
-        // 3. Client receives cached MiningJob immediately after registration
+        // 3. Client receives initial SetTarget immediately after RegisterResponse
+        uint8_t target_len_buf[4];
+        readExact(*client_stream, target_len_buf, 4).wait(waitScope);
+        uint32_t target_len = ntohl(*reinterpret_cast<uint32_t*>(target_len_buf));
+        assert(target_len > 0);
+
+        auto target_words = kj::heapArray<capnp::word>(target_len / sizeof(capnp::word));
+        readExact(*client_stream, reinterpret_cast<uint8_t*>(target_words.begin()), target_len).wait(waitScope);
+
+        capnp::FlatArrayMessageReader target_reader(target_words);
+        auto target_msg_read = target_reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(target_msg_read.isSetTarget());
+        assert(target_msg_read.getSetTarget().getTarget().size() == 32);
+        std::cout << "  [PASS] Received initial framed SetTarget (32 bytes)" << std::endl;
+
+        // 4. Client receives cached MiningJob immediately after SetTarget
         uint8_t job_len_buf[4];
         readExact(*client_stream, job_len_buf, 4).wait(waitScope);
         uint32_t job_len = ntohl(*reinterpret_cast<uint32_t*>(job_len_buf));

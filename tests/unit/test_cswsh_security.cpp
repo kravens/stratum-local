@@ -113,6 +113,11 @@ void test_json_websocket_and_mining_policy() {
         assert(std::string(reg_resp_str.cStr()).find("registerResponse") != std::string::npos);
         assert(std::string(reg_resp_str.cStr()).find("accepted") != std::string::npos);
 
+        auto target_msg = client_ws->receive(65536).wait(waitScope);
+        assert(target_msg.is<kj::String>());
+        auto& target_str = target_msg.get<kj::String>();
+        assert(std::string(target_str.cStr()).find("setTarget") != std::string::npos);
+
         // 2. Client submits share over JSON
         std::string share_json = R"({"submitShare":{"shareId":202,"jobId":7,"nonce":99999,"ntime":1700000000,"version":536870912}})";
         kj::ArrayPtr<const char> share_slice(share_json.data(), share_json.size());

@@ -62,7 +62,17 @@ void test_websocket_session_lifecycle() {
         assert(reg_resp.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
         assert(reg_resp.getServerAgent() == "stratum-locald/0.1.0");
         assert(reg_resp.getScriptSigBody().size() > 0);
-        std::cout << "  [PASS] RegisterRequest / RegisterResponse roundtrip." << std::endl;
+
+        // Receive initial SetTarget
+        auto target_msg = client_ws->receive(65536).wait(waitScope);
+        assert(target_msg.is<kj::Array<kj::byte>>());
+        auto& target_bytes = target_msg.get<kj::Array<kj::byte>>();
+        kj::ArrayPtr<const capnp::word> target_words(reinterpret_cast<const capnp::word*>(target_bytes.begin()), target_bytes.size() / sizeof(capnp::word));
+        capnp::FlatArrayMessageReader target_reader(target_words);
+        auto target_stratum_msg = target_reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(target_stratum_msg.isSetTarget());
+        assert(target_stratum_msg.getSetTarget().getTarget().size() == 32);
+        std::cout << "  [PASS] RegisterRequest / RegisterResponse / initial SetTarget roundtrip." << std::endl;
     }
 
     // 2. Client sends SubmitShare

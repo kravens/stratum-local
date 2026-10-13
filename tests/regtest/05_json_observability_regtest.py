@@ -170,6 +170,12 @@ def run_test():
         assert r_resp.get("scriptSigBody") is not None
         log_pass(f"JSON WebSocket: registerResponse received (serverAgent={r_resp.get('serverAgent')})")
 
+        # 5.2b Receive initial setTarget JSON
+        target_raw = ws_client.receive_text(timeout=5.0)
+        target_json = json.loads(target_raw)
+        assert "setTarget" in target_json, f"Expected initial setTarget, got: {target_raw}"
+        log_pass(f"JSON WebSocket: initial setTarget received (diff={target_json['setTarget'].get('_meta', {}).get('difficulty')})")
+
         # 5.3 Receive Cached Candidate MiningJob JSON
         job_raw = ws_client.receive_text(timeout=5.0)
         job_json = json.loads(job_raw)

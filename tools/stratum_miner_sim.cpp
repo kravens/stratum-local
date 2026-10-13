@@ -104,7 +104,27 @@ int main(int argc, char* argv[]) {
                   << " body_len=" << resp.getScriptSigBody().size() << std::endl;
     }
 
-    // 3. Receive framed MiningJob
+    // 3. Receive initial framed SetTarget
+    {
+        uint8_t len_buf[4];
+        readExact(*stream, len_buf, 4).wait(waitScope);
+        uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
+
+        auto words = kj::heapArray<capnp::word>(length / sizeof(capnp::word));
+        readExact(*stream, reinterpret_cast<uint8_t*>(words.begin()), length).wait(waitScope);
+
+        capnp::FlatArrayMessageReader reader(words);
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        if (!msg.isSetTarget()) {
+            std::cerr << "[MINER ERROR] Expected SetTarget, got: " << static_cast<int>(msg.which()) << std::endl;
+            return 1;
+        }
+
+        auto st = msg.getSetTarget();
+        std::cout << "[MINER] Received initial SetTarget: target_len=" << st.getTarget().size() << std::endl;
+    }
+
+    // 4. Receive framed MiningJob
     uint32_t job_id = 0;
     uint32_t version = 0;
     uint32_t ntime = 0;
@@ -139,7 +159,7 @@ int main(int argc, char* argv[]) {
                   << " coinbaseWeightBudget=" << cb_weight_budget << " WU" << std::endl;
     }
 
-    // 4. Submit Proof-of-Work Solution Share
+    // 5. Submit Proof-of-Work Solution Share
     {
         ::capnp::MallocMessageBuilder share_msg;
         auto root = share_msg.initRoot<stratum::capnp::StratumMessage>();

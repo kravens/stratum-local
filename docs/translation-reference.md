@@ -45,8 +45,6 @@ This document provides a translation reference for developers implementing proxy
 | `status` | `RegisterStatus` | JSON-RPC error response | `OpenStandardMiningChannelSuccess` / `Error` | Handshake outcome (`accepted`, `unauthorized`, `rejected`). |
 | `serverAgent` | `Text` | Server response string | `SetupConnectionSuccess.flags` | Server banner (e.g. `"stratum-locald/0.1.0"`). |
 | `networkMagic` | `UInt32` | *None* (out-of-band network config) | *None* | 4-byte Bitcoin P2P message start in consensus wire order (`0xD9B4BEF9` = mainnet). |
-| `sessionId` | `UInt32` | `result[0][0][1]` in `mining.subscribe` | `channel_id` | Connection/session tracking identifier. |
-| `initialTarget` | `Data` (32B LE) | Initial `mining.set_difficulty` | `SetTarget.max_target` | Initial difficulty target (see [Section 4.2](#42-difficulty-target-conversion) for conversion). |
 | `scriptSigBody` | `Data` | `extranonce1` (hex string in `result[1]`) | `extranonce_prefix` | Unique device partition in coinbase `scriptSig`. Guarantees non-overlapping search spaces across fleet. |
 | `maxScriptSigLen` | `UInt8` | *Implicit* (typically 100 bytes) | *Implicit* | Total scriptSig byte ceiling (BIP 34 standardness). Zero wire default; servers provide explicit limit (e.g. `100`). |
 | `rejectReason` | `Text` | JSON-RPC error `message` | `error_code` string | Diagnostic string explaining rejection when `status != accepted`. |
@@ -139,7 +137,7 @@ A frequent source of bugs in Stratum translation shims is mismatched hash byte o
 
 Legacy Stratum V1 specifies share difficulty as a floating-point multiplier relative to Bitcoin's historic difficulty 1 target ($\text{target}_1 = \text{0x00000000ffff0000000000000000000000000000000000000000000000000000}$).
 
-Stratum Local specifies difficulty directly as an exact **32-byte little-endian target boundary** (`SetTarget.target` and `RegisterResponse.initialTarget`), eliminating floating-point rounding divergence across hardware.
+Stratum Local specifies difficulty directly as an exact **32-byte little-endian target boundary** (`SetTarget.target`, emitted at registration and on vardiff retargets), eliminating floating-point rounding divergence across hardware.
 
 #### Converting SV1 Difficulty Float to Stratum Local 32-Byte Target:
 $$\text{target}_{256} = \left\lfloor \frac{\text{0x00000000ffff0000000000000000000000000000000000000000000000000000}}{\text{difficulty}} \right\rfloor$$
