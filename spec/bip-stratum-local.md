@@ -254,33 +254,33 @@ sequenceDiagram
     participant S as Mining Daemon (Server)
     participant N as Bitcoin Core (Node)
 
-    Note over M,S: 1. TCP Connection (Default Port 3332)
+    Note over M,S: 1. TCP Connection (stratum-local://, Default Port 3332)
     M->>S: RegisterRequest(userIdentity, userAgent, nominalHashRate)
-    S-->>M: RegisterResponse(status=accepted, serverAgent, networkMagic, initialTarget, scriptSigBody)
+    S-->>M: RegisterResponse(status=accepted, scriptSigBody, initialTarget, maxScriptSigLen, ...)
 
     Note over S,N: 2. Template Streaming
     N->>S: IPC waitNext() -> New Block Template
 
     Note over M,S: 3. Work Distribution (Identical Across Workers)
-    S->>M: MiningJob(jobId, versionRollingMask, scriptSigHead, coinbaseSequence, merklePath, ...)
+    S->>M: MiningJob(jobId, scriptSigHead, templateVouts, merklePath, prevHash, ...)
 
     Note over M: 4. Proof-of-Work Search
-    Note over M: Miner constructs candidate coinbase & rolls scriptSigTail/nonce
+    Note over M: Construct candidate coinbase & roll scriptSigTail / nonce
 
     Note over M,S: 5. Share Submission
-    M->>S: SubmitShare(shareId, jobId, nonce, ntime, version, minerVoutCount, scriptSigTail, minerVouts)
+    M->>S: SubmitShare(shareId, jobId, nonce, ntime, version, scriptSigTail, minerVouts, ...)
 
-    opt Consensus Pre-Validation (New Coinbase Shape)
+    opt Consensus Pre-Validation (First Share per Coinbase Shape; Cached Thereafter)
         S->>N: IPC Mining.checkBlock(block, checkPow=false)
         N-->>S: BlockValidationResult{isValid: true}
     end
 
-    S-->>M: ShareResponse(shareId, jobId, status=accepted, blockFound=false)
-
-    opt Share Meets Network Target
+    alt Share Meets Network Target (nbits)
         S->>N: IPC Mining.submitSolution(block)
         N-->>S: BlockSubmittedResult{isSuccess: true}
         S-->>M: ShareResponse(shareId, jobId, status=accepted, blockFound=true)
+    else Standard Share
+        S-->>M: ShareResponse(shareId, jobId, status=accepted, blockFound=false)
     end
 ```
 
