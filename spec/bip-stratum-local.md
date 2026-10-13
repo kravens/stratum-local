@@ -254,7 +254,7 @@ sequenceDiagram
     participant S as Mining Daemon (Server)
     participant N as Bitcoin Core (Node)
 
-    Note over M,S: 1. TCP Connection (stratum-local://, Default Port 3332)
+    Note over M,S: 1. TCP Connection (Default Port 3332)
     M->>S: RegisterRequest(userIdentity, userAgent, nominalHashRate)
     S-->>M: RegisterResponse(status=accepted, scriptSigBody, initialTarget, maxScriptSigLen, ...)
 
@@ -270,7 +270,7 @@ sequenceDiagram
     Note over M,S: 5. Share Submission
     M->>S: SubmitShare(shareId, jobId, nonce, ntime, version, scriptSigTail, minerVouts, ...)
 
-    opt Consensus Pre-Validation (First Share per Coinbase Shape; Cached Thereafter)
+    opt Consensus Pre-Validation (First Share per Coinbase Shape, Cached Thereafter)
         S->>N: IPC Mining.checkBlock(block, checkPow=false)
         N-->>S: BlockValidationResult{isValid: true}
     end
