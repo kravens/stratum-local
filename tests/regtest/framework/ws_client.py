@@ -5,7 +5,7 @@ import base64
 
 class SimpleWebSocketClient:
     """A lightweight, zero-dependency RFC 6455 WebSocket client for testing."""
-    def __init__(self, host: str = "127.0.0.1", port: int = 18338):
+    def __init__(self, host: str = "127.0.0.1", port: int = 18080):
         self.host = host
         self.port = port
         self.sock = None

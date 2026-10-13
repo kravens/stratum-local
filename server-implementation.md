@@ -42,10 +42,11 @@ The companion daemon bridges Bitcoin Core's internal node IPC (`interfaces::Mini
 |             |                                                                     |                |
 |             v                                                                     v                |
 |  +-------------------------------------+               +----------------------------------------+  |
-|  | Raw Mining Transports (Ports 8336)  |               | HTTP & WebSocket Transports (Port 8338)|  |
+|  | Raw Mining Transports (Ports 3332)  |               | HTTP & WebSocket Transports (Port 8080)|  |
 |  |  * Framed TCP (stratum+tcp://)      |               |  * Binary WS (/ws/capnp, Opcode 0x2)   |  |
 |  |  * UDP Multicast (stratum+mcast://) |               |  * JSON WS (/ws/json, Opcode 0x1)      |  |
-|  |  * TLS TCP (8337, stratum+tcps://)  |               |  * REST: GET /job.json (HTTP 200)      |  |
+|  |  * TLS TCP (4332, stratum+tcps://)  |               |  * REST: GET /job.json (HTTP 200)      |  |
+|  |                                     |               |  * WSS TLS: 8443                       |  |
 |  |                                     |               |  * CSWSH Origin Security Filter        |  |
 |  +-------------------------------------+               +----------------------------------------+  |
 +----------------------------------------------------------------------------------------------------+
@@ -62,16 +63,16 @@ The daemon supports two listener binding modes:
 
 ### Mode A: Dedicated Ports (Layer 4 vs. Layer 7 Separation - Recommended)
 Separates raw Layer 4 socket streaming from Layer 7 HTTP/WebSocket framing, ensuring compatibility with standard network architectures and reverse proxies without packet inspection:
-* **Port `8336` (Raw Cleartext Mining):** Listens strictly for Direct Framed TCP (`stratum+tcp://`) and UDP Multicast.
-* **Port `8337` (Raw TLS Mining):** Listens strictly for TLS-encapsulated Framed TCP (`stratum+tcps://`).
-* **Port `8338` (Unified HTTP & WebSockets):** Serves all Layer 7 HTTP-based interfaces on a single port via URL routing:
+* **Port `3332` (Raw Cleartext Mining):** Listens strictly for Direct Framed TCP (`stratum+tcp://`) and UDP Multicast.
+* **Port `4332` (Raw TLS Mining):** Listens strictly for TLS-encapsulated Framed TCP (`stratum+tcps://`).
+* **Port `8080` / `8443` (Unified HTTP & WebSockets via stratum-ws-proxy):** Serves all Layer 7 HTTP-based interfaces on standard web proxy ports (default `8080` for cleartext WS/HTTP, `8443` for TLS/WSS) via URL routing:
   * **Binary WebSockets:** `/` or `/ws/capnp` (opcode `0x2`, subprotocol `stratum-local.capnp.v1`) for browser-based miners.
   * **JSON WebSockets:** `/ws/json` (opcode `0x1`, subprotocol `stratum-local.json.v1`) for observability dashboards.
   * **HTTP REST:** `GET /job.json` for template polling and healthchecks.
   * **Web Security:** Origin validation for Cross-Site WebSocket Hijacking (CSWSH) protection.
 
-### Mode B: Single-Port Multiplexing (Port `8336`)
-A single TCP socket on port `8336` inspects the initial 4 bytes of an incoming connection:
+### Mode B: Single-Port Multiplexing (Port `3332`)
+A single TCP socket on port `3332` inspects the initial 4 bytes of an incoming connection:
 1. **Direct Framed TCP:** The first 4 bytes are a big-endian UInt32 length prefix (typically small, e.g., `0x00000045`).
 2. **HTTP / WebSocket Upgrade:** The first 4 bytes match the ASCII sequence `GET ` (`0x47 0x45 0x54 0x20`). The connection is routed to the HTTP/WebSocket engine.
 
@@ -387,8 +388,8 @@ done
 ### 7.2 Web Client Testing via `curl` and `websocat`
 ```bash
 # Test REST endpoint
-curl -s http://localhost:8338/job.json | jq .miningJob._meta
+curl -s http://localhost:8080/job.json | jq .miningJob._meta
 
 # Test WebSocket live stream
-websocat -H="Origin: http://localhost:8338" ws://localhost:8338/ws/json
+websocat -H="Origin: http://localhost:8080" ws://localhost:8080/ws/json
 ```

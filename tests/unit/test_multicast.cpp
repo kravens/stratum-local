@@ -17,7 +17,7 @@ void test_multicast_mtu_limit() {
     std::cout << "[RUN] test_multicast_mtu_limit..." << std::endl;
 
     stratum_local::MulticastBroadcaster b;
-    bool ok = b.init("239.255.83.36", 18336, 1, true);
+    bool ok = b.init("239.255.33.32", 13332, 1, true);
     assert(ok);
     assert(b.isEnabled());
 
@@ -38,8 +38,8 @@ void test_multicast_mtu_limit() {
 void test_multicast_send_receive_roundtrip() {
     std::cout << "[RUN] test_multicast_send_receive_roundtrip..." << std::endl;
 
-    const std::string mcast_ip = "239.255.83.36";
-    const uint16_t mcast_port = 18337;
+    const std::string mcast_ip = "239.255.33.32";
+    const uint16_t mcast_port = 13337;
 
     // 1. Setup UDP Receiver Socket
     int recv_sock = ::socket(AF_INET, SOCK_DGRAM, 0);

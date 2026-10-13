@@ -12,18 +12,18 @@ For web browsers, monitoring dashboards, proxy gateways, and environments where 
 
 | URI Scheme | Transport Protocol | Default Port | Description |
 | :--- | :--- | :--- | :--- |
-| `stratum-local+ws://[user@]host[:port][/path]` | Binary WebSocket | `8336` | Cleartext WebSocket transport for local web browsers and proxies. |
-| `stratum-local+wss://[user@]host[:port][/path]` | Binary WebSocket (TLS) | `8337` | Secure WebSocket transport for remote web dashboards and WAN proxies. |
+| `stratum-local+ws://[user@]host[:port][/path]` | Binary WebSocket | `8080` | Cleartext WebSocket transport for local web browsers and proxies. |
+| `stratum-local+wss://[user@]host[:port][/path]` | Binary WebSocket (TLS) | `8443` | Secure WebSocket transport for remote web dashboards and WAN proxies. |
 
-* **Cleartext Transport (`stratum-local+ws://`):** Default TCP port `8336`. Cleartext WebSocket connections MAY share port `8336` with Direct Framed TCP via HTTP Upgrade detection (sniffing initial incoming stream bytes for `GET / HTTP/1.1`), or MAY bind to an independent dedicated cleartext port (e.g., `8338`).
-* **TLS Transport (`stratum-local+wss://`):** Default TCP port `8337`. TLS WebSocket connections share port `8337` with TLS-encapsulated TCP or bind to an independent TLS port.
+* **Cleartext Transport (`stratum-local+ws://`):** Default TCP port `8080` (or `3332` if multiplexed directly onto Direct Framed TCP). Standalone gateway proxies (`stratum-ws-proxy`) listen on port `8080` by default.
+* **TLS Transport (`stratum-local+wss://`):** Default TCP port `8443` (or `4332` if encapsulated alongside Direct Framed TCP over TLS). Secure WebSocket connections are typically terminated via a reverse proxy on port `8443`.
 * **Subprotocol Negotiation:** Clients MUST initiate an HTTP/1.1 Upgrade handshake requesting subprotocol `stratum-local.capnp.v1`. Servers MUST verify and echo this subprotocol token:
   ```http
   Sec-WebSocket-Protocol: stratum-local.capnp.v1
   ```
 * **Framing:** Unpacked Cap'n Proto binary messages MUST be transmitted as **Binary Data Frames** (WebSocket opcode `0x2`). Each binary frame encapsulates exactly one **unpacked** Cap'n Proto `StratumMessage`. Frame length demarcations are provided natively by WebSocket frame headers; the 4-byte length prefix used in Direct Framed TCP MUST NOT be included inside WebSocket frames. Binary miner sessions negotiated with `stratum-local.capnp.v1` SHOULD reject Text frames (opcode `0x1`) with close code `1003` (Unsupported Data), unless the server supports dual-opcode auto-detection ([Section 3.2](#32-dual-opcode-policy--auto-detection)).
 * **Keepalives:** Standard WebSocket Ping (`0x9`) and Pong (`0xA`) control frames MUST be supported.
-* **Security:** WebSocket connections routed across untrusted networks or the public internet MUST use TLS (`stratum-local+wss://`) on port `8337`.
+* **Security:** WebSocket connections routed across untrusted networks or the public internet MUST use TLS (`stratum-local+wss://`) on port `8443` (or `4332`).
 
 ---
 
@@ -33,7 +33,7 @@ To eliminate client-side Cap'n Proto dependencies for web dashboards, companion 
 
 | Protocol | Route / Endpoint | Framing & Opcode | Subprotocol Token | Direction | Purpose |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **JSON WebSocket** | `ws://host:8336/ws/json`<br>(or port `8338`) | Opcode `0x1` (UTF-8 Text Frame) | `stratum-local.json.v1` | Bidirectional (Server-broadcast default) | Real-time candidate block templates, difficulty updates, and share submission responses. |
+| **JSON WebSocket** | `ws://host:8080/ws/json`<br>(or `wss://host:8443/ws/json`) | Opcode `0x1` (UTF-8 Text Frame) | `stratum-local.json.v1` | Bidirectional (Server-broadcast default) | Real-time candidate block templates, difficulty updates, and share submission responses. |
 | **REST Polling** | `GET /job.json` | HTTP `200 OK`<br>`application/json` | N/A | Server $\to$ Client (GET) | Periodic template polling, healthchecks, and CLI scraping (`curl`). |
 
 ### 2.1 Transcoding Rules
@@ -52,7 +52,7 @@ While the JSON WebSocket supports the full protocol lifecycle, companion daemons
 
 ### 3.1 Port & Transport Multiplexing
 
-Companion daemons MAY serve Direct Framed TCP, Binary WebSockets, JSON WebSockets, and HTTP REST on the same TCP port (`8336` for cleartext, `8337` for TLS). Cleartext transports share port `8336` via HTTP Upgrade detection (sniffing initial incoming stream bytes for `GET /`), URL path routing (`/` vs `/ws/json`), or `Sec-WebSocket-Protocol` subprotocol negotiation. Alternatively, daemons MAY bind WebSockets and HTTP to an independent dedicated port (e.g., `8338`).
+Companion daemons MAY serve Direct Framed TCP, Binary WebSockets, JSON WebSockets, and HTTP REST on the same TCP port (`3332` for cleartext, `4332` for TLS) via HTTP Upgrade detection. Alternatively, standalone companion proxies (`stratum-ws-proxy`) bind WebSockets and HTTP to dedicated standard web ports (`8080` for cleartext, `8443` for TLS/WSS).
 
 ### 3.2 Dual-Opcode Policy & Auto-Detection
 

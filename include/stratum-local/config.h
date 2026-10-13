@@ -32,7 +32,7 @@ struct ServerConfig {
     std::string chain = "main"; // "main", "test", "signet", "regtest"
     std::string bind_address = "0.0.0.0";
     std::string socket_path = "/run/bitcoind/mining.sock";
-    uint16_t tcp_port = 8336;
+    uint16_t tcp_port = 3332;
     size_t val_cache_size = 1000;
     bool disallow_unallocated_funds = true;
     std::string graffiti;
@@ -52,13 +52,13 @@ struct ServerConfig {
 
     // Multicast job distribution (BIP Section A.2)
     bool enable_multicast = false;
-    std::string mcast_group = "239.255.83.36";
-    uint16_t mcast_port = 8336;
+    std::string mcast_group = "239.255.33.32";
+    uint16_t mcast_port = 3332;
     uint8_t mcast_ttl = 1;
 
 
     // Companion HTTP REST & JSON Observability Stream (BIP Appendix C)
-    uint16_t http_port = 8338; // 0 to disable
+    uint16_t http_port = 8080; // 0 to disable
     bool enable_json_mining = false; // default false (broadcast-only)
     std::vector<std::string> allowed_origins; // CSWSH whitelist
 };

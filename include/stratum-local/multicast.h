@@ -18,8 +18,8 @@ constexpr size_t MAX_MULTICAST_DATAGRAM_SIZE = 1500;
 /**
  * Default administratively scoped IPv4 multicast address (RFC 2365 / BIP Section A.2).
  */
-constexpr const char* DEFAULT_MULTICAST_GROUP = "239.255.83.36";
-constexpr uint16_t DEFAULT_MULTICAST_PORT = 8336;
+constexpr const char* DEFAULT_MULTICAST_GROUP = "239.255.33.32";
+constexpr uint16_t DEFAULT_MULTICAST_PORT = 3332;
 
 /**
  * MulticastBroadcaster handles zero-delay, single-transmission job distribution
@@ -39,8 +39,8 @@ public:
     /**
      * Initializes the UDP multicast socket.
      *
-     * @param group_ip IPv4 multicast group address (e.g., "239.255.83.36").
-     * @param port Target UDP port (default 8336).
+     * @param group_ip IPv4 multicast group address (e.g., "239.255.33.32").
+     * @param port Target UDP port (default 3332).
      * @param ttl Multicast Time-To-Live (default 1 for local subnet).
      * @param loopback Enable multicast loopback (allows local testing/listeners).
      * @return True if socket was created and configured successfully.

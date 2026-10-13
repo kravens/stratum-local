@@ -421,7 +421,7 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                         }
                         current_section_is_subsystem = false;
                     } else {
-                        // Subsystem section (server, http, tls, multicast, ipc, payouts)
+                        // Subsystem section (server, http, multicast, ipc, payouts)
                         current_section_active = true;
                         current_section_is_subsystem = true;
                     }

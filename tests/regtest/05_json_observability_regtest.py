@@ -5,8 +5,8 @@ Test 05: Companion HTTP REST & JSON Observability Stream Regtest
 1. Starts Bitcoin Core in regtest mode with native IPC socket bound.
 2. Initializes chain with 101 mature blocks.
 3. Starts stratum-locald with:
-   - Direct Framed TCP on port 18336
-   - Companion HTTP & WebSockets on port 18338
+   - Direct Framed TCP on port 13332
+   - Companion HTTP & WebSockets on port 18080
    - JSON mining enabled (--enable-json-mining)
    - CSWSH allowed origins: umbrel.lan, dashboard.example
 4. Tests HTTP REST Endpoints:
@@ -16,7 +16,7 @@ Test 05: Companion HTTP REST & JSON Observability Stream Regtest
 5. Tests Cross-Site WebSocket Hijacking (CSWSH) Origin Protection:
    - Foreign Origin (https://malicious-site.example) -> HTTP 403 Forbidden
    - Localhost Origin (http://localhost:3000) -> HTTP 101 Switching Protocols
-   - Whitelisted Domain Origin (http://umbrel.lan:8338) -> HTTP 101 Switching Protocols
+   - Whitelisted Domain Origin (http://umbrel.lan:8080) -> HTTP 101 Switching Protocols
 6. Tests JSON WebSocket (/ws/json):
    - Client sends registerRequest JSON -> receives registerResponse JSON
    - Client receives candidate block template JSON stream with _meta
@@ -140,9 +140,9 @@ def run_test():
 
         # 4.3 Whitelisted Domain Origin -> MUST succeed (HTTP 101 Switching Protocols)
         ws_white = SimpleWebSocketClient(host="127.0.0.1", port=HTTP_PORT)
-        status_white = ws_white.connect(path="/ws/json", origin="http://umbrel.lan:8338")
+        status_white = ws_white.connect(path="/ws/json", origin="http://umbrel.lan:8080")
         assert status_white == 101, f"Expected HTTP 101 for whitelisted origin, got {status_white}"
-        log_pass("CSWSH: Whitelisted origin http://umbrel.lan:8338 accepted with HTTP 101 Switching Protocols")
+        log_pass("CSWSH: Whitelisted origin http://umbrel.lan:8080 accepted with HTTP 101 Switching Protocols")
         ws_white.close()
 
         # Step 5: JSON WebSocket Session Lifecycle

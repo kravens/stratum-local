@@ -15,7 +15,7 @@
 
 ### Key Architectural Objectives:
 1. **Native IPC Zero-Copy Bridge:** Directly link Bitcoin Core's `interfaces::Mining` domain socket (`mining.capnp`) with zero FFI overhead, zero serialization translation, and single-event-loop execution.
-2. **True Single-Port WebSockets:** Expose a single WebSocket port (`8336` cleartext, `8337` WSS) implementing the `stratum-local.capnp.v1` binary subprotocol.
+2. **True Single-Port WebSockets:** Expose a single WebSocket port (`3332` cleartext, `4332` WSS) implementing the `stratum-local.capnp.v1` binary subprotocol.
 3. **Open Template & Negotiated Sovereignty:** Support full autonomy (client-managed payouts/graffiti) while providing zero-configuration fleet administration for multi-miner farms (`serverManaged` payouts with cold storage injection).
 4. **Consensus Pre-Validation:** Automatically test lower-difficulty shares against Bitcoin Core consensus rules via `Mining.checkBlock(checkPow = false)` to detect template errors before a network block is hit.
 5. **Microcontroller-Optimized Wire Footprint:** Maintain all candidate jobs within a single TCP MTU frame (~804–844 bytes, $\le 58\%$ of 1,448-byte MSS).
@@ -68,7 +68,7 @@
 |                                                  |   StratumWsServer (kj-http)              |   |
 |                                                  |   - RFC 6455 Binary WebSocket            |   |
 |                                                  |   - Subprotocol: stratum-local.capnp.v1     |   |
-|                                                  |   - Port 8336 (WS) / 8337 (WSS)          |   |
+|                                                  |   - Port 3332 (WS) / 4332 (WSS)          |   |
 |                                                  +------------------------------------------+   |
 |                                                                       ^                         |
 +-----------------------------------------------------------------------|-------------------------+
@@ -281,8 +281,8 @@ flowchart TD
 
 ```toml
 [server]
-# Port for cleartext Stratum-Local (default: 8336)
-listen_port = 8336
+# Port for cleartext Stratum-Local (default: 3332)
+listen_port = 3332
 # Bind address (0.0.0.0 for LAN, 127.0.0.1 for host-local)
 bind_address = "0.0.0.0"
 # Maximum concurrent WebSocket client connections

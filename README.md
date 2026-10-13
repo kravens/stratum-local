@@ -10,7 +10,7 @@ It bridges Bitcoin Core v32+ (and v31.1) multiprocess Cap'n Proto IPC (`interfac
 
 ## Key Features
 
-* **Default Transport: Direct Framed TCP (`stratum+tcp://`):** Uses port `8336` with a simple 4-byte big-endian length prefix and unpacked Cap'n Proto messages. Cleanly decoupled from TLS; wide-area public deployments encapsulate port `8337` (`stratum+tcp+tls://`) via standard reverse proxies (HAProxy, stunnel, Caddy).
+* **Default Transport: Direct Framed TCP (`stratum+tcp://`):** Uses port `3332` with a simple 4-byte big-endian length prefix and unpacked Cap'n Proto messages. Cleanly decoupled from TLS; wide-area public deployments encapsulate port `4332` (`stratum+tcp+tls://`) via standard reverse proxies (HAProxy, stunnel, Caddy).
 * **Optional Multicast Job Distribution (`stratum+mcast://`):** UDP multicast job distribution fits an entire candidate block template into a single ~800–850 byte datagram for $\mathcal{O}(1)$ distribution across dense mining farms.
 * **Standalone Companion Proxies:** Edge gateways such as `stratum-ws-proxy` decouple browser WebSockets and JSON observability, keeping the core mining engine isolated.
 * **Vendored Bitcoin Core SHA-256 & Zero Crypto Dependencies:** Incorporates Bitcoin Core's hardware-accelerated `CSHA256` (AVX2, SSE4.1, x86 SHA-NI, ARMv8 Crypto), eliminating all external `libssl`/`libcrypto` dependencies.

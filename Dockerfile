@@ -46,6 +46,6 @@ COPY --from=builder /workspace/build/tests/test_capnp_wire /usr/local/bin/
 COPY --from=builder /workspace/build/tests/test_ws_server /usr/local/bin/
 
 USER stratum
-EXPOSE 8336 8337
+EXPOSE 3332 8080
 
 CMD ["/usr/local/bin/test_ws_server"]

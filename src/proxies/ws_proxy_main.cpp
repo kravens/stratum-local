@@ -195,10 +195,10 @@ void print_help(const char* prog) {
     std::cout << "Usage: " << prog << " [options]\n\n"
               << "Stratum Local WebSocket & JSON Observability Gateway (stratum-ws-proxy)\n\n"
               << "Options:\n"
-              << "  -upstream <host:port>        Upstream stratum-locald address (default: 127.0.0.1:8336)\n"
+              << "  -upstream <host:port>        Upstream stratum-locald address (default: 127.0.0.1:3332)\n"
               << "  -upstream-host <host>        Upstream stratum-locald host (default: 127.0.0.1)\n"
-              << "  -upstream-port <port>        Upstream stratum-locald port (default: 8336)\n"
-              << "  -port, -http-port <port>     Downstream HTTP & WebSocket port (default: 8338)\n"
+              << "  -upstream-port <port>        Upstream stratum-locald port (default: 3332)\n"
+              << "  -port, -http-port <port>     Downstream HTTP & WebSocket port (default: 8080, WSS reverse proxy: 8443)\n"
               << "  -bind <address>              Listen IP address (default: 0.0.0.0)\n"
               << "  -allowed-origins <origins>   Comma-separated CSWSH origin whitelist (default: empty)\n"
               << "  -enable-json-mining          Permit share submissions over /ws/json (default: broadcast-only)\n"
@@ -209,8 +209,8 @@ void print_help(const char* prog) {
 
 int main(int argc, char* argv[]) {
     std::string upstream_host = "127.0.0.1";
-    uint16_t upstream_port = 8336;
-    uint16_t http_port = 8338;
+    uint16_t upstream_port = 3332;
+    uint16_t http_port = 8080;
     std::string bind_address = "0.0.0.0";
     bool enable_json_mining = false;
     std::vector<std::string> allowed_origins;

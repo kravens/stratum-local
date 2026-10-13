@@ -10,7 +10,7 @@
 void test_metrics_and_status() {
     std::cout << "[RUN] test_metrics_and_status..." << std::endl;
 
-    stratum_local::StratumWsServer server(8336);
+    stratum_local::StratumWsServer server(3332);
     assert(server.activeClientCount() == 0);
 
     std::string metrics = server.generatePrometheusMetrics();
@@ -25,7 +25,7 @@ void test_websocket_session_lifecycle() {
     auto io_context = kj::setupAsyncIo();
     auto& waitScope = io_context.waitScope;
 
-    stratum_local::StratumWsServer server(8336);
+    stratum_local::StratumWsServer server(3332);
 
     // Create an in-memory WebSocket bidirectional pipe
     auto pipe = kj::newWebSocketPipe();

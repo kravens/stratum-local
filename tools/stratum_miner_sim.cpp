@@ -42,7 +42,7 @@ kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, capnp::MessageBuilde
 } // anonymous namespace
 
 int main(int argc, char* argv[]) {
-    uint16_t tcp_port = 8336;
+    uint16_t tcp_port = 3332;
     std::string identity = "sim_miner_01";
 
     for (int i = 1; i < argc; ++i) {

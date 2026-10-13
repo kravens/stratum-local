@@ -30,7 +30,7 @@ void test_tcp_server_lifecycle() {
     auto io_context = kj::setupAsyncIo();
     auto& waitScope = io_context.waitScope;
 
-    stratum_local::StratumTcpServer server(8336);
+    stratum_local::StratumTcpServer server(3332);
     assert(server.activeClientCount() == 0);
 
     // Prepare a mock mining job template
@@ -148,7 +148,7 @@ void test_tcp_server_hashrate_cap() {
     auto io_context = kj::setupAsyncIo();
     auto& waitScope = io_context.waitScope;
 
-    stratum_local::StratumTcpServer server(8336);
+    stratum_local::StratumTcpServer server(3332);
     // Cap pool at 1 TH/s
     server.setMaxHashrate(1000000000000ULL);
 

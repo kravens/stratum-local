@@ -22,13 +22,13 @@ void test_is_origin_allowed() {
     assert(stratum_local::StratumWsServer::isOriginAllowed("https://localhost:8443", empty_whitelist) == true);
     assert(stratum_local::StratumWsServer::isOriginAllowed("http://127.0.0.1", empty_whitelist) == true);
     assert(stratum_local::StratumWsServer::isOriginAllowed("http://127.0.0.1:8080", empty_whitelist) == true);
-    assert(stratum_local::StratumWsServer::isOriginAllowed("https://127.0.0.1:8338", empty_whitelist) == true);
+    assert(stratum_local::StratumWsServer::isOriginAllowed("https://127.0.0.1:8443", empty_whitelist) == true);
     assert(stratum_local::StratumWsServer::isOriginAllowed("http://[::1]", empty_whitelist) == true);
-    assert(stratum_local::StratumWsServer::isOriginAllowed("http://[::1]:8338", empty_whitelist) == true);
+    assert(stratum_local::StratumWsServer::isOriginAllowed("http://[::1]:8080", empty_whitelist) == true);
 
     // 3. mDNS .local domains -> MUST be allowed
     assert(stratum_local::StratumWsServer::isOriginAllowed("http://umbrel.local", empty_whitelist) == true);
-    assert(stratum_local::StratumWsServer::isOriginAllowed("http://umbrel.local:8338", empty_whitelist) == true);
+    assert(stratum_local::StratumWsServer::isOriginAllowed("http://umbrel.local:8080", empty_whitelist) == true);
     assert(stratum_local::StratumWsServer::isOriginAllowed("https://bitaxe-601-gamma.local:80", empty_whitelist) == true);
     assert(stratum_local::StratumWsServer::isOriginAllowed("http://local", empty_whitelist) == true);
 
@@ -42,7 +42,7 @@ void test_is_origin_allowed() {
     // 5. Configured whitelist domains
     std::vector<std::string> whitelist = {"umbrel.lan", "*.miningfarm.internal", "my-dashboard.com"};
     assert(stratum_local::StratumWsServer::isOriginAllowed("http://umbrel.lan", whitelist) == true);
-    assert(stratum_local::StratumWsServer::isOriginAllowed("http://umbrel.lan:8338", whitelist) == true);
+    assert(stratum_local::StratumWsServer::isOriginAllowed("http://umbrel.lan:8080", whitelist) == true);
     assert(stratum_local::StratumWsServer::isOriginAllowed("https://rig01.miningfarm.internal:8443", whitelist) == true);
     assert(stratum_local::StratumWsServer::isOriginAllowed("http://my-dashboard.com", whitelist) == true);
     assert(stratum_local::StratumWsServer::isOriginAllowed("https://app.my-dashboard.com", whitelist) == true);
@@ -62,7 +62,7 @@ void test_json_websocket_and_mining_policy() {
 
     // Test 1: JSON mining disabled by default (policy guard)
     {
-        stratum_local::StratumWsServer server(8338, /*enable_json_mining=*/false);
+        stratum_local::StratumWsServer server(8080, /*enable_json_mining=*/false);
 
         auto pipe = kj::newWebSocketPipe();
         auto server_ws = kj::mv(pipe.ends[0]);
@@ -88,7 +88,7 @@ void test_json_websocket_and_mining_policy() {
 
     // Test 2: JSON mining enabled
     {
-        stratum_local::StratumWsServer server(8338, /*enable_json_mining=*/true);
+        stratum_local::StratumWsServer server(8080, /*enable_json_mining=*/true);
 
         server.setShareCallback([](const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<stratum_local::WsClientSession>) -> stratum_local::WsShareResult {
             assert(share.getShareId() == 202);

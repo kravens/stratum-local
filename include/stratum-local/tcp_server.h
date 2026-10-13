@@ -44,7 +44,7 @@ struct ClientSession {
 
 class StratumTcpServer {
 public:
-    explicit StratumTcpServer(uint16_t port = 8336);
+    explicit StratumTcpServer(uint16_t port = 3332);
     ~StratumTcpServer();
 
     // Accept and register a new TCP stream

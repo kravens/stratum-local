@@ -21,7 +21,7 @@
 bind=0.0.0.0
 
 # Stratum Local Direct Framed TCP listener port for miners (stratum+tcp://)
-port=8336
+port=3332
 
 # Path to Bitcoin Core multiprocess UNIX domain IPC socket (bitcoin-node -ipcbind)
 ipcsocket=/run/bitcoind/mining.sock
@@ -58,7 +58,8 @@ valcachesize=1000
 # graffiti=/MySovereignFarm/
 
 # Companion HTTP REST and WebSocket server port (BIP Appendix C). Set to 0 to disable.
-httpport=8338
+# Cleartext HTTP/WS default is 8080; TLS/WSS reverse proxies typically terminate on 8443.
+httpport=8080
 
 # Policy guard: permit mining share submissions over /ws/json (1 or 0)
 # Default is 0 (broadcast observability only; mining restricted to binary stratum+tcp / stratum+tcps).
@@ -69,17 +70,18 @@ jsonmining=0
 # Add custom LAN hostnames, reverse proxies, or node dashboard domains here (comma-separated):
 # allowedorigins=umbrel.lan,start9.local,mynode.local
 
-# Direct Framed TCP over TLS (stratum+tcps://, BIP Section 4)
-tls=0
-tlsport=8337
-# Paths to TLS certificate and private key in PEM format.
-# If omitted, stratum-locald will automatically generate an ephemeral self-signed RSA-2048 certificate.
-# tlscert=/etc/stratum-local/cert.pem
-# tlskey=/etc/stratum-local/key.pem
+# Direct Framed TCP over TLS (stratum-local+tls://, BIP Appendix A.0)
+# stratum-locald operates with zero external crypto/SSL dependencies.
+# Public/WAN TLS deployments encapsulate port 4332 via standard reverse proxies
+# (such as HAProxy, stunnel, or Caddy) listening on :4332 and forwarding cleartext
+# traffic to stratum-locald at 127.0.0.1:3332.
+# Example HAProxy frontend:
+#   bind :4332 ssl crt /etc/ssl/stratum.pem
+#   default_backend stratum_local (server 127.0.0.1:3332)
 
 # UDP Multicast job distribution (BIP Section A.2)
 mcast=0
-mcastgroup=239.255.83.36:8336
+mcastgroup=239.255.33.32:3332
 mcastttl=1
 
 # ==============================================================================

@@ -64,7 +64,7 @@ using StatsProvider = std::function<ServerTelemetryStats()>;
 #pragma GCC diagnostic ignored "-Wnon-virtual-dtor"
 class StratumWsServer final : public kj::HttpService {
 public:
-    explicit StratumWsServer(uint16_t port = 8338, bool enable_json_mining = false, std::vector<std::string> allowed_origins = {});
+    explicit StratumWsServer(uint16_t port = 8080, bool enable_json_mining = false, std::vector<std::string> allowed_origins = {});
     ~StratumWsServer();
 #pragma GCC diagnostic pop
 

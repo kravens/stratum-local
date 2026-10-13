@@ -204,7 +204,7 @@ void test_sectioned_config_file_loader() {
         f << "# Stratum Local production sectioned config\n"
           << "[server]\n"
           << "bind = 192.168.1.50\n"
-          << "port = 8336\n"
+          << "port = 3332\n"
           << "graffiti = /ServerFarm/\n"
           << "[http]\n"
           << "port = 18338\n"
@@ -212,7 +212,7 @@ void test_sectioned_config_file_loader() {
           << "allowed_origins = umbrel.lan, start9.local\n"
           << "[multicast]\n"
           << "port = 18339\n"
-          << "group = 239.255.83.36\n"
+          << "group = 239.255.33.32\n"
           << "ttl = 2\n"
           << "enable = true\n"
           << "[payouts]\n"
@@ -225,7 +225,7 @@ void test_sectioned_config_file_loader() {
     assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
 
     assert(config.bind_address == "192.168.1.50");
-    assert(config.tcp_port == 8336);
+    assert(config.tcp_port == 3332);
     assert(config.graffiti == "/ServerFarm/");
     assert(config.http_port == 18338);
     assert(config.enable_json_mining == true);
@@ -233,7 +233,7 @@ void test_sectioned_config_file_loader() {
     assert(config.allowed_origins[0] == "umbrel.lan");
     assert(config.allowed_origins[1] == "start9.local");
     assert(config.mcast_port == 18339);
-    assert(config.mcast_group == "239.255.83.36");
+    assert(config.mcast_group == "239.255.33.32");
     assert(config.mcast_ttl == 2);
     assert(config.enable_multicast == true);
     assert(config.payouts.size() == 1);
@@ -249,7 +249,7 @@ void test_sectioned_config_file_loader() {
     stratum_local::ServerConfig config2;
     assert(stratum_local::load_server_config(4, const_cast<char**>(argv_override), config2, err));
     assert(config2.bind_address == "127.0.0.1");
-    assert(config2.tcp_port == 8336);
+    assert(config2.tcp_port == 3332);
     assert(config2.http_port == 28338);
 
     std::filesystem::remove(test_conf);
@@ -264,9 +264,9 @@ void test_bitcoin_core_style_config() {
         std::ofstream f(test_conf);
         f << "# Bitcoin Core INI style configuration\n"
           << "bind=127.0.0.1\n"
-          << "port=8336\n"
+          << "port=3332\n"
           << "ipcsocket=/var/run/default/mining.sock\n"
-          << "httpport=8338\n"
+          << "httpport=8080\n"
           << "disallowunallocated=1\n"
           << "valcachesize=2500\n"
           << "\n"
@@ -291,9 +291,9 @@ void test_bitcoin_core_style_config() {
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
         assert(config.chain == "main");
         assert(config.bind_address == "127.0.0.1");
-        assert(config.tcp_port == 8336);
+        assert(config.tcp_port == 3332);
         assert(config.socket_path == "/var/run/mainnet/mining.sock");
-        assert(config.http_port == 8338);
+        assert(config.http_port == 8080);
         assert(config.disallow_unallocated_funds == true);
         assert(config.val_cache_size == 2500);
         assert(config.payouts.size() == 1);
@@ -543,6 +543,33 @@ void test_block_reserved_weight_config() {
     std::cout << "  [✓] Block reserved weight configuration & bounds validation verified" << std::endl;
 }
 
+void test_default_ports_config() {
+    std::cout << "[TEST] Running test_default_ports_config..." << std::endl;
+
+    // 1. Defaults without arguments or config file
+    {
+        stratum_local::ServerConfig config;
+        std::string err;
+        const char* argv[] = {"stratum-locald"};
+        assert(stratum_local::load_server_config(1, const_cast<char**>(argv), config, err));
+        assert(config.tcp_port == 3332);
+        assert(config.http_port == 8080);
+        assert(config.mcast_port == 3332);
+        assert(config.mcast_group == "239.255.33.32");
+    }
+
+    // 2. CLI override: --port
+    {
+        stratum_local::ServerConfig config;
+        std::string err;
+        const char* argv[] = {"stratum-locald", "--port=5555"};
+        assert(stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
+        assert(config.tcp_port == 5555);
+    }
+
+    std::cout << "  [✓] Default ports (TCP 3332, Multicast 3332) and overrides verified" << std::endl;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Running Stratum Local Config Unit Tests" << std::endl;
@@ -557,6 +584,7 @@ int main() {
     test_workers_config();
     test_hashrate_and_difficulty_config();
     test_block_reserved_weight_config();
+    test_default_ports_config();
 
     std::cout << "========================================" << std::endl;
     std::cout << " All Config Unit Tests PASSED!          " << std::endl;
