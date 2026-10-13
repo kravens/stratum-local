@@ -255,32 +255,32 @@ sequenceDiagram
     participant N as Bitcoin Core (Node)
 
     Note over M,S: 1. TCP Connection (Default Port 3332)
-    M->>S: RegisterRequest(userIdentity, userAgent, nominalHashRate)
-    S-->>M: RegisterResponse(status=accepted, scriptSigBody, initialTarget, maxScriptSigLen, ...)
+    M->>S: RegisterRequest
+    S-->>M: RegisterResponse(accepted, scriptSigBody, initialTarget)
 
     Note over S,N: 2. Template Streaming
     N->>S: IPC waitNext() -> New Block Template
 
     Note over M,S: 3. Work Distribution (Identical Across Workers)
-    S->>M: MiningJob(jobId, scriptSigHead, templateVouts, merklePath, prevHash, ...)
+    S->>M: MiningJob(jobId)
 
     Note over M: 4. Proof-of-Work Search
     Note over M: Construct candidate coinbase & roll scriptSigTail / nonce
 
     Note over M,S: 5. Share Submission
-    M->>S: SubmitShare(shareId, jobId, nonce, ntime, version, scriptSigTail, minerVouts, ...)
+    M->>S: SubmitShare(shareId, jobId)
 
     opt Consensus Pre-Validation (First Share per Coinbase Shape, Cached Thereafter)
-        S->>N: IPC Mining.checkBlock(block, checkPow=false)
-        N-->>S: BlockValidationResult{isValid: true}
+        S->>N: IPC Mining.checkBlock(checkPow=false)
+        N-->>S: Valid
     end
 
     alt Share Meets Network Target (nbits)
-        S->>N: IPC Mining.submitSolution(block)
-        N-->>S: BlockSubmittedResult{isSuccess: true}
-        S-->>M: ShareResponse(shareId, jobId, status=accepted, blockFound=true)
+        S->>N: IPC Mining.submitSolution()
+        N-->>S: Submitted
+        S-->>M: ShareResponse(accepted, blockFound=true)
     else Standard Share
-        S-->>M: ShareResponse(shareId, jobId, status=accepted, blockFound=false)
+        S-->>M: ShareResponse(accepted, blockFound=false)
     end
 ```
 
