@@ -249,21 +249,25 @@ To prevent inter-platform inconsistencies and byte-swapping errors, all numerica
 
 ```
 Miner (Client)                Mining Daemon (Server)           Bitcoin Core (Node)
+      |                                 |<-- createNewBlock() ----------| (initial template)
       |                                 |                               |
       |--- 1. RegisterRequest --------->|                               |
+      |       (nominalHashRate)         |                               |
       |<-- 2. RegisterResponse ---------|                               |
-      |       (scriptSigBody, target)   |                               |
-      |                                 |<-- waitNext() (New Template) -|
-      |<-- 3. MiningJob (jobId) --------|                               |
+      |       (scriptSigBody,           |                               |
+      |        initialTarget)           |                               |
+      |<-- 3. MiningJob (cached job) ---|                               |
       |                                 |                               |
       |    [Hash & roll scriptSigTail]  |                               |
       |                                 |                               |
       |--- 4. SubmitShare ------------->|                               |
       |                                 |--- checkBlock(no-PoW) ------->| (new coinbase shape)
       |                                 |--- submitSolution() --------->| (if hash <= nbits)
-      |<-- 5. ShareResponse ------------|                               |
+      |<-- 5. SetTarget (if retarget) --|                               |
+      |<-- 6. ShareResponse ------------|                               |
       |                                 |                               |
-      |<-- 6. SetTarget (vardiff) ------|                               |
+      |                                 |<-- waitNext() (Tip / Fees) ---|
+      |<-- 3. MiningJob (new job) ------|                               |
 ```
 
 #### 2.1 Registration Handshake
@@ -272,7 +276,7 @@ Miner (Client)                Mining Daemon (Server)           Bitcoin Core (Nod
    * `status`: `RegisterStatus.accepted` on success, or a specific rejection code (`unauthorized`, `rejected`).
    * `serverAgent`: Server software/version banner (e.g. `"stratum-locald/0.1.0"`).
    * `rejectReason`: Diagnostic explanation if `status != accepted` (empty on `accepted`).
-   * If `status == accepted`: establishes `scriptSigBody`, `initialTarget`, `maxScriptSigLen`, and `networkMagic` (4-byte Bitcoin P2P message start in consensus wire order: `0xD9B4BEF9` for mainnet, `0x283F161C` for testnet4, `0x40CF030A` for signet, `0xDAB5BFFA` for regtest). Stratum Local omits an explicit `sessionId`; the transport connection establishes the session context, and `scriptSigBody` identifies the unique worker partition.
+   * If `status == accepted`: establishes `scriptSigBody`, `initialTarget` (computed from `nominalHashRate`; no separate `SetTarget` message is sent at registration), `maxScriptSigLen`, and `networkMagic` (4-byte Bitcoin P2P message start in consensus wire order: `0xD9B4BEF9` for mainnet, `0x283F161C` for testnet4, `0x40CF030A` for signet, `0xDAB5BFFA` for regtest). Stratum Local omits an explicit `sessionId`; the transport connection establishes the session context, and `scriptSigBody` identifies the unique worker partition. Immediately following an `accepted` `RegisterResponse`, the server transmits the active cached `MiningJob` so the client can begin hashing without waiting for the next node template update.
    * If `status == unauthorized`: authentication failed; the miner SHOULD NOT retry with the same credentials.
    * If `status == rejected`: generic or policy rejection; the miner inspects `rejectReason` and MUST disconnect or back off before reconnecting.
 3. **Registration Lifecycle:** The client MUST transmit `RegisterRequest` exactly once per transport connection immediately after establishing the link. Clients MUST NOT transmit `RegisterRequest` mid-session. If registration fails or the client needs to re-negotiate worker identity, credentials, or target capabilities, it MUST disconnect and establish a new session. (See [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for the canonical data packing of `status`, `maxScriptSigLen`, and `networkMagic`).
@@ -281,7 +285,7 @@ Miner (Client)                Mining Daemon (Server)           Bitcoin Core (Nod
 #### 2.2 Job Distribution
 Servers MUST construct `MiningJob` messages that do not embed per-client state. Any worker that has completed registration for the same template stream MUST be able to hash the same `MiningJob`. Per-session uniqueness MUST be provided solely by `RegisterResponse.scriptSigBody` (and the client's own `scriptSigTail` / `minerVouts`).
 
-When the chain tip advances or mempool transaction fees update, the server transmits `MiningJob`:
+The server transmits the current cached `MiningJob` to each client immediately upon successful registration, and broadcasts updated `MiningJob` messages whenever the chain tip advances, mempool transaction fees increase, or the active template is refreshed:
 * `jobId`: Monotonic job sequence ID identifying the active candidate template.
 * `versionRollingMask`: Allowed rollable version bits (BIP 320 Overt AsicBoost + voting bits).
 * `scriptSigHead`: Mandatory scriptSig bytes (BIP 34 height push + optional server banner).
@@ -466,8 +470,8 @@ $$\text{scriptSigBody}_{\text{worker}} = \text{scriptSigBody}_{\text{proxy}} \,|
 Share difficulty is governed by the 32-byte little-endian `target` boundary defined in [Section 1.1](#11-normative-byte-order-and-cryptographic-encodings) ($\text{SHA256d}(\text{header}) \le \text{target}$):
 
 1. **Vardiff Hierarchy:** Variable difficulty retargeting (`SetTarget`) MUST only be performed by the layer directly adjacent to physical mining hardware. Intermediary farm proxies and aggregators MUST set `nominalHashRate = 0` during registration and manage downstream difficulty locally.
-2. **Initial Target:** `RegisterResponse.initialTarget` is derived from the physical worker's reported `nominalHashRate` to target standard 10–20 second share intervals. For sessions with `nominalHashRate == 0`, the server assigns a static network default target.
-3. **Dynamic Retargeting:** The server MAY adjust targets dynamically via `SetTarget` only for active sessions reporting `nominalHashRate > 0`. Upstream servers MUST NOT vardiff sessions with `nominalHashRate == 0`.
+2. **Initial Target (No Separate `SetTarget` at Registration):** `RegisterResponse.initialTarget` is derived at registration from the physical worker's reported `nominalHashRate` to target standard 10–20 second share intervals (or set to a static default target when `nominalHashRate == 0`). Because `initialTarget` is carried directly inside `RegisterResponse`, servers do not emit a separate `SetTarget` message during registration.
+3. **Dynamic Retargeting:** The server MAY adjust targets dynamically via `SetTarget` only for active sessions reporting `nominalHashRate > 0` (e.g., emitting `SetTarget` immediately preceding `ShareResponse` when share arrival rate triggers a vardiff adjustment). Upstream servers MUST NOT vardiff sessions with `nominalHashRate == 0`.
 4. **Grace Window:** The client MUST update its comparison target upon receipt of `SetTarget`. Shares generated under a previous target during propagation SHOULD be evaluated gracefully for up to 30 seconds.
 5. **Session Scope:** `SetTarget` operates on a **per-connection / per-session** basis. Once received, the target applies immediately to all subsequent shares evaluated across that transport connection until another `SetTarget` is received. It is completely decoupled from individual `MiningJob` template updates.
 
@@ -584,8 +588,8 @@ Direct Framed TCP is the primary transport for Stratum Local, optimized for reso
 * **Connection Lifecycle:** 
   1. The client establishes a TCP socket connection to the server on port `3332` (or `4332` with TLS).
   2. The client transmits a framed `RegisterRequest`.
-  3. The server responds with a framed `RegisterResponse`.
-  4. Work distribution (`MiningJob`), share submission (`SubmitShare`), feedback (`ShareResponse`), and difficulty adjustments (`SetTarget`) are multiplexed over the established bidirectional TCP connection using length-prefixed frames.
+  3. The server responds with a framed `RegisterResponse` (including `initialTarget`), immediately followed by the active cached `MiningJob` if `status == accepted`.
+  4. Subsequent template updates (`MiningJob`), share submissions (`SubmitShare`), difficulty adjustments (`SetTarget`), and share feedback (`ShareResponse`) are multiplexed over the established bidirectional TCP connection using length-prefixed frames.
 
 ### A.2 Optional Farm Distribution: UDP Multicast (`stratum-local+mcast://`)
 
