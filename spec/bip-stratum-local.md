@@ -141,7 +141,7 @@ enum RegisterStatus {
 # 2. Candidate Job Distribution
 struct MiningJob {
     # --- 1. Job Control & Dispatch ---
-    jobId                 @0 :UInt64;      # Monotonic job sequence ID
+    jobId                 @0 :UInt32;      # Monotonic job sequence ID
     versionRollingMask    @1 :UInt32;      # Allowed rollable version bits (BIP 320 Overt AsicBoost + voting)
 
     # --- 2. Candidate Coinbase Assembly (Leaf 0) ---
@@ -169,7 +169,7 @@ struct MiningJob {
                                            # (Invariant: unallocatedRewardSats = totalRewardSats - sum(templateVouts[i].nValue))
                                            # If 0: server manages payouts; miner submits empty minerVouts
                                            # If > 0: miner specifies minerVouts up to this budget
-    txCount               @15 :UInt32;     # Total transactions included in candidate block
+    txCount               @15 :UInt16;     # Total transactions included in candidate block
     coinbaseWeightBudget  @16 :UInt32;     # Remaining BIP 141 Weight Units (WU) available for miner additions
                                            # (Invariant: (len(scriptSigTail) + len(minerVouts)) * 4 <= coinbaseWeightBudget)
     templateVoutCount     @17 :UInt16;     # Number of serialized TxOuts in templateVouts
@@ -177,8 +177,8 @@ struct MiningJob {
 
 # 3. Share Submission
 struct SubmitShare {
-    shareId           @0 :UInt32;   # Client sequence ID for ACK correlation
-    jobId             @1 :UInt64;   # References MiningJob.jobId this solve was built upon
+    shareId           @0 :UInt8;    # Client sequence ID for ACK correlation
+    jobId             @1 :UInt32;   # References MiningJob.jobId this solve was built upon
     
     # Solved Block Header Fields
     nonce             @2 :UInt32;   # Solved 32-bit nonce (LE)
@@ -194,8 +194,8 @@ struct SubmitShare {
 
 # 4. Share Feedback & Telemetry
 struct ShareResponse {
-    shareId           @0 :UInt32;   # Echoes SubmitShare.shareId
-    jobId             @1 :UInt64;   # Echoes SubmitShare.jobId
+    shareId           @0 :UInt8;    # Echoes SubmitShare.shareId
+    jobId             @1 :UInt32;   # Echoes SubmitShare.jobId
     status            @2 :ShareStatus;
     blockFound        @3 :Bool;     # True if share met network nbits and was submitted to node
     reason            @4 :Text;     # Diagnostic string (e.g. "stale-prevhash", "invalid-merkle")
@@ -705,9 +705,9 @@ Because Stratum Local frames are self-delimiting and bounded in size, embedded f
 | **Transmit (TX)** | **256 bytes** | **512 bytes** | Holds serialized `RegisterRequest` and `SubmitShare` payloads. |
 
 #### Message Size Breakdown (`MiningJob`)
-A canonical `MiningJob` with 12 to 14 Merkle branches and 1 to 3 required outputs serializes to approximately 788 to 838 bytes:
+A canonical `MiningJob` with 12 to 14 Merkle branches and 1 to 3 required outputs serializes to approximately 780 to 830 bytes:
 * **Cap'n Proto Framing & Envelope:** ~88 bytes
-* **Scalar Header Fields & Job Metadata:** 72 bytes (9 words, including `coinbaseWeightBudget`)
+* **Scalar Header Fields & Job Metadata:** 64 bytes (8 words, including `coinbaseWeightBudget`, `txCount`, and `templateVoutCount`)
 * **PrevHash:** 32 bytes
 * **ScriptSigHead:** ~8 to 40 bytes (BIP 34 height push + optional banner)
 * **MerklePath (12–14 branches $\times$ 32 bytes + list pointers):** ~450 to 560 bytes
@@ -721,12 +721,12 @@ When operating in delegated fleet mode (`unallocatedRewardSats == 0`), an embedd
 
 | Field | Type | Action | Purpose & Verification Invariant |
 | :--- | :--- | :--- | :--- |
-| `jobId` | `UInt64` | Parse | Identifies active template; echoed in `SubmitShare.jobId`; used to deduplicate multicast/unicast streams. |
+| `jobId` | `UInt32` | Parse | Identifies active template; echoed in `SubmitShare.jobId`; used to deduplicate multicast/unicast streams. |
 | `versionRollingMask` | `UInt32` | Parse | Bitmask of rollable version bits; limits ASIC version rolling (BIP 320). |
 | `scriptSigHead` | `Data` | Parse | Serialized scriptSig head (BIP 34 height push + optional banner); injected into coinbase vin 0 before `scriptSigBody`. |
 | `coinbaseSequence` | `UInt32` | Parse / Copy | Candidate coinbase input `nSequence` (e.g., `0xFFFFFFFF`, or `0xFFFFFFFE` for BIP 54); copied to coinbase vin 0. |
 | `templateVouts` | `Data` | Pass-Through | Opaque contiguous byte slice of serialized `TxOut`s. Concatenated directly into coinbase `vout` array without parsing individual `TxOut`s. |
-| `templateVoutCount` | `UInt16` | Parse / Sum | Number of serialized `TxOut` records in `templateVouts`; added to `minerVoutCount` to form coinbase `vout` count. |
+| `templateVoutCount` | `UInt16` | Parse / Sum | Number of serialized `TxOut` records in `templateVouts`; added to `minerVoutCount` to form coinbase `vout` count. Word 7, bytes 2..3 (`d + 58`). |
 | `coinbaseLockTime` | `UInt32` | Parse / Copy | Candidate coinbase transaction `nLockTime` (e.g., `0`, or `height - 1` for BIP 54); copied to coinbase transaction locktime. |
 | `merklePath` | `Data` | Parse | Contiguous buffer of 32-byte intermediate branch hashes; branch count is `len / 32`. Folded with Leaf 0 (`hash0`) to compute `merkleRoot`. |
 | `version` | `UInt32` | Parse | Base block header version; copied to bytes 0..3 of the 80-byte candidate header. |
@@ -737,8 +737,8 @@ When operating in delegated fleet mode (`unallocatedRewardSats == 0`), an embedd
 | `totalRewardSats` | `UInt64` | Parse / Display | Total block reward in satoshis (subsidy + fees = coinbasevalue). Enables percentage splits, fee auditing, and UI display without TxOut parsing. |
 | `feesSats` | `UInt64` | Ignore / Display | Total candidate transaction fees in satoshis; enables fee breakdown display. |
 | `unallocatedRewardSats` | `UInt64` | Verify | MUST be `0`. If `> 0`, delegated client lacks configured payout output scripts and SHOULD NOT hash. |
-| `txCount` | `UInt32` | Ignore / Display | Candidate block transaction count for OLED/dashboard displays. |
-| `coinbaseWeightBudget` | `UInt32` | Parse / Verify | Remaining BIP 141 Weight Units (WU) available for miner additions. Word 8, bytes 0..3 (`d + 64`). A value of `0` indicates that no addition budget remains. When constructing custom `minerVouts`, the client MUST ensure `(len(scriptSigTail) + len(minerVouts)) * 4 <= coinbaseWeightBudget`. |
+| `txCount` | `UInt16` | Ignore / Display | Candidate block transaction count for OLED/dashboard displays. Word 7, bytes 0..1 (`d + 56`). |
+| `coinbaseWeightBudget` | `UInt32` | Parse / Verify | Remaining BIP 141 Weight Units (WU) available for miner additions. Word 7, bytes 4..7 (`d + 60`). A value of `0` indicates that no addition budget remains. When constructing custom `minerVouts`, the client MUST ensure `(len(scriptSigTail) + len(minerVouts)) * 4 <= coinbaseWeightBudget`. |
 
 ### B.3 Cap'n Proto Micro-Reader Outline (Informative)
 
@@ -776,10 +776,10 @@ The `StratumMessage` struct body begins at Word 1:
 
 #### 4. Field Access and Struct Traversal (Informative)
 
-Exact word and bit offsets are determined by the compiled schema (`stratum.capnp`) and the official Cap'n Proto binary encoding specification. Implementers MUST consult the canonical schema and the normative test vectors ([Test Vectors](#test-vectors)) as the authoritative reference for wire packing—specifically [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for `RegisterResponse` scalar packing (`status`, `maxScriptSigLen`, and `networkMagic`) and [Test Vector 3](bip-stratum-local/test-vectors.md#3-miningjob) for `MiningJob` (`dataWordCount = 9`).
+Exact word and bit offsets are determined by the compiled schema (`stratum.capnp`) and the official Cap'n Proto binary encoding specification. Implementers MUST consult the canonical schema and the normative test vectors ([Test Vectors](#test-vectors)) as the authoritative reference for wire packing—specifically [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for `RegisterResponse` scalar packing (`status`, `maxScriptSigLen`, and `networkMagic`) and [Test Vector 3](bip-stratum-local/test-vectors.md#3-miningjob) for `MiningJob` (`dataWordCount = 8`).
 
 An embedded decoder traverses unpacked structs using standard Cap'n Proto pointer arithmetic:
-* **Scalar Fields:** Scalar fields reside in the struct's data section (e.g., $D = 9$ data words / 72 bytes for `MiningJob`). Because `stratum.capnp` defines no non-zero schema defaults, values are stored verbatim without XOR masking, allowing firmware to read little-endian integers directly from designated byte offsets (e.g., `*(const uint32_t*)(data + offset)`) without XOR decoding passes.
+* **Scalar Fields:** Scalar fields reside in the struct's data section (e.g., $D = 8$ data words / 64 bytes for `MiningJob`). Because `stratum.capnp` defines no non-zero schema defaults, values are stored verbatim without XOR masking, allowing firmware to read little-endian integers directly from designated byte offsets (e.g., `*(const uint32_t*)(data + offset)`) without XOR decoding passes.
 * **Pointer Section:** References to variable-length elements (`scriptSigHead`, `templateVouts`, `merklePath`, `prevHash`) reside in the pointer section immediately following the data words ($\text{ptr\_base} = \text{struct\_word} + D$). A struct pointer at word index $W$ targeting offset $A$ resolves to $\text{target\_word} = W + 1 + A$.
 * **Blob Data Lengths:** For 1-byte element list pointers (`Data`), bits 35..63 indicate the byte length $N$, enabling instant wire-level validation (such as asserting $N = 32$ for `prevHash` or $N \pmod{32} = 0$ for `merklePath`) before dereferencing payload bytes.
 
