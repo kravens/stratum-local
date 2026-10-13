@@ -115,11 +115,10 @@ struct RegisterResponse {
     status            @0 :RegisterStatus;
     serverAgent       @1 :Text;     # Server software/version banner (BIP 14 format recommended, e.g. "stratum-locald/0.1.0")
     networkMagic      @2 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
-    initialTarget     @3 :Data;     # 32-byte initial difficulty target (LE) (valid if status == accepted)
-    scriptSigBody     @4 :Data;     # Unique session scriptSig body/partition assigned to device (valid if status == accepted)
+    scriptSigBody     @3 :Data;     # Unique session scriptSig body/partition assigned to device (valid if status == accepted)
                                     # (Opaque binary; guarantees zero work collision across fleet)
-    maxScriptSigLen   @5 :UInt8;    # Total scriptSig budget ceiling (e.g. 100 for BIP 34 standardness)
-    rejectReason      @6 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
+    maxScriptSigLen   @4 :UInt8;    # Total scriptSig budget ceiling (e.g. 100 for BIP 34 standardness)
+    rejectReason      @5 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
 }
 
 enum RegisterStatus {
@@ -238,7 +237,7 @@ To prevent inter-platform inconsistencies and byte-swapping errors, all numerica
 * **Handling of Null vs. Empty Data Fields:** Cap'n Proto differentiates between null and zero-length `Data` pointers. In Stratum Local, implementations MUST treat null `Data` fields identically to empty byte slices (`[]`). Specifically:
   - `scriptSigHead` (server-controlled leading bytes of the coinbase input `scriptSig`, containing the mandatory BIP 34 block height push and optional server/fleet graffiti): MUST NOT be null or empty. The BIP 34 block height serialization MUST appear at the start of the assembled `scriptSig` as supplied by the server in `scriptSigHead`. Clients MUST NOT attempt to synthesize or alter BIP 34 height pushes independently.
   - `scriptSigBody` (server-assigned unique session partition injected into the middle of the coinbase `scriptSig` during registration): When `RegisterResponse.status == accepted`, MUST NOT be null or empty.
-* **`RegisterResponse` on Rejection:** When `RegisterResponse.status != accepted`, the server MUST set `scriptSigBody` and `initialTarget` to null/empty. Clients MUST NOT read or assume validity of session fields if `status != accepted`.
+* **`RegisterResponse` on Rejection:** When `RegisterResponse.status != accepted`, the server MUST set `scriptSigBody` to null/empty. Clients MUST NOT read or assume validity of session fields if `status != accepted`.
 * **Maximum Message and Job Size Bounds:** 
   - Servers MUST NOT emit a `MiningJob` whose serialized `StratumMessage` envelope exceeds **16 KiB** (16,384 bytes). This bound ensures constrained clients can statically allocate receive buffers and reject oversized messages.
   - General application message frames MUST NOT exceed the 64 KiB framing limit defined in [Security Considerations](#security-considerations).
@@ -254,20 +253,20 @@ Miner (Client)                Mining Daemon (Server)           Bitcoin Core (Nod
       |--- 1. RegisterRequest --------->|                               |
       |       (nominalHashRate)         |                               |
       |<-- 2. RegisterResponse ---------|                               |
-      |       (scriptSigBody,           |                               |
-      |        initialTarget)           |                               |
-      |<-- 3. MiningJob (cached job) ---|                               |
+      |       (scriptSigBody)           |                               |
+      |<-- 3. SetTarget (initial) ------|                               |
+      |<-- 4. MiningJob (cached job) ---|                               |
       |                                 |                               |
       |    [Hash & roll scriptSigTail]  |                               |
       |                                 |                               |
-      |--- 4. SubmitShare ------------->|                               |
+      |--- 5. SubmitShare ------------->|                               |
       |                                 |--- checkBlock(no-PoW) ------->| (new coinbase shape)
       |                                 |--- submitSolution() --------->| (if hash <= nbits)
-      |<-- 5. SetTarget (if retarget) --|                               |
+      |<-- 3. SetTarget (if retarget) --|                               |
       |<-- 6. ShareResponse ------------|                               |
       |                                 |                               |
       |                                 |<-- waitNext() (Tip / Fees) ---|
-      |<-- 3. MiningJob (new job) ------|                               |
+      |<-- 4. MiningJob (new job) ------|                               |
 ```
 
 #### 2.1 Registration Handshake
@@ -276,7 +275,7 @@ Miner (Client)                Mining Daemon (Server)           Bitcoin Core (Nod
    * `status`: `RegisterStatus.accepted` on success, or a specific rejection code (`unauthorized`, `rejected`).
    * `serverAgent`: Server software/version banner (e.g. `"stratum-locald/0.1.0"`).
    * `rejectReason`: Diagnostic explanation if `status != accepted` (empty on `accepted`).
-   * If `status == accepted`: establishes `scriptSigBody`, `initialTarget` (computed from `nominalHashRate`; no separate `SetTarget` message is sent at registration), `maxScriptSigLen`, and `networkMagic` (4-byte Bitcoin P2P message start in consensus wire order: `0xD9B4BEF9` for mainnet, `0x283F161C` for testnet4, `0x40CF030A` for signet, `0xDAB5BFFA` for regtest). Stratum Local omits an explicit `sessionId`; the transport connection establishes the session context, and `scriptSigBody` identifies the unique worker partition. Immediately following an `accepted` `RegisterResponse`, the server transmits the active cached `MiningJob` so the client can begin hashing without waiting for the next node template update.
+   * If `status == accepted`: establishes `scriptSigBody`, `maxScriptSigLen`, and `networkMagic` (4-byte Bitcoin P2P message start in consensus wire order: `0xD9B4BEF9` for mainnet, `0x283F161C` for testnet4, `0x40CF030A` for signet, `0xDAB5BFFA` for regtest). Stratum Local omits an explicit `sessionId`; the transport connection establishes the session context, and `scriptSigBody` identifies the unique worker partition. Immediately following an `accepted` `RegisterResponse`, the server MUST transmit an initial `SetTarget` message (derived from `nominalHashRate` when `nominalHashRate > 0`, or the server's default starting target when `nominalHashRate == 0`), followed by the active cached `MiningJob` (if available) as separate length-prefixed frames so the client can begin hashing immediately without waiting for the next node template update. Clients MUST wait until both `SetTarget` and `MiningJob` have been received before hashing.
    * If `status == unauthorized`: authentication failed; the miner SHOULD NOT retry with the same credentials.
    * If `status == rejected`: generic or policy rejection; the miner inspects `rejectReason` and MUST disconnect or back off before reconnecting.
 3. **Registration Lifecycle:** The client MUST transmit `RegisterRequest` exactly once per transport connection immediately after establishing the link. Clients MUST NOT transmit `RegisterRequest` mid-session. If registration fails or the client needs to re-negotiate worker identity, credentials, or target capabilities, it MUST disconnect and establish a new session. (See [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for the canonical data packing of `status`, `maxScriptSigLen`, and `networkMagic`).
@@ -470,7 +469,7 @@ $$\text{scriptSigBody}_{\text{worker}} = \text{scriptSigBody}_{\text{proxy}} \,|
 Share difficulty is governed by the 32-byte little-endian `target` boundary defined in [Section 1.1](#11-normative-byte-order-and-cryptographic-encodings) ($\text{SHA256d}(\text{header}) \le \text{target}$):
 
 1. **Vardiff Hierarchy:** Variable difficulty retargeting (`SetTarget`) MUST only be performed by the layer directly adjacent to physical mining hardware. Intermediary farm proxies and aggregators MUST set `nominalHashRate = 0` during registration and manage downstream difficulty locally.
-2. **Initial Target (No Separate `SetTarget` at Registration):** `RegisterResponse.initialTarget` is derived at registration from the physical worker's reported `nominalHashRate` to target standard 10–20 second share intervals (or set to a static default target when `nominalHashRate == 0`). Because `initialTarget` is carried directly inside `RegisterResponse`, servers do not emit a separate `SetTarget` message during registration.
+2. **Initial Target at Registration:** Immediately following an `accepted` `RegisterResponse`, the server MUST emit an initial `SetTarget` message establishing the session's starting target—derived from the physical worker's reported `nominalHashRate` to target standard 10–20 second share intervals when `nominalHashRate > 0`, or set to the server's static default starting target when `nominalHashRate == 0`.
 3. **Dynamic Retargeting:** The server MAY adjust targets dynamically via `SetTarget` only for active sessions reporting `nominalHashRate > 0` (e.g., emitting `SetTarget` immediately preceding `ShareResponse` when share arrival rate triggers a vardiff adjustment). Upstream servers MUST NOT vardiff sessions with `nominalHashRate == 0`.
 4. **Grace Window:** The client MUST update its comparison target upon receipt of `SetTarget`. Shares generated under a previous target during propagation SHOULD be evaluated gracefully for up to 30 seconds.
 5. **Session Scope:** `SetTarget` operates on a **per-connection / per-session** basis. Once received, the target applies immediately to all subsequent shares evaluated across that transport connection until another `SetTarget` is received. It is completely decoupled from individual `MiningJob` template updates.
@@ -588,7 +587,7 @@ Direct Framed TCP is the primary transport for Stratum Local, optimized for reso
 * **Connection Lifecycle:** 
   1. The client establishes a TCP socket connection to the server on port `3332` (or `4332` with TLS).
   2. The client transmits a framed `RegisterRequest`.
-  3. The server responds with a framed `RegisterResponse` (including `initialTarget`), immediately followed by the active cached `MiningJob` if `status == accepted`.
+  3. The server responds with a framed `RegisterResponse`; if `status == accepted`, it is immediately followed by an initial framed `SetTarget` and the active cached `MiningJob` (if available), which MAY be coalesced into a single TCP write.
   4. Subsequent template updates (`MiningJob`), share submissions (`SubmitShare`), difficulty adjustments (`SetTarget`), and share feedback (`ShareResponse`) are multiplexed over the established bidirectional TCP connection using length-prefixed frames.
 
 ### A.2 Optional Farm Distribution: UDP Multicast (`stratum-local+mcast://`)
