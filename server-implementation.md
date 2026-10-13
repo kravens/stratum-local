@@ -1,6 +1,6 @@
 # Stratum Local Server Implementation Guide (`stratum-locald`)
 
-This document provides technical implementation specifications and architectural patterns for engineering a production-grade Stratum Local companion daemon (`stratum-locald`). It covers the dual binary/JSON transport architecture, `libcapnp-json` integration, the `MetaEnricher` decoding pipeline, scriptPubKey pattern matching, and web security controls.
+This document provides technical implementation specifications and architectural patterns for engineering a production-grade Stratum Local companion daemon (`stratum-locald`). It covers the dual binary/JSON transport architecture, `libcapnp-json` integration, the `MetaEnricher` decoding pipeline, scriptPubKey pattern matching, web security controls, consensus pre-validation caching via Bitcoin Core IPC, and non-custodial fee injection.
 
 ---
 
@@ -359,9 +359,68 @@ void onWebSocketTextMessage(WebSocketConnection& conn, std::string_view textPayl
 
 ---
 
-## 7. Automated Test & Validation Scripts
+## 7. Consensus Pre-Validation via Node IPC
 
-### 7.1 Round-Trip CLI Verification
+To detect coinbase formatting errors before solving a block, `stratum-locald` pre-validates candidate blocks using Bitcoin Core's `Mining.checkBlock(checkPow = false)` IPC interface.
+
+### 7.1 Verification Flow & Rate-Limiting
+To prevent full node validation bottlenecks, the daemon enforces caching across incoming shares:
+
+1. **Validation Caching Key:**
+   The server caches validation results keyed by:
+   $$\text{ValidationKey} = \text{SHA256}(\text{jobId} \,||\, \text{scriptSigBody} \,||\, \text{minerVouts})$$
+   In delegated fleet mode (`unallocatedRewardSats == 0`), `minerVouts` is empty, collapsing the key to $\text{ValidationKey} = \text{SHA256}(\text{jobId} \,||\, \text{scriptSigBody})$. Furthermore, since all workers under delegated fleet operation share identical server-defined outputs, the server may cache pre-validation across the entire fleet keyed simply by $\text{SHA256}(\text{jobId})$.
+
+2. **First-Share Validation (Synchronous Verification):**
+   Upon receiving the first share for a given `ValidationKey`, the server reconstructs the candidate block and submits it to Bitcoin Core for consensus validation with PoW checking disabled (`checkPow = false`). Core verifies transaction structure, BIP 34 height encoding, BIP 141 commitments, and subsidy bounds.
+
+   The server completes this verification synchronously before transmitting `ShareResponse` (emitting exactly one `ShareResponse` per `shareId`). If valid, `ValidationKey` is cached as valid and the share is accepted. If invalid, `ValidationKey` is cached as invalid and the share is rejected with `ShareStatus.invalidCoinbase`.
+
+3. **Subsequent Share Verification (Fast Path):**
+   Subsequent shares matching an already-validated `ValidationKey` do not trigger node IPC calls. The server verifies the share locally:
+   * **PoW Check:** $\text{SHA256d}(\text{header}) \le \text{workerTarget}$ (rejection: `lowDifficulty`)
+   * **ScriptSig Bounds:** $\text{len}(\text{scriptSigHead}) + \text{len}(\text{scriptSigBody}) + \text{len}(\text{scriptSigTail}) \le \text{maxScriptSigLen}$ (rejection: `invalidCoinbase`)
+   * **Coinbase Weight Budget Bounds:** $(\text{len}(\text{scriptSigTail}) + \text{len}(\text{minerVouts})) \times 4 \le \text{coinbaseWeightBudget}$ (rejection: `invalidCoinbase`)
+   * **Version Roll Check:** $(\text{version} \oplus \text{job.version}) \ \& \ \sim\text{versionRollingMask} == 0$ (rejection: `invalidVersion`)
+   * **Timestamp Check:** $\text{job.ntime} \le \text{ntime} \le (\text{systemTime} + 7200)$ (rejection: `invalidTime`)
+   If `ValidationKey` is marked invalid in the cache, subsequent shares are rejected immediately on the local path with `ShareStatus.invalidCoinbase`.
+
+4. **Local Structural Checks Before IPC:**
+   Before transmitting candidate blocks across IPC via `checkBlock`, the server performs local structural validation (verifying CompactSize lengths, confirming $\sum \text{minerVouts} \le \text{unallocatedRewardSats}$, asserting that `minerVoutCount` matches the serialized `TxOut` count in `minerVouts`, asserting that total scriptSig length does not exceed `maxScriptSigLen`, and asserting that miner additions do not exceed `coinbaseWeightBudget` and candidate coinbase does not exceed consensus template reservation). Client submissions that fail local structural checks are rejected immediately without invoking node IPC.
+
+5. **Verification Pipeline and IPC Resilience:**
+   Share processing follows a strict ordered pipeline:
+   1. *Local Structural & PoW Verification:* Verify basic wire limits, target difficulty, scriptSig length, version roll mask, and timestamps.
+   2. *Cache Query:* If `ValidationKey` is already cached as valid, transmit `ShareResponse(status = accepted)` immediately on the fast path. If cached as invalid, reject with `ShareStatus.invalidCoinbase`.
+   3. *Synchronous Node IPC Verification:* On a cache miss, invoke Bitcoin Core's `checkBlock(checkPow = false)` before transmitting `ShareResponse`. Caching the result ensures that node IPC latency (~1–3 ms) is incurred at most once per unique template.
+   4. *IPC Unavailability Fallback:* If Bitcoin Core's IPC interface is temporarily unreachable or reconnecting, the server does not drop or reject valid worker shares. It evaluates the share on local structural checks alone and accepts it provisionally for accounting (or rejects with `ShareStatus.otherError` if strict node validation is mandated by server policy), while buffering any candidate solution blocks ($\text{hash} \le \text{nbits}$) for submission immediately upon IPC reconnection.
+
+### 7.2 Solution Submission
+When a share satisfies the network target ($\text{SHA256d}(\text{header}) \le \text{nbits}$):
+1. The server reconstructs the full block with the extended witness coinbase and submits it to Bitcoin Core via `submitSolution()`.
+2. Bitcoin Core validates consensus and relays the block across the P2P network.
+3. The server returns `ShareResponse` with `blockFound = true`.
+
+---
+
+## 8. Non-Custodial Fee & Output Injection
+
+Pools and intermediary proxies can inject coordination fee outputs into `MiningJob` while allowing miners to direct remaining block rewards:
+
+1. **Fee Calculation:** For a fee rate $f$ on block reward $R_{\text{total}}$:
+   $$V_{\text{fee}} = \lfloor R_{\text{total}} \times f \rfloor, \quad R_{\text{miner}} = R_{\text{total}} - V_{\text{fee}}$$
+2. **Template Construction:** The server sets `totalRewardSats = R_total`, appends a serialized `TxOut` paying $V_{\text{fee}}$ into `templateVouts` (incrementing `templateVoutCount`), and sets `unallocatedRewardSats = totalRewardSats - \sum \text{templateVouts}[i].nValue` ($= R_{\text{miner}}$).
+3. **Miner Output Construction:** The miner adds custom `minerVouts` satisfying $\sum \text{minerVouts}[j].nValue \le \text{unallocatedRewardSats}$ and specifies `minerVoutCount`.
+4. **Consensus Invariance:**
+   * **Witness Commitment Invariance (BIP 141):** The coinbase `wtxid` is defined as 32 zero bytes. Modifying coinbase outputs does not alter the witness root (`witnessRoot`).
+   * **Merkle Path Invariance:** The coinbase transaction is Leaf 0. Modifying coinbase outputs changes $\text{hash}_0$ but leaves all intermediate sibling hashes in `merklePath` invariant.
+   Proxies can therefore inject fee outputs by appending serialized `TxOut`s and adjusting `unallocatedRewardSats` with zero SHA-256 or Merkle tree recomputations.
+
+---
+
+## 9. Automated Test & Validation Scripts
+
+### 9.1 Round-Trip CLI Verification
 Ensure all protocol messages round-trip losslessly between unpacked binary and JSON:
 
 ```bash
@@ -385,7 +444,7 @@ for bin_file in test_vectors/*.bin; do
 done
 ```
 
-### 7.2 Web Client Testing via `curl` and `websocat`
+### 9.2 Web Client Testing via `curl` and `websocat`
 ```bash
 # Test REST endpoint
 curl -s http://localhost:8080/job.json | jq .miningJob._meta
@@ -393,3 +452,4 @@ curl -s http://localhost:8080/job.json | jq .miningJob._meta
 # Test WebSocket live stream
 websocat -H="Origin: http://localhost:8080" ws://localhost:8080/ws/json
 ```
+

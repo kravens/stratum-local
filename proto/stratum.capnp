@@ -1,6 +1,5 @@
 # Copyright (c) 2026 The Stratum Local Authors
-# Distributed under the MIT software license, see the accompanying
-# file COPYING or http://www.opensource.org/licenses/mit-license.php.
+# SPDX-License-Identifier: BSD-2-Clause OR CC0-1.0
 
 @0xbf812c39e2a4a701;
 
