@@ -63,7 +63,7 @@ void test_share_response_json_roundtrip() {
     kj::String json = transcoder.encodeMessage(root.asReader());
     std::string s(json.cStr());
     assert(s.find("\"shareId\":84") != std::string::npos);
-    assert(s.find("\"jobId\":\"101\"") != std::string::npos);
+    assert(s.find("\"jobId\":101") != std::string::npos);
     assert(s.find("\"status\":\"accepted\"") != std::string::npos);
     assert(s.find("\"reason\":\"valid\"") != std::string::npos);
     assert(s.find("\"blockFound\":false") != std::string::npos);

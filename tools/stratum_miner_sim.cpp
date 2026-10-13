@@ -105,7 +105,7 @@ int main(int argc, char* argv[]) {
     }
 
     // 3. Receive framed MiningJob
-    uint64_t job_id = 0;
+    uint32_t job_id = 0;
     uint32_t version = 0;
     uint32_t ntime = 0;
     uint64_t unallocated_reward = 0;

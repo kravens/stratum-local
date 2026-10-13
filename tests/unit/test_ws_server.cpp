@@ -70,7 +70,7 @@ void test_websocket_session_lifecycle() {
         ::capnp::MallocMessageBuilder share_msg;
         auto share_root = share_msg.initRoot<stratum::capnp::StratumMessage>();
         auto share_req = share_root.initSubmitShare();
-        share_req.setShareId(1042);
+        share_req.setShareId(42);
         share_req.setJobId(88);
         share_req.setNonce(0x12345678);
         share_req.setNtime(1700000010);
@@ -89,7 +89,7 @@ void test_websocket_session_lifecycle() {
         auto stratum_msg = reader.getRoot<stratum::capnp::StratumMessage>();
         assert(stratum_msg.isShareResponse());
         auto share_resp = stratum_msg.getShareResponse();
-        assert(share_resp.getShareId() == 1042);
+        assert(share_resp.getShareId() == 42);
         assert(share_resp.getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
         std::cout << "  [PASS] SubmitShare / ShareResponse roundtrip." << std::endl;
     }

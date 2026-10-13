@@ -21,7 +21,7 @@
 namespace stratum_local {
 
 struct MiningJobData {
-    uint64_t job_id{0};
+    uint32_t job_id{0};
     std::chrono::steady_clock::time_point created_at{std::chrono::steady_clock::now()};
     uint32_t coinbase_sequence{0xFFFFFFFF};
     uint32_t coinbase_lock_time{0};
@@ -30,7 +30,7 @@ struct MiningJobData {
     uint32_t nbits{0};
     uint32_t ntime{0};
     uint32_t height{0};
-    uint32_t tx_count{1};
+    uint16_t tx_count{1};
     uint64_t fees_sats{0};
     int64_t block_reward_remaining{0};
     uint64_t total_reward_sats{0};
@@ -74,8 +74,8 @@ public:
 
     // Solution verification and submission
     CheckBlockResult checkBlock(const std::vector<uint8_t>& raw_block, bool check_pow = false);
-    bool submitSolution(uint64_t job_id, uint32_t version, uint32_t timestamp, uint32_t nonce, const std::vector<uint8_t>& coinbase_tx);
-    void retainTemplates(const std::unordered_set<uint64_t>& keep_job_ids);
+    bool submitSolution(uint32_t job_id, uint32_t version, uint32_t timestamp, uint32_t nonce, const std::vector<uint8_t>& coinbase_tx);
+    void retainTemplates(const std::unordered_set<uint32_t>& keep_job_ids);
 
     void setBlockReservedWeight(uint32_t weight) { m_block_reserved_weight = weight; }
     uint32_t getBlockReservedWeight() const { return m_block_reserved_weight; }
@@ -87,7 +87,7 @@ private:
     std::atomic<bool> m_have_mining{false};
     std::atomic<bool> m_has_template{false};
     std::atomic<bool> m_was_reconnected{false};
-    std::atomic<uint64_t> m_next_job_id{1};
+    std::atomic<uint32_t> m_next_job_id{1};
 
     std::unique_ptr<capnp::EzRpcClient> m_rpc_client;
     mp::ThreadMap::Client m_our_threadmap{nullptr};
@@ -96,8 +96,8 @@ private:
     mp::Thread::Client m_exec_thread{nullptr};
 
     ipc::capnp::messages::Mining::Client m_mining{nullptr};
-    std::map<uint64_t, ipc::capnp::messages::BlockTemplate::Client> m_templates;
-    uint64_t m_latest_job_id{0};
+    std::map<uint32_t, ipc::capnp::messages::BlockTemplate::Client> m_templates;
+    uint32_t m_latest_job_id{0};
 
     template <typename CtxBuilder>
     void fillContext(CtxBuilder ctx) {
@@ -106,7 +106,7 @@ private:
     }
 
     bool obtainMining();
-    MiningJobData extractJobData(ipc::capnp::messages::BlockTemplate::Client& block_template, uint64_t job_id);
+    MiningJobData extractJobData(ipc::capnp::messages::BlockTemplate::Client& block_template, uint32_t job_id);
 };
 
 } // namespace stratum_local

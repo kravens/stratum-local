@@ -63,7 +63,7 @@ The legacy `cleanJobs` / `flushWork` flag has been removed.
 
 | Stratum Local Field | Type | Stratum V1 Equivalent | Stratum V2 Equivalent | Conversion / Semantic Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `jobId` | `UInt64` | `params[0]` (`job_id` string) in `mining.notify` | `NewExtendedMiningJob.job_id` | Monotonic job sequence ID. Translators to SV1 convert between integer and hex string. |
+| `jobId` | `UInt32` | `params[0]` (`job_id` string) in `mining.notify` | `NewExtendedMiningJob.job_id` | Monotonic job sequence ID. Translators to SV1 convert between integer and hex string. |
 | `versionRollingMask` | `UInt32` | `version_rolling.mask` in `mining.configure` | `version_rolling_allowed_bits` | Permitted version roll bits (default `0x1fffe000` for BIP 320 Overt AsicBoost). |
 | `version` | `UInt32` | `params[5]` (`version` hex) in `mining.notify` | `version` | Base block header version (4 bytes, little-endian). |
 | `coinbaseSequence` | `UInt32` | Sequence in `coinb2` (4 bytes LE) | Suffix sequence | Consensus `nSequence` field of the coinbase input (default `0xFFFFFFFF`). |
@@ -72,7 +72,7 @@ The legacy `cleanJobs` / `flushWork` flag has been removed.
 | `nbits` | `UInt32` | `params[6]` (`nbits` hex) in `mining.notify` | `nbits` | Network difficulty target in compact format (4 bytes, little-endian). |
 | `ntime` | `UInt32` | `params[7]` (`ntime` hex) in `mining.notify` | `min_ntime` / `ntime` | Candidate block header timestamp (unix epoch seconds). |
 | `height` | `UInt32` | *None* (embedded in `coinb1`) | *None* / out-of-band | Candidate block height being mined. |
-| `txCount` | `UInt32` | *None* | `tx_count` (in JDP) | Total transaction count included in candidate block. |
+| `txCount` | `UInt16` | *None* | `tx_count` (in JDP) | Total transaction count included in candidate block. |
 | `feesSats` | `UInt64` | *None* | *None* | Total transaction fees in candidate block (satoshis). |
 | `merklePath` | `List(Data)` | `params[4]` (`merkle_branch` hex array) | `merkle_path` | Array of 32-byte intermediate transaction hashes in internal SHA256d order. |
 | `totalRewardSats` | `UInt64` | `coinbasevalue` in GBT RPC | `total_reward` | Total candidate block reward (subsidy + fees). |
@@ -86,8 +86,8 @@ The legacy `cleanJobs` / `flushWork` flag has been removed.
 
 | Stratum Local Field | Type | Stratum V1 Equivalent | Stratum V2 Equivalent | Conversion / Semantic Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `shareId` | `UInt32` | JSON-RPC `id` | `sequence_number` | Correlation ID echoed in `ShareResponse.shareId`. |
-| `jobId` | `UInt64` | `params[1]` (`job_id`) in `mining.submit` | `job_id` | References `MiningJob.jobId`. |
+| `shareId` | `UInt8` | JSON-RPC `id` | `sequence_number` | Correlation ID echoed in `ShareResponse.shareId`. |
+| `jobId` | `UInt32` | `params[1]` (`job_id`) in `mining.submit` | `job_id` | References `MiningJob.jobId`. |
 | `nonce` | `UInt32` | `params[4]` (`nonce` hex) in `mining.submit` | `nonce` | 32-bit golden nonce discovered by ASIC (little-endian). |
 | `ntime` | `UInt32` | `params[3]` (`ntime` hex) in `mining.submit` | `ntime` | Block header timestamp used (little-endian). |
 | `version` | `UInt32` | `params[5]` (`version_bits` hex) in `mining.submit` | `version` | Full 32-bit header version conforming to `versionRollingMask`. |
@@ -100,8 +100,8 @@ The legacy `cleanJobs` / `flushWork` flag has been removed.
 
 | Stratum Local Field | Type | Stratum V1 Equivalent | Stratum V2 Equivalent | Conversion / Semantic Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `shareId` | `UInt32` | JSON-RPC `id` | `sequence_number` | Echoes `SubmitShare.shareId`. |
-| `jobId` | `UInt64` | *Implicit* | `job_id` | Echoes `SubmitShare.jobId`. |
+| `shareId` | `UInt8` | JSON-RPC `id` | `sequence_number` | Echoes `SubmitShare.shareId`. |
+| `jobId` | `UInt32` | *Implicit* | `job_id` | Echoes `SubmitShare.jobId`. |
 | `status` | `ShareStatus` | `result: true` or error code | `SubmitSharesSuccess` / `Error` | Status enum (`accepted`, `staleShare`, etc.; see [Section 4.4](#44-share-status-mapping)). |
 | `blockFound` | `Bool` | *None* (inferred if share meets net target) | *None* | `true` if share met network `nBits` and was relayed as a valid block. |
 | `reason` | `Text` | JSON-RPC error `message` | `error_code` string | Diagnostic string on rejection (empty on accept). |

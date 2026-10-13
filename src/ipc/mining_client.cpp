@@ -177,7 +177,7 @@ std::optional<MiningJobData> MiningClient::createNewBlock() {
 
         auto resp = req.send().wait(ws);
         auto tpl = resp.getResult();
-        uint64_t job_id = m_next_job_id.fetch_add(1);
+        uint32_t job_id = m_next_job_id.fetch_add(1);
         m_templates.insert_or_assign(job_id, tpl);
         m_latest_job_id = job_id;
         m_has_template.store(true);
@@ -213,7 +213,7 @@ std::optional<MiningJobData> MiningClient::waitNext(double timeout_seconds, int6
             return std::nullopt;
         }
         auto tpl = resp.getResult();
-        uint64_t job_id = m_next_job_id.fetch_add(1);
+        uint32_t job_id = m_next_job_id.fetch_add(1);
         m_templates.insert_or_assign(job_id, tpl);
         m_latest_job_id = job_id;
         m_has_template.store(true);
@@ -270,7 +270,7 @@ CheckBlockResult MiningClient::checkBlock(const std::vector<uint8_t>& raw_block,
     }
 }
 
-bool MiningClient::submitSolution(uint64_t job_id, uint32_t version, uint32_t timestamp, uint32_t nonce, const std::vector<uint8_t>& coinbase_tx) {
+bool MiningClient::submitSolution(uint32_t job_id, uint32_t version, uint32_t timestamp, uint32_t nonce, const std::vector<uint8_t>& coinbase_tx) {
     auto it = m_templates.find(job_id);
     if (it == m_templates.end() && m_was_reconnected.load()) {
         // Fallback to latest active template if exact job was cleared by an IPC reconnection
@@ -305,7 +305,7 @@ bool MiningClient::submitSolution(uint64_t job_id, uint32_t version, uint32_t ti
     }
 }
 
-void MiningClient::retainTemplates(const std::unordered_set<uint64_t>& keep_job_ids) {
+void MiningClient::retainTemplates(const std::unordered_set<uint32_t>& keep_job_ids) {
     for (auto it = m_templates.begin(); it != m_templates.end();) {
         // Always retain latest template so waitNext can continue waiting
         if (it->first == m_latest_job_id) {
@@ -323,7 +323,7 @@ void MiningClient::retainTemplates(const std::unordered_set<uint64_t>& keep_job_
     }
 }
 
-MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::Client& block_template, uint64_t job_id) {
+MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::Client& block_template, uint32_t job_id) {
     auto& ws = m_rpc_client->getWaitScope();
 
     MiningJobData job;
@@ -497,7 +497,7 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
     }
 
     // 5. Extract transaction fees and transaction count
-    job.tx_count = static_cast<uint32_t>(job.total_tx_count > 0 ? job.total_tx_count : 1);
+    job.tx_count = static_cast<uint16_t>(job.total_tx_count > 0 ? job.total_tx_count : 1);
     try {
         auto req = block_template.getTxFeesRequest();
         fillContext(req.initContext());

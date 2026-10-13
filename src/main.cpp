@@ -36,14 +36,14 @@ void handle_signal(int) {
 
 struct ValidationTask {
     std::string val_key_hex;
-    uint64_t job_id{0};
+    uint32_t job_id{0};
     std::array<uint8_t, 80> header{};
     std::vector<uint8_t> extended_cb;
     std::shared_ptr<std::promise<stratum_local::CheckBlockResult>> promise{nullptr};
 };
 
 struct SubmissionTask {
-    uint64_t job_id{0};
+    uint32_t job_id{0};
     uint32_t height{0};
     uint32_t version{0};
     uint32_t timestamp{0};
@@ -256,7 +256,7 @@ int main(int argc, char* argv[]) {
     std::vector<SubmissionTask> pending_submissions;
 
     std::mutex jobs_mutex;
-    std::map<uint64_t, stratum_local::MiningJobData> active_jobs;
+    std::map<uint32_t, stratum_local::MiningJobData> active_jobs;
     std::array<uint8_t, 32> active_tip_prev_hash{};
 
     std::mutex val_mutex;
@@ -313,7 +313,7 @@ int main(int argc, char* argv[]) {
             return {status, reason, false, std::nullopt};
         };
 
-        uint64_t job_id = share.getJobId();
+        uint32_t job_id = share.getJobId();
         stratum_local::MiningJobData job;
         {
             std::lock_guard<std::mutex> lock(jobs_mutex);
@@ -874,7 +874,7 @@ int main(int argc, char* argv[]) {
 
         std::deque<SubmissionTask> active_solution_queue;
 
-        auto prune_and_sync_jobs = [&](uint64_t latest_id, const std::array<uint8_t, 32>& cur_prev_hash) {
+        auto prune_and_sync_jobs = [&](uint32_t latest_id, const std::array<uint8_t, 32>& cur_prev_hash) {
             auto now_prune = std::chrono::steady_clock::now();
             auto expiry_dur = std::chrono::seconds(config.template_expiry_seconds);
 
@@ -890,7 +890,7 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            std::unordered_set<uint64_t> keep_ids;
+            std::unordered_set<uint32_t> keep_ids;
             for (const auto& [jid, _] : active_jobs) {
                 keep_ids.insert(jid);
             }
