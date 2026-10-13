@@ -196,7 +196,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad
 ```hex
 00000078000000000e0000000000000001000100030000000000000000000000
 030002005400010065000000795634120af15365002000200000000005000000
-2200000005000000120100000102030400000000205fa012000000001976a914
+2200000005000000120100000102030400000000a04f9b15000000001976a914
 111111111111111111111111111111111111111188ac000000000000
 ```
 
@@ -215,7 +215,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad
 | Word  7 |  56.. 63 | `0x0000002200000005` | `05 00 00 00 22 00 00 00` | **scriptSigTail Pointer**: List(1-byte, Data, len=4), offset=1 (Word 9) |
 | Word  8 |  64.. 71 | `0x0000011200000005` | `05 00 00 00 12 01 00 00` | **minerVouts Pointer**: List(1-byte, Data, len=34), offset=1 (Word 10) |
 | Word  9 |  72.. 79 | `0x0000000004030201` | `01 02 03 04 00 00 00 00` | **scriptSigTail Data**: `0x01, 0x02, 0x03, 0x04` padded to 8 bytes |
-| Word 10 |  80.. 87 | `0x0000000012a05f20` | `20 5f a0 12 00 00 00 00` | **minerVouts TxOut (bytes 0..7)**: `312500000 sats` (0x12a05f20 in LE) |
+| Word 10 |  80.. 87 | `0x00000000159b4fa0` | `a0 4f 9b 15 00 00 00 00` | **minerVouts TxOut (bytes 0..7)**: `362500000 sats` (3.625 BTC = 3.125 BTC subsidy + 0.5 BTC fees, `0x159b4fa0` in LE) |
 | Word 11 |  88.. 95 | `0x1111111114a97619` | `19 76 a9 14 11 11 11 11` | **minerVouts TxOut (bytes 8..15)**: `0x19` (script len=25) + `0x76a914` (OP_DUP OP_HASH160 20B) |
 | Word 12 |  96..103 | `0x1111111111111111` | `11 11 11 11 11 11 11 11` | **minerVouts TxOut (bytes 16..23)**: 20-byte pubkey hash bytes |
 | Word 13 | 104..111 | `0x1111111111111111` | `11 11 11 11 11 11 11 11` | **minerVouts TxOut (bytes 24..31)**: 20-byte pubkey hash bytes |
