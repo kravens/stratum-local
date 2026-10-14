@@ -22,7 +22,7 @@ This specification defines **Stratum Local**, a transport-agnostic binary mining
 
 Stratum Local separates message serialization from transport framing:
 * **Message Layer:** All messages use unpacked Cap'n Proto binary serialization (`stratum.capnp`), decoupled from Bitcoin Core's internal node IPC.
-* **Transport Bindings:** Direct Framed TCP (`stratum-local://`, `stratum-local+tls://`) on ports `3332` / `4332` is the normative default, with an optional farm multicast binding (`stratum-local+mcast://`) specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
+* **Transport Bindings:** Direct Framed TCP (`stratum-local://`, `stratum-local+tls://`) on ports `3332` / `4332` is the normative default, with optional farm multicast (`stratum-local+mcast://`) and local IPC (`stratum-local+unix://`) bindings specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
 
 Stratum Local specifies:
 1. **Autonomous and Delegated Modes:** Work distribution supports custom miner payouts, scriptSig tagging, and soft-fork version signaling, alongside delegated operation where devices require no local payout configuration.
@@ -338,6 +338,8 @@ An intermediary server connects upstream as a client (`nominalHashRate = 0`; [Se
 * **Downstream (`MiningJob`):** It MAY sub-partition `scriptSigBody` ($B_{\text{down}} = B_{\text{up}} \,||\, S_{\text{worker}}$; [Section 4.2](#42-session-partition-allocation-strategies)) and/or prepend fee or pool payout `TxOut`s $V_{\text{mid}}$ ahead of $V_{\text{up}}$ in `templateVouts` ($\text{templateVouts}_{\text{down}} = V_{\text{mid}} \,||\, V_{\text{up}}$, keeping the BIP 141 witness commitment last and reducing `unallocatedRewardSats` and `coinbaseWeightBudget` accordingly; [Section 1.2](#12-wire-precision-and-field-invariants)).
 * **Upstream (`SubmitShare`):** When forwarding a share that meets the upstream target ([Section 2.3](#23-share-submission)), the intermediary folds its local additions into the upstream submission ($\text{scriptSigTail}_{\text{up}} = S_{\text{worker}} \,||\, \text{scriptSigTail}_{\text{down}}$ and $\text{minerVouts}_{\text{up}} = \text{minerVouts}_{\text{down}} \,||\, V_{\text{mid}}$), allowing the upstream node daemon to reconstruct the exact coinbase hashed by the leaf miner without awareness of the downstream topology.
 
+Collocated intermediary components operating on the same physical host, container namespace, or pod MAY communicate over local Unix domain stream sockets (`stratum-local+unix://`; [Appendix A.3](#a3-optional-local-inter-process-communication-unix-domain-sockets-stratum-localunix)) to avoid loopback TCP overhead and port exposure.
+
 For constrained hardware implementations (such as embedded microcontrollers and ASIC control boards), detailed buffer sizing, memory constraints, and zero-allocation parsing guidelines are provided in [Appendix B](#appendix-b-minimal-embedded-profile-buffer-sizing).
 
 ---
@@ -469,7 +471,7 @@ Share difficulty is governed by the 32-byte little-endian `target` boundary defi
 
 ### 6. Transport Layer
 
-Direct Framed TCP (`stratum-local://` on port `3332`, `stratum-local+tls://` on port `4332`) is the normative default transport; full framing profiles, URI schemes, and optional UDP Multicast (`stratum-local+mcast://`) are specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
+Direct Framed TCP (`stratum-local://` on port `3332`, `stratum-local+tls://` on port `4332`) is the normative default transport; full framing profiles, URI schemes, optional UDP Multicast (`stratum-local+mcast://`), and local IPC (`stratum-local+unix://`) are specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
 
 ---
 
@@ -477,7 +479,7 @@ Direct Framed TCP (`stratum-local://` on port `3332`, `stratum-local+tls://` on 
 
 | Metric / Feature | Stratum V1 | Stratum V2 (SV2) | Stratum Local |
 | :--- | :--- | :--- | :--- |
-| **Transport Protocol** | Raw TCP Stream | TCP with Noise encryption | Framed TCP (Default) or UDP Multicast ([Appendix A](#appendix-a-transport-bindings-network-framing)) |
+| **Transport Protocol** | Raw TCP Stream | TCP with Noise encryption | Framed TCP (Default), UDP Multicast, or Local IPC ([Appendix A](#appendix-a-transport-bindings-network-framing)) |
 | **Ports for Open Templates** | N/A (Closed) | 3 ports (Mining, JDP, TDP) | 1 single port (TCP default; optional multicast on LAN) |
 | **Serialization** | ASCII JSON-RPC | Binary frames | Cap'n Proto (Unpacked) |
 | **Transaction List Overhead** | None (Closed) | Full `wtxid` list (~96 KB) | Merkle Path only (~384 bytes) |
@@ -518,7 +520,7 @@ Stratum Local is an application-layer mining protocol and introduces no consensu
 
 ## Reference Implementation
 
-* **Reference Implementation:** Reference mining daemon (`stratum-locald`) interfacing Bitcoin Core with local mining hardware, including daemon architecture and pre-validation pipeline documentation (`server-implementation.md`): <https://git.mutatrum.com/mutatrum/stratum-local>.
+Reference mining daemon (`stratum-locald`) interfacing Bitcoin Core with local mining hardware, including daemon architecture and pre-validation pipeline documentation (`server-implementation.md`): <https://git.mutatrum.com/mutatrum/stratum-local>.
 
 ### Auxiliary Files
 
@@ -548,19 +550,20 @@ Normative wire test vectors for all protocol messages (including 4-byte big-endi
 <a id="appendix-a"></a>
 ## Appendix A: Transport Bindings & Network Framing
 
-Stratum Local supports Direct Framed TCP and UDP Multicast network transport bindings. Both bindings encapsulate identical unpacked Cap'n Proto `StratumMessage` payloads.
+Stratum Local supports Direct Framed TCP, UDP Multicast, and local Inter-Process Communication (IPC) transport bindings. All bindings encapsulate identical unpacked Cap'n Proto `StratumMessage` payloads.
 
 ### A.0 URI Schemes & Transport Identification
 
 Mining endpoints and hardware configurations MUST use the following canonical URI schemes to identify transport bindings:
 
-| URI Scheme | Transport Protocol | Default Port | Description |
+| URI Scheme | Transport Protocol | Default Port / Target | Description |
 | :--- | :--- | :--- | :--- |
 | `stratum-local://[user@]host[:port]` | Direct Framed TCP (Default) | `3332` | Cleartext framed TCP for trusted local area networks. |
 | `stratum-local+tls://[user@]host[:port]` | Direct Framed TCP (TLS) | `4332` | TLS-encapsulated framed TCP for wide-area routing (`stratum-local+tcps://` accepted as alias). |
 | `stratum-local+mcast://group_ip[:port]` | UDP Multicast | `3332` | One-way candidate job distribution across local farm subnets. |
+| `stratum-local+unix:///path/to/socket` | Unix Domain Socket (IPC) | N/A | Stream-oriented local IPC (`SOCK_STREAM`) for collocated proxies, daemons, and test harnesses. |
 
-If the port is omitted from the URI, the client MUST assume the default port specified in the table above.
+If the port is omitted from a network URI, the client MUST assume the default port specified in the table above. For `stratum-local+unix://`, the path specifies a filesystem socket path or Linux abstract namespace socket (e.g., `stratum-local+unix://@stratum-locald`).
 
 ### A.1 Direct Framed TCP (`stratum-local://`, `stratum-local+tls://`) (Normative Default)
 
@@ -589,6 +592,15 @@ Because every worker on a template stream receives an identical `MiningJob` ([Se
 * **Dual Unicast Stream & Loss Resilience:** Because UDP multicast is unacknowledged and subject to packet loss, servers broadcasting jobs over UDP multicast MUST concurrently transmit candidate `MiningJob` messages over each connected worker's unicast TCP stream. The unicast TCP stream serves as an authoritative, reliable fallback.
 * **Normative Deduplication:** Workers listening on both the multicast group and unicast TCP stream MUST deduplicate incoming jobs by `jobId`. If a worker receives a `MiningJob` whose `jobId` is less than or equal to its currently active `jobId`, it MUST discard the message immediately without resetting or disrupting hardware hashing state.
 * **Multicast Trust Model & Security:** UDP multicast distribution operates without transport-level authentication or encryption. Any host attached to the local broadcast domain or VLAN can inject forged `MiningJob` datagrams. Multicast distribution MUST be restricted to physically isolated or VLAN-segmented mining networks, and clients SHOULD verify that incoming multicast datagrams originate from the IP address of their active unicast TCP server (or use IGMPv3 Source-Specific Multicast) to prevent cross-talk when multiple daemons operate on the same LAN.
+
+### A.3 Optional Local Inter-Process Communication: Unix Domain Sockets (`stratum-local+unix://`)
+
+Where intermediate proxies, concentrators, or test runners execute on the same physical host, container namespace, or tightly coupled cluster as the mining daemon ([Section 2.6](#26-composable-server-chaining--multi-tier-roles)), implementations MAY support local inter-process communication (IPC) via Unix domain stream sockets (`AF_UNIX`, `SOCK_STREAM`) or platform equivalents (such as Windows named pipes):
+
+* **Framing & Serialization:** Byte-stream IPC connections use the exact same 4-byte big-endian length prefix and unpacked Cap'n Proto `StratumMessage` serialization specified for Direct Framed TCP ([Section A.1](#a1-direct-framed-tcp-stratum-local-stratum-localtls-normative-default)). Senders and receivers require no translation logic or dual parsers between TCP and IPC streams.
+* **Connection Lifecycle & Multiplexing:** Handshake registration (`RegisterRequest` / `RegisterResponse`), template dispatch (`MiningJob`), share submission (`SubmitShare`), feedback (`ShareResponse`), and difficulty updates (`SetTarget`) are multiplexed bidirectionally over the socket identically to a framed TCP session.
+* **Access Control & Resource Efficiency:** IPC endpoints avoid loopback TCP stack overhead (checksums, window management, ephemeral port exhaustion) and SHOULD utilize standard POSIX filesystem permissions (e.g., `chmod 0660` restricted to a dedicated mining service group) or container volume boundaries to restrict socket access without requiring TLS.
+* **Architectural Boundary:** Local IPC transports Stratum Local messages between mining nodes (e.g., edge proxy to `stratum-locald`). It is strictly distinct from, and does not replace, Bitcoin Core's internal multiprocess Mining IPC (`interfaces::Mining`).
 
 ---
 
