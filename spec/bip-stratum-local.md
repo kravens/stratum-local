@@ -281,24 +281,7 @@ Miner (Client)                Mining Daemon (Server)           Bitcoin Core (Nod
 #### 2.2 Job Distribution
 Servers MUST construct `MiningJob` messages that do not embed per-client state. Any worker that has completed registration for the same template stream MUST be able to hash the same `MiningJob`. Per-session uniqueness MUST be provided solely by `RegisterResponse.scriptSigBody` (and the client's own `scriptSigTail` / `minerVouts`).
 
-The server transmits the current cached `MiningJob` to each client immediately upon successful registration, and broadcasts updated `MiningJob` messages whenever the chain tip advances, mempool transaction fees increase, or the active template is refreshed:
-* `jobId`: Monotonic job sequence ID identifying the active candidate template.
-* `versionRollingMask`: Allowed rollable version bits (BIP 320 Overt AsicBoost + voting bits).
-* `scriptSigHead`: Mandatory scriptSig bytes (BIP 34 height push + optional server banner).
-* `coinbaseSequence`: Candidate coinbase transaction input `nSequence` in consensus wire order ([Section 3.1](#31-candidate-legacy-coinbase-miner-hashing-merkle-root-derivation)).
-* `templateVouts`: Mandatory serialized `TxOut` outputs from the block template (SegWit commitment, pool fees, server-managed payouts).
-* `templateVoutCount`: Number of serialized `TxOut` records in `templateVouts`.
-* `coinbaseLockTime`: Candidate coinbase transaction `nLockTime` in consensus wire order ([Section 3.1](#31-candidate-legacy-coinbase-miner-hashing-merkle-root-derivation)).
-* `merklePath`: Ordered intermediate Merkle branch hashes (from deepest leaf to Merkle root, in internal SHA256d order).
-* `version`: Base block version (little-endian).
-* `prevHash`: 32-byte previous block hash in consensus wire order (LE).
-* `ntime`: Base block header timestamp (unix epoch seconds) in consensus wire order (LE).
-* `nbits`: Network difficulty target in compact format (LE).
-* `height`: Candidate block height being mined.
-* `totalRewardSats`: Total candidate block reward in satoshis (subsidy + transaction fees = `coinbasevalue`).
-* `feesSats`: Total transaction fees in satoshis included in the candidate block template.
-* `unallocatedRewardSats`: Remaining unallocated satoshi budget available for miner payouts ($\text{unallocatedRewardSats} = \text{totalRewardSats} - \sum \text{templateVouts}[i].nValue$). When set to `0`, all payouts are managed by the server in `templateVouts`.
-* `txCount`: Total number of transactions included in the candidate block template.
+The server transmits the current cached `MiningJob` ([Section 1](#1-message-encoding-wire-schema)) to each client immediately upon successful registration, and broadcasts updated `MiningJob` messages whenever the chain tip advances, mempool transaction fees increase, or the active template is refreshed.
 
 ##### Work Invalidation & Tip Change Detection
 Work invalidation and job switching are governed by two normative rules:
@@ -638,28 +621,9 @@ A 2,048-byte receive buffer provides over 1.5$\times$ headroom above typical pro
 
 ### B.2 Minimal Field Set for Delegated Operation
 
-When operating in delegated fleet mode (`unallocatedRewardSats == 0`), an embedded microcontroller only needs to parse a small subset of fields from `MiningJob` to construct candidate headers, roll nonces, and fold Merkle branches. The remaining fields can be verified or bypassed without deserialization:
-
-| Field | Type | Action | Purpose & Verification Invariant |
-| :--- | :--- | :--- | :--- |
-| `jobId` | `UInt32` | Parse | Identifies active template; echoed in `SubmitShare.jobId`; used to deduplicate multicast/unicast streams. |
-| `versionRollingMask` | `UInt32` | Parse | Bitmask of rollable version bits; limits ASIC version rolling (BIP 320). |
-| `scriptSigHead` | `Data` | Parse | Serialized scriptSig head (BIP 34 height push + optional banner); injected into coinbase vin 0 before `scriptSigBody`. |
-| `coinbaseSequence` | `UInt32` | Parse / Copy | Candidate coinbase input `nSequence` (e.g., `0xFFFFFFFF`, or `0xFFFFFFFE` for BIP 54); copied to coinbase vin 0. |
-| `templateVouts` | `Data` | Pass-Through | Opaque contiguous byte slice of serialized `TxOut`s. Concatenated directly into coinbase `vout` array without parsing individual `TxOut`s. |
-| `templateVoutCount` | `UInt16` | Parse / Sum | Number of serialized `TxOut` records in `templateVouts`; added to `minerVoutCount` to form coinbase `vout` count. Word 7, bytes 2..3 (`d + 58`). |
-| `coinbaseLockTime` | `UInt32` | Parse / Copy | Candidate coinbase transaction `nLockTime` (e.g., `0`, or `height - 1` for BIP 54); copied to coinbase transaction locktime. |
-| `merklePath` | `Data` | Parse | Contiguous buffer of 32-byte intermediate branch hashes; branch count is `len / 32`. Folded with Leaf 0 (`hash0`) to compute `merkleRoot`. |
-| `version` | `UInt32` | Parse | Base block header version; copied to bytes 0..3 of the 80-byte candidate header. |
-| `prevHash` | `Data` (32B) | Parse | Previous block hash; copied to bytes 4..35 of the 80-byte candidate header. |
-| `ntime` | `UInt32` | Parse / Copy | Base block header timestamp; copied directly to bytes 68..71 of candidate header. Miners MAY roll forward as seconds tick. |
-| `nbits` | `UInt32` | Parse | Network difficulty target in compact format; copied to bytes 72..75 of candidate header. |
-| `height` | `UInt32` | Ignore / Display | Informational display only; BIP 34 block height is already committed inside `scriptSigHead`. |
-| `totalRewardSats` | `UInt64` | Parse / Display | Total block reward in satoshis (subsidy + fees = coinbasevalue). Enables percentage splits, fee auditing, and UI display without TxOut parsing. |
-| `feesSats` | `UInt64` | Ignore / Display | Total candidate transaction fees in satoshis; enables fee breakdown display. |
-| `unallocatedRewardSats` | `UInt64` | Verify | MUST be `0`. If `> 0`, delegated client lacks configured payout output scripts and SHOULD NOT hash. |
-| `txCount` | `UInt16` | Ignore / Display | Candidate block transaction count for OLED/dashboard displays. Word 7, bytes 0..1 (`d + 56`). |
-| `coinbaseWeightBudget` | `UInt32` | Parse / Verify | Remaining BIP 141 Weight Units (WU) available for miner additions. Word 7, bytes 4..7 (`d + 60`). A value of `0` indicates that no addition budget remains. When constructing custom `minerVouts`, the client MUST ensure `(len(scriptSigTail) + len(minerVouts)) * 4 <= coinbaseWeightBudget`. |
+When operating in delegated fleet mode (`unallocatedRewardSats == 0`; [Section 2.4](#24-operational-modes-autonomous-vs-delegated-payouts)), an embedded microcontroller only needs the consensus and coinbase assembly fields defined in [Section 3.1](#31-candidate-legacy-coinbase-miner-hashing-merkle-root-derivation) and [Section 3.5](#35-candidate-80-byte-block-header-assembly) (`jobId`, `versionRollingMask`, `scriptSigHead`, `coinbaseSequence`, `templateVouts`, `templateVoutCount`, `coinbaseLockTime`, `merklePath`, `version`, `prevHash`, `ntime`, `nbits`, `unallocatedRewardSats`, and `coinbaseWeightBudget`):
+* **Opaque Output Pass-Through:** `templateVouts` is concatenated directly into the legacy coinbase `vout` section (`voutCount = templateVoutCount`, `minerVoutCount = 0`; [Section 3.1](#31-candidate-legacy-coinbase-miner-hashing-merkle-root-derivation)) without parsing individual `TxOut` records or witness stacks.
+* **Ignorable Telemetry Fields:** Constrained headless clients without local displays or reward-splitting logic MAY skip `height` (already committed inside `scriptSigHead`), `totalRewardSats`, `feesSats`, and `txCount` without parsing.
 
 ### B.3 Cap'n Proto Micro-Reader Outline (Informative)
 
@@ -702,20 +666,6 @@ An embedded decoder traverses unpacked structs using standard Cap'n Proto pointe
 * **Scalar Fields:** Scalar fields reside in the struct's data section (e.g., $D = 8$ data words / 64 bytes for `MiningJob`). Because `stratum.capnp` defines only zero defaults ([Section 1](#1-message-encoding-wire-schema)), constrained C firmware can read little-endian integers directly from fixed byte offsets (e.g., `*(const uint32_t*)(data + offset)`) without XOR decoding passes or runtime libraries.
 * **Pointer Section:** References to variable-length elements (`scriptSigHead`, `templateVouts`, `merklePath`, `prevHash`) reside in the pointer section immediately following the data words ($\text{ptr\_base} = \text{struct\_word} + D$). A struct pointer at word index $W$ targeting offset $A$ resolves to $\text{target\_word} = W + 1 + A$.
 * **Blob Data Lengths:** For 1-byte element list pointers (`Data`), bits 35..63 indicate the byte length $N$, enabling instant wire-level validation (such as asserting $N = 32$ for `prevHash` or $N \pmod{32} = 0$ for `merklePath`) before dereferencing payload bytes.
-
-### B.4 Simplified Legacy Coinbase Concatenation
-
-In delegated mode (`unallocatedRewardSats = 0`), the client constructs the candidate legacy coinbase transaction to derive the Leaf 0 hash ($\text{hash}_0 = \text{txid}$) using direct byte concatenation:
-
-```
-[4B nVersion=2] || [1B vinCount=1] || [36B prevout (0x00...00, 0xFFFFFFFF)] ||
-[CompactSize scriptSigLen] || [scriptSigHead] || [scriptSigBody] || [scriptSigTail] ||
-[4B coinbaseSequence] ||
-[CompactSize voutCount = templateVoutCount] || [templateVouts (concatenated TxOuts)] ||
-[4B coinbaseLockTime]
-```
-
-Under BIP 141, the coinbase transaction ID (`txid`) committed to Leaf 0 of the block Merkle tree is computed from the legacy transaction serialization (which strictly omits the witness marker, flag, and witness stack). Microcontrollers do not parse, assemble, or hash witness stacks.
 
 ---
 
