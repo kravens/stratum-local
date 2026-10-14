@@ -469,9 +469,7 @@ Share difficulty is governed by the 32-byte little-endian `target` boundary defi
 
 ### 6. Transport Layer
 
-Stratum Local strictly decouples application-layer message serialization from network transport framing. Direct Framed TCP (`stratum-local://`) on port `3332` is the normative default transport for mining hardware and mining daemons.
-
-Full framing profiles and network bindings—including Direct Framed TCP and UDP Multicast for high-density mining farms—are specified in [Appendix A: Transport Bindings & Network Framing](#appendix-a-transport-bindings-network-framing).
+Direct Framed TCP (`stratum-local://` on port `3332`, `stratum-local+tls://` on port `4332`) is the normative default transport; full framing profiles, URI schemes, and optional UDP Multicast (`stratum-local+mcast://`) are specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
 
 ---
 
