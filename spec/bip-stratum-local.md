@@ -67,9 +67,6 @@ The following domains are explicitly out of scope for Stratum Local:
 
 The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in RFC 2119.
 
-* **Server / Client:** The **server** (or mining daemon, e.g., `stratum-locald`, a pool, or an intermediary proxy) is the upstream endpoint providing block templates and ingesting proof-of-work shares; the **client** (or miner) is the downstream endpoint executing proof-of-work (e.g., an ASIC control board, microcontroller, or mining software).
-* **Open vs. Delegated Templates:** In an **open template** (`unallocatedRewardSats > 0`), header parameters and the Merkle branch are fixed by the server while the client constructs custom coinbase outputs and rolls `scriptSigTail`; in a **delegated template** (`unallocatedRewardSats = 0`), the server defines all coinbase outputs so the client can hash without configuring a local payout address.
-
 Protocol-specific nouns are introduced at first use in the [Specification](#specification) and collected for reference in [Appendix C: Glossary](#appendix-c-glossary).
 
 ---
@@ -223,7 +220,7 @@ To prevent inter-platform inconsistencies and byte-swapping errors, all numerica
 
 * **Reward Balance Invariant:** The server MUST ensure that:
   $$\text{unallocatedRewardSats} = \text{totalRewardSats} - \sum_{i} \text{templateVouts}[i].nValue$$
-  Downstream miners MAY verify that $\text{totalRewardSats} \ge \text{unallocatedRewardSats}$. In delegated mode, $\text{unallocatedRewardSats} = 0$, meaning the server allocates the entire candidate reward across template outputs. Intermediary proxies and pools MAY append coordination fee or payout `TxOut`s to `templateVouts` (incrementing `templateVoutCount` and reducing `unallocatedRewardSats` by the added output values) without recomputing `merklePath` or the BIP 141 witness commitment.
+  Downstream miners MAY verify that $\text{totalRewardSats} \ge \text{unallocatedRewardSats}$. In delegated mode, $\text{unallocatedRewardSats} = 0$, meaning the server allocates the entire candidate reward across template outputs. Intermediary proxies and pools MAY prepend coordination fee or payout `TxOut`s to `templateVouts` (incrementing `templateVoutCount` and reducing `unallocatedRewardSats` by the added output values; see [Section 2.6](#26-composable-server-chaining-multi-tier-roles)) without recomputing `merklePath` or the BIP 141 witness commitment.
 * **Coinbase Weight Budget Invariant:** The server calculates and transmits `MiningJob.coinbaseWeightBudget`: the remaining BIP 141 Weight Units (WU) available for miner-supplied coinbase additions (`scriptSigTail` and optional `minerVouts`), computed as the node template's remaining reserved weight minus the base coinbase weight already consumed by the server:
   $$\text{coinbaseWeightBudget} = \text{blockReservedWeight} - \text{Weight}(\text{BaseCoinbaseTx})$$
   where $\text{blockReservedWeight}$ is the total weight allocated for the coinbase transaction in the node's block template.
@@ -346,6 +343,29 @@ When a client operates in delegated mode (`unallocatedRewardSats = 0`):
 `versionRollingMask` defines the only bits the client MAY change in `SubmitShare.version`. The mask is server policy; pools and multi-tenant deployments SHOULD default the mask to BIP 320-only (`0x1fffe000`) unless miner signaling is intended. Centralized signaling policy for shared hashpower SHOULD be managed by setting those bits in the base `MiningJob.version` field, not by widening the mask. Solo and autonomous server operators MAY unmask additional bits to delegate soft-fork voting to local hardware.
 
 Downstream clients MUST NOT alter any version bits where the corresponding bit in `versionRollingMask` is 0; servers MUST reject such shares with `ShareStatus.invalidVersion`.
+
+#### 2.6 Composable Server Chaining & Multi-Tier Roles
+Because every Stratum Local link uses the same `StratumMessage` schema and associative byte concatenation for both `scriptSig` and coinbase outputs ([Section 3.1](#31-candidate-legacy-coinbase-miner-hashing-merkle-root-derivation)), multiple Stratum Local servers MAY be chained sequentially across specialized roles without separate sub-protocols:
+
+```
+Bitcoin Core ──(IPC)──> Template Provider ──(Stratum Local)──> Pool / Fee Server ──(Stratum Local)──> Farm Proxy ──(Stratum Local)──> ASIC Miner
+```
+
+1. **Role Specialization Across Hops:**
+   * **Template Provider (Node Daemon):** Interfaces with Bitcoin Core's Mining IPC (`interfaces::Mining`), emits open candidate templates (`unallocatedRewardSats = totalRewardSats`, `templateVouts` containing the BIP 141 witness commitment), performs `checkBlock(checkPow = false)` pre-validation, and relays winning blocks via `submitSolution()`.
+   * **Pool / Accounting or Fee Coordinator Server:** Connects upstream as a Stratum Local client (`nominalHashRate = 0`) and serves downstream clients. It MAY convert an open template into a delegated fleet template (`unallocatedRewardSats = 0`) by injecting pool payout outputs, or act as a non-custodial coordinator by injecting a fee output while leaving the remaining `unallocatedRewardSats` open for downstream miners.
+   * **Farm Proxy / Aggregator:** Connects upstream (e.g., over WAN TLS `stratum-local+tls://` with `nominalHashRate = 0`), subdivides its assigned `scriptSigBody` partition across local LAN workers, manages per-worker vardiff (`SetTarget`) for physical miners (`nominalHashRate > 0`), optionally broadcasts `MiningJob` via LAN UDP multicast (`stratum-local+mcast://`), and forwards upstream only shares that satisfy the upstream server's target.
+2. **Downstream Job Transformation (`MiningJob`):**
+   * **ScriptSig Partitioning:** An intermediary assigned upstream partition $B_{\text{up}}$ allocates each downstream session a distinct sub-partition $B_{\text{down}} = B_{\text{up}} \,||\, S_{\text{worker}}$ ([Section 4.2](#42-session-partition-allocation-strategies)).
+   * **Output Injection:** An intermediary injecting serialized `TxOut`s $V_{\text{mid}}$ ($C_{\text{mid}}$ outputs totaling $R_{\text{mid}}$ satoshis, where $R_{\text{mid}} \le R_{\text{up}}$) MUST prepend $V_{\text{mid}}$ ahead of the upstream `templateVouts` ($V_{\text{up}}$) so the BIP 141 witness commitment remains at the end of `templateVouts`:
+     $$\text{templateVouts}_{\text{down}} = V_{\text{mid}} \,||\, V_{\text{up}}, \quad \text{templateVoutCount}_{\text{down}} = C_{\text{mid}} + C_{\text{up}}$$
+     $$\text{unallocatedRewardSats}_{\text{down}} = R_{\text{up}} - R_{\text{mid}}$$
+   * **Weight Budget Adjustment:** Any intermediary that adds bytes to `scriptSigBody` ($S_{\text{worker}}$) or `templateVouts` ($V_{\text{mid}}$) MUST decrement the downstream `coinbaseWeightBudget` by $4 \times (\text{len}(S_{\text{worker}}) + \text{len}(V_{\text{mid}}))$ (plus any CompactSize `voutCount` varint byte delta) so the leaf miner's local weight check remains exact.
+3. **Upstream Share Reconstruction (`SubmitShare`):**
+   When a downstream share satisfies the upstream server's target, the intermediary forwards `SubmitShare` upstream by folding its local partition suffix and injected outputs into the miner-supplied fields:
+   $$\text{scriptSigTail}_{\text{up}} = S_{\text{worker}} \,||\, \text{scriptSigTail}_{\text{down}}$$
+   $$\text{minerVouts}_{\text{up}} = \text{minerVouts}_{\text{down}} \,||\, V_{\text{mid}}, \quad \text{minerVoutCount}_{\text{up}} = \text{minerVoutCount}_{\text{down}} + C_{\text{mid}}$$
+   By associativity of concatenation, the upstream server reconstructs $\text{scriptSigHead} \,||\, B_{\text{up}} \,||\, \text{scriptSigTail}_{\text{up}}$ and $\text{minerVouts}_{\text{up}} \,||\, V_{\text{up}}$, producing the exact byte-for-byte coinbase transaction hashed by the downstream hardware without awareness of the downstream hierarchy.
 
 For constrained hardware implementations (such as embedded microcontrollers and ASIC control boards), detailed buffer sizing, memory constraints, and zero-allocation parsing guidelines are provided in [Appendix B](#appendix-b-minimal-embedded-profile-buffer-sizing).
 
@@ -516,8 +536,8 @@ While optimized for local networks and mining daemons, Stratum Local MAY be used
 ### 5. Consensus Pre-Validation and Caching
 In open template modes, a misconfigured client could construct malformed `minerVouts` or violate coinbase weight or scriptSig rules. By invoking Bitcoin Core's non-PoW validation interface (`checkBlock(checkPow = false)`) on the first share introducing a new coinbase shape and caching the result (e.g., keyed by `(jobId, scriptSigBody, minerVouts)` or simply `jobId` in delegated mode), a mining daemon can reject consensus-invalid coinbases immediately while avoiding repeated node IPC calls on subsequent shares. Detailed server pipeline, caching, and IPC resilience patterns are documented in the reference implementation (`server-implementation.md`).
 
-### 6. Non-Custodial Fee and Output Injection
-Under BIP 141, the coinbase transaction `wtxid` is defined as 32 zero bytes, so modifying coinbase outputs does not alter the witness root (`witnessRoot`). Furthermore, because the coinbase transaction sits at Leaf 0 of the block Merkle tree, modifying coinbase outputs changes $\text{hash}_0$ while leaving all sibling branch hashes in `merklePath` invariant. Consequently, intermediary proxies or pools can inject coordination fee outputs by appending serialized `TxOut`s to `templateVouts` (incrementing `templateVoutCount` and subtracting the fee value from `unallocatedRewardSats`) with zero SHA-256 or Merkle tree recomputations.
+### 6. Composable Server Chaining and Non-Custodial Fee Injection
+Under BIP 141, the coinbase transaction `wtxid` is defined as 32 zero bytes, so modifying coinbase outputs does not alter the witness root (`witnessRoot`). Furthermore, because the coinbase transaction sits at Leaf 0 of the block Merkle tree, modifying coinbase outputs changes $\text{hash}_0$ while leaving all sibling branch hashes in `merklePath` invariant. Combined with associative byte concatenation of `scriptSig` slices and `TxOut` buffers ([Section 2.6](#26-composable-server-chaining-multi-tier-roles)), intermediary servers, pools, and farm proxies can be chained over the same protocol to subdivide `scriptSigBody` partitions or inject coordination fee outputs by prepending serialized `TxOut`s to `templateVouts` (incrementing `templateVoutCount` and subtracting the fee value from `unallocatedRewardSats`) with zero SHA-256 or Merkle tree recomputations.
 
 ---
 
