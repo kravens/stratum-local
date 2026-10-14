@@ -345,27 +345,15 @@ When a client operates in delegated mode (`unallocatedRewardSats = 0`):
 Downstream clients MUST NOT alter any version bits where the corresponding bit in `versionRollingMask` is 0; servers MUST reject such shares with `ShareStatus.invalidVersion`.
 
 #### 2.6 Composable Server Chaining & Multi-Tier Roles
-Because every Stratum Local link uses the same `StratumMessage` schema and associative byte concatenation for both `scriptSig` and coinbase outputs ([Section 3.1](#31-candidate-legacy-coinbase-miner-hashing-merkle-root-derivation)), multiple Stratum Local servers MAY be chained sequentially across specialized roles without separate sub-protocols:
+Because every link uses the same `StratumMessage` schema and associative byte concatenation for `scriptSig` and coinbase outputs ([Section 3.1](#31-candidate-legacy-coinbase-miner-hashing-merkle-root-derivation)), multiple Stratum Local servers MAY be chained sequentially across specialized roles without separate sub-protocols:
 
 ```
 Bitcoin Core ──(IPC)──> Template Provider ──(Stratum Local)──> Pool / Fee Server ──(Stratum Local)──> Farm Proxy ──(Stratum Local)──> ASIC Miner
 ```
 
-1. **Role Specialization Across Hops:**
-   * **Template Provider (Node Daemon):** Interfaces with Bitcoin Core's Mining IPC (`interfaces::Mining`), emits open candidate templates (`unallocatedRewardSats = totalRewardSats`, `templateVouts` containing the BIP 141 witness commitment), performs `checkBlock(checkPow = false)` pre-validation, and relays winning blocks via `submitSolution()`.
-   * **Pool / Accounting or Fee Coordinator Server:** Connects upstream as a Stratum Local client (`nominalHashRate = 0`) and serves downstream clients. It MAY convert an open template into a delegated fleet template (`unallocatedRewardSats = 0`) by injecting pool payout outputs, or act as a non-custodial coordinator by injecting a fee output while leaving the remaining `unallocatedRewardSats` open for downstream miners.
-   * **Farm Proxy / Aggregator:** Connects upstream (e.g., over WAN TLS `stratum-local+tls://` with `nominalHashRate = 0`), subdivides its assigned `scriptSigBody` partition across local LAN workers, manages per-worker vardiff (`SetTarget`) for physical miners (`nominalHashRate > 0`), optionally broadcasts `MiningJob` via LAN UDP multicast (`stratum-local+mcast://`), and forwards upstream only shares that satisfy the upstream server's target.
-2. **Downstream Job Transformation (`MiningJob`):**
-   * **ScriptSig Partitioning:** An intermediary assigned upstream partition $B_{\text{up}}$ allocates each downstream session a distinct sub-partition $B_{\text{down}} = B_{\text{up}} \,||\, S_{\text{worker}}$ ([Section 4.2](#42-session-partition-allocation-strategies)).
-   * **Output Injection:** An intermediary injecting serialized `TxOut`s $V_{\text{mid}}$ ($C_{\text{mid}}$ outputs totaling $R_{\text{mid}}$ satoshis, where $R_{\text{mid}} \le R_{\text{up}}$) MUST prepend $V_{\text{mid}}$ ahead of the upstream `templateVouts` ($V_{\text{up}}$) so the BIP 141 witness commitment remains at the end of `templateVouts`:
-     $$\text{templateVouts}_{\text{down}} = V_{\text{mid}} \,||\, V_{\text{up}}, \quad \text{templateVoutCount}_{\text{down}} = C_{\text{mid}} + C_{\text{up}}$$
-     $$\text{unallocatedRewardSats}_{\text{down}} = R_{\text{up}} - R_{\text{mid}}$$
-   * **Weight Budget Adjustment:** Any intermediary that adds bytes to `scriptSigBody` ($S_{\text{worker}}$) or `templateVouts` ($V_{\text{mid}}$) MUST decrement the downstream `coinbaseWeightBudget` by $4 \times (\text{len}(S_{\text{worker}}) + \text{len}(V_{\text{mid}}))$ (plus any CompactSize `voutCount` varint byte delta) so the leaf miner's local weight check remains exact.
-3. **Upstream Share Reconstruction (`SubmitShare`):**
-   When a downstream share satisfies the upstream server's target, the intermediary forwards `SubmitShare` upstream by folding its local partition suffix and injected outputs into the miner-supplied fields:
-   $$\text{scriptSigTail}_{\text{up}} = S_{\text{worker}} \,||\, \text{scriptSigTail}_{\text{down}}$$
-   $$\text{minerVouts}_{\text{up}} = \text{minerVouts}_{\text{down}} \,||\, V_{\text{mid}}, \quad \text{minerVoutCount}_{\text{up}} = \text{minerVoutCount}_{\text{down}} + C_{\text{mid}}$$
-   By associativity of concatenation, the upstream server reconstructs $\text{scriptSigHead} \,||\, B_{\text{up}} \,||\, \text{scriptSigTail}_{\text{up}}$ and $\text{minerVouts}_{\text{up}} \,||\, V_{\text{up}}$, producing the exact byte-for-byte coinbase transaction hashed by the downstream hardware without awareness of the downstream hierarchy.
+An intermediary server connects upstream as a client (`nominalHashRate = 0`; [Section 5](#5-share-difficulty-management-vardiff)) and serves downstream clients:
+* **Downstream (`MiningJob`):** It MAY sub-partition `scriptSigBody` ($B_{\text{down}} = B_{\text{up}} \,||\, S_{\text{worker}}$; [Section 4.2](#42-session-partition-allocation-strategies)) and/or prepend fee or pool payout `TxOut`s $V_{\text{mid}}$ ahead of $V_{\text{up}}$ in `templateVouts` ($\text{templateVouts}_{\text{down}} = V_{\text{mid}} \,||\, V_{\text{up}}$, keeping the BIP 141 witness commitment last and reducing `unallocatedRewardSats` and `coinbaseWeightBudget` accordingly; [Section 1.2](#12-wire-precision-and-field-invariants)).
+* **Upstream (`SubmitShare`):** When forwarding a share that meets the upstream target ([Section 2.3](#23-share-submission)), the intermediary folds its local additions into the upstream submission ($\text{scriptSigTail}_{\text{up}} = S_{\text{worker}} \,||\, \text{scriptSigTail}_{\text{down}}$ and $\text{minerVouts}_{\text{up}} = \text{minerVouts}_{\text{down}} \,||\, V_{\text{mid}}$), allowing the upstream node daemon to reconstruct the exact coinbase hashed by the leaf miner without awareness of the downstream topology.
 
 For constrained hardware implementations (such as embedded microcontrollers and ASIC control boards), detailed buffer sizing, memory constraints, and zero-allocation parsing guidelines are provided in [Appendix B](#appendix-b-minimal-embedded-profile-buffer-sizing).
 
