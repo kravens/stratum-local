@@ -41,7 +41,7 @@ Stratum Local specifies:
 
 ### Full Node Architecture Evolution
 
-Modern Bitcoin Core releases expose local multiprocess IPC interfaces (`interfaces::Mining`) rather than hosting network mining servers in-tree, necessitating a dedicated protocol between mining daemons and mining hardware.
+Modern Bitcoin Core releases modularize node architecture by exposing local multiprocess IPC interfaces (`interfaces::Mining`) as the successor to `getblocktemplate` (BIP 22/23), delegating network mining protocol services to external daemons.
 
 Stratum Local is designed primarily for local area networks and mining daemons, but MAY be used over TLS (`stratum-local+tls://`) on public networks.
 
@@ -58,7 +58,7 @@ Stratum Local is designed primarily for local area networks and mining daemons, 
 The following domains are explicitly out of scope for Stratum Local:
 1. **Pool Accounting and Financial Settlement:** The protocol does not specify pool accounting models (e.g., PPLNS, FPPS), credit ledgers, or payment settlement between pools and workers.
 2. **Wide-Area Noise-Encrypted Overlay Networks:** Stratum Local is optimized for local networks, on-premise farms, and mining daemons. Multi-hop encrypted routing overlays on untrusted public WANs are addressed by protocols such as Stratum V2.
-3. **In-Tree Bitcoin Core Mining Servers:** Bitcoin Core transitions mining server logic outside the node process; Stratum Local does not propose re-introducing network mining servers into Bitcoin Core.
+3. **In-Tree Bitcoin Core Integration:** In accordance with Bitcoin Core's modular architecture, Stratum Local does not propose embedding network mining servers directly into `bitcoind`; network mining protocols are served exclusively by external daemons interfacing over Mining IPC.
 4. **Consensus Rule Changes:** Stratum Local introduces no soft forks, hard forks, or consensus rule changes.
 
 ---
