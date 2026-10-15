@@ -37,7 +37,7 @@ struct RegisterResponse {
     serverAgent       @1 :Text;     # Server software/version banner (BIP 14 format recommended, e.g. "stratum-locald/0.1.0")
     networkMagic      @2 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
     workerPrefix      @3 :UInt32;   # Fixed partition prefix assigned to worker inside 32-bit workerNonce (LE)
-    nonceBudget       @4 :UInt8;    # Number of rollable least-significant bytes in workerNonce (0..4)
+    nonceBudget       @4 :UInt8;    # Number of rollable least-significant bits in workerNonce (0..32)
     rejectReason      @5 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
 }
 

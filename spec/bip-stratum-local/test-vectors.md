@@ -64,7 +64,7 @@ Each message on the wire is transmitted as:
 
 ```hex
 0000004800000000080000000000000001000100010000000000000000000000
-0200020000000200f9beb4d90000030400000000050000003200000000000000
+0200020000001000f9beb4d90000030400000000050000003200000000000000
 000000007265616479000000
 ```
 
@@ -77,7 +77,7 @@ Each message on the wire is transmitted as:
 | Word  1 |   8.. 15 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **Root Struct Pointer**: points to `StratumMessage` (data=1, ptr=1, offset=0) |
 | Word  2 |  16.. 23 | `0x0000000000000001` | `01 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `1` (`registerResponse`) |
 | Word  3 |  24.. 31 | `0x0002000200000000` | `00 00 00 00 02 00 02 00` | **StratumMessage Struct Pointer**: points to `RegisterResponse` struct (data=2, ptr=2, offset=0) |
-| Word  4 |  32.. 39 | `0xd9b4bef900020000` | `00 00 02 00 f9 be b4 d9` | **RegisterResponse Data Word 0**: `status = 0` (accepted, bytes 0..1), `nonceBudget = 2` (byte 2), padding (byte 3), `networkMagic = 0xD9B4BEF9` (bytes 4..7) |
+| Word  4 |  32.. 39 | `0xd9b4bef900100000` | `00 00 10 00 f9 be b4 d9` | **RegisterResponse Data Word 0**: `status = 0` (accepted, bytes 0..1), `nonceBudget = 16` (byte 2), padding (byte 3), `networkMagic = 0xD9B4BEF9` (bytes 4..7) |
 | Word  5 |  40.. 47 | `0x0000000004030000` | `00 00 03 04 00 00 00 00` | **RegisterResponse Data Word 1**: `workerPrefix = 0x04030000` (bytes 0..3), padding (bytes 4..7) |
 | Word  6 |  48.. 55 | `0x0000003200000005` | `05 00 00 00 32 00 00 00` | **serverAgent Pointer**: List(1-byte, Text), offset=1 (Word 8), len=6 bytes (`"ready\0"`) |
 | Word  7 |  56.. 63 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **rejectReason Pointer**: null pointer (omitted when status == accepted) |
@@ -278,7 +278,7 @@ This section provides end-to-end cryptographic test vectors combining the sessio
 
 ### Common Session & Template Inputs
 - **`scriptSigHead` (4 bytes, from TV3)**: `0320a107` (BIP 34 height `840000`)
-- **`workerPrefix` (4 bytes LE, from TV2)**: `00000304` (`0x04030000`, `nonceBudget = 2`)
+- **`workerPrefix` (4 bytes LE, from TV2)**: `00000304` (`0x04030000`, `nonceBudget = 16`)
 - **`workerNonce` (4 bytes LE, from TV4 / TV5)**: `01020304` (`0x04030201` = `workerPrefix | 0x0201`)
 - **`scriptSigTail` (0 bytes, from TV3)**: empty
 - **`coinbaseSequence` (4 bytes LE, from TV3)**: `ffffffff` (`0xFFFFFFFF`)
