@@ -1,0 +1,109 @@
+#pragma once
+
+#include "stratum-local/sv1_protocol.h"
+#include "stratum-local/prefix_slicer.h"
+#include "stratum-local/coinbase_splitter.h"
+#include "stratum-local/vardiff.h"
+#include "stratum-local/common.h"
+#include "stratum-local/logging.h"
+#include "proto/stratum.capnp.h"
+
+#include <kj/async-io.h>
+#include <capnp/message.h>
+#include <capnp/serialize.h>
+#include <arpa/inet.h>
+
+#include <memory>
+#include <unordered_map>
+#include <vector>
+#include <string>
+#include <atomic>
+#include <mutex>
+
+namespace stratum_local {
+
+struct Sv1DownstreamConfig {
+    std::string upstream_host{"127.0.0.1"};
+    uint16_t upstream_port{4331};
+    std::string listen_host{"0.0.0.0"};
+    uint16_t listen_port{3333};
+    uint8_t extranonce2_size{2}; // 2 bytes (default for 32-bit workerNonce slicing) or 4 bytes
+    double initial_difficulty{1.0};
+};
+
+class Sv1DownstreamGateway : public kj::AsyncObject {
+public:
+    Sv1DownstreamGateway(
+        kj::AsyncIoContext& context,
+        Sv1DownstreamConfig config);
+
+    kj::Promise<void> start();
+    void stop() {
+        m_running.store(false);
+        m_upstream_stream = nullptr;
+    }
+
+private:
+    struct Sv1Session {
+        uint64_t session_id{0};
+        kj::AsyncIoStream* stream{nullptr};
+        bool authorized{false};
+        std::string worker_name;
+        SubAllocation prefix_alloc;
+        std::vector<uint8_t> extranonce1;
+        uint8_t extranonce2_size{2};
+        double difficulty{1.0};
+        std::string read_buffer;
+    };
+
+    struct PendingShare {
+        uint64_t session_id{0};
+        std::string req_id_str;
+    };
+
+    kj::AsyncIoContext& m_context;
+    Sv1DownstreamConfig m_config;
+    std::atomic<bool> m_running{true};
+
+    // Upstream Stratum Local state
+    kj::Own<kj::AsyncIoStream> m_upstream_stream;
+    uint8_t m_len_buf[4];
+    uint32_t m_worker_prefix{0};
+    uint8_t m_nonce_budget{32};
+    std::unique_ptr<PrefixSlicer> m_slicer;
+
+    // Current cached job
+    std::mutex m_job_mutex;
+    Sv1NotifyParams m_current_notify;
+    bool m_has_job{false};
+    double m_current_diff{1.0};
+
+    // Downstream sessions
+    std::mutex m_sessions_mutex;
+    uint64_t m_next_session_id{1};
+    std::unordered_map<uint64_t, std::shared_ptr<Sv1Session>> m_sessions;
+
+    // Pending shares correlation: share_id -> PendingShare
+    std::mutex m_shares_mutex;
+    uint8_t m_next_share_id{1};
+    std::unordered_map<uint8_t, PendingShare> m_pending_shares;
+
+    // Upstream methods
+    kj::Promise<void> connectUpstream();
+    kj::Promise<void> upstreamReadLoop();
+    void handleUpstreamMessage(capnp::FlatArrayMessageReader& reader);
+
+    // Downstream server methods
+    kj::Promise<void> listenDownstream();
+    kj::Promise<void> acceptLoop(kj::ConnectionReceiver& receiver);
+    kj::Promise<void> handleClient(kj::Own<kj::AsyncIoStream> stream);
+    kj::Promise<void> clientReadLoop(std::shared_ptr<Sv1Session> session);
+    kj::Promise<void> processClientLine(std::shared_ptr<Sv1Session> session, std::string line);
+
+    // Write helper for downstream
+    kj::Promise<void> sendToClient(Sv1Session& session, std::string msg);
+    void broadcastNotify(const Sv1NotifyParams& notify);
+    void broadcastDifficulty(double diff);
+};
+
+} // namespace stratum_local

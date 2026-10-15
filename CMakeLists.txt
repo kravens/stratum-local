@@ -235,6 +235,11 @@ add_library(stratum_common STATIC
     src/net/multicast.cpp
     src/ipc/mining_client.cpp
     src/mining/vardiff.cpp
+    src/mining/prefix_slicer.cpp
+    src/mining/coinbase_splitter.cpp
+    src/proxies/sv1/sv1_protocol.cpp
+    src/proxies/sv1/sv1_downstream.cpp
+    src/proxies/sv1/sv1_upstream.cpp
     src/proto/json_codec.cpp
     src/proto/meta_enricher.cpp
 )
@@ -280,6 +285,18 @@ add_executable(stratum-ws-proxy
 )
 
 target_link_libraries(stratum-ws-proxy PRIVATE
+    stratum_common
+    stratum_proto
+)
+
+# ------------------------------------------------------------------------------
+# 3c. Stratum V1 Bidirectional Proxy (stratum-sv1-proxy)
+# ------------------------------------------------------------------------------
+add_executable(stratum-sv1-proxy
+    src/proxies/sv1/sv1_proxy_main.cpp
+)
+
+target_link_libraries(stratum-sv1-proxy PRIVATE
     stratum_common
     stratum_proto
 )

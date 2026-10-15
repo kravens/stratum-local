@@ -153,6 +153,24 @@ std::array<uint8_t, 32> target_from_nbits(uint32_t nbits) {
     return target;
 }
 
+void sv1_prevhash_to_wire(std::span<const uint8_t, 32> sv1_in, std::span<uint8_t, 32> wire_out) {
+    for (size_t i = 0; i < 8; ++i) {
+        wire_out[i * 4 + 0] = sv1_in[i * 4 + 3];
+        wire_out[i * 4 + 1] = sv1_in[i * 4 + 2];
+        wire_out[i * 4 + 2] = sv1_in[i * 4 + 1];
+        wire_out[i * 4 + 3] = sv1_in[i * 4 + 0];
+    }
+}
+
+void wire_prevhash_to_sv1(std::span<const uint8_t, 32> wire_in, std::span<uint8_t, 32> sv1_out) {
+    for (size_t i = 0; i < 8; ++i) {
+        sv1_out[i * 4 + 0] = wire_in[i * 4 + 3];
+        sv1_out[i * 4 + 1] = wire_in[i * 4 + 2];
+        sv1_out[i * 4 + 2] = wire_in[i * 4 + 1];
+        sv1_out[i * 4 + 3] = wire_in[i * 4 + 0];
+    }
+}
+
 std::array<uint8_t, 32> fold_merkle_root(
     const std::array<uint8_t, 32>& cb_txid,
     const std::vector<std::array<uint8_t, 32>>& merkle_path) {

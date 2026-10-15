@@ -96,6 +96,9 @@ public:
     using ShareCallback = std::function<ShareResult(const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<ClientSession> session)>;
     void setShareCallback(ShareCallback cb) { m_share_callback = std::move(cb); }
 
+    using AsyncShareCallback = std::function<kj::Promise<ShareResult>(const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<ClientSession> session)>;
+    void setAsyncShareCallback(AsyncShareCallback cb) { m_async_share_callback = std::move(cb); }
+
     size_t activeClientCount() const;
     struct MiningStats {
         size_t active_workers{0};
@@ -119,6 +122,7 @@ private:
     std::vector<uint8_t> m_current_job;
     std::vector<std::vector<uint8_t>> m_pending_broadcasts;
     ShareCallback m_share_callback;
+    AsyncShareCallback m_async_share_callback;
     std::shared_ptr<VardiffEngine> m_vardiff;
     std::array<uint8_t, 32> m_network_target{};
     uint32_t m_network_magic{0xD9B4BEF9};

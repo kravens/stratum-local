@@ -103,6 +103,13 @@ inline size_t compute_coinbase_weight(size_t legacy_cb_size, std::span<const uin
 std::array<uint8_t, 32> target_from_nbits(uint32_t nbits);
 
 /**
+ * Swaps endianness between legacy SV1 prevhash (8 32-bit big-endian words)
+ * and consensus wire order (32 bytes little-endian).
+ */
+void sv1_prevhash_to_wire(std::span<const uint8_t, 32> sv1_in, std::span<uint8_t, 32> wire_out);
+void wire_prevhash_to_sv1(std::span<const uint8_t, 32> wire_in, std::span<uint8_t, 32> sv1_out);
+
+/**
  * Computes Merkle root by folding coinbase txid through intermediate Merkle branches.
  */
 std::array<uint8_t, 32> fold_merkle_root(

@@ -341,6 +341,39 @@ kj::Promise<void> StratumTcpServer::handleSubmitShare(
     std::shared_ptr<ClientSession> session,
     const stratum::capnp::SubmitShare::Reader& share) {
 
+    if (m_async_share_callback) {
+        return m_async_share_callback(share, session).then([this, &stream, share_id = share.getShareId(), job_id = share.getJobId()](ShareResult result) {
+            if (result.new_target.has_value()) {
+                capnp::MallocMessageBuilder target_msg;
+                auto root = target_msg.initRoot<stratum::capnp::StratumMessage>();
+                auto set_target = root.initSetTarget();
+                set_target.setTarget(capnp::Data::Reader(result.new_target->data(), result.new_target->size()));
+
+                return writeFrame(stream, target_msg).then([this, &stream, share_id, job_id, result]() {
+                    capnp::MallocMessageBuilder resp_msg;
+                    auto root = resp_msg.initRoot<stratum::capnp::StratumMessage>();
+                    auto resp = root.initShareResponse();
+                    resp.setShareId(share_id);
+                    resp.setJobId(job_id);
+                    resp.setStatus(result.status);
+                    resp.setBlockFound(result.block_found);
+                    resp.setReason(result.reason);
+                    return writeFrame(stream, resp_msg);
+                });
+            }
+
+            capnp::MallocMessageBuilder msg;
+            auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+            auto resp = root.initShareResponse();
+            resp.setShareId(share_id);
+            resp.setJobId(job_id);
+            resp.setStatus(result.status);
+            resp.setBlockFound(result.block_found);
+            resp.setReason(result.reason);
+            return writeFrame(stream, msg);
+        });
+    }
+
     ShareResult result{stratum::capnp::ShareStatus::ACCEPTED, "valid-share", false, std::nullopt};
     if (m_share_callback) {
         result = m_share_callback(share, session);

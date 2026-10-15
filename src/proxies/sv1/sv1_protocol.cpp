@@ -1,0 +1,384 @@
+#include "stratum-local/sv1_protocol.h"
+#include "stratum-local/common.h"
+#include <sstream>
+#include <iomanip>
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+
+namespace stratum_local {
+
+static std::string_view trim_whitespace(std::string_view str) {
+    while (!str.empty() && std::isspace(static_cast<unsigned char>(str.front()))) {
+        str.remove_prefix(1);
+    }
+    while (!str.empty() && std::isspace(static_cast<unsigned char>(str.back()))) {
+        str.remove_suffix(1);
+    }
+    return str;
+}
+
+static size_t find_key_value(std::string_view json, std::string_view key, std::string_view& out_val) {
+    std::string needle = "\"" + std::string(key) + "\"";
+    size_t pos = json.find(needle);
+    if (pos == std::string_view::npos) return std::string_view::npos;
+
+    pos += needle.size();
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == ':')) {
+        pos++;
+    }
+    if (pos >= json.size()) return std::string_view::npos;
+
+    size_t start = pos;
+    if (json[pos] == '"') {
+        start = ++pos;
+        while (pos < json.size() && json[pos] != '"') {
+            if (json[pos] == '\\' && pos + 1 < json.size()) pos++;
+            pos++;
+        }
+        out_val = json.substr(start, pos - start);
+        if (pos < json.size()) pos++; // skip closing quote
+    } else if (json[pos] == '[' || json[pos] == '{') {
+        char open_char = json[pos];
+        char close_char = (open_char == '[') ? ']' : '}';
+        int depth = 1;
+        pos++;
+        while (pos < json.size() && depth > 0) {
+            if (json[pos] == open_char) depth++;
+            else if (json[pos] == close_char) depth--;
+            pos++;
+        }
+        out_val = json.substr(start, pos - start);
+    } else {
+        while (pos < json.size() && json[pos] != ',' && json[pos] != '}' && !std::isspace(static_cast<unsigned char>(json[pos]))) {
+            pos++;
+        }
+        out_val = json.substr(start, pos - start);
+    }
+    return pos;
+}
+
+static std::vector<std::string_view> split_json_array(std::string_view arr) {
+    std::vector<std::string_view> elems;
+    arr = trim_whitespace(arr);
+    if (arr.size() < 2 || arr.front() != '[' || arr.back() != ']') return elems;
+    std::string_view inner = arr.substr(1, arr.size() - 2);
+
+    size_t p = 0;
+    while (p < inner.size()) {
+        while (p < inner.size() && (std::isspace(static_cast<unsigned char>(inner[p])) || inner[p] == ',')) {
+            p++;
+        }
+        if (p >= inner.size()) break;
+
+        size_t start = p;
+        if (inner[p] == '"') {
+            start = ++p;
+            while (p < inner.size() && inner[p] != '"') {
+                if (inner[p] == '\\' && p + 1 < inner.size()) p++;
+                p++;
+            }
+            elems.push_back(inner.substr(start, p - start));
+            if (p < inner.size()) p++;
+        } else if (inner[p] == '[' || inner[p] == '{') {
+            char op = inner[p];
+            char cl = (op == '[') ? ']' : '}';
+            int depth = 1;
+            p++;
+            while (p < inner.size() && depth > 0) {
+                if (inner[p] == op) depth++;
+                else if (inner[p] == cl) depth--;
+                p++;
+            }
+            elems.push_back(inner.substr(start, p - start));
+        } else {
+            while (p < inner.size() && inner[p] != ',' && !std::isspace(static_cast<unsigned char>(inner[p]))) {
+                p++;
+            }
+            elems.push_back(inner.substr(start, p - start));
+        }
+    }
+    return elems;
+}
+
+bool Sv1Protocol::parse_line(std::string_view line, Sv1Message& out_msg) {
+    line = trim_whitespace(line);
+    if (line.empty() || line.front() != '{' || line.back() != '}') {
+        return false;
+    }
+
+    out_msg = Sv1Message{};
+
+    // 1. Extract "id"
+    std::string_view id_val;
+    if (find_key_value(line, "id", id_val) != std::string_view::npos) {
+        out_msg.id_str = std::string(id_val);
+        if (id_val != "null" && !id_val.empty()) {
+            out_msg.has_id = true;
+            char* end = nullptr;
+            out_msg.id = std::strtoll(out_msg.id_str.c_str(), &end, 10);
+        }
+    }
+
+    // 2. Extract "method"
+    std::string_view method_val;
+    if (find_key_value(line, "method", method_val) != std::string_view::npos && !method_val.empty()) {
+        out_msg.method_str = std::string(method_val);
+        if (method_val == "mining.subscribe") out_msg.method = Sv1Method::SUBSCRIBE;
+        else if (method_val == "mining.authorize") out_msg.method = Sv1Method::AUTHORIZE;
+        else if (method_val == "mining.submit") out_msg.method = Sv1Method::SUBMIT;
+        else if (method_val == "mining.suggest_difficulty") out_msg.method = Sv1Method::SUGGEST_DIFFICULTY;
+        else if (method_val == "mining.suggest_target") out_msg.method = Sv1Method::SUGGEST_TARGET;
+        else if (method_val == "mining.configure") out_msg.method = Sv1Method::CONFIGURE;
+        else if (method_val == "mining.notify") out_msg.method = Sv1Method::NOTIFY;
+        else if (method_val == "mining.set_difficulty") out_msg.method = Sv1Method::SET_DIFFICULTY;
+        else out_msg.method = Sv1Method::UNKNOWN;
+
+        if (out_msg.id_str == "null" || !out_msg.has_id) {
+            out_msg.is_notification = true;
+        }
+    }
+
+    // 3. Extract "params"
+    std::string_view params_val;
+    if (find_key_value(line, "params", params_val) != std::string_view::npos) {
+        auto param_elems = split_json_array(params_val);
+        for (const auto& elem : param_elems) {
+            out_msg.params.emplace_back(elem);
+        }
+    }
+
+    // 4. Extract "result" (if response)
+    std::string_view result_val;
+    if (find_key_value(line, "result", result_val) != std::string_view::npos) {
+        out_msg.is_response = true;
+        out_msg.result_raw = std::string(result_val);
+        if (result_val == "true") {
+            out_msg.has_result_bool = true;
+            out_msg.result_bool = true;
+        } else if (result_val == "false") {
+            out_msg.has_result_bool = true;
+            out_msg.result_bool = false;
+        }
+    }
+
+    // 5. Extract "error"
+    std::string_view error_val;
+    if (find_key_value(line, "error", error_val) != std::string_view::npos) {
+        if (error_val != "null" && !error_val.empty()) {
+            out_msg.has_error = true;
+            // Parse array e.g. [20, "message", null]
+            if (error_val.front() == '[') {
+                std::string_view err_inner = error_val.substr(1, error_val.size() - 2);
+                size_t comma = err_inner.find(',');
+                if (comma != std::string_view::npos) {
+                    std::string_view code_str = trim_whitespace(err_inner.substr(0, comma));
+                    char* end = nullptr;
+                    out_msg.error_code = static_cast<int>(std::strtol(std::string(code_str).c_str(), &end, 10));
+                    std::string_view rest = trim_whitespace(err_inner.substr(comma + 1));
+                    if (!rest.empty() && rest.front() == '"') {
+                        size_t q2 = rest.find('"', 1);
+                        if (q2 != std::string_view::npos) {
+                            out_msg.error_msg = std::string(rest.substr(1, q2 - 1));
+                        }
+                    }
+                }
+            } else {
+                out_msg.error_msg = std::string(error_val);
+            }
+        }
+    }
+
+    return true;
+}
+
+std::string Sv1Protocol::format_subscribe_response(
+    std::string_view id_str,
+    std::span<const uint8_t> extranonce1,
+    uint8_t extranonce2_size) {
+
+    std::string en1_hex = to_hex(extranonce1);
+    if (en1_hex.empty()) en1_hex = "00000000";
+
+    std::ostringstream ss;
+    ss << "{\"id\":" << (id_str.empty() ? "null" : id_str)
+       << ",\"result\":[[[\"mining.set_difficulty\",\"01\"],[\"mining.notify\",\"01\"]],\""
+       << en1_hex << "\"," << static_cast<unsigned int>(extranonce2_size) << "],\"error\":null}\n";
+    return ss.str();
+}
+
+std::string Sv1Protocol::format_authorize_response(
+    std::string_view id_str,
+    bool success) {
+
+    std::ostringstream ss;
+    ss << "{\"id\":" << (id_str.empty() ? "null" : id_str)
+       << ",\"result\":" << (success ? "true" : "false")
+       << ",\"error\":null}\n";
+    return ss.str();
+}
+
+std::string Sv1Protocol::format_configure_response(
+    std::string_view id_str,
+    uint32_t version_mask) {
+
+    std::ostringstream ss;
+    ss << "{\"id\":" << (id_str.empty() ? "null" : id_str)
+       << ",\"result\":{\"version-rolling\":true,\"version-rolling.mask\":\""
+       << std::hex << std::setfill('0') << std::setw(8) << version_mask << std::dec
+       << "\"},\"error\":null}\n";
+    return ss.str();
+}
+
+std::string Sv1Protocol::format_submit_response(
+    std::string_view id_str,
+    bool success,
+    int error_code,
+    std::string_view error_msg) {
+
+    std::ostringstream ss;
+    ss << "{\"id\":" << (id_str.empty() ? "null" : id_str);
+    if (success) {
+        ss << ",\"result\":true,\"error\":null}\n";
+    } else {
+        ss << ",\"result\":false,\"error\":[" << error_code << ",\""
+           << (error_msg.empty() ? "Rejected" : error_msg) << "\",null]}\n";
+    }
+    return ss.str();
+}
+
+std::string Sv1Protocol::format_notify(
+    const Sv1NotifyParams& notify) {
+
+    std::ostringstream ss;
+    ss << "{\"id\":null,\"method\":\"mining.notify\",\"params\":[\""
+       << notify.job_id << "\",\""
+       << notify.prevhash_hex << "\",\""
+       << notify.coinb1_hex << "\",\""
+       << notify.coinb2_hex << "\",[";
+    for (size_t i = 0; i < notify.merkle_branches_hex.size(); ++i) {
+        if (i > 0) ss << ",";
+        ss << "\"" << notify.merkle_branches_hex[i] << "\"";
+    }
+    ss << "],\"" << notify.version_hex << "\",\""
+       << notify.nbits_hex << "\",\""
+       << notify.ntime_hex << "\","
+       << (notify.clean_jobs ? "true" : "false") << "]}\n";
+    return ss.str();
+}
+
+std::string Sv1Protocol::format_set_difficulty(
+    double difficulty) {
+
+    std::ostringstream ss;
+    ss << "{\"id\":null,\"method\":\"mining.set_difficulty\",\"params\":["
+       << std::setprecision(8) << difficulty << "]}\n";
+    return ss.str();
+}
+
+std::string Sv1Protocol::format_subscribe_request(
+    uint64_t id,
+    std::string_view user_agent) {
+
+    std::ostringstream ss;
+    ss << "{\"id\":" << id << ",\"method\":\"mining.subscribe\",\"params\":[\""
+       << user_agent << "\"]}\n";
+    return ss.str();
+}
+
+std::string Sv1Protocol::format_authorize_request(
+    uint64_t id,
+    std::string_view user,
+    std::string_view pass) {
+
+    std::ostringstream ss;
+    ss << "{\"id\":" << id << ",\"method\":\"mining.authorize\",\"params\":[\""
+       << user << "\",\"" << pass << "\"]}\n";
+    return ss.str();
+}
+
+std::string Sv1Protocol::format_submit_request(
+    uint64_t id,
+    std::string_view user,
+    std::string_view job_id,
+    std::string_view extranonce2_hex,
+    std::string_view ntime_hex,
+    std::string_view nonce_hex,
+    std::string_view version_bits_hex) {
+
+    std::ostringstream ss;
+    ss << "{\"id\":" << id << ",\"method\":\"mining.submit\",\"params\":[\""
+       << user << "\",\"" << job_id << "\",\""
+       << extranonce2_hex << "\",\""
+       << ntime_hex << "\",\""
+       << nonce_hex << "\"";
+    if (!version_bits_hex.empty()) {
+        ss << ",\"" << version_bits_hex << "\"";
+    }
+    ss << "]}\n";
+    return ss.str();
+}
+
+bool Sv1Protocol::parse_subscribe_response(
+    const Sv1Message& msg,
+    Sv1SubscribeResult& out_res) {
+
+    if (!msg.is_response || msg.has_error || msg.result_raw.empty()) {
+        return false;
+    }
+
+    auto elems = split_json_array(msg.result_raw);
+    if (elems.size() < 3) return false;
+
+    // Element 1 is extranonce1 hex
+    out_res.extranonce1 = from_hex(elems[1]);
+
+    // Element 2 is extranonce2_size
+    char* end = nullptr;
+    out_res.extranonce2_size = static_cast<uint8_t>(std::strtoul(std::string(elems[2]).c_str(), &end, 10));
+    if (out_res.extranonce2_size == 0) out_res.extranonce2_size = 4;
+
+    return true;
+}
+
+bool Sv1Protocol::parse_notify_params(
+    const Sv1Message& msg,
+    Sv1NotifyParams& out_notify) {
+
+    if (msg.params.size() < 8) return false;
+
+    out_notify.job_id = msg.params[0];
+    out_notify.prevhash_hex = msg.params[1];
+    out_notify.coinb1_hex = msg.params[2];
+    out_notify.coinb2_hex = msg.params[3];
+
+    // Params[4] is merkle_branch array e.g. ["hash1", "hash2", ...]
+    out_notify.merkle_branches_hex.clear();
+    std::string_view m_str = msg.params[4];
+    m_str = trim_whitespace(m_str);
+    if (m_str.size() >= 2 && m_str.front() == '[' && m_str.back() == ']') {
+        std::string_view inner = m_str.substr(1, m_str.size() - 2);
+        size_t p = 0;
+        while (p < inner.size()) {
+            size_t q1 = inner.find('"', p);
+            if (q1 == std::string_view::npos) break;
+            size_t q2 = inner.find('"', q1 + 1);
+            if (q2 == std::string_view::npos) break;
+            out_notify.merkle_branches_hex.emplace_back(inner.substr(q1 + 1, q2 - q1 - 1));
+            p = q2 + 1;
+        }
+    }
+
+    out_notify.version_hex = msg.params[5];
+    out_notify.nbits_hex = msg.params[6];
+    out_notify.ntime_hex = msg.params[7];
+    if (msg.params.size() >= 9) {
+        out_notify.clean_jobs = (msg.params[8] == "true" || msg.params[8] == "1");
+    } else {
+        out_notify.clean_jobs = false;
+    }
+
+    return true;
+}
+
+} // namespace stratum_local

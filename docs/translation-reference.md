@@ -45,8 +45,8 @@ This document provides a translation reference for developers implementing proxy
 | `status` | `RegisterStatus` | JSON-RPC error response | `OpenStandardMiningChannelSuccess` / `Error` | Handshake outcome (`accepted`, `unauthorized`, `rejected`). |
 | `serverAgent` | `Text` | Server response string | `SetupConnectionSuccess.flags` | Server banner (e.g. `"stratum-locald/0.1.0"`). |
 | `networkMagic` | `UInt32` | *None* (out-of-band network config) | *None* | 4-byte Bitcoin P2P message start in consensus wire order (`0xD9B4BEF9` = mainnet). |
-| `scriptSigBody` | `Data` | `extranonce1` (hex string in `result[1]`) | `extranonce_prefix` | Unique device partition in coinbase `scriptSig`. Guarantees non-overlapping search spaces across fleet. |
-| `maxScriptSigLen` | `UInt8` | *Implicit* (typically 100 bytes) | *Implicit* | Total scriptSig byte ceiling (BIP 34 standardness). Zero wire default; servers provide explicit limit (e.g. `100`). |
+| `workerPrefix` | `UInt32` | Base prefix in `extranonce1` | `extranonce_prefix` | Base prefix bitmask assigned to worker or downstream proxy tier. |
+| `nonceBudget` | `UInt8` | Derived from remaining extranonce space | *None* | Number of variable bits available for worker/sub-proxy nonce allocation (e.g. `16` or `32`). |
 | `rejectReason` | `Text` | JSON-RPC error `message` | `error_code` string | Diagnostic string explaining rejection when `status != accepted`. |
 
 ---
@@ -64,6 +64,7 @@ The legacy `cleanJobs` / `flushWork` flag has been removed.
 | `jobId` | `UInt32` | `params[0]` (`job_id` string) in `mining.notify` | `NewExtendedMiningJob.job_id` | Monotonic job sequence ID. Translators to SV1 convert between integer and hex string. |
 | `versionRollingMask` | `UInt32` | `version_rolling.mask` in `mining.configure` | `version_rolling_allowed_bits` | Permitted version roll bits (default `0x1fffe000` for BIP 320 Overt AsicBoost). |
 | `version` | `UInt32` | `params[5]` (`version` hex) in `mining.notify` | `version` | Base block header version (4 bytes, little-endian). |
+| `coinbaseVersion` | `UInt32` | Transaction version in `coinb1` (4 bytes LE) | Prefix version | Coinbase transaction version (default `2`). |
 | `coinbaseSequence` | `UInt32` | Sequence in `coinb2` (4 bytes LE) | Suffix sequence | Consensus `nSequence` field of the coinbase input (default `0xFFFFFFFF`). |
 | `coinbaseLockTime` | `UInt32` | Locktime in `coinb2` (4 bytes LE) | Suffix locktime | Consensus `nLockTime` field of the coinbase transaction (default `0`). |
 | `prevHash` | `Data` (32B LE) | `params[1]` (`prevhash` hex) in `mining.notify` | `prev_hash` (32 bytes) | Consensus wire order (LE). In SV1, pools transmit 8 32-bit big-endian words (see [Section 4.1](#41-byte-ordering-hash-reversal)). Governs consensus work invalidation. |
@@ -72,11 +73,14 @@ The legacy `cleanJobs` / `flushWork` flag has been removed.
 | `height` | `UInt32` | *None* (embedded in `coinb1`) | *None* / out-of-band | Candidate block height being mined. |
 | `txCount` | `UInt16` | *None* | `tx_count` (in JDP) | Total transaction count included in candidate block. |
 | `feesSats` | `UInt64` | *None* | *None* | Total transaction fees in candidate block (satoshis). |
-| `merklePath` | `List(Data)` | `params[4]` (`merkle_branch` hex array) | `merkle_path` | Array of 32-byte intermediate transaction hashes in internal SHA256d order. |
+| `merklePath` | `Data` | `params[4]` (`merkle_branch` hex array) | `merkle_path` | Contiguous $32 \times N$ byte buffer of intermediate transaction hashes in internal SHA256d order. |
 | `totalRewardSats` | `UInt64` | `coinbasevalue` in GBT RPC | `total_reward` | Total candidate block reward (subsidy + fees). |
-| `unallocatedRewardSats` | `UInt64` | *None* (SV1 templates are closed) | *None* (SV2 JDP allocates separately) | Satoshi budget available for miner's `payoutOutputs`. If `0`, server manages payouts in `requiredOutputs`. |
-| `scriptSigHead` | `Data` | Head of `coinb1` | Head of `coinbase_tx_prefix` | BIP 34 block height push + server/pool graffiti (see [Section 4.3](#43-coinbase-splitting-reconstruction)). |
-| `requiredOutputs` | `List(Data)` | Tail of `coinb1` + `coinb2` outputs | Tail of prefix + suffix outputs | Mandatory consensus outputs serialized verbatim (SegWit commitment, pool fee cut, cold storage). |
+| `unallocatedRewardSats` | `UInt64` | *None* (SV1 templates are closed) | *None* (SV2 JDP allocates separately) | Satoshi budget available for miner's `minerVouts`. If `0`, server manages payouts in `templateVouts`. |
+| `scriptSigHead` | `Data` | Head of `coinb1` | Head of `coinbase_tx_prefix` | BIP 34 block height push + server/pool graffiti prefix (see [Section 4.3](#43-coinbase-splitting-reconstruction)). |
+| `scriptSigTail` | `Data` | Head of `coinb2` scriptSig suffix | Tail of `coinbase_tx_prefix` | Optional trailing scriptSig bytes following extranonce/graffiti space. |
+| `graffitiBudget` | `UInt8` | *None* | *None* | Max bytes available for miner graffiti between workerNonce and scriptSigTail. |
+| `templateVouts` | `Data` | Serialized outputs in `coinb2` | Serialized outputs | Mandatory consensus outputs concatenated verbatim (SegWit commitment, pool fee cut, cold storage). |
+| `templateVoutCount` | `UInt16` | Output count in `coinb2` | Output count | Number of outputs serialized in `templateVouts`. |
 
 ---
 
@@ -86,11 +90,13 @@ The legacy `cleanJobs` / `flushWork` flag has been removed.
 | :--- | :--- | :--- | :--- | :--- |
 | `shareId` | `UInt8` | JSON-RPC `id` | `sequence_number` | Correlation ID echoed in `ShareResponse.shareId`. |
 | `jobId` | `UInt32` | `params[1]` (`job_id`) in `mining.submit` | `job_id` | References `MiningJob.jobId`. |
+| `workerNonce` | `UInt32` | `extranonce1` + `extranonce2` | `extranonce` | 32-bit unique search-space partition allocated to this worker. |
 | `nonce` | `UInt32` | `params[4]` (`nonce` hex) in `mining.submit` | `nonce` | 32-bit golden nonce discovered by ASIC (little-endian). |
 | `ntime` | `UInt32` | `params[3]` (`ntime` hex) in `mining.submit` | `ntime` | Block header timestamp used (little-endian). |
 | `version` | `UInt32` | `params[5]` (`version_bits` hex) in `mining.submit` | `version` | Full 32-bit header version conforming to `versionRollingMask`. |
-| `scriptSigTail` | `Data` | `params[2]` (`extranonce2` hex) in `mining.submit` | `extranonce` | Miner's rolled scriptSig slice + optional miner graffiti. |
-| `payoutOutputs` | `List(Data)` | *None* (closed coinbase) | *None* | Serialized Bitcoin `TxOut`s paying the miner (empty if `unallocatedRewardSats == 0`). |
+| `graffiti` | `Data` | `extranonce2` suffix bytes | *None* | Miner custom coinbase graffiti up to `graffitiBudget`. |
+| `minerVouts` | `Data` | *None* (closed coinbase) | *None* | Serialized Bitcoin `TxOut`s paying the miner (empty if `unallocatedRewardSats == 0`). |
+| `minerVoutCount` | `UInt16` | *None* | *None* | Number of outputs serialized in `minerVouts`. |
 
 ---
 
@@ -171,12 +177,12 @@ Where:
 * `coinb1` contains the transaction version (`4 bytes`), input count (`1 byte`), null prevout (`36 bytes`), `scriptSig` varint length, and the initial `scriptSig` bytes (BIP 34 height push).
 * `coinb2` contains the input sequence (`4 bytes`), output count varint, all transaction outputs (`requiredOutputs`), and the locktime (`4 bytes`).
 
-#### Translating SV1 $\rightarrow$ Stratum Local:
+#### Translating SV1 $\rightarrow$ Stratum Local (Mode B Upstream Bridge):
 When an intermediary bridge consumes an SV1 pool job and serves Stratum Local miners:
-1. **`scriptSigHead` Extraction:** The bridge strips the leading 41 bytes of transaction header framing from `coinb1` plus the `scriptSig` length byte. The remaining bytes become `MiningJob.scriptSigHead`.
-2. **`scriptSigBody`:** Mapped directly from SV1 `extranonce1`.
-3. **`scriptSigTail`:** Mapped directly from SV1 `extranonce2`.
-4. **`requiredOutputs`:** The bridge parses the serialized outputs from `coinb2` (skipping the 4-byte sequence and reading the varint output count) and places the raw output slices into `MiningJob.requiredOutputs`.
+1. **`scriptSigHead` Extraction:** The bridge parses `coinb1`, extracting transaction version, input sequence, scriptSig length, and initial scriptSig bytes. Combined with the pool's `extranonce1`, this forms `MiningJob.scriptSigHead`.
+2. **`workerNonce` Allocation:** The miner's 32-bit `workerNonce` (or portion thereof) maps directly to the SV1 pool's `extranonce2` field.
+3. **`scriptSigTail`:** Extracted from any trailing scriptSig bytes before the input sequence in `coinb2`.
+4. **`templateVouts`:** The bridge parses serialized outputs from `coinb2` (reading the varint output count and concatenating output bytes) and places them into `MiningJob.templateVouts`.
 5. **Autonomy Constraint:** Because SV1 pools fix all outputs, the bridge sets `unallocatedRewardSats = 0`.
 
 ---

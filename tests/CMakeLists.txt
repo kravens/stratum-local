@@ -71,8 +71,22 @@ add_executable(test_logging unit/test_logging.cpp)
 target_link_libraries(test_logging PRIVATE stratum_common stratum_proto)
 add_test(NAME test_logging COMMAND test_logging)
 
+# 16. Prefix Slicer Unit Tests
+add_executable(test_prefix_slicer unit/test_prefix_slicer.cpp)
+target_link_libraries(test_prefix_slicer PRIVATE stratum_common stratum_proto)
+add_test(NAME test_prefix_slicer COMMAND test_prefix_slicer)
 
+# 17. Coinbase Splitter Unit Tests
+add_executable(test_coinbase_splitter unit/test_coinbase_splitter.cpp)
+target_link_libraries(test_coinbase_splitter PRIVATE stratum_common stratum_proto)
+add_test(NAME test_coinbase_splitter COMMAND test_coinbase_splitter)
 
+# 18. SV1 Protocol Codec Unit Tests
+add_executable(test_sv1_protocol unit/test_sv1_protocol.cpp)
+target_link_libraries(test_sv1_protocol PRIVATE stratum_common stratum_proto)
+add_test(NAME test_sv1_protocol COMMAND test_sv1_protocol)
 
-
-
+# 19. SV1 Proxy End-to-End Integration Tests (Mode A & Mode B)
+add_executable(test_sv1_proxy_e2e unit/test_sv1_proxy_e2e.cpp)
+target_link_libraries(test_sv1_proxy_e2e PRIVATE stratum_common stratum_proto)
+add_test(NAME test_sv1_proxy_e2e COMMAND test_sv1_proxy_e2e)

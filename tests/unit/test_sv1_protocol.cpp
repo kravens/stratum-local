@@ -1,0 +1,111 @@
+#include "stratum-local/sv1_protocol.h"
+#include "stratum-local/common.h"
+#include <cassert>
+#include <iostream>
+
+using namespace stratum_local;
+
+static void test_subscribe_request() {
+    std::string line = "{\"id\": 1, \"method\": \"mining.subscribe\", \"params\": [\"cgminer/4.10.0\"]}\n";
+    Sv1Message msg;
+    bool ok = Sv1Protocol::parse_line(line, msg);
+    assert(ok);
+    assert(msg.method == Sv1Method::SUBSCRIBE);
+    assert(msg.has_id);
+    assert(msg.id == 1);
+    assert(msg.params.size() == 1);
+    assert(msg.params[0] == "cgminer/4.10.0");
+}
+
+static void test_authorize_request() {
+    std::string line = "{\"id\": 2, \"method\": \"mining.authorize\", \"params\": [\"axe01\", \"x\"]}\n";
+    Sv1Message msg;
+    bool ok = Sv1Protocol::parse_line(line, msg);
+    assert(ok);
+    assert(msg.method == Sv1Method::AUTHORIZE);
+    assert(msg.has_id);
+    assert(msg.id == 2);
+    assert(msg.params.size() == 2);
+    assert(msg.params[0] == "axe01");
+    assert(msg.params[1] == "x");
+}
+
+static void test_submit_request() {
+    std::string line = "{\"id\": 4, \"method\": \"mining.submit\", \"params\": [\"axe01\", \"1a\", \"00000001\", \"64a1b2c3\", \"12345678\", \"20000000\"]}\n";
+    Sv1Message msg;
+    bool ok = Sv1Protocol::parse_line(line, msg);
+    assert(ok);
+    assert(msg.method == Sv1Method::SUBMIT);
+    assert(msg.has_id);
+    assert(msg.id == 4);
+    assert(msg.params.size() == 6);
+    assert(msg.params[0] == "axe01");
+    assert(msg.params[1] == "1a");
+    assert(msg.params[2] == "00000001");
+    assert(msg.params[3] == "64a1b2c3");
+    assert(msg.params[4] == "12345678");
+    assert(msg.params[5] == "20000000");
+}
+
+static void test_subscribe_response_parsing() {
+    // Upstream pool response to subscribe
+    std::string line = "{\"id\":1,\"result\":[[[\"mining.set_difficulty\",\"01\"],[\"mining.notify\",\"01\"]],\"01020304\",4],\"error\":null}\n";
+    Sv1Message msg;
+    bool ok = Sv1Protocol::parse_line(line, msg);
+    assert(ok);
+    assert(msg.is_response);
+    assert(!msg.has_error);
+
+    Sv1SubscribeResult res;
+    ok = Sv1Protocol::parse_subscribe_response(msg, res);
+    assert(ok);
+    assert(res.extranonce2_size == 4);
+    std::vector<uint8_t> expected_en1 = {0x01, 0x02, 0x03, 0x04};
+    assert(res.extranonce1 == expected_en1);
+}
+
+static void test_notify_parsing() {
+    std::string line = "{\"id\":null,\"method\":\"mining.notify\",\"params\":[\"42\",\"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff\",\"0100000001000000\",\"00000000\",[\"1111111111111111111111111111111111111111111111111111111111111111\",\"2222222222222222222222222222222222222222222222222222222222222222\"],\"20000000\",\"1d00ffff\",\"65000000\",true]}\n";
+    Sv1Message msg;
+    bool ok = Sv1Protocol::parse_line(line, msg);
+    assert(ok);
+    assert(msg.method == Sv1Method::NOTIFY);
+    assert(msg.is_notification);
+
+    Sv1NotifyParams notify;
+    ok = Sv1Protocol::parse_notify_params(msg, notify);
+    assert(ok);
+    assert(notify.job_id == "42");
+    assert(notify.prevhash_hex == "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff");
+    assert(notify.coinb1_hex == "0100000001000000");
+    assert(notify.coinb2_hex == "00000000");
+    assert(notify.merkle_branches_hex.size() == 2);
+    assert(notify.merkle_branches_hex[0] == "1111111111111111111111111111111111111111111111111111111111111111");
+    assert(notify.merkle_branches_hex[1] == "2222222222222222222222222222222222222222222222222222222222222222");
+    assert(notify.version_hex == "20000000");
+    assert(notify.nbits_hex == "1d00ffff");
+    assert(notify.ntime_hex == "65000000");
+    assert(notify.clean_jobs == true);
+}
+
+static void test_submit_response_formatting() {
+    std::string succ = Sv1Protocol::format_submit_response("4", true);
+    assert(succ.find("\"result\":true") != std::string::npos);
+
+    std::string fail = Sv1Protocol::format_submit_response("4", false, 21, "Job not found");
+    assert(fail.find("\"result\":false") != std::string::npos);
+    assert(fail.find("21") != std::string::npos);
+    assert(fail.find("Job not found") != std::string::npos);
+}
+
+int main() {
+    std::cout << "Running Sv1Protocol unit tests..." << std::endl;
+    test_subscribe_request();
+    test_authorize_request();
+    test_submit_request();
+    test_subscribe_response_parsing();
+    test_notify_parsing();
+    test_submit_response_formatting();
+    std::cout << "All Sv1Protocol unit tests passed!" << std::endl;
+    return 0;
+}
