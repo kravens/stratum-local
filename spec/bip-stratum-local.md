@@ -159,7 +159,6 @@ struct MiningJob {
                                            # (Invariant: (4 + len(graffiti) + len(minerVouts)) * 4 <= coinbaseWeightBudget)
     templateVoutCount     @17 :UInt16;     # Number of serialized TxOuts in templateVouts
     graffitiBudget        @18 :UInt8;      # Byte headroom available for SubmitShare.graffiti (0 = disabled)
-    nonceBudget           @19 :UInt8;      # Default rollable byte budget in workerNonce (0..4; clamped by worker's allocation)
 }
 
 # 3. Share Submission
@@ -302,7 +301,7 @@ When a miner finds a header meeting its assigned difficulty target ($\text{SHA25
    * If `unallocatedSats > 0`, $\sum \text{minerVouts}[j].nValue \le \text{unallocatedSats}$.
    * If `graffitiBudget == 0`, `graffiti` MUST be empty (`[]`).
    * If `graffitiBudget > 0`, $\text{len}(\text{graffiti}) \le \text{graffitiBudget}$.
-   * $(\text{workerNonce} \ \& \ \sim\text{mask}) == (\text{workerPrefix} \ \& \ \sim\text{mask})$, where $\text{mask}$ is derived from the effective `nonceBudget` ([Section 4.2](#42-worker-partition-allocation--multi-tier-subdivision)).
+   * $(\text{workerNonce} \ \& \ \sim\text{mask}) == (\text{workerPrefix} \ \& \ \sim\text{mask})$, where $\text{mask}$ is derived from `RegisterResponse.nonceBudget` ([Section 4.2](#42-worker-partition-allocation--multi-tier-subdivision)).
 2. The server acknowledges with `ShareResponse`:
    * `status`: `accepted` if valid, or an error status code (`invalidCoinbase` when the reconstructed coinbase violates reward, weight, scriptSig, `workerNonce` prefix, or consensus rules).
    * `blockFound`: Set to `true` when the share meets the network target (`nbits`) and is submitted to the node (Step 3).
@@ -319,7 +318,7 @@ Stratum Local accommodates both autonomous solo miners and centralized fleets wi
 | :--- | :--- | :--- | :--- |
 | **Coinbase Payouts** | Miner defines custom `TxOut`s in `SubmitShare.minerVouts`. | Daemon supplies payout in `MiningJob.templateVouts`. Miner submits empty `minerVouts`. | `unallocatedSats` |
 | **Coinbase Vanity Graffiti** | Miner appends custom text in `SubmitShare.graffiti`. | Prohibited or bounded by pool policy (`graffiti = []`). | `graffitiBudget` |
-| **Search-Space Nonce** | Miner rolls `workerNonce` up to its allocated headroom. | Bounded by upstream partition (`workerNonce` rolls up to `nonceBudget`). | `nonceBudget` |
+| **Search-Space Nonce** | Miner rolls `workerNonce` up to its allocated headroom. | Bounded by upstream partition (`workerNonce` rolls up to `nonceBudget`). | `nonceBudget` (`RegisterResponse`) |
 | **Soft Fork Signaling** | Downstream miners roll permitted version bits in `SubmitShare.version`. | Server fixes base `version`; miners restricted to BIP 320 Overt AsicBoost. | `versionRollingMask` |
 
 When a client operates in delegated mode (`unallocatedSats == 0`):
@@ -456,23 +455,22 @@ The candidate 80-byte Bitcoin block header is assembled by direct copy of fields
    $$\text{graffitiBudget} \le \max(0, 100 - \text{len}(\text{scriptSigHead}) - 4 - \text{len}(\text{scriptSigTail}))$$
 
 #### 4.2 Worker Partition Allocation & Multi-Tier Subdivision
-The fixed 4-byte (32-bit) `workerNonce` slot accommodates both upstream session partitioning and local miner counter rolling without mode switches. For any job, the effective rollable byte count is bounded by both the session registration allocation and the job ceiling:
-$$\text{effectiveNonceBudget} = \min(\text{RegisterResponse.nonceBudget}, \text{MiningJob.nonceBudget})$$
+The fixed 4-byte (32-bit) `workerNonce` slot accommodates both upstream session partitioning and local miner counter rolling without mode switches, governed by `workerPrefix` and `nonceBudget` established in `RegisterResponse`:
 $$\text{workerNonce} = \text{workerPrefix} \;|\; (\text{local\_counter} \ \& \ \text{mask})$$
-$$\text{mask} = (\text{effectiveNonceBudget} == 0) \ ? \ 0 : ((1\text{ULL} \ll (8 \times \text{effectiveNonceBudget})) - 1)$$
+$$\text{mask} = (\text{nonceBudget} == 0) \ ? \ 0 : ((1\text{ULL} \ll (8 \times \text{nonceBudget})) - 1)$$
 
 1. **Direct / Solo Mining:** The server assigns `workerPrefix = 0x00000000` and `nonceBudget = 4`. The miner rolls all 32 bits ($4.29 \times 10^9$ cycles).
 2. **Multi-Tier Subdivisions:** Intermediate proxies and concentrators subdivide search space hierarchically by claiming high-order bits of `workerPrefix` and decrementing `nonceBudget` for downstream workers:
    $$\text{workerPrefix}_{\text{down}} = \text{workerPrefix}_{\text{up}} \;|\; (\text{subWorkerId} \ll (8 \times \text{nonceBudget}_{\text{down}}))$$
    $$\text{nonceBudget}_{\text{down}} = \text{nonceBudget}_{\text{up}} - \text{bytesConsumed}$$
-3. **Deep / Constrained Tiers (`effectiveNonceBudget == 0`):** If upstream proxy subdivision exhausts all 4 bytes, downstream workers receive `nonceBudget = 0`. The worker fixes `workerNonce = workerPrefix` and hashes across header `nonce` (32-bit) $\times$ `version` (16-bit) $\times$ `ntime` rolling without work collisions.
+3. **Deep / Constrained Tiers (`nonceBudget == 0`):** If upstream proxy subdivision exhausts all 4 bytes, downstream workers receive `nonceBudget = 0`. The worker fixes `workerNonce = workerPrefix` and hashes across header `nonce` (32-bit) $\times$ `version` (16-bit) $\times$ `ntime` rolling without work collisions.
 
 #### 4.3 The Resource Budget Quartet
-Every candidate block template presents the miner with four systematic, independent resource allowances:
-1. **`unallocatedSats` (`UInt64`):** Satoshis available for `SubmitShare.minerVouts`. If 0 (delegated pool mode), `minerVouts` MUST be empty (`minerVoutCount = 0`). If $> 0$, the miner claims block subsidy and fees up to this budget.
-2. **`coinbaseWeightBudget` (`UInt32`):** BIP 141 Weight Units (WU) available for miner additions ($(4 + \text{len}(\text{graffiti}) + \text{len}(\text{minerVouts})) \times 4 \le \text{coinbaseWeightBudget}$).
-3. **`graffitiBudget` (`UInt8`):** Byte headroom available for `SubmitShare.graffiti`. If 0 (legacy bridges or strict pools), `graffiti` MUST be empty (`[]`). If $> 0$, miners MAY append custom vanity text up to `graffitiBudget`.
-4. **`nonceBudget` (`UInt8`):** Permitted rollable bytes in `SubmitShare.workerNonce` ($0 \le \text{budget} \le 4$, combined with the session allocation as $\min(\text{RegisterResponse.nonceBudget}, \text{MiningJob.nonceBudget})$). Governs local counter bitmasking.
+Every worker session and candidate block template is governed by four independent resource allowances (three per-job template budgets in `MiningJob` and one per-session partition budget in `RegisterResponse`):
+1. **`unallocatedSats` (`UInt64`, `MiningJob`):** Satoshis available for `SubmitShare.minerVouts`. If 0 (delegated pool mode), `minerVouts` MUST be empty (`minerVoutCount = 0`). If $> 0$, the miner claims block subsidy and fees up to this budget.
+2. **`coinbaseWeightBudget` (`UInt32`, `MiningJob`):** BIP 141 Weight Units (WU) available for miner additions ($(4 + \text{len}(\text{graffiti}) + \text{len}(\text{minerVouts})) \times 4 \le \text{coinbaseWeightBudget}$).
+3. **`graffitiBudget` (`UInt8`, `MiningJob`):** Byte headroom available for `SubmitShare.graffiti`. If 0 (legacy bridges or strict pools), `graffiti` MUST be empty (`[]`). If $> 0$, miners MAY append custom vanity text up to `graffitiBudget`.
+4. **`nonceBudget` (`UInt8`, `RegisterResponse`):** Permitted rollable bytes in `SubmitShare.workerNonce` ($0 \le \text{budget} \le 4$) paired with `workerPrefix`. Governs local counter bitmasking.
 
 ---
 
@@ -640,7 +638,7 @@ Because Stratum Local frames are self-delimiting and bounded in size, embedded f
 #### Message Size Breakdown (`MiningJob`)
 A canonical `MiningJob` with 12 to 14 Merkle branches and 1 to 3 required outputs serializes to approximately 790 to 850 bytes:
 * **Cap'n Proto Framing & Envelope:** ~88 bytes
-* **Scalar Header Fields & Job Metadata:** 64 bytes (8 words, including `totalSats`, `unallocatedSats`, `coinbaseWeightBudget`, `txCount`, `templateVoutCount`, `graffitiBudget`, and `nonceBudget`)
+* **Scalar Header Fields & Job Metadata:** 64 bytes (8 words, including `totalSats`, `unallocatedSats`, `coinbaseWeightBudget`, `txCount`, `templateVoutCount`, and `graffitiBudget`)
 * **PrevHash:** 32 bytes
 * **ScriptSigHead:** ~8 to 40 bytes (BIP 34 height push + optional banner)
 * **ScriptSigTail:** 0 to ~12 bytes (optional trailing bytes, empty for typical deployments)
@@ -651,7 +649,7 @@ A 2,048-byte receive buffer provides over 1.5$\times$ headroom above typical pro
 
 ### B.2 Minimal Field Set for Delegated Operation
 
-When operating in delegated fleet mode (`unallocatedSats == 0`; [Section 2.4](#24-operational-modes-autonomous-vs-delegated-payouts)), an embedded microcontroller only needs the consensus and coinbase assembly fields defined in [Section 3.1](#31-candidate-legacy-coinbase-miner-hashing-merkle-root-derivation) and [Section 3.5](#35-candidate-80-byte-block-header-assembly) (`jobId`, `versionRollingMask`, `scriptSigHead`, `coinbaseSequence`, `templateVouts`, `templateVoutCount`, `coinbaseLockTime`, `scriptSigTail`, `merklePath`, `version`, `prevHash`, `ntime`, `nbits`, `unallocatedSats`, `coinbaseWeightBudget`, `graffitiBudget`, and `nonceBudget`):
+When operating in delegated fleet mode (`unallocatedSats == 0`; [Section 2.4](#24-operational-modes-autonomous-vs-delegated-payouts)), an embedded microcontroller only needs the consensus and coinbase assembly fields defined in [Section 3.1](#31-candidate-legacy-coinbase-miner-hashing-merkle-root-derivation) and [Section 3.5](#35-candidate-80-byte-block-header-assembly) (`jobId`, `versionRollingMask`, `scriptSigHead`, `coinbaseSequence`, `templateVouts`, `templateVoutCount`, `coinbaseLockTime`, `scriptSigTail`, `merklePath`, `version`, `prevHash`, `ntime`, `nbits`, `unallocatedSats`, `coinbaseWeightBudget`, and `graffitiBudget`):
 * **Opaque Output Pass-Through:** `templateVouts` is concatenated directly into the legacy coinbase `vout` section (`voutCount = templateVoutCount`, `minerVoutCount = 0`; [Section 3.1](#31-candidate-legacy-coinbase-miner-hashing-merkle-root-derivation)) without parsing individual `TxOut` records or witness stacks.
 * **Ignorable Telemetry Fields:** Constrained headless clients without local displays or reward-splitting logic MAY skip `height` (already committed inside `scriptSigHead`), `totalSats`, and `txCount` without parsing.
 

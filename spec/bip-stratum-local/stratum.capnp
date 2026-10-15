@@ -86,7 +86,6 @@ struct MiningJob {
                                            # (Invariant: (4 + len(graffiti) + len(minerVouts)) * 4 <= coinbaseWeightBudget)
     templateVoutCount     @17 :UInt16;     # Number of serialized TxOuts in templateVouts
     graffitiBudget        @18 :UInt8;      # Byte headroom available for SubmitShare.graffiti (0 = disabled)
-    nonceBudget           @19 :UInt8;      # Default rollable byte budget in workerNonce (0..4; clamped by worker's allocation)
 }
 
 # ==============================================================================

@@ -95,7 +95,7 @@ Each message on the wire is transmitted as:
 ```hex
 0000012000000000230000000000000001000100020000000000000000000000
 080005006500000000e0ff1fffffffff000000000000002000f15365978a0517
-40d10c00a04f9b1500000000a04f9b15000000009a0d0100401f000020040000
+40d10c00a04f9b1500000000a04f9b15000000009a0d0100401f000020000000
 000000001100000022000000110000007a010000000000000000000021000000
 020200003d000000020100000320a107000000000000000000000000266a24aa
 21a9ed0000000000000000000000000000000000000000000000000000000000
@@ -121,7 +121,7 @@ bbbbbbbbab948491071265ad552351d0ad625745668da54b0172010000000000
 | Word  8 |  64.. 71 | `0x00000000159b4fa0` | `a0 4f 9b 15 00 00 00 00` | **MiningJob Data Word 4**: `totalSats = 362500000` (uint64, 3.625 BTC = 3.125 BTC subsidy + 0.5 BTC fees) |
 | Word  9 |  72.. 79 | `0x00000000159b4fa0` | `a0 4f 9b 15 00 00 00 00` | **MiningJob Data Word 5**: `unallocatedSats = 362500000` (uint64, 3.625 BTC) |
 | Word 10 |  80.. 87 | `0x00001f4000010d9a` | `9a 0d 01 00 40 1f 00 00` | **MiningJob Data Word 6**: `txCount = 3482` (bytes 0..1), `templateVoutCount = 1` (bytes 2..3), `coinbaseWeightBudget = 8000` (bytes 4..7) |
-| Word 11 |  88.. 95 | `0x0000000000000420` | `20 04 00 00 00 00 00 00` | **MiningJob Data Word 7**: `graffitiBudget = 32` (byte 0), `nonceBudget = 4` (byte 1), padding (bytes 2..7) |
+| Word 11 |  88.. 95 | `0x0000000000000020` | `20 00 00 00 00 00 00 00` | **MiningJob Data Word 7**: `graffitiBudget = 32` (byte 0), padding (bytes 1..7) |
 | Word 12 |  96..103 | `0x0000002200000011` | `11 00 00 00 22 00 00 00` | **scriptSigHead Pointer**: List(1-byte, Data, len=4), points to Word 17 |
 | Word 13 | 104..111 | `0x0000017a00000011` | `11 00 00 00 7a 01 00 00` | **templateVouts Pointer**: List(1-byte, Data, len=47), points to Word 18 |
 | Word 14 | 112..119 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **scriptSigTail Pointer**: null pointer (empty suffix for standard pools) |
