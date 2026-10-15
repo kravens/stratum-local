@@ -1,0 +1,88 @@
+# stratum-zmq-proxy configuration profile
+
+# ==============================================================================
+# 1. Upstream Node / Pool Connection
+# ==============================================================================
+[upstream]
+# Decoupled Two-Channel Architecture (Recommended: supports IPC or TCP)
+# Connect to native Bitcoin Core:
+submit_endpoint = "ipc:///run/bitcoind/submitsolution.ipc"
+job_endpoint    = "ipc:///run/bitcoind/pubminingjob.ipc"
+
+# Or single-port fallback (e.g. bridge or legacy proxy):
+# url             = "tcp://127.0.0.1:16555"
+
+# Upstream worker/proxy identity announced during registration (Message 0x01)
+identity        = "stratum_zmq_proxy"
+
+# Optional backup upstream for automatic failover
+# backup_submit   = "tcp://pool-backup.local:5555"
+# backup_job      = "tcp://pool-backup.local:5556"
+
+
+# ==============================================================================
+# 2. Downstream Stratum-ZMQ (BIP Binary Protocol for Modern ASICs)
+# ==============================================================================
+[downstream_zmq]
+# Primary Control Channel (ZMQ_ROUTER: registrations, submits, targets)
+# Accepts TCP (tcp://0.0.0.0:5555) or IPC (ipc:///run/proxy/router.ipc)
+router_endpoint = "tcp://0.0.0.0:5555"
+listen_zmq_unicast = "tcp://0.0.0.0:5555"
+
+# Streaming Channel (ZMQ_PUB / Multicast: 0-copy job broadcast)
+# Supports:
+#   - EPGM hardware multicast : "epgm://eth0;239.255.0.1:5556"
+#   - Standard TCP PUB        : "tcp://0.0.0.0:5556"
+#   - IPC                     : "ipc:///run/proxy/pub.ipc"
+# If omitted or commented out, defaults to TCP on router_port + 1 (5556).
+pub_endpoint    = "tcp://0.0.0.0:5556"
+
+
+# ==============================================================================
+# 3. Downstream Stratum V1 (Legacy JSON-RPC for Classic ASICs)
+# ==============================================================================
+[downstream_sv1]
+enabled         = true
+listen          = "0.0.0.0:3333"
+listen_stratum_v1 = "0.0.0.0:3333"
+
+
+# ==============================================================================
+# 4. Vardiff Engine & Difficulty Management
+# ==============================================================================
+[vardiff]
+# Target time between share submissions per worker (seconds)
+target_share_time_sec = 15.0
+
+# Minimum share difficulty assigned to connecting workers
+min_difficulty        = 16384.0
+
+# Maximum share difficulty allowed by the vardiff retuning engine
+max_difficulty        = 16777216.0
+
+# Interval in seconds between vardiff retarget evaluations
+retarget_interval_sec = 30.0
+
+
+# ==============================================================================
+# 5. Telemetry & Metrics
+# ==============================================================================
+[telemetry]
+# HTTP Prometheus metrics exporter port
+metrics_port         = 9100
+
+
+# ==============================================================================
+# 6. Multi-Tenant Hashrate Routing Profiles (Optional)
+# ==============================================================================
+[tenant:local_node]
+routing_port_zmq    = 5555
+routing_port_sv1    = 3333
+upstream_primary    = zmq://127.0.0.1:28334
+
+[tenant:tenant_remote_pool]
+routing_port_zmq    = 5557
+routing_port_sv1    = 3334
+worker_prefix_match = clientA.*
+upstream_primary    = zmq://pool-a.mining.internal:28334
+upstream_backup     = zmq://pool-b.mining.internal:28334
