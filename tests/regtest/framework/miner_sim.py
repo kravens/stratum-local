@@ -6,7 +6,7 @@ class SimulatedWsMiner:
     def __init__(self, port: int = TCP_PORT, ws_port: int = None, worker: str = "axe_regtest_01"):
         self.port = ws_port if ws_port is not None else port
         self.worker = worker
-        self.bin_path = os.path.join(PROJECT_DIR, "build", "stratum_miner_sim")
+        self.bin_path = os.path.join(PROJECT_DIR, "build", "stratum-miner-sim")
 
     def run_solve_cycle(self) -> bool:
         cmd = [

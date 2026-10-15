@@ -263,11 +263,11 @@ target_link_libraries(stratum-locald PRIVATE
     stratum_proto
 )
 
-add_executable(stratum_miner_sim
-    tools/stratum_miner_sim.cpp
+add_executable(stratum-miner-sim
+    tools/stratum-miner-sim.cpp
 )
 
-target_link_libraries(stratum_miner_sim PRIVATE
+target_link_libraries(stratum-miner-sim PRIVATE
     stratum_common
     stratum_proto
 )

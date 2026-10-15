@@ -32,7 +32,7 @@ It bridges Bitcoin Core v32+ (and v31.1) multiprocess Cap'n Proto IPC (`interfac
 * `src/crypto/`: Vendored Bitcoin Core SHA-256 with SIMD acceleration (`CSHA256`, `SHA256D64`).
 * `src/proxies/`: Companion gateways (`ws_proxy_main.cpp` -> `stratum-ws-proxy`).
 * `src/main.cpp`: Main companion daemon executable (`stratum-locald`).
-* `tools/stratum_miner_sim.cpp`: Simulated hardware miner client for testing and verification.
+* `tools/stratum-miner-sim.cpp`: Simulated hardware miner client for testing and verification.
 * `tests/unit/`: Unit test suite (Cap'n Proto wire serialization, TCP server, IPC bridge, varints).
 * `tests/regtest/`: Python regtest integration suite with Bitcoin Core multiprocess node.
 
