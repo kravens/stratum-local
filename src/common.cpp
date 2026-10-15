@@ -170,8 +170,10 @@ std::array<uint8_t, 32> fold_merkle_root(
 }
 
 std::vector<uint8_t> assemble_legacy_coinbase(
+    uint32_t coinbase_version,
     std::span<const uint8_t> script_sig_head,
-    std::span<const uint8_t> script_sig_body,
+    uint32_t worker_nonce,
+    std::span<const uint8_t> graffiti,
     std::span<const uint8_t> script_sig_tail,
     std::span<const uint8_t> miner_vouts,
     uint16_t miner_vout_count,
@@ -181,12 +183,11 @@ std::vector<uint8_t> assemble_legacy_coinbase(
     uint32_t coinbase_lock_time) {
 
     std::vector<uint8_t> tx;
-    // 1. Version 2 (LE)
-    uint32_t version = 2;
-    tx.push_back(static_cast<uint8_t>(version & 0xff));
-    tx.push_back(static_cast<uint8_t>((version >> 8) & 0xff));
-    tx.push_back(static_cast<uint8_t>((version >> 16) & 0xff));
-    tx.push_back(static_cast<uint8_t>((version >> 24) & 0xff));
+    // 1. Version (LE)
+    tx.push_back(static_cast<uint8_t>(coinbase_version & 0xff));
+    tx.push_back(static_cast<uint8_t>((coinbase_version >> 8) & 0xff));
+    tx.push_back(static_cast<uint8_t>((coinbase_version >> 16) & 0xff));
+    tx.push_back(static_cast<uint8_t>((coinbase_version >> 24) & 0xff));
 
     // 2. Vin count = 1
     write_compact_size(1, tx);
@@ -196,10 +197,14 @@ std::vector<uint8_t> assemble_legacy_coinbase(
     // Prevout index (0xFFFFFFFF)
     for (int i = 0; i < 4; ++i) tx.push_back(0xff);
 
-    // ScriptSig
+    // ScriptSig: scriptSigHead || workerNonce (4B LE) || graffiti || scriptSigTail
     std::vector<uint8_t> script_sig;
     script_sig.insert(script_sig.end(), script_sig_head.begin(), script_sig_head.end());
-    script_sig.insert(script_sig.end(), script_sig_body.begin(), script_sig_body.end());
+    script_sig.push_back(static_cast<uint8_t>(worker_nonce & 0xff));
+    script_sig.push_back(static_cast<uint8_t>((worker_nonce >> 8) & 0xff));
+    script_sig.push_back(static_cast<uint8_t>((worker_nonce >> 16) & 0xff));
+    script_sig.push_back(static_cast<uint8_t>((worker_nonce >> 24) & 0xff));
+    script_sig.insert(script_sig.end(), graffiti.begin(), graffiti.end());
     script_sig.insert(script_sig.end(), script_sig_tail.begin(), script_sig_tail.end());
 
     write_compact_size(script_sig.size(), tx);
@@ -226,8 +231,10 @@ std::vector<uint8_t> assemble_legacy_coinbase(
 }
 
 std::vector<uint8_t> assemble_extended_coinbase(
+    uint32_t coinbase_version,
     std::span<const uint8_t> script_sig_head,
-    std::span<const uint8_t> script_sig_body,
+    uint32_t worker_nonce,
+    std::span<const uint8_t> graffiti,
     std::span<const uint8_t> script_sig_tail,
     std::span<const uint8_t> miner_vouts,
     uint16_t miner_vout_count,
@@ -238,12 +245,11 @@ std::vector<uint8_t> assemble_extended_coinbase(
     uint32_t coinbase_lock_time) {
 
     std::vector<uint8_t> tx;
-    // 1. Version 2 (LE)
-    uint32_t version = 2;
-    tx.push_back(static_cast<uint8_t>(version & 0xff));
-    tx.push_back(static_cast<uint8_t>((version >> 8) & 0xff));
-    tx.push_back(static_cast<uint8_t>((version >> 16) & 0xff));
-    tx.push_back(static_cast<uint8_t>((version >> 24) & 0xff));
+    // 1. Version (LE)
+    tx.push_back(static_cast<uint8_t>(coinbase_version & 0xff));
+    tx.push_back(static_cast<uint8_t>((coinbase_version >> 8) & 0xff));
+    tx.push_back(static_cast<uint8_t>((coinbase_version >> 16) & 0xff));
+    tx.push_back(static_cast<uint8_t>((coinbase_version >> 24) & 0xff));
 
     // Extended format marker (0x00) and flag (0x01)
     tx.push_back(0x00);
@@ -257,10 +263,14 @@ std::vector<uint8_t> assemble_extended_coinbase(
     // Prevout index (0xFFFFFFFF)
     for (int i = 0; i < 4; ++i) tx.push_back(0xff);
 
-    // ScriptSig
+    // ScriptSig: scriptSigHead || workerNonce (4B LE) || graffiti || scriptSigTail
     std::vector<uint8_t> script_sig;
     script_sig.insert(script_sig.end(), script_sig_head.begin(), script_sig_head.end());
-    script_sig.insert(script_sig.end(), script_sig_body.begin(), script_sig_body.end());
+    script_sig.push_back(static_cast<uint8_t>(worker_nonce & 0xff));
+    script_sig.push_back(static_cast<uint8_t>((worker_nonce >> 8) & 0xff));
+    script_sig.push_back(static_cast<uint8_t>((worker_nonce >> 16) & 0xff));
+    script_sig.push_back(static_cast<uint8_t>((worker_nonce >> 24) & 0xff));
+    script_sig.insert(script_sig.end(), graffiti.begin(), graffiti.end());
     script_sig.insert(script_sig.end(), script_sig_tail.begin(), script_sig_tail.end());
 
     write_compact_size(script_sig.size(), tx);
@@ -347,14 +357,16 @@ std::vector<uint8_t> assemble_raw_block(
 
 std::array<uint8_t, 32> compute_validation_key(
     uint64_t job_id,
-    std::span<const uint8_t> script_sig_body,
+    uint32_t worker_prefix,
     std::span<const uint8_t> miner_vouts) {
 
     std::vector<uint8_t> data;
     for (int i = 0; i < 8; ++i) {
         data.push_back(static_cast<uint8_t>((job_id >> (8 * i)) & 0xff));
     }
-    data.insert(data.end(), script_sig_body.begin(), script_sig_body.end());
+    for (int i = 0; i < 4; ++i) {
+        data.push_back(static_cast<uint8_t>((worker_prefix >> (8 * i)) & 0xff));
+    }
     data.insert(data.end(), miner_vouts.begin(), miner_vouts.end());
 
     std::array<uint8_t, 32> out{};

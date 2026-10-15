@@ -92,7 +92,8 @@ void test_submit_share_json_decode() {
             "nonce": 305419896,
             "ntime": 1700000005,
             "version": 536870912,
-            "scriptSigTail": "01020304"
+            "workerNonce": 123456,
+            "graffiti": "01020304"
         }
     })";
 
@@ -107,9 +108,10 @@ void test_submit_share_json_decode() {
     assert(share.getNonce() == 305419896);
     assert(share.getNtime() == 1700000005);
     assert(share.getVersion() == 536870912);
-    auto tail = share.getScriptSigTail();
-    assert(tail.size() == 4);
-    assert(tail[0] == 0x01 && tail[1] == 0x02 && tail[2] == 0x03 && tail[3] == 0x04);
+    assert(share.getWorkerNonce() == 123456);
+    auto graf = share.getGraffiti();
+    assert(graf.size() == 4);
+    assert(graf[0] == 0x01 && graf[1] == 0x02 && graf[2] == 0x03 && graf[3] == 0x04);
 
     std::cout << "[PASS] test_submit_share_json_decode" << std::endl;
 }

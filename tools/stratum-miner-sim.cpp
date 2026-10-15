@@ -82,6 +82,9 @@ int main(int argc, char* argv[]) {
         std::cout << "[MINER] Sent RegisterRequest for worker: " << identity << std::endl;
     }
 
+    uint32_t worker_prefix = 0;
+    uint8_t nonce_budget = 32;
+
     // 2. Receive framed RegisterResponse
     {
         uint8_t len_buf[4];
@@ -99,9 +102,12 @@ int main(int argc, char* argv[]) {
         }
 
         auto resp = msg.getRegisterResponse();
+        worker_prefix = resp.getWorkerPrefix();
+        nonce_budget = resp.getNonceBudget();
         std::cout << "[MINER] Registered successfully:"
                   << " status=" << static_cast<int>(resp.getStatus())
-                  << " body_len=" << resp.getScriptSigBody().size() << std::endl;
+                  << " workerPrefix=0x" << std::hex << worker_prefix << std::dec
+                  << " nonceBudget=" << static_cast<int>(nonce_budget) << " bits" << std::endl;
     }
 
     // 3. Receive initial framed SetTarget
@@ -148,14 +154,14 @@ int main(int argc, char* argv[]) {
         job_id = job.getJobId();
         version = job.getVersion();
         ntime = job.getNtime();
-        unallocated_reward = job.getUnallocatedRewardSats();
+        unallocated_reward = job.getUnallocatedSats();
 
         uint32_t cb_weight_budget = job.getCoinbaseWeightBudget();
 
         std::cout << "[MINER] Received MiningJob: job_id=" << job_id
                   << " height=" << job.getHeight()
                   << " merkle_branches=" << (job.getMerklePath().size() / 32)
-                  << " unallocatedReward=" << unallocated_reward << " sats"
+                  << " unallocatedSats=" << unallocated_reward << " sats"
                   << " coinbaseWeightBudget=" << cb_weight_budget << " WU" << std::endl;
     }
 
@@ -169,9 +175,8 @@ int main(int argc, char* argv[]) {
         submit.setNonce(0x12345678);
         submit.setNtime(ntime);
         submit.setVersion(version);
-
-        std::vector<uint8_t> script_sig_tail = {0x01, 0x02, 0x03, 0x04};
-        submit.setScriptSigTail(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(script_sig_tail.data()), script_sig_tail.size()));
+        submit.setWorkerNonce(worker_prefix);
+        submit.setGraffiti(kj::arrayPtr(static_cast<const capnp::byte*>(nullptr), 0));
 
         std::vector<uint8_t> miner_vouts;
         uint16_t miner_vout_count = 0;

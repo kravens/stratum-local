@@ -61,7 +61,7 @@ void test_websocket_session_lifecycle() {
         auto reg_resp = stratum_msg.getRegisterResponse();
         assert(reg_resp.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
         assert(reg_resp.getServerAgent() == "stratum-locald/0.1.0");
-        assert(reg_resp.getScriptSigBody().size() > 0);
+        assert(reg_resp.getNonceBudget() == 32);
 
         // Receive initial SetTarget
         auto target_msg = client_ws->receive(65536).wait(waitScope);

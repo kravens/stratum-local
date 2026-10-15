@@ -113,8 +113,10 @@ std::array<uint8_t, 32> fold_merkle_root(
  * Serializes candidate legacy coinbase transaction (BIP Section 3.1).
  */
 std::vector<uint8_t> assemble_legacy_coinbase(
+    uint32_t coinbase_version,
     std::span<const uint8_t> script_sig_head,
-    std::span<const uint8_t> script_sig_body,
+    uint32_t worker_nonce,
+    std::span<const uint8_t> graffiti,
     std::span<const uint8_t> script_sig_tail,
     std::span<const uint8_t> miner_vouts,
     uint16_t miner_vout_count,
@@ -127,8 +129,10 @@ std::vector<uint8_t> assemble_legacy_coinbase(
  * Serializes extended BIP 141 witness coinbase transaction (BIP Section 3.2).
  */
 std::vector<uint8_t> assemble_extended_coinbase(
+    uint32_t coinbase_version,
     std::span<const uint8_t> script_sig_head,
-    std::span<const uint8_t> script_sig_body,
+    uint32_t worker_nonce,
+    std::span<const uint8_t> graffiti,
     std::span<const uint8_t> script_sig_tail,
     std::span<const uint8_t> miner_vouts,
     uint16_t miner_vout_count,
@@ -160,11 +164,11 @@ std::vector<uint8_t> assemble_raw_block(
     size_t vtx1_offset);
 
 /**
- * Computes validation caching key: SHA256(jobId || scriptSigBody || minerVouts) (BIP Section 5.1).
+ * Computes validation caching key: SHA256(jobId || workerPrefix || minerVouts) (BIP Section 5.1).
  */
 std::array<uint8_t, 32> compute_validation_key(
     uint64_t job_id,
-    std::span<const uint8_t> script_sig_body,
+    uint32_t worker_prefix,
     std::span<const uint8_t> miner_vouts);
 
 /**

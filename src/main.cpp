@@ -64,12 +64,17 @@ std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
     mjob.setJobId(job.job_id);
     mjob.setVersionRollingMask(0x1fffe000);
 
-    // --- 2. Candidate Coinbase Assembly (Leaf 0) ---
+    // --- 2. Candidate Coinbase Assembly Envelope (Leaf 0) ---
+    mjob.setCoinbaseVersion(job.coinbase_version);
     mjob.setScriptSigHead(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.script_sig_head.data()), job.script_sig_head.size()));
     mjob.setCoinbaseSequence(job.coinbase_sequence);
     mjob.setTemplateVouts(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.template_vouts.data()), job.template_vouts.size()));
-    mjob.setTemplateVoutCount(job.template_vout_count);
     mjob.setCoinbaseLockTime(job.coinbase_lock_time);
+    if (!job.script_sig_tail.empty()) {
+        mjob.setScriptSigTail(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.script_sig_tail.data()), job.script_sig_tail.size()));
+    } else {
+        mjob.setScriptSigTail(kj::arrayPtr(static_cast<const capnp::byte*>(nullptr), 0));
+    }
 
     // --- 3. Merkle Root Construction ---
     if (!job.merkle_path.empty()) {
@@ -86,13 +91,14 @@ std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
     mjob.setNtime(job.ntime);
     mjob.setNbits(job.nbits);
 
-    // --- 5. Block Template Telemetry & Reward Accounting ---
+    // --- 5. Block Template Telemetry & Resource Budgets ---
     mjob.setHeight(job.height);
-    mjob.setTotalRewardSats(job.total_reward_sats);
-    mjob.setFeesSats(job.fees_sats);
-    mjob.setUnallocatedRewardSats(static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0));
+    mjob.setTotalSats(job.total_sats);
+    mjob.setUnallocatedSats(job.unallocated_sats);
     mjob.setTxCount(job.tx_count);
     mjob.setCoinbaseWeightBudget(job.coinbase_weight_budget);
+    mjob.setTemplateVoutCount(job.template_vout_count);
+    mjob.setGraffitiBudget(job.graffiti_budget);
 
     auto flat = capnp::messageToFlatArray(msg);
     auto bytes = flat.asBytes();
@@ -268,7 +274,8 @@ int main(int argc, char* argv[]) {
         const stratum::capnp::SubmitShare::Reader& share,
         uint32_t session_id,
         const std::string& user_identity,
-        const std::vector<uint8_t>& script_sig_body,
+        uint32_t worker_prefix,
+        uint8_t nonce_budget,
         std::array<uint8_t, 32>& session_target,
         stratum_local::VardiffSessionState* vardiff_state,
         double* out_share_diff = nullptr,
@@ -327,11 +334,26 @@ int main(int argc, char* argv[]) {
             job = it->second;
         }
 
-        // 1. ScriptSig Length Ceiling Check (BIP Section 1 & Section 7.1)
-        auto miner_tail = share.getScriptSigTail();
-        size_t script_sig_len = job.script_sig_head.size() + script_sig_body.size() + miner_tail.size();
+        // 1. Worker Nonce & Prefix Verification (BIP Section 2.3 & 4.2)
+        uint32_t worker_nonce = share.getWorkerNonce();
+        uint32_t mask = (nonce_budget >= 32) ? 0xFFFFFFFFU : ((1U << nonce_budget) - 1U);
+        if ((worker_nonce & ~mask) != (worker_prefix & ~mask)) {
+            return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "invalid-worker-prefix",
+                                "workerNonce=" + std::to_string(worker_nonce) + " prefix=" + std::to_string(worker_prefix));
+        }
+
+        auto graffiti_capnp = share.getGraffiti();
+        std::span<const uint8_t> graffiti(reinterpret_cast<const uint8_t*>(graffiti_capnp.begin()), graffiti_capnp.size());
+        if (graffiti.size() > job.graffiti_budget) {
+            return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "graffiti-budget-exceeded",
+                                "len=" + std::to_string(graffiti.size()) + " budget=" + std::to_string(job.graffiti_budget));
+        }
+
+        // ScriptSig Length Ceiling Check (BIP Section 1 & Section 7.1)
+        size_t script_sig_len = job.script_sig_head.size() + 4 + graffiti.size() + job.script_sig_tail.size();
         if (script_sig_len > 100) {
-            return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "scriptsig-too-long", "len=" + std::to_string(script_sig_len) + " max=100");
+            return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "scriptsig-too-long",
+                                "len=" + std::to_string(script_sig_len) + " max=100");
         }
 
         // 2. BIP 320 Version Mask Check
@@ -401,11 +423,12 @@ int main(int argc, char* argv[]) {
         }
 
         // 5. Construct Candidate Legacy Coinbase and compute Merkle Root
-        std::vector<uint8_t> tail_vec(miner_tail.begin(), miner_tail.end());
         auto legacy_cb = stratum_local::assemble_legacy_coinbase(
+            job.coinbase_version,
             job.script_sig_head,
-            script_sig_body,
-            tail_vec,
+            worker_nonce,
+            graffiti,
+            job.script_sig_tail,
             miner_vouts,
             miner_vout_count,
             job.template_vouts,
@@ -415,7 +438,7 @@ int main(int argc, char* argv[]) {
         );
 
         // Coinbase Weight Budget Check (BIP 141 & Section 1.2)
-        size_t miner_additions_bytes = miner_tail.size() + miner_vouts.size();
+        size_t miner_additions_bytes = 4 + graffiti.size() + miner_vouts.size();
         size_t miner_additions_wu = miner_additions_bytes * 4;
         uint32_t effective_budget = job.coinbase_weight_budget;
         if (miner_additions_wu > effective_budget) {
@@ -482,9 +505,11 @@ int main(int argc, char* argv[]) {
 
         // 8. Assemble Extended Witness Coinbase for node verification / solution relay
         auto extended_cb = stratum_local::assemble_extended_coinbase(
+            job.coinbase_version,
             job.script_sig_head,
-            script_sig_body,
-            tail_vec,
+            worker_nonce,
+            graffiti,
+            job.script_sig_tail,
             miner_vouts,
             miner_vout_count,
             job.template_vouts,
@@ -628,7 +653,7 @@ int main(int argc, char* argv[]) {
                 SL_LOG_WARN("[SHARE REJECT] #" << share.getShareId() << " invalid session");
                 return {stratum::capnp::ShareStatus::OTHER_ERROR, "invalid-session", false};
             }
-            return process_share(share, session->session_id, session->user_identity, session->script_sig_body, session->target, &session->vardiff_state);
+            return process_share(share, session->session_id, session->user_identity, session->worker_prefix, session->nonce_budget, session->target, &session->vardiff_state);
         });
 
         worker->thread = std::thread([&, w_ptr = worker.get(), idx = i]() {
@@ -975,13 +1000,12 @@ int main(int argc, char* argv[]) {
                                 dummy_miner_vouts.insert(dummy_miner_vouts.end(), 20, 0x11); // dummy 20-byte hash
                             }
 
-                            uint8_t dummy_b = 0x00;
-                            std::array<uint8_t, 4> dummy_t = {0x00, 0x00, 0x00, 0x00};
-
                             auto ext_cb = stratum_local::assemble_extended_coinbase(
+                                job_opt->coinbase_version,
                                 job_opt->script_sig_head,
-                                std::span<const uint8_t>(&dummy_b, 1),
-                                dummy_t,
+                                0,
+                                {},
+                                job_opt->script_sig_tail,
                                 dummy_miner_vouts,
                                 dummy_miner_vout_count,
                                 job_opt->template_vouts,
@@ -991,9 +1015,11 @@ int main(int argc, char* argv[]) {
                                 job_opt->coinbase_lock_time
                             );
                             auto leg_cb = stratum_local::assemble_legacy_coinbase(
+                                job_opt->coinbase_version,
                                 job_opt->script_sig_head,
-                                std::span<const uint8_t>(&dummy_b, 1),
-                                dummy_t,
+                                0,
+                                {},
+                                job_opt->script_sig_tail,
                                 dummy_miner_vouts,
                                 dummy_miner_vout_count,
                                 job_opt->template_vouts,

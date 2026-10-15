@@ -31,6 +31,8 @@ struct WsClientSession {
     std::string user_identity;
     uint64_t nominal_hash_rate{0};
     std::string user_agent;
+    uint32_t worker_prefix{0};
+    uint8_t nonce_budget{32};
     std::vector<uint8_t> script_sig_body;
     std::array<uint8_t, 32> target{};
 

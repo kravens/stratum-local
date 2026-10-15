@@ -288,6 +288,8 @@ kj::Promise<void> StratumWsServer::acceptSession(kj::Own<kj::WebSocket> ws, Sess
     uint64_t client_num = m_next_client_id.fetch_add(1);
     auto session = std::make_shared<WsClientSession>();
     session->session_id = static_cast<uint32_t>(client_num);
+    session->worker_prefix = static_cast<uint32_t>(client_num);
+    session->nonce_budget = 32;
     session->type = type;
 
     uint8_t prefix_buf[16] = {0};
@@ -436,8 +438,8 @@ kj::Promise<void> StratumWsServer::handleRegister(
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
     resp.setServerAgent("stratum-locald/0.1.0");
     resp.setNetworkMagic(m_network_magic);
-    resp.setScriptSigBody(capnp::Data::Reader(session->script_sig_body.data(), session->script_sig_body.size()));
-    resp.setMaxScriptSigLen(100);
+    resp.setWorkerPrefix(session->worker_prefix);
+    resp.setNonceBudget(session->nonce_budget);
     resp.setRejectReason("");
 
     capnp::MallocMessageBuilder target_msg;
@@ -484,8 +486,8 @@ kj::Promise<void> StratumWsServer::handleRegisterJson(
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
     resp.setServerAgent("stratum-locald/0.1.0");
     resp.setNetworkMagic(m_network_magic);
-    resp.setScriptSigBody(capnp::Data::Reader(session->script_sig_body.data(), session->script_sig_body.size()));
-    resp.setMaxScriptSigLen(100);
+    resp.setWorkerPrefix(session->worker_prefix);
+    resp.setNonceBudget(session->nonce_budget);
     resp.setRejectReason("");
 
     kj::String base_json = m_json_transcoder.encodeMessage(root.asReader());

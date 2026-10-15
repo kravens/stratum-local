@@ -87,7 +87,7 @@ void test_coinbase_assembly() {
 
     // Legacy coinbase
     auto legacy_cb = assemble_legacy_coinbase(
-        script_sig_head, script_sig_body, script_sig_tail, miner_vouts, miner_vout_count, template_vouts, template_vout_count
+        2, script_sig_head, 0x12345678, script_sig_body, script_sig_tail, miner_vouts, miner_vout_count, template_vouts, template_vout_count
     );
     assert(legacy_cb.size() > 60);
     // Version = 2
@@ -95,7 +95,7 @@ void test_coinbase_assembly() {
 
     // Extended coinbase
     auto extended_cb = assemble_extended_coinbase(
-        script_sig_head, script_sig_body, script_sig_tail, miner_vouts, miner_vout_count, template_vouts, template_vout_count, witness_reserved
+        2, script_sig_head, 0x12345678, script_sig_body, script_sig_tail, miner_vouts, miner_vout_count, template_vouts, template_vout_count, witness_reserved
     );
     assert(extended_cb.size() > legacy_cb.size());
     // Marker 0x00 and Flag 0x01 at index 4 and 5
@@ -112,7 +112,7 @@ void test_coinbase_assembly() {
     assert(root != cb_txid);
 
     // Validation key calculation
-    auto val_key = compute_validation_key(1, script_sig_body, miner_vouts);
+    auto val_key = compute_validation_key(1, 0x12345678, miner_vouts);
     for (auto b : val_key) assert(b != 0 || true); // non-empty
 
     std::cout << "  [PASS] Legacy and Extended coinbase assembled and verified." << std::endl;

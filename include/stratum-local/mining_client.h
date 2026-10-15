@@ -23,6 +23,7 @@ namespace stratum_local {
 struct MiningJobData {
     uint32_t job_id{0};
     std::chrono::steady_clock::time_point created_at{std::chrono::steady_clock::now()};
+    uint32_t coinbase_version{2};
     uint32_t coinbase_sequence{0xFFFFFFFF};
     uint32_t coinbase_lock_time{0};
     uint32_t version{0};
@@ -34,11 +35,15 @@ struct MiningJobData {
     uint64_t fees_sats{0};
     int64_t block_reward_remaining{0};
     uint64_t total_reward_sats{0};
+    uint64_t total_sats{0};
+    uint64_t unallocated_sats{0};
     std::vector<uint8_t> script_sig_head;
+    std::vector<uint8_t> script_sig_tail;
     std::vector<uint8_t> witness_reserved;
     std::vector<uint8_t> template_vouts;
     uint16_t template_vout_count{0};
     std::vector<std::array<uint8_t, 32>> merkle_path;
+    uint8_t graffiti_budget{32};
 
     // Consensus pre-validation template block data
     std::vector<uint8_t> raw_template_block;

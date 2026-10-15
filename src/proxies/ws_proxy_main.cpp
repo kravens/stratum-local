@@ -176,7 +176,7 @@ private:
                         g_tip_height.store(job.getHeight());
                         SL_LOG_INFO("[UPSTREAM] Received MiningJob: height=" << job.getHeight()
                                     << " id=" << job.getJobId()
-                                    << " reward=" << job.getTotalRewardSats() << " sats");
+                                    << " reward=" << job.getTotalSats() << " sats");
 
                         m_ws_server.setCurrentJob(frame_bytes);
                         m_ws_server.queueBroadcast(std::move(frame_bytes));

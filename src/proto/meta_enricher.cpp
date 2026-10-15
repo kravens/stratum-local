@@ -228,17 +228,12 @@ std::string MetaEnricher::enrichMiningJobJson(const stratum::capnp::MiningJob::R
     meta << ",\"minNtimeIso\":\"" << ntime_iso << "\"";
 
     // totalRewardBtc
-    meta << ",\"totalRewardBtc\":\"" << formatBtcAmount(job.getTotalRewardSats()) << "\"";
-
-    // subsidyBtc
-    uint64_t subsidy_sats = job.getTotalRewardSats() >= job.getFeesSats() ? (job.getTotalRewardSats() - job.getFeesSats()) : 0;
-    meta << ",\"subsidyBtc\":\"" << formatBtcAmount(subsidy_sats) << "\"";
-
-    // feesBtc
-    meta << ",\"feesBtc\":\"" << formatBtcAmount(job.getFeesSats()) << "\"";
+    meta << ",\"totalRewardBtc\":\"" << formatBtcAmount(job.getTotalSats()) << "\"";
+    meta << ",\"totalSats\":" << job.getTotalSats();
 
     // unallocatedRewardBtc
-    meta << ",\"unallocatedRewardBtc\":\"" << formatBtcAmount(job.getUnallocatedRewardSats()) << "\"";
+    meta << ",\"unallocatedRewardBtc\":\"" << formatBtcAmount(job.getUnallocatedSats()) << "\"";
+    meta << ",\"unallocatedSats\":" << job.getUnallocatedSats();
 
     // poolGraffiti (if present)
     std::string graffiti = extractPoolGraffiti(job.getScriptSigHead());

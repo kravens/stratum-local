@@ -106,6 +106,8 @@ kj::Promise<void> StratumTcpServer::acceptSession(kj::Own<kj::AsyncIoStream> str
     uint64_t client_num = s_next_client_id.fetch_add(1);
     auto session = std::make_shared<ClientSession>();
     session->session_id = static_cast<uint32_t>(client_num);
+    session->worker_prefix = static_cast<uint32_t>(client_num);
+    session->nonce_budget = 32;
 
     uint8_t prefix_buf[16] = {0};
     size_t prefix_len = encode_varint7(client_num, prefix_buf);
@@ -283,8 +285,8 @@ kj::Promise<void> StratumTcpServer::handleRegister(
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
     resp.setServerAgent("stratum-locald/0.1.0");
     resp.setNetworkMagic(m_network_magic);
-    resp.setScriptSigBody(capnp::Data::Reader(session->script_sig_body.data(), session->script_sig_body.size()));
-    resp.setMaxScriptSigLen(100);
+    resp.setWorkerPrefix(session->worker_prefix);
+    resp.setNonceBudget(session->nonce_budget);
     resp.setRejectReason("");
 
     // 2. Construct initial SetTarget frame

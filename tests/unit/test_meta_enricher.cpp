@@ -86,9 +86,8 @@ void test_enrich_mining_job() {
     job.setNbits(386247319);
     job.setNtime(1700000000);
     job.setHeight(840000);
-    job.setFeesSats(50000000); // 0.5 BTC
-    job.setTotalRewardSats(362500000); // 3.625 BTC (3.125 subsidy + 0.5 fees)
-    job.setUnallocatedRewardSats(362500000);
+    job.setTotalSats(362500000); // 3.625 BTC
+    job.setUnallocatedSats(362500000);
 
     const char* txout_hex = "0000000000000000266a24aa21a9ed0000000000000000000000000000000000000000000000000000000000000000";
     std::vector<uint8_t> txout = from_hex_string(
@@ -107,8 +106,6 @@ void test_enrich_mining_job() {
     assert(enriched.find("\"ntimeIso\":\"2023-11-14T22:13:20Z\"") != std::string::npos);
     assert(enriched.find("\"minNtimeIso\":\"2023-11-14T22:13:20Z\"") != std::string::npos);
     assert(enriched.find("\"totalRewardBtc\":\"3.62500000\"") != std::string::npos);
-    assert(enriched.find("\"subsidyBtc\":\"3.12500000\"") != std::string::npos);
-    assert(enriched.find("\"feesBtc\":\"0.50000000\"") != std::string::npos);
     assert(enriched.find("\"unallocatedRewardBtc\":\"3.62500000\"") != std::string::npos);
     assert(enriched.find("\"decodedOutputs\":[") != std::string::npos);
     assert(enriched.find("\"witnessCommitment\"") != std::string::npos);

@@ -380,6 +380,8 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
             }
         }
         job.total_reward_sats = static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0) + initial_required_sats;
+        job.total_sats = job.total_reward_sats;
+        job.unallocated_sats = static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0);
 
         // Decode BIP 34 height from scriptSigHead
         if (!job.script_sig_head.empty()) {
@@ -395,9 +397,11 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
 
         // Compute base template coinbase weight and calculate remaining weight budget
         auto base_cb = stratum_local::assemble_legacy_coinbase(
+            job.coinbase_version,
             job.script_sig_head,
+            0,
             {},
-            {},
+            job.script_sig_tail,
             {},
             0,
             job.template_vouts,
