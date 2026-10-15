@@ -135,7 +135,7 @@ struct MiningJob {
     templateVouts         @4 :Data;        # Mandatory consensus outputs serialized verbatim as contiguous TxOuts
                                            # (Contains SegWit commitment: OP_RETURN 0xaa21a9ed..., pool fees, server payouts)
     coinbaseLockTime      @5 :UInt32;      # Coinbase transaction nLockTime in consensus wire order (LE; e.g. 0, or height - 1 for BIP 54)
-    scriptSigTail         @6 :Data;        # Optional trailing scriptSig bytes (empty for 99% of pools; contains /slush/ for Braiins)
+    scriptSigTail         @6 :Data;        # Optional trailing scriptSig bytes
 
     # --- 3. Merkle Root Construction ---
     merklePath            @7 :Data;        # Contiguous concatenation of 32-byte intermediate transaction hashes in internal SHA256d order
@@ -233,11 +233,7 @@ To prevent inter-platform inconsistencies and byte-swapping errors, all numerica
 * **Vout Serialization and Ordering (`minerVouts`, `templateVouts`):** `MiningJob.templateVouts` (mandatory server-provided outputs such as the BIP 141 SegWit commitment, pool fees, and server payouts) and `SubmitShare.minerVouts` (miner-constructed outputs paying custom payout addresses from `unallocatedSats`) are serialized as contiguous byte buffers of standard Bitcoin `TxOut` structures concatenated back-to-back without witness data:
   $$\text{TxOut} = [8\text{ bytes: } nValue \text{ (UInt64 LE)}] \,||\, [\text{CompactSize: } scriptPubKey\text{ length}] \,||\, [scriptPubKey\text{ bytes}]$$
   The number of serialized outputs is given by `MiningJob.templateVoutCount` and `SubmitShare.minerVoutCount`. When assembling the coinbase transaction ([Section 3.1](#31-candidate-legacy-coinbase-miner-hashing-merkle-root-derivation)), `minerVouts` MUST precede `templateVouts` ($\text{totalVoutCount} = \text{minerVoutCount} + \text{templateVoutCount}$).
-* **Handling of Null vs. Empty Data Fields:** Cap'n Proto differentiates between null and zero-length `Data` pointers. In Stratum Local, implementations MUST treat null `Data` fields identically to empty byte slices (`[]`). Specifically:
-  - `scriptSigHead` (server-controlled leading bytes of the coinbase input `scriptSig`, containing the mandatory BIP 34 block height push and optional server/fleet graffiti): MUST NOT be null or empty. The BIP 34 block height serialization MUST appear at the start of the assembled `scriptSig` as supplied by the server in `scriptSigHead`. Clients MUST NOT attempt to synthesize or alter BIP 34 height pushes independently.
-  - `scriptSigTail`: Optional trailing bytes of the coinbase `scriptSig` (e.g., legacy pool signatures like Braiins `/slush/`). When null or omitted, implementations treat it as empty (`[]`).
-  - `graffiti`: Miner's optional vanity text. When `MiningJob.graffitiBudget == 0`, `SubmitShare.graffiti` MUST be empty (`[]`). When `graffitiBudget > 0`, `len(graffiti) <= graffitiBudget`.
-  - `minerVouts`: When `unallocatedSats == 0`, MUST be empty (`minerVoutCount = 0`). When `unallocatedSats > 0`, $\sum \text{minerVouts}[i].nValue \le \text{unallocatedSats}$.
+* **Handling of Null vs. Empty Pointer Fields:** In Cap'n Proto, unassigned pointer fields default to a 64-bit zero NULL pointer (`0x0000000000000000`). Senders serialize omitted or empty optional fields (`scriptSigTail`, `graffiti`, `minerVouts`, `rejectReason`) as NULL pointers, avoiding superfluous allocation words in the wire payload. Receivers MUST treat NULL pointers and explicit zero-length `Data`/`Text` buffers identically: as an empty byte slice (`[]`, length 0). Mandatory consensus fields (`scriptSigHead`, `templateVouts`, `merklePath`, `prevHash`, `target`) MUST NOT be null or empty.
 * **`RegisterResponse` Partition Handshake:** When `RegisterResponse.status == accepted`, the server establishes the worker's unique 32-bit `workerPrefix` and rollable `nonceBudget` ($0 \le \text{nonceBudget} \le 4$). When `RegisterResponse.status != accepted`, clients MUST NOT read or assume validity of session fields.
 * **Maximum Message and Job Size Bounds:** 
   - Servers MUST NOT emit a `MiningJob` whose serialized `StratumMessage` envelope exceeds **16 KiB** (16,384 bytes). This bound ensures constrained clients can statically allocate receive buffers and reject oversized messages.
@@ -373,7 +369,7 @@ To compute the coinbase transaction ID ($\text{hash}_0 = \text{txid}$) committed
     [Data:   scriptSigHead (BIP 34 height + optional server graffiti)]
     [4 bytes: workerNonce (LE: workerPrefix | (local_counter & mask))]
     [Data:   graffiti (miner vanity text; empty if graffitiBudget == 0)]
-    [Data:   scriptSigTail (optional trailing bytes; /slush/ for Braiins)]
+    [Data:   scriptSigTail (optional trailing bytes, empty if omitted)]
   [4 bytes:  nSequence = coinbaseSequence (LE)]
 [CompactSize: vout count = minerVoutCount + templateVoutCount]
   [TxOuts:   minerVouts (Miner's payout addresses; empty if unallocatedSats == 0)]
@@ -645,7 +641,7 @@ A canonical `MiningJob` with 12 to 14 Merkle branches and 1 to 3 required output
 * **Scalar Header Fields & Job Metadata:** 64 bytes (8 words, including `totalSats`, `unallocatedSats`, `coinbaseWeightBudget`, `txCount`, `templateVoutCount`, `graffitiBudget`, and `nonceBudget`)
 * **PrevHash:** 32 bytes
 * **ScriptSigHead:** ~8 to 40 bytes (BIP 34 height push + optional banner)
-* **ScriptSigTail:** 0 to ~12 bytes (optional trailing bytes, e.g. Braiins `/slush/`, empty for 99% of pools)
+* **ScriptSigTail:** 0 to ~12 bytes (optional trailing bytes, empty for typical deployments)
 * **MerklePath (12–14 branches $\times$ 32 bytes + list pointers):** ~450 to 560 bytes
 * **TemplateVouts (SegWit commitment + fee outputs):** ~50 to 150 bytes
 
@@ -710,7 +706,7 @@ An embedded decoder traverses unpacked structs using standard Cap'n Proto pointe
 * **`totalSats`:** Total candidate block reward in satoshis (subsidy + transaction fees = `coinbasevalue`).
 * **`coinbaseWeightBudget`:** The remaining BIP 141 Weight Units (WU) allocated by the server for miner-supplied coinbase additions (the 4-byte `workerNonce`, `graffiti`, and optional `minerVouts`), computed as the node template's remaining reserved weight minus the base coinbase weight consumed by the server.
 * **`scriptSigHead`:** Server-controlled leading bytes of the candidate coinbase input `scriptSig`, containing the mandatory BIP 34 block height push and optional server/fleet banner.
-* **`scriptSigTail`:** Optional trailing bytes of the candidate coinbase input `scriptSig` following `workerNonce` and `graffiti` (used by bridge proxies interfacing with legacy pools that append trailing signatures like Braiins `/slush/`).
+* **`scriptSigTail`:** Optional trailing bytes of the candidate coinbase input `scriptSig` following `workerNonce` and `graffiti` (used by bridge proxies interfacing with legacy pools that require trailing signatures).
 * **`workerPrefix`:** Server-assigned 32-bit partition prefix establishing disjoint proof-of-work search spaces across workers within the 4-byte `workerNonce`.
 * **`workerNonce`:** Fixed 4-byte little-endian worker rolling slot (`workerPrefix | (counter & mask)`) submitted in `SubmitShare`.
 * **`graffitiBudget`:** Byte headroom allocated by the server in `MiningJob` available for optional miner vanity text in `SubmitShare.graffiti`.

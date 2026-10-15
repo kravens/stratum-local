@@ -62,7 +62,7 @@ struct MiningJob {
     templateVouts         @4 :Data;        # Mandatory consensus outputs serialized verbatim as contiguous TxOuts
                                            # (Contains SegWit commitment: OP_RETURN 0xaa21a9ed..., pool fees, server payouts)
     coinbaseLockTime      @5 :UInt32;      # Coinbase transaction nLockTime in consensus wire order (LE; e.g. 0, or height - 1 for BIP 54)
-    scriptSigTail         @6 :Data;        # Optional trailing scriptSig bytes (empty for 99% of pools; contains /slush/ for Braiins)
+    scriptSigTail         @6 :Data;        # Optional trailing scriptSig bytes
 
     # --- 3. Merkle Root Construction ---
     merklePath            @7 :Data;        # Contiguous concatenation of 32-byte intermediate transaction hashes in internal SHA256d order
