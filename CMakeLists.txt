@@ -240,6 +240,8 @@ add_library(stratum_common STATIC
     src/proxies/sv1/sv1_protocol.cpp
     src/proxies/sv1/sv1_downstream.cpp
     src/proxies/sv1/sv1_upstream.cpp
+    src/net/endpoint.cpp
+    src/proxies/failover/failover_arbiter.cpp
     src/proto/json_codec.cpp
     src/proto/meta_enricher.cpp
 )
@@ -297,6 +299,18 @@ add_executable(stratum-sv1-proxy
 )
 
 target_link_libraries(stratum-sv1-proxy PRIVATE
+    stratum_common
+    stratum_proto
+)
+
+# ------------------------------------------------------------------------------
+# 3d. Stratum Failover & Template Arbiter (stratum-failover)
+# ------------------------------------------------------------------------------
+add_executable(stratum-failover
+    src/proxies/failover/failover_main.cpp
+)
+
+target_link_libraries(stratum-failover PRIVATE
     stratum_common
     stratum_proto
 )

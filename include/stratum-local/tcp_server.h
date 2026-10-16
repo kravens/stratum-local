@@ -113,6 +113,9 @@ public:
 
     static void resetClientIdCounter(uint64_t start_id = 1) { s_next_client_id.store(start_id); }
 
+    // Forcibly disconnects all active sessions (e.g. server shutdown or failover testing)
+    void disconnectAllSessions();
+
 private:
     uint16_t m_port;
     inline static std::atomic<uint64_t> s_next_client_id{1};

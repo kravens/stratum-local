@@ -540,4 +540,15 @@ kj::Own<kj::ConnectionReceiver> create_reuseport_listener(
     return low_level.wrapListenSocketFd(kj::AutoCloseFd(listen_fd));
 }
 
+void StratumTcpServer::disconnectAllSessions() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (auto& [id, sess] : m_sessions) {
+        if (sess && sess->stream) {
+            KJ_IF_MAYBE(fd, sess->stream->getFd()) {
+                ::shutdown(*fd, SHUT_RDWR);
+            }
+        }
+    }
+}
+
 } // namespace stratum_local

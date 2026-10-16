@@ -90,3 +90,13 @@ add_test(NAME test_sv1_protocol COMMAND test_sv1_protocol)
 add_executable(test_sv1_proxy_e2e unit/test_sv1_proxy_e2e.cpp)
 target_link_libraries(test_sv1_proxy_e2e PRIVATE stratum_common stratum_proto)
 add_test(NAME test_sv1_proxy_e2e COMMAND test_sv1_proxy_e2e)
+
+# 20. Endpoint Universal Transport Tests (TCP, UNIX socket)
+add_executable(test_endpoint unit/test_endpoint.cpp)
+target_link_libraries(test_endpoint PRIVATE stratum_common stratum_proto)
+add_test(NAME test_endpoint COMMAND test_endpoint)
+
+# 21. Failover Arbiter End-to-End Integration Tests
+add_executable(test_failover_e2e unit/test_failover_e2e.cpp)
+target_link_libraries(test_failover_e2e PRIVATE stratum_common stratum_proto)
+add_test(NAME test_failover_e2e COMMAND test_failover_e2e)
