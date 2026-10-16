@@ -106,3 +106,14 @@ add_executable(test_splitter_e2e unit/test_splitter_e2e.cpp)
 target_link_libraries(test_splitter_e2e PRIVATE stratum_common stratum_proto)
 add_test(NAME test_splitter_e2e COMMAND test_splitter_e2e)
 
+# 23. PPLNS Ledger Reward Accounting Unit Tests
+add_executable(test_pplns_ledger unit/test_pplns_ledger.cpp)
+target_link_libraries(test_pplns_ledger PRIVATE stratum_common stratum_proto)
+add_test(NAME test_pplns_ledger COMMAND test_pplns_ledger)
+
+# 24. Stratum Pool End-to-End PPLNS On-Chain Payout Tests
+add_executable(test_pool_e2e unit/test_pool_e2e.cpp)
+target_link_libraries(test_pool_e2e PRIVATE stratum_common stratum_proto)
+add_test(NAME test_pool_e2e COMMAND test_pool_e2e)
+
+

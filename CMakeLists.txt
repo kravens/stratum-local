@@ -243,6 +243,8 @@ add_library(stratum_common STATIC
     src/net/endpoint.cpp
     src/proxies/failover/failover_arbiter.cpp
     src/proxies/splitter/hashrate_splitter.cpp
+    src/mining/pplns_ledger.cpp
+    src/mining/stratum_pool.cpp
     src/proto/json_codec.cpp
     src/proto/meta_enricher.cpp
 )
@@ -324,6 +326,18 @@ add_executable(stratum-splitter
 )
 
 target_link_libraries(stratum-splitter PRIVATE
+    stratum_common
+    stratum_proto
+)
+
+# ------------------------------------------------------------------------------
+# 3f. Stratum PPLNS Micro-Pool Daemon (stratum-pool)
+# ------------------------------------------------------------------------------
+add_executable(stratum-pool
+    src/mining/pool_main.cpp
+)
+
+target_link_libraries(stratum-pool PRIVATE
     stratum_common
     stratum_proto
 )
