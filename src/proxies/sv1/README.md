@@ -106,12 +106,7 @@ src/proxies/sv1/
 ├── sv1_downstream.cpp    # Mode A: Downstream SV1 ASIC Gateway
 ├── sv1_upstream.cpp      # Mode B: Upstream SV1 Pool Bridge
 ├── sv1_protocol.cpp      # JSON-RPC wire parser & formatter
-├── README.md             # This document
-└── legacy/               # Salvaged historical Stratum-ZMQ proxy files (for reference)
-    ├── include/          # Legacy C headers
-    ├── src/              # Legacy C server, merkle, vardiff implementations
-    ├── config/           # Example configurations
-    └── tests/            # Legacy C unit tests
+└── README.md             # This document
 ```
 
 ---
