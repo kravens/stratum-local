@@ -242,6 +242,7 @@ add_library(stratum_common STATIC
     src/proxies/sv1/sv1_upstream.cpp
     src/net/endpoint.cpp
     src/proxies/failover/failover_arbiter.cpp
+    src/proxies/splitter/hashrate_splitter.cpp
     src/proto/json_codec.cpp
     src/proto/meta_enricher.cpp
 )
@@ -311,6 +312,18 @@ add_executable(stratum-failover
 )
 
 target_link_libraries(stratum-failover PRIVATE
+    stratum_common
+    stratum_proto
+)
+
+# ------------------------------------------------------------------------------
+# 3e. Stratum Hashrate Splitter & Fleet Router (stratum-splitter)
+# ------------------------------------------------------------------------------
+add_executable(stratum-splitter
+    src/proxies/splitter/splitter_main.cpp
+)
+
+target_link_libraries(stratum-splitter PRIVATE
     stratum_common
     stratum_proto
 )

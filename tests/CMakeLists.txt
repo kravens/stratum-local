@@ -100,3 +100,9 @@ add_test(NAME test_endpoint COMMAND test_endpoint)
 add_executable(test_failover_e2e unit/test_failover_e2e.cpp)
 target_link_libraries(test_failover_e2e PRIVATE stratum_common stratum_proto)
 add_test(NAME test_failover_e2e COMMAND test_failover_e2e)
+
+# 22. Hashrate Splitter & Fleet Router End-to-End Integration Tests
+add_executable(test_splitter_e2e unit/test_splitter_e2e.cpp)
+target_link_libraries(test_splitter_e2e PRIVATE stratum_common stratum_proto)
+add_test(NAME test_splitter_e2e COMMAND test_splitter_e2e)
+

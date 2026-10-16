@@ -99,6 +99,17 @@ public:
     using AsyncShareCallback = std::function<kj::Promise<ShareResult>(const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<ClientSession> session)>;
     void setAsyncShareCallback(AsyncShareCallback cb) { m_async_share_callback = std::move(cb); }
 
+    using RegisterCallback = std::function<void(std::shared_ptr<ClientSession> session, const stratum::capnp::RegisterRequest::Reader& req)>;
+    void setRegisterCallback(RegisterCallback cb) { m_register_callback = std::move(cb); }
+
+    using CustomJobProvider = std::function<std::vector<uint8_t>(const ClientSession& session)>;
+    void setCustomJobProvider(CustomJobProvider cb) { m_custom_job_provider = std::move(cb); }
+
+    using DisconnectCallback = std::function<void(uint32_t session_id)>;
+    void setDisconnectCallback(DisconnectCallback cb) { m_disconnect_callback = std::move(cb); }
+
+    void broadcastToFilter(const std::vector<uint8_t>& job_bytes, std::function<bool(const ClientSession&)> filter);
+
     size_t activeClientCount() const;
     struct MiningStats {
         size_t active_workers{0};
@@ -126,6 +137,9 @@ private:
     std::vector<std::vector<uint8_t>> m_pending_broadcasts;
     ShareCallback m_share_callback;
     AsyncShareCallback m_async_share_callback;
+    RegisterCallback m_register_callback;
+    CustomJobProvider m_custom_job_provider;
+    DisconnectCallback m_disconnect_callback;
     std::shared_ptr<VardiffEngine> m_vardiff;
     std::array<uint8_t, 32> m_network_target{};
     uint32_t m_network_magic{0xD9B4BEF9};

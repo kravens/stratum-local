@@ -1,0 +1,499 @@
+#include "stratum-local/hashrate_splitter.h"
+#include <cstring>
+#include <algorithm>
+#include <limits>
+
+namespace stratum_local {
+
+namespace {
+
+kj::Promise<void> readExact(kj::AsyncInputStream& stream, uint8_t* buffer, size_t remaining) {
+    return stream.read(buffer, 1, remaining).then([&stream, buffer, remaining](size_t amount) mutable -> kj::Promise<void> {
+        if (amount == 0) {
+            return KJ_EXCEPTION(DISCONNECTED, "Stream disconnected unexpectedly");
+        }
+        if (amount >= remaining) {
+            return kj::READY_NOW;
+        }
+        return readExact(stream, buffer + amount, remaining - amount);
+    });
+}
+
+kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, capnp::MessageBuilder& msg) {
+    auto words = capnp::messageToFlatArray(msg);
+    auto bytes = words.asBytes();
+    uint32_t len = static_cast<uint32_t>(bytes.size());
+    uint32_t len_be = htonl(len);
+
+    auto buffer = kj::heapArray<uint8_t>(4 + len);
+    std::memcpy(buffer.begin(), &len_be, 4);
+    std::memcpy(buffer.begin() + 4, bytes.begin(), len);
+
+    auto slice = buffer.asPtr();
+    return stream.write(slice.begin(), slice.size()).attach(kj::mv(buffer));
+}
+
+} // anonymous namespace
+
+HashrateSplitter::HashrateSplitter(kj::AsyncIoContext& context, SplitterConfig config)
+    : m_context(context),
+      m_config(std::move(config)) {
+
+    for (size_t i = 0; i < m_config.routes.size(); ++i) {
+        auto u = std::make_unique<UpstreamState>();
+        u->index = i;
+        u->config = m_config.routes[i];
+        m_upstreams.push_back(std::move(u));
+    }
+
+    m_downstream_server = std::make_unique<StratumTcpServer>(m_config.listen_endpoint.port);
+
+    m_downstream_server->setRegisterCallback([this](std::shared_ptr<ClientSession> session, const stratum::capnp::RegisterRequest::Reader& req) {
+        onClientRegister(session, req);
+    });
+
+    m_downstream_server->setCustomJobProvider([this](const ClientSession& session) {
+        return onClientGetJob(session);
+    });
+
+    m_downstream_server->setDisconnectCallback([this](uint32_t session_id) {
+        onClientDisconnect(session_id);
+    });
+
+    m_downstream_server->setAsyncShareCallback([this](
+        const stratum::capnp::SubmitShare::Reader& share,
+        std::shared_ptr<ClientSession> session) -> kj::Promise<StratumTcpServer::ShareResult> {
+        return handleDownstreamShare(share, session);
+    });
+}
+
+HashrateSplitter::~HashrateSplitter() {
+    stop();
+}
+
+void HashrateSplitter::stop() {
+    m_running.store(false);
+    for (auto& u : m_upstreams) {
+        u->connected = false;
+        u->stream = nullptr;
+    }
+    m_downstream_receiver = nullptr;
+}
+
+bool HashrateSplitter::isUpstreamConnected(size_t idx) const {
+    if (idx < m_upstreams.size()) {
+        return m_upstreams[idx]->connected;
+    }
+    return false;
+}
+
+size_t HashrateSplitter::activeWorkersOnUpstream(size_t idx) const {
+    std::lock_guard<std::mutex> lock(m_routes_mutex);
+    if (idx < m_upstreams.size()) {
+        return m_upstreams[idx]->worker_count;
+    }
+    return 0;
+}
+
+uint64_t HashrateSplitter::allocatedHashrateOnUpstream(size_t idx) const {
+    std::lock_guard<std::mutex> lock(m_routes_mutex);
+    if (idx < m_upstreams.size()) {
+        return m_upstreams[idx]->allocated_hashrate;
+    }
+    return 0;
+}
+
+kj::Promise<void> HashrateSplitter::start() {
+    for (size_t i = 0; i < m_upstreams.size(); ++i) {
+        connectUpstream(i).detach([](kj::Exception&&) {});
+    }
+    return listenDownstream();
+}
+
+kj::Promise<void> HashrateSplitter::connectUpstream(size_t idx) {
+    if (!m_running.load() || idx >= m_upstreams.size()) {
+        return kj::READY_NOW;
+    }
+
+    auto& u = *m_upstreams[idx];
+    SL_LOG_INFO("[SPLITTER] Connecting to upstream[" << idx << "]: " << u.config.endpoint.to_string());
+
+    return u.config.endpoint.connect(m_context)
+        .then([this, idx](kj::Own<kj::AsyncIoStream> stream) mutable -> kj::Promise<void> {
+            auto& u = *m_upstreams[idx];
+            u.stream = kj::mv(stream);
+            u.connected = true;
+            SL_LOG_INFO("[SPLITTER] Connected to upstream[" << idx << "]: " << u.config.endpoint.to_string());
+
+            // Send RegisterRequest
+            ::capnp::MallocMessageBuilder reg_msg;
+            auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
+            auto req = root.initRegisterRequest();
+            req.setUserIdentity("stratum-splitter");
+            req.setNominalHashRate(0);
+            req.setUserAgent(m_config.user_agent);
+
+            return writeFrame(*u.stream, reg_msg);
+        })
+        .then([this, idx]() -> kj::Promise<void> {
+            auto& u = *m_upstreams[idx];
+            return readExact(*u.stream, u.len_buf, 4);
+        })
+        .then([this, idx]() -> kj::Promise<void> {
+            auto& u = *m_upstreams[idx];
+            uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(u.len_buf));
+            if (length == 0 || length > 16 * 1024 * 1024 || length % sizeof(capnp::word) != 0) {
+                return KJ_EXCEPTION(FAILED, "Invalid frame length from upstream");
+            }
+
+            auto words = kj::heapArray<capnp::word>(length / sizeof(capnp::word));
+            auto bytes_ptr = reinterpret_cast<uint8_t*>(words.begin());
+
+            return readExact(*u.stream, bytes_ptr, length)
+                .then([this, idx, words = kj::mv(words)]() mutable {
+                    capnp::FlatArrayMessageReader reader(words);
+                    auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+                    if (msg.isRegisterResponse()) {
+                        auto resp = msg.getRegisterResponse();
+                        auto& u = *m_upstreams[idx];
+                        u.worker_prefix = resp.getWorkerPrefix();
+                        u.nonce_budget = resp.getNonceBudget();
+                        u.slicer = std::make_unique<PrefixSlicer>(u.worker_prefix, u.nonce_budget);
+                        SL_LOG_INFO("[SPLITTER] Upstream[" << idx << "] registered! workerPrefix=0x"
+                                    << std::hex << u.worker_prefix << std::dec << " budget=" << static_cast<int>(u.nonce_budget));
+                    }
+                });
+        })
+        .then([this, idx]() -> kj::Promise<void> {
+            upstreamReadLoop(idx).detach([this, idx](kj::Exception&& e) {
+                SL_LOG_WARN("[SPLITTER] Upstream[" << idx << "] read loop terminated: " << e.getDescription().cStr());
+                auto& u = *m_upstreams[idx];
+                u.connected = false;
+                u.stream = nullptr;
+            });
+            return kj::READY_NOW;
+        })
+        .catch_([this, idx](kj::Exception&& e) -> kj::Promise<void> {
+            auto& u = *m_upstreams[idx];
+            u.connected = false;
+            u.stream = nullptr;
+            SL_LOG_WARN("[SPLITTER] Upstream[" << idx << "] connection failed: " << e.getDescription().cStr() << ". Retrying in 2s...");
+
+            if (!m_running.load()) return kj::READY_NOW;
+            return m_context.provider->getTimer().afterDelay(2 * kj::SECONDS).then([this, idx]() {
+                return connectUpstream(idx);
+            });
+        });
+}
+
+kj::Promise<void> HashrateSplitter::upstreamReadLoop(size_t idx) {
+    if (!m_running.load() || idx >= m_upstreams.size() || m_upstreams[idx]->stream.get() == nullptr) {
+        return kj::READY_NOW;
+    }
+
+    auto& u = *m_upstreams[idx];
+    return readExact(*u.stream, u.len_buf, 4).then([this, idx]() -> kj::Promise<void> {
+        auto& u = *m_upstreams[idx];
+        uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(u.len_buf));
+        if (length == 0 || length > 16 * 1024 * 1024 || length % sizeof(capnp::word) != 0) {
+            return KJ_EXCEPTION(FAILED, "Invalid frame length from upstream");
+        }
+
+        auto words = kj::heapArray<capnp::word>(length / sizeof(capnp::word));
+        auto bytes_ptr = reinterpret_cast<uint8_t*>(words.begin());
+
+        return readExact(*u.stream, bytes_ptr, length)
+            .then([this, idx, words = kj::mv(words)]() mutable -> kj::Promise<void> {
+                capnp::FlatArrayMessageReader reader(words);
+                handleUpstreamMessage(idx, reader, words.asBytes());
+                return upstreamReadLoop(idx);
+            });
+    });
+}
+
+void HashrateSplitter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessageReader& reader, kj::ArrayPtr<const uint8_t> raw_bytes) {
+    auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+
+    if (msg.isMiningJob()) {
+        auto& u = *m_upstreams[idx];
+        // Cache serialized job bytes directly from incoming frame
+        u.current_job.assign(raw_bytes.begin(), raw_bytes.end());
+
+        // Broadcast specifically to sessions mapped to this upstream
+        m_downstream_server->broadcastToFilter(u.current_job, [this, idx](const ClientSession& s) {
+            std::lock_guard<std::mutex> lock(m_routes_mutex);
+            auto it = m_session_routes.find(s.session_id);
+            return (it != m_session_routes.end() && it->second.upstream_idx == idx);
+        });
+
+    } else if (msg.isSetTarget()) {
+        auto st = msg.getSetTarget();
+        auto tgt_data = st.getTarget();
+        if (tgt_data.size() == 32) {
+            auto& u = *m_upstreams[idx];
+            std::memcpy(u.target.data(), tgt_data.begin(), 32);
+        }
+
+    } else if (msg.isShareResponse()) {
+        auto sr = msg.getShareResponse();
+        uint8_t share_id = sr.getShareId();
+        uint16_t key = (static_cast<uint16_t>(idx) << 8) | share_id;
+
+        PendingShareReq req;
+        bool found = false;
+        {
+            std::lock_guard<std::mutex> lock(m_pending_shares_mutex);
+            auto it = m_pending_shares.find(key);
+            if (it != m_pending_shares.end()) {
+                req = std::move(it->second);
+                m_pending_shares.erase(it);
+                found = true;
+            }
+        }
+
+        if (found && req.fulfiller.get() != nullptr) {
+            StratumTcpServer::ShareResult res;
+            res.status = sr.getStatus();
+            res.block_found = sr.getBlockFound();
+            res.reason = sr.getReason().cStr();
+            req.fulfiller->fulfill(std::move(res));
+        }
+    }
+}
+
+size_t HashrateSplitter::selectUpstream(const std::string& user_identity, uint64_t nominal_hashrate) {
+    // 1. Worker Tag Matching
+    for (size_t i = 0; i < m_upstreams.size(); ++i) {
+        const auto& tag = m_upstreams[i]->config.tag;
+        if (!tag.empty()) {
+            // Check if identity ends with tag or contains tag
+            if (user_identity.ends_with("." + tag) ||
+                user_identity.ends_with("_" + tag) ||
+                user_identity.find(tag) != std::string::npos) {
+                if (m_upstreams[i]->connected || !m_config.allow_fallback) {
+                    return i;
+                }
+            }
+        }
+    }
+
+    // 2. Proportional Weight Matching across connected upstreams
+    double total_weight = 0.0;
+    uint64_t total_allocated = 0;
+    std::vector<size_t> eligible;
+
+    for (size_t i = 0; i < m_upstreams.size(); ++i) {
+        if (m_upstreams[i]->connected && m_upstreams[i]->config.tag.empty()) {
+            eligible.push_back(i);
+            total_weight += m_upstreams[i]->config.weight;
+            total_allocated += m_upstreams[i]->allocated_hashrate;
+        }
+    }
+
+    // If no untagged upstreams connected, consider all connected
+    if (eligible.empty()) {
+        for (size_t i = 0; i < m_upstreams.size(); ++i) {
+            if (m_upstreams[i]->connected) {
+                eligible.push_back(i);
+                total_weight += m_upstreams[i]->config.weight;
+                total_allocated += m_upstreams[i]->allocated_hashrate;
+            }
+        }
+    }
+
+    if (eligible.empty()) {
+        return 0; // Fallback to first upstream
+    }
+
+    if (total_weight <= 0.0) {
+        total_weight = static_cast<double>(eligible.size());
+    }
+
+    // Pick upstream with highest target deficit: target_ratio - current_ratio
+    size_t best_idx = eligible[0];
+    double max_deficit = -std::numeric_limits<double>::infinity();
+
+    double denom = static_cast<double>(total_allocated + (nominal_hashrate > 0 ? nominal_hashrate : 1));
+
+    for (size_t idx : eligible) {
+        double target_ratio = m_upstreams[idx]->config.weight / total_weight;
+        double current_ratio = static_cast<double>(m_upstreams[idx]->allocated_hashrate) / denom;
+        double deficit = target_ratio - current_ratio;
+        if (deficit > max_deficit) {
+            max_deficit = deficit;
+            best_idx = idx;
+        }
+    }
+
+    return best_idx;
+}
+
+void HashrateSplitter::onClientRegister(
+    std::shared_ptr<ClientSession> session,
+    const stratum::capnp::RegisterRequest::Reader& req) {
+
+    std::string identity = req.getUserIdentity().cStr();
+    uint64_t nominal = req.getNominalHashRate();
+
+    std::lock_guard<std::mutex> lock(m_routes_mutex);
+    size_t u_idx = selectUpstream(identity, nominal);
+    auto& u = *m_upstreams[u_idx];
+
+    std::optional<SubAllocation> slice;
+    if (u.slicer) {
+        slice = u.slicer->allocate();
+        if (slice) {
+            session->worker_prefix = slice->worker_prefix;
+            session->nonce_budget = slice->nonce_budget;
+        }
+    } else {
+        session->worker_prefix = static_cast<uint32_t>(session->session_id);
+        session->nonce_budget = 32;
+    }
+
+    if (u.target != std::array<uint8_t, 32>{}) {
+        session->target = u.target;
+    }
+
+    u.allocated_hashrate += nominal;
+    u.worker_count++;
+
+    m_session_routes[session->session_id] = SessionRoute{u_idx, slice, nominal};
+
+    SL_LOG_INFO("[SPLITTER ROUTE] Client ID=" << session->session_id
+                << " user=" << identity
+                << " routed to Upstream[" << u_idx << "] ("
+                << (u.config.tag.empty() ? "weight=" + std::to_string(u.config.weight) : "tag=" + u.config.tag)
+                << ") workers_now=" << u.worker_count);
+}
+
+std::vector<uint8_t> HashrateSplitter::onClientGetJob(const ClientSession& session) {
+    std::lock_guard<std::mutex> lock(m_routes_mutex);
+    auto it = m_session_routes.find(session.session_id);
+    if (it != m_session_routes.end()) {
+        size_t u_idx = it->second.upstream_idx;
+        if (u_idx < m_upstreams.size()) {
+            return m_upstreams[u_idx]->current_job;
+        }
+    }
+    return {};
+}
+
+void HashrateSplitter::onClientDisconnect(uint32_t session_id) {
+    std::lock_guard<std::mutex> lock(m_routes_mutex);
+    auto it = m_session_routes.find(session_id);
+    if (it != m_session_routes.end()) {
+        size_t u_idx = it->second.upstream_idx;
+        if (u_idx < m_upstreams.size()) {
+            auto& u = *m_upstreams[u_idx];
+            if (u.slicer && it->second.slice) {
+                u.slicer->release(*it->second.slice);
+            }
+            if (u.allocated_hashrate >= it->second.nominal_hashrate) {
+                u.allocated_hashrate -= it->second.nominal_hashrate;
+            } else {
+                u.allocated_hashrate = 0;
+            }
+            if (u.worker_count > 0) {
+                u.worker_count--;
+            }
+            SL_LOG_INFO("[SPLITTER DISCONNECT] Client ID=" << session_id << " removed from Upstream[" << u_idx
+                        << "] workers_remaining=" << u.worker_count);
+        }
+        m_session_routes.erase(it);
+    }
+}
+
+kj::Promise<StratumTcpServer::ShareResult> HashrateSplitter::handleDownstreamShare(
+    const stratum::capnp::SubmitShare::Reader& share,
+    std::shared_ptr<ClientSession> session) {
+
+    uint32_t sid = session ? session->session_id : 0;
+    size_t u_idx = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_routes_mutex);
+        auto it = m_session_routes.find(sid);
+        if (it != m_session_routes.end()) {
+            u_idx = it->second.upstream_idx;
+        } else {
+            StratumTcpServer::ShareResult res;
+            res.status = stratum::capnp::ShareStatus::STALE_SHARE;
+            res.reason = "unknown-session-route";
+            return kj::Promise<StratumTcpServer::ShareResult>(res);
+        }
+    }
+
+    if (u_idx >= m_upstreams.size() || !m_upstreams[u_idx]->connected || m_upstreams[u_idx]->stream.get() == nullptr) {
+        StratumTcpServer::ShareResult res;
+        res.status = stratum::capnp::ShareStatus::STALE_SHARE;
+        res.reason = "upstream-disconnected";
+        return kj::Promise<StratumTcpServer::ShareResult>(res);
+    }
+
+    auto paf = kj::newPromiseAndFulfiller<StratumTcpServer::ShareResult>();
+
+    uint8_t u_share_id = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_pending_shares_mutex);
+        u_share_id = m_next_upstream_share_id++;
+        uint16_t key = (static_cast<uint16_t>(u_idx) << 8) | u_share_id;
+        m_pending_shares[key] = PendingShareReq{
+            share.getShareId(),
+            sid,
+            kj::mv(paf.fulfiller)
+        };
+    }
+
+    ::capnp::MallocMessageBuilder fwd_msg;
+    auto root = fwd_msg.initRoot<stratum::capnp::StratumMessage>();
+    auto fwd_share = root.initSubmitShare();
+    fwd_share.setShareId(u_share_id);
+    fwd_share.setJobId(share.getJobId());
+    fwd_share.setWorkerNonce(share.getWorkerNonce());
+    fwd_share.setNonce(share.getNonce());
+    fwd_share.setNtime(share.getNtime());
+    fwd_share.setVersion(share.getVersion());
+    if (share.hasGraffiti()) {
+        fwd_share.setGraffiti(share.getGraffiti());
+    }
+    if (share.hasMinerVouts()) {
+        fwd_share.setMinerVouts(share.getMinerVouts());
+        fwd_share.setMinerVoutCount(share.getMinerVoutCount());
+    }
+
+    writeFrame(*m_upstreams[u_idx]->stream, fwd_msg).detach([this, u_idx, u_share_id](kj::Exception&&) {
+        std::lock_guard<std::mutex> lock(m_pending_shares_mutex);
+        uint16_t key = (static_cast<uint16_t>(u_idx) << 8) | u_share_id;
+        auto it = m_pending_shares.find(key);
+        if (it != m_pending_shares.end()) {
+            if (it->second.fulfiller.get() != nullptr) {
+                StratumTcpServer::ShareResult res;
+                res.status = stratum::capnp::ShareStatus::OTHER_ERROR;
+                res.reason = "upstream-write-failed";
+                it->second.fulfiller->fulfill(std::move(res));
+            }
+            m_pending_shares.erase(it);
+        }
+    });
+
+    return kj::mv(paf.promise);
+}
+
+kj::Promise<void> HashrateSplitter::listenDownstream() {
+    SL_LOG_INFO("[SPLITTER] Listening downstream on: " << m_config.listen_endpoint.to_string());
+
+    return m_config.listen_endpoint.listen(m_context)
+        .then([this](kj::Own<kj::ConnectionReceiver> receiver) {
+            m_downstream_receiver = kj::mv(receiver);
+            return acceptLoop(*m_downstream_receiver);
+        });
+}
+
+kj::Promise<void> HashrateSplitter::acceptLoop(kj::ConnectionReceiver& receiver) {
+    return receiver.accept().then([this, &receiver](kj::Own<kj::AsyncIoStream> client_stream) {
+        m_downstream_server->acceptSession(kj::mv(client_stream)).detach([](kj::Exception&&) {});
+        return acceptLoop(receiver);
+    });
+}
+
+} // namespace stratum_local

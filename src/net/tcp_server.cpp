@@ -188,11 +188,17 @@ kj::Promise<void> StratumTcpServer::handleConnection(kj::Own<kj::AsyncIoStream> 
     return promise.then([this, session, session_id]() {
         SL_LOG_INFO("[CLIENT DISCONNECT] Session ID=" << session_id);
         session->stream = nullptr;
+        if (m_disconnect_callback) {
+            m_disconnect_callback(session_id);
+        }
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(session_id);
     }).catch_([this, session, session_id](kj::Exception&& e) {
         SL_LOG_INFO("[CLIENT DISCONNECT] Session ID=" << session_id << " (" << e.getDescription().cStr() << ")");
         session->stream = nullptr;
+        if (m_disconnect_callback) {
+            m_disconnect_callback(session_id);
+        }
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(session_id);
     }).attach(kj::mv(state));
@@ -271,6 +277,10 @@ kj::Promise<void> StratumTcpServer::handleRegister(
         session->target = session->vardiff_state.current_target;
     }
 
+    if (m_register_callback) {
+        m_register_callback(session, req);
+    }
+
     SL_LOG_INFO("[CLIENT REGISTER] ID=" << session->session_id
                 << " user=" << session->user_identity
                 << " nominal=" << format_hashrate(static_cast<double>(session->nominal_hash_rate))
@@ -303,7 +313,9 @@ kj::Promise<void> StratumTcpServer::handleRegister(
     // 3. Deliver cached candidate template immediately upon registration
     // Coalesce RegisterResponse, SetTarget, and MiningJob frames into a single TCP write
     std::vector<uint8_t> current_job;
-    {
+    if (m_custom_job_provider) {
+        current_job = m_custom_job_provider(*session);
+    } else {
         std::lock_guard<std::mutex> lock(m_mutex);
         current_job = m_current_job;
     }
@@ -538,6 +550,40 @@ kj::Own<kj::ConnectionReceiver> create_reuseport_listener(
     }
 
     return low_level.wrapListenSocketFd(kj::AutoCloseFd(listen_fd));
+}
+
+void StratumTcpServer::broadcastToFilter(
+    const std::vector<uint8_t>& job_bytes,
+    std::function<bool(const ClientSession&)> filter) {
+
+    if (job_bytes.empty()) return;
+
+    std::vector<std::shared_ptr<ClientSession>> targets;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (const auto& [sid, session] : m_sessions) {
+            if (session && filter(*session)) {
+                targets.push_back(session);
+            }
+        }
+    }
+
+    if (targets.empty()) return;
+
+    uint32_t len_be = htonl(static_cast<uint32_t>(job_bytes.size()));
+    std::vector<uint8_t> frame_buf(4 + job_bytes.size());
+    std::memcpy(frame_buf.data(), &len_be, 4);
+    std::memcpy(frame_buf.data() + 4, job_bytes.data(), job_bytes.size());
+    auto frame = std::make_shared<const std::vector<uint8_t>>(std::move(frame_buf));
+
+    for (const auto& session : targets) {
+        if (session->stream != nullptr) {
+            auto frame_ref = frame;
+            session->stream->write(frame->data(), frame->size())
+                .attach(kj::mv(frame_ref))
+                .detach([](kj::Exception&&) {});
+        }
+    }
 }
 
 void StratumTcpServer::disconnectAllSessions() {
