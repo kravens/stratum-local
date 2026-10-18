@@ -128,21 +128,22 @@ kj::Promise<void> StratumWsServer::request(
                 }
             }
 
-            std::string selected_protocol = "stratum-local.json.v1";
+            // The URL path /ws/json defines JSON streaming intent; Sec-WebSocket-Protocol header is optional
+            std::string selected_protocol;
             KJ_IF_MAYBE(proto, subprotocol) {
-                std::string_view sv(proto->cStr(), proto->size());
-                if (sv.find("stratum-local.json.v1") == std::string_view::npos) {
-                    return response.sendError(400, "Bad Request: Sec-WebSocket-Protocol stratum-local.json.v1 required on /ws/json", *m_header_table);
-                }
+                selected_protocol = proto->cStr();
             }
 
             kj::HttpHeaders resp_headers(*m_header_table);
-            resp_headers.set(m_hdr_sec_websocket_protocol, selected_protocol);
+            if (!selected_protocol.empty()) {
+                resp_headers.set(m_hdr_sec_websocket_protocol, selected_protocol);
+            }
             auto ws = response.acceptWebSocket(resp_headers);
             return acceptSession(kj::mv(ws), SessionType::JSON);
         }
 
         if (url == "/ws/capnp" || url == "/ws") {
+            // Canonical BIP Appendix A.4 subprotocol is "stratum-local"
             std::string selected_protocol = "stratum-local";
             KJ_IF_MAYBE(proto, subprotocol) {
                 std::string_view sv(proto->cStr(), proto->size());
@@ -164,26 +165,26 @@ kj::Promise<void> StratumWsServer::request(
         if (url == "/" || url == "") {
             KJ_IF_MAYBE(proto, subprotocol) {
                 std::string_view sv(proto->cStr(), proto->size());
-                if (sv.find("stratum-local.json.v1") != std::string_view::npos) {
+                if (sv.find("json") != std::string_view::npos) {
                     KJ_IF_MAYBE(orig, origin) {
                         if (!isOriginAllowed(*orig, m_allowed_origins)) {
                             return response.sendError(403, "Forbidden: CSWSH protection rejected Origin", *m_header_table);
                         }
                     }
                     kj::HttpHeaders resp_headers(*m_header_table);
-                    resp_headers.set(m_hdr_sec_websocket_protocol, "stratum-local.json.v1");
+                    resp_headers.set(m_hdr_sec_websocket_protocol, proto->cStr());
                     auto ws = response.acceptWebSocket(resp_headers);
                     return acceptSession(kj::mv(ws), SessionType::JSON);
-                }
-                if (sv.find("stratum-local.capnp.v1") != std::string_view::npos) {
-                    kj::HttpHeaders resp_headers(*m_header_table);
-                    resp_headers.set(m_hdr_sec_websocket_protocol, "stratum-local.capnp.v1");
-                    auto ws = response.acceptWebSocket(resp_headers);
-                    return acceptSession(kj::mv(ws), SessionType::CAPNP);
                 }
                 if (sv.find("stratum-local") != std::string_view::npos) {
                     kj::HttpHeaders resp_headers(*m_header_table);
                     resp_headers.set(m_hdr_sec_websocket_protocol, "stratum-local");
+                    auto ws = response.acceptWebSocket(resp_headers);
+                    return acceptSession(kj::mv(ws), SessionType::CAPNP);
+                }
+                if (sv.find("stratum-local.capnp.v1") != std::string_view::npos) {
+                    kj::HttpHeaders resp_headers(*m_header_table);
+                    resp_headers.set(m_hdr_sec_websocket_protocol, "stratum-local.capnp.v1");
                     auto ws = response.acceptWebSocket(resp_headers);
                     return acceptSession(kj::mv(ws), SessionType::CAPNP);
                 }
@@ -263,8 +264,8 @@ kj::Promise<void> StratumWsServer::request(
             json << "{\n"
                  << "  \"service\": \"stratum-locald\",\n"
                  << "  \"version\": \"0.1.0\",\n"
-                 << "  \"protocol\": \"stratum-local.capnp.v1\",\n"
-                 << "  \"json_protocol\": \"stratum-local.json.v1\",\n"
+                 << "  \"protocol\": \"stratum-local\",\n"
+                 << "  \"json_protocol\": \"stratum-local-json\",\n"
                  << "  \"active_miners\": " << stats.active_miners << ",\n"
                  << "  \"active_tcp_clients\": " << stats.active_tcp_clients << ",\n"
                  << "  \"active_ws_clients\": " << stats.active_ws_clients << ",\n"

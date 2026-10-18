@@ -4,6 +4,7 @@
 #include <capnp/message.h>
 #include <capnp/serialize.h>
 #include <kj/async-io.h>
+#include <kj/compat/http.h>
 #include <cassert>
 #include <iostream>
 
@@ -153,6 +154,95 @@ void test_websocket_session_lifecycle() {
     std::cout << "  [PASS] Session closed and registry cleaned up." << std::endl;
 }
 
+void test_websocket_subprotocol_negotiation() {
+    std::cout << "[RUN] test_websocket_subprotocol_negotiation..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+    auto& network = io_context.provider->getNetwork();
+    auto& timer = io_context.provider->getTimer();
+
+    stratum_local::StratumWsServer server(0, /*enable_json_mining=*/true);
+
+    auto addr = network.parseAddress("127.0.0.1", 0).wait(waitScope);
+    auto receiver = addr->listen();
+    uint16_t port = static_cast<uint16_t>(receiver->getPort());
+
+    kj::HttpServer httpServer(timer, server.getHeaderTable(), server);
+    auto listenPromise = httpServer.listenHttp(*receiver).eagerlyEvaluate([](kj::Exception&&) {});
+
+    auto do_handshake = [&](const std::string& path, const std::string& subprotocol) -> std::pair<int, std::string> {
+        auto clientAddr = network.parseAddress("127.0.0.1", port).wait(waitScope);
+        auto stream = clientAddr->connect().wait(waitScope);
+
+        std::string req = "GET " + path + " HTTP/1.1\r\n"
+                          "Host: 127.0.0.1\r\n"
+                          "Upgrade: websocket\r\n"
+                          "Connection: Upgrade\r\n"
+                          "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                          "Sec-WebSocket-Version: 13\r\n";
+        if (!subprotocol.empty()) {
+            req += "Sec-WebSocket-Protocol: " + subprotocol + "\r\n";
+        }
+        req += "\r\n";
+
+        stream->write(req.data(), req.size()).wait(waitScope);
+
+        // Read response
+        char buf[2048] = {0};
+        size_t n = stream->read(buf, 1, sizeof(buf) - 1).wait(waitScope);
+        std::string resp(buf, n);
+
+        int code = 0;
+        if (resp.rfind("HTTP/1.1 ", 0) == 0 && resp.size() >= 12) {
+            code = std::stoi(resp.substr(9, 3));
+        }
+        return {code, resp};
+    };
+
+    // 1. Canonical stratum-local on /ws
+    {
+        auto [code, resp] = do_handshake("/ws", "stratum-local");
+        assert(code == 101);
+        assert(resp.find("Sec-WebSocket-Protocol: stratum-local\r\n") != std::string::npos);
+    }
+
+    // 2. Backward compatibility with stratum-local.capnp.v1 on /ws
+    {
+        auto [code, resp] = do_handshake("/ws", "stratum-local.capnp.v1");
+        assert(code == 101);
+        assert(resp.find("Sec-WebSocket-Protocol: stratum-local.capnp.v1\r\n") != std::string::npos);
+    }
+
+    // 3. /ws/json with NO subprotocol -> MUST succeed with 101
+    {
+        auto [code, resp] = do_handshake("/ws/json", "");
+        assert(code == 101);
+    }
+
+    // 4. /ws/json with legacy stratum-local.json.v1 -> MUST succeed with 101 and echo header
+    {
+        auto [code, resp] = do_handshake("/ws/json", "stratum-local.json.v1");
+        assert(code == 101);
+        assert(resp.find("Sec-WebSocket-Protocol: stratum-local.json.v1\r\n") != std::string::npos);
+    }
+
+    // 5. Root / with NO subprotocol -> MUST succeed with 101 and default to stratum-local
+    {
+        auto [code, resp] = do_handshake("/", "");
+        assert(code == 101);
+        assert(resp.find("Sec-WebSocket-Protocol: stratum-local\r\n") != std::string::npos);
+    }
+
+    // 6. Incompatible subprotocol on /ws -> MUST return 400 Bad Request
+    {
+        auto [code, resp] = do_handshake("/ws", "invalid-subprotocol");
+        assert(code == 400);
+    }
+
+    std::cout << "  [PASS] WebSocket subprotocol negotiation verified." << std::endl;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Stratum-Local Phase 3 Unit Tests       " << std::endl;
@@ -160,6 +250,7 @@ int main() {
 
     test_metrics_and_status();
     test_websocket_session_lifecycle();
+    test_websocket_subprotocol_negotiation();
 
     std::cout << "All Stratum-Local Phase 3 tests passed successfully!" << std::endl;
     return 0;

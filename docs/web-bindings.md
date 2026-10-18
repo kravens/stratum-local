@@ -17,11 +17,11 @@ For web browsers, monitoring dashboards, proxy gateways, and environments where 
 
 * **Cleartext Transport (`stratum-local+ws://`):** Default TCP port `8080` (or `3332` if multiplexed directly onto Direct Framed TCP). Standalone gateway proxies (`stratum-ws-proxy`) listen on port `8080` by default.
 * **TLS Transport (`stratum-local+wss://`):** Default TCP port `8443` (or `4332` if encapsulated alongside Direct Framed TCP over TLS). Secure WebSocket connections are typically terminated via a reverse proxy on port `8443`.
-* **Subprotocol Negotiation:** Clients MUST initiate an HTTP/1.1 Upgrade handshake requesting subprotocol `stratum-local.capnp.v1`. Servers MUST verify and echo this subprotocol token:
+* **Subprotocol Negotiation:** Clients MUST initiate an HTTP/1.1 Upgrade handshake requesting subprotocol `stratum-local` ([BIP Appendix A.4](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md#appendix-a4-optional-web--gateway-distribution-websocket-transport-stratum-localws-stratum-localwss)). Servers MUST verify and echo this subprotocol token:
   ```http
-  Sec-WebSocket-Protocol: stratum-local.capnp.v1
+  Sec-WebSocket-Protocol: stratum-local
   ```
-* **Framing:** Unpacked Cap'n Proto binary messages MUST be transmitted as **Binary Data Frames** (WebSocket opcode `0x2`). Each binary frame encapsulates exactly one **unpacked** Cap'n Proto `StratumMessage`. Frame length demarcations are provided natively by WebSocket frame headers; the 4-byte length prefix used in Direct Framed TCP MUST NOT be included inside WebSocket frames. Binary miner sessions negotiated with `stratum-local.capnp.v1` SHOULD reject Text frames (opcode `0x1`) with close code `1003` (Unsupported Data), unless the server supports dual-opcode auto-detection ([Section 3.2](#32-dual-opcode-policy--auto-detection)).
+* **Framing:** Unpacked Cap'n Proto binary messages MUST be transmitted as **Binary Data Frames** (WebSocket opcode `0x2`). Each binary frame encapsulates exactly one **unpacked** Cap'n Proto `StratumMessage`. Frame length demarcations are provided natively by WebSocket frame headers; the 4-byte length prefix used in Direct Framed TCP MUST NOT be included inside WebSocket frames. Binary miner sessions negotiated with `stratum-local` SHOULD reject Text frames (opcode `0x1`) with close code `1003` (Unsupported Data), unless the server supports dual-opcode auto-detection ([Section 3.2](#32-dual-opcode-policy--auto-detection)).
 * **Keepalives:** Standard WebSocket Ping (`0x9`) and Pong (`0xA`) control frames MUST be supported.
 * **Security:** WebSocket connections routed across untrusted networks or the public internet MUST use TLS (`stratum-local+wss://`) on port `8443` (or `4332`).
 
@@ -33,7 +33,7 @@ To eliminate client-side Cap'n Proto dependencies for web dashboards, companion 
 
 | Protocol | Route / Endpoint | Framing & Opcode | Subprotocol Token | Direction | Purpose |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **JSON WebSocket** | `ws://host:8080/ws/json`<br>(or `wss://host:8443/ws/json`) | Opcode `0x1` (UTF-8 Text Frame) | `stratum-local.json.v1` | Bidirectional (Server-broadcast default) | Real-time candidate block templates, difficulty updates, and share submission responses. |
+| **JSON WebSocket** | `ws://host:8080/ws/json`<br>(or `wss://host:8443/ws/json`) | Opcode `0x1` (UTF-8 Text Frame) | Optional (e.g. `stratum-local-json` or `stratum-local.json.v1`) | Bidirectional (Server-broadcast default) | Real-time candidate block templates, difficulty updates, and share submission responses. |
 | **REST Polling** | `GET /job.json` | HTTP `200 OK`<br>`application/json` | N/A | Server $\to$ Client (GET) | Periodic template polling, healthchecks, and CLI scraping (`curl`). |
 
 ### 2.1 Transcoding Rules
@@ -57,8 +57,8 @@ Companion daemons MAY serve Direct Framed TCP, Binary WebSockets, JSON WebSocket
 ### 3.2 Dual-Opcode Policy & Auto-Detection
 
 Unpacked Cap'n Proto binary messages use **Binary Data Frames** (opcode `0x2`), while JSON companion messages use **Text Data Frames** (opcode `0x1`). Servers MAY support both formats on the same WebSocket connection via opcode auto-detection, or MAY negotiate formats during the handshake using `Sec-WebSocket-Protocol`:
-* `stratum-local.capnp.v1`: Mandates Binary Data Frames (opcode `0x2`).
-* `stratum-local.json.v1`: Mandates Text Data Frames (opcode `0x1`).
+* `stratum-local`: Mandates Binary Data Frames (opcode `0x2`).
+* `/ws/json` route: Mandates Text Data Frames (opcode `0x1`). Subprotocol token is optional and echoed if provided.
 
 If a server restricts a connection to a single format, it SHOULD reject mismatched frame opcodes with close code `1003` (Unsupported Data).
 

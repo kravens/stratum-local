@@ -66,8 +66,8 @@ Separates raw Layer 4 socket streaming from Layer 7 HTTP/WebSocket framing, ensu
 * **Port `3332` (Raw Cleartext Mining):** Listens strictly for Direct Framed TCP (`stratum+tcp://`) and UDP Multicast.
 * **Port `4332` (Raw TLS Mining):** Listens strictly for TLS-encapsulated Framed TCP (`stratum+tcps://`).
 * **Port `8080` / `8443` (Unified HTTP & WebSockets via stratum-ws-proxy):** Serves all Layer 7 HTTP-based interfaces on standard web proxy ports (default `8080` for cleartext WS/HTTP, `8443` for TLS/WSS) via URL routing:
-  * **Binary WebSockets:** `/` or `/ws/capnp` (opcode `0x2`, subprotocol `stratum-local.capnp.v1`) for browser-based miners.
-  * **JSON WebSockets:** `/ws/json` (opcode `0x1`, subprotocol `stratum-local.json.v1`) for observability dashboards.
+  * **Binary WebSockets:** `/` or `/ws/capnp` (opcode `0x2`, subprotocol `stratum-local`) for browser-based miners.
+  * **JSON WebSockets:** `/ws/json` (opcode `0x1`, optional subprotocol) for observability dashboards.
   * **HTTP REST:** `GET /job.json` for template polling and healthchecks.
   * **Web Security:** Origin validation for Cross-Site WebSocket Hijacking (CSWSH) protection.
 
@@ -262,11 +262,11 @@ Because WebSockets are exempt from standard Same-Origin Policy (SOP), the HTTP s
 
 ```cpp
 bool handleWebSocketUpgrade(const HttpRequest& req, HttpResponse& res, const Config& config) {
-    // 1. Verify Requested Subprotocol
+    // 1. Check Subprotocol (optional on /ws/json, required canonical 'stratum-local' on /ws)
     auto subprotocol = req.getHeader("Sec-WebSocket-Protocol");
-    if (req.path == "/ws/json") {
-        if (!subprotocol.empty() && subprotocol != "stratum-local.json.v1") {
-            res.setStatus(400, "Unsupported Subprotocol");
+    if (req.path == "/ws" || req.path == "/ws/capnp") {
+        if (!subprotocol.empty() && subprotocol.find("stratum-local") == std::string::npos) {
+            res.setStatus(400, "Bad Request: Sec-WebSocket-Protocol stratum-local required");
             return false;
         }
     }
@@ -298,8 +298,10 @@ bool handleWebSocketUpgrade(const HttpRequest& req, HttpResponse& res, const Con
         }
     }
 
-    // Accept handshake and echo subprotocol
-    res.setHeader("Sec-WebSocket-Protocol", "stratum-local.json.v1");
+    // Accept handshake and echo subprotocol if provided
+    if (!subprotocol.empty()) {
+        res.setHeader("Sec-WebSocket-Protocol", subprotocol);
+    }
     res.upgradeToWebSocket();
     return true;
 }
