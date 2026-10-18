@@ -1,5 +1,6 @@
 #include "proto/stratum.capnp.h"
 #include "stratum-local/common.h"
+#include "stratum-local/endpoint.h"
 
 #include <kj/async-io.h>
 #include <capnp/message.h>
@@ -42,19 +43,25 @@ kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, capnp::MessageBuilde
 } // anonymous namespace
 
 int main(int argc, char* argv[]) {
-    uint16_t tcp_port = 3332;
+    std::string endpoint_uri = "stratum-local://127.0.0.1:3332";
     std::string identity = "sim_miner_01";
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if ((arg == "--port" || arg == "--tcp-port" || arg == "--ws-port") && i + 1 < argc) {
-            tcp_port = static_cast<uint16_t>(std::stoi(argv[++i]));
+            endpoint_uri = "stratum-local://127.0.0.1:" + std::string(argv[++i]);
         } else if (arg.rfind("--port=", 0) == 0) {
-            tcp_port = static_cast<uint16_t>(std::stoi(arg.substr(7)));
+            endpoint_uri = "stratum-local://127.0.0.1:" + arg.substr(7);
         } else if (arg.rfind("--tcp-port=", 0) == 0) {
-            tcp_port = static_cast<uint16_t>(std::stoi(arg.substr(11)));
+            endpoint_uri = "stratum-local://127.0.0.1:" + arg.substr(11);
         } else if (arg.rfind("--ws-port=", 0) == 0) {
-            tcp_port = static_cast<uint16_t>(std::stoi(arg.substr(10)));
+            endpoint_uri = "stratum-local://127.0.0.1:" + arg.substr(10);
+        } else if ((arg == "--endpoint" || arg == "--uri") && i + 1 < argc) {
+            endpoint_uri = argv[++i];
+        } else if (arg.rfind("--endpoint=", 0) == 0) {
+            endpoint_uri = arg.substr(11);
+        } else if (arg.rfind("--uri=", 0) == 0) {
+            endpoint_uri = arg.substr(6);
         } else if (arg == "--worker" && i + 1 < argc) {
             identity = argv[++i];
         }
@@ -62,12 +69,11 @@ int main(int argc, char* argv[]) {
 
     auto ioContext = kj::setupAsyncIo();
     auto& waitScope = ioContext.waitScope;
-    auto& network = ioContext.provider->getNetwork();
 
-    std::cout << "[MINER] Connecting via Direct Framed TCP to 127.0.0.1:" << tcp_port << "..." << std::endl;
-    auto addr = network.parseAddress("127.0.0.1", tcp_port).wait(waitScope);
-    auto stream = addr->connect().wait(waitScope);
-    std::cout << "[MINER] TCP connection established!" << std::endl;
+    auto ep = stratum_local::Endpoint::parse(endpoint_uri, 3332);
+    std::cout << "[MINER] Connecting to " << ep.to_string() << "..." << std::endl;
+    auto stream = ep.connect(ioContext).wait(waitScope);
+    std::cout << "[MINER] Connection established!" << std::endl;
 
     // 1. Send framed RegisterRequest (BIP Section 9.1: 4-byte BE length + Cap'n Proto)
     {
@@ -135,6 +141,7 @@ int main(int argc, char* argv[]) {
     uint32_t version = 0;
     uint32_t ntime = 0;
     uint64_t unallocated_reward = 0;
+    uint32_t cb_weight_budget = 0;
     {
         uint8_t len_buf[4];
         readExact(*stream, len_buf, 4).wait(waitScope);
@@ -155,8 +162,7 @@ int main(int argc, char* argv[]) {
         version = job.getVersion();
         ntime = job.getNtime();
         unallocated_reward = job.getUnallocatedSats();
-
-        uint32_t cb_weight_budget = job.getCoinbaseWeightBudget();
+        cb_weight_budget = job.getCoinbaseWeightBudget();
 
         std::cout << "[MINER] Received MiningJob: job_id=" << job_id
                   << " height=" << job.getHeight()
@@ -175,7 +181,12 @@ int main(int argc, char* argv[]) {
         submit.setNonce(0x12345678);
         submit.setNtime(ntime);
         submit.setVersion(version);
-        submit.setWorkerNonce(worker_prefix);
+
+        // Derive workerNonce using bitwise nonceBudget (BIP Section 2.1 & 4.2)
+        uint32_t local_counter = 0x01;
+        uint32_t mask = (nonce_budget == 0) ? 0 : ((nonce_budget >= 32) ? 0xFFFFFFFFU : ((1U << nonce_budget) - 1U));
+        uint32_t worker_nonce = (worker_prefix & ~mask) | (local_counter & mask);
+        submit.setWorkerNonce(worker_nonce);
         submit.setGraffiti(kj::arrayPtr(static_cast<const capnp::byte*>(nullptr), 0));
 
         std::vector<uint8_t> miner_vouts;
@@ -192,6 +203,14 @@ int main(int argc, char* argv[]) {
             for (size_t i = 0; i < 20; ++i) {
                 miner_vouts[11 + i] = 0x42; // dummy pubkeyhash
             }
+        }
+
+        // Verify coinbase weight budget invariant (BIP Section 1.2): (4 + len(graffiti) + len(minerVouts)) * 4 <= cb_weight_budget
+        size_t additions_wu = (4 + 0 + miner_vouts.size()) * 4;
+        if (additions_wu > cb_weight_budget) {
+            std::cerr << "[MINER ERROR] Candidate additions weight " << additions_wu
+                      << " WU exceeds coinbaseWeightBudget " << cb_weight_budget << " WU" << std::endl;
+            return 1;
         }
 
         submit.setMinerVoutCount(miner_vout_count);

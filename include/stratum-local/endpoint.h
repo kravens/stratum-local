@@ -14,23 +14,32 @@ enum class EndpointType {
 struct Endpoint {
     EndpointType type{EndpointType::TCP};
     std::string host_or_path{"127.0.0.1"};
-    uint16_t port{4331};
+    uint16_t port{3332};
+    std::string user;
+    std::string path;
 
     /**
-     * Parses URI strings into an Endpoint.
+     * Parses URI strings into an Endpoint conforming to BIP Stratum Local (Appendix A.0).
      * Supported formats:
-     *   "tcp://127.0.0.1:4331"      -> TCP 127.0.0.1:4331
-     *   "127.0.0.1:4331"            -> TCP 127.0.0.1:4331
-     *   "0.0.0.0:3333"              -> TCP 0.0.0.0:3333
-     *   ":4331"                     -> TCP default_host:4331
-     *   "unix:///tmp/mining.sock"   -> UNIX_SOCKET /tmp/mining.sock
-     *   "unix:/tmp/mining.sock"     -> UNIX_SOCKET /tmp/mining.sock
-     *   "/tmp/mining.sock"          -> UNIX_SOCKET /tmp/mining.sock (starts with /)
-     *   "./mining.sock"             -> UNIX_SOCKET ./mining.sock (starts with .)
+     *   "stratum-local://[user@]host[:port]"       -> TCP host:3332
+     *   "stratum-local+tcp://[user@]host[:port]"   -> TCP host:3332
+     *   "stratum-local+tls://[user@]host[:port]"   -> TCP host:4332
+     *   "stratum-local+mcast://group[:port]"       -> TCP host:3332
+     *   "stratum-local+ws://host[:port][/path]"    -> TCP host:80, path
+     *   "stratum-local+wss://host[:port][/path]"   -> TCP host:443, path
+     *   "stratum-local+unix:///path/to/socket"     -> UNIX_SOCKET /path/to/socket
+     *   "stratum-local+unix://@stratum-locald"     -> UNIX_SOCKET @stratum-locald
+     *   "tcp://127.0.0.1:3332"                     -> TCP 127.0.0.1:3332
+     *   "127.0.0.1:3332"                           -> TCP 127.0.0.1:3332
+     *   ":3332"                                    -> TCP default_host:3332
+     *   "unix:///tmp/mining.sock"                  -> UNIX_SOCKET /tmp/mining.sock
+     *   "unix:/tmp/mining.sock"                    -> UNIX_SOCKET /tmp/mining.sock
+     *   "/tmp/mining.sock"                         -> UNIX_SOCKET /tmp/mining.sock
+     *   "./mining.sock"                            -> UNIX_SOCKET ./mining.sock
      */
     static Endpoint parse(
         const std::string& uri,
-        uint16_t default_port = 4331,
+        uint16_t default_port = 3332,
         const std::string& default_host = "127.0.0.1");
 
     std::string to_string() const;

@@ -622,7 +622,7 @@ int main(int argc, char* argv[]) {
                      << " share_diff=" << stratum_local::format_difficulty(share_diff)
                      << stats_str);
 
-        return {stratum::capnp::ShareStatus::ACCEPTED, "valid-share", false, new_target_opt};
+        return {stratum::capnp::ShareStatus::ACCEPTED, "valid", false, new_target_opt};
     };
 
 
@@ -882,6 +882,10 @@ int main(int argc, char* argv[]) {
         };
 
         auto broadcast_job = [&](const std::vector<uint8_t>& job_bytes) {
+            if (job_bytes.size() > 16384) {
+                SL_LOG_ERROR("[BROADCAST ERROR] Refusing to broadcast MiningJob: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
+                return;
+            }
             for (auto& worker : workers) {
                 worker->server->queueBroadcast(job_bytes);
                 if (worker->executor && worker->executor->isLive()) {

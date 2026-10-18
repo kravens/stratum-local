@@ -386,7 +386,7 @@ kj::Promise<void> StratumTcpServer::handleSubmitShare(
         });
     }
 
-    ShareResult result{stratum::capnp::ShareStatus::ACCEPTED, "valid-share", false, std::nullopt};
+    ShareResult result{stratum::capnp::ShareStatus::ACCEPTED, "valid", false, std::nullopt};
     if (m_share_callback) {
         result = m_share_callback(share, session);
     }
@@ -424,6 +424,10 @@ kj::Promise<void> StratumTcpServer::handleSubmitShare(
 }
 
 void StratumTcpServer::setCurrentJob(std::vector<uint8_t> job_bytes) {
+    if (job_bytes.size() > MAX_MINING_JOB_SIZE) {
+        SL_LOG_ERROR("Refusing to set MiningJob: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
+        return;
+    }
     std::lock_guard<std::mutex> lock(m_mutex);
     m_current_job = std::move(job_bytes);
 }
@@ -434,6 +438,10 @@ std::vector<uint8_t> StratumTcpServer::getCurrentJob() const {
 }
 
 void StratumTcpServer::queueBroadcast(std::vector<uint8_t> job_bytes) {
+    if (job_bytes.size() > MAX_MINING_JOB_SIZE) {
+        SL_LOG_ERROR("Refusing to broadcast MiningJob: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
+        return;
+    }
     std::lock_guard<std::mutex> lock(m_mutex);
     m_current_job = job_bytes;
     m_pending_broadcasts.push_back(std::move(job_bytes));

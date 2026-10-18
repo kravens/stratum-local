@@ -15,6 +15,10 @@
 
 namespace stratum_local {
 
+// 4-byte big-endian framing constants (BIP Section 1.2, Appendix A.1, & Security Considerations)
+constexpr size_t MAX_FRAME_SIZE = 64 * 1024; // 64 KiB DoS bound
+constexpr size_t MAX_MINING_JOB_SIZE = 16 * 1024; // 16 KiB BIP bound (Section 1.2)
+
 // ==============================================================================
 // 1. LEB128 (7-Bit Continuation Varint) Encoding & Decoding
 // ==============================================================================

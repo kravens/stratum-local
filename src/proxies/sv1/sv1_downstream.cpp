@@ -83,7 +83,7 @@ kj::Promise<void> Sv1DownstreamGateway::connectUpstream() {
         })
         .then([this]() -> kj::Promise<void> {
             uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(m_len_buf));
-            if (length == 0 || length > 16 * 1024 * 1024 || length % sizeof(capnp::word) != 0) {
+            if (length == 0 || length > MAX_FRAME_SIZE || length % sizeof(capnp::word) != 0) {
                 return KJ_EXCEPTION(FAILED, "Invalid RegisterResponse frame length from upstream");
             }
 
@@ -135,7 +135,7 @@ kj::Promise<void> Sv1DownstreamGateway::upstreamReadLoop() {
 
     return readExact(*m_upstream_stream, m_len_buf, 4).then([this]() -> kj::Promise<void> {
         uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(m_len_buf));
-        if (length == 0 || length > 16 * 1024 * 1024 || length % sizeof(capnp::word) != 0) {
+        if (length == 0 || length > MAX_FRAME_SIZE || length % sizeof(capnp::word) != 0) {
             return KJ_EXCEPTION(FAILED, "Invalid frame length from upstream");
         }
 

@@ -142,12 +142,16 @@ kj::Promise<void> StratumWsServer::request(
             return acceptSession(kj::mv(ws), SessionType::JSON);
         }
 
-        if (url == "/ws/capnp") {
-            std::string selected_protocol = "stratum-local.capnp.v1";
+        if (url == "/ws/capnp" || url == "/ws") {
+            std::string selected_protocol = "stratum-local";
             KJ_IF_MAYBE(proto, subprotocol) {
                 std::string_view sv(proto->cStr(), proto->size());
-                if (sv.find("stratum-local.capnp.v1") == std::string_view::npos) {
-                    return response.sendError(400, "Bad Request: Sec-WebSocket-Protocol stratum-local.capnp.v1 required on /ws/capnp", *m_header_table);
+                if (sv.find("stratum-local.capnp.v1") != std::string_view::npos) {
+                    selected_protocol = "stratum-local.capnp.v1";
+                } else if (sv.find("stratum-local") != std::string_view::npos) {
+                    selected_protocol = "stratum-local";
+                } else {
+                    return response.sendError(400, "Bad Request: Sec-WebSocket-Protocol stratum-local required", *m_header_table);
                 }
             }
 
@@ -177,12 +181,18 @@ kj::Promise<void> StratumWsServer::request(
                     auto ws = response.acceptWebSocket(resp_headers);
                     return acceptSession(kj::mv(ws), SessionType::CAPNP);
                 }
+                if (sv.find("stratum-local") != std::string_view::npos) {
+                    kj::HttpHeaders resp_headers(*m_header_table);
+                    resp_headers.set(m_hdr_sec_websocket_protocol, "stratum-local");
+                    auto ws = response.acceptWebSocket(resp_headers);
+                    return acceptSession(kj::mv(ws), SessionType::CAPNP);
+                }
                 return response.sendError(400, "Bad Request: Unsupported Sec-WebSocket-Protocol", *m_header_table);
             }
 
-            // Default to binary Cap'n Proto when no subprotocol specified on root
+            // Default to canonical binary Cap'n Proto when no subprotocol specified on root
             kj::HttpHeaders resp_headers(*m_header_table);
-            resp_headers.set(m_hdr_sec_websocket_protocol, "stratum-local.capnp.v1");
+            resp_headers.set(m_hdr_sec_websocket_protocol, "stratum-local");
             auto ws = response.acceptWebSocket(resp_headers);
             return acceptSession(kj::mv(ws), SessionType::CAPNP);
         }
@@ -547,7 +557,7 @@ kj::Promise<void> StratumWsServer::handleSubmitShare(
     resp.setJobId(share.getJobId());
     resp.setStatus(accepted ? stratum::capnp::ShareStatus::ACCEPTED : stratum::capnp::ShareStatus::LOW_DIFFICULTY);
     resp.setBlockFound(block_found);
-    resp.setReason(accepted ? "valid-share" : "low-difficulty");
+    resp.setReason(accepted ? "valid" : "low-difficulty");
 
     auto flat = capnp::messageToFlatArray(msg);
     return ws.send(flat.asBytes()).attach(kj::mv(flat));
@@ -580,7 +590,7 @@ kj::Promise<void> StratumWsServer::handleSubmitShareJson(
     resp.setJobId(share.getJobId());
     resp.setStatus(accepted ? stratum::capnp::ShareStatus::ACCEPTED : stratum::capnp::ShareStatus::LOW_DIFFICULTY);
     resp.setBlockFound(block_found);
-    resp.setReason(accepted ? "valid-share" : "low-difficulty");
+    resp.setReason(accepted ? "valid" : "low-difficulty");
 
     kj::String base_json = m_json_transcoder.encodeMessage(root.asReader());
     std::string enriched_json = m_meta_enricher.enrichShareResponseJson(
@@ -594,6 +604,10 @@ kj::Promise<void> StratumWsServer::handleSubmitShareJson(
 }
 
 void StratumWsServer::setCurrentJob(std::vector<uint8_t> job_bytes) {
+    if (job_bytes.size() > 16384) {
+        SL_LOG_ERROR("Refusing to set MiningJob over WebSocket: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
+        return;
+    }
     std::lock_guard<std::mutex> lock(m_mutex);
     m_current_job = job_bytes;
 
@@ -632,6 +646,10 @@ std::string StratumWsServer::getCurrentJobJson() const {
 }
 
 void StratumWsServer::queueBroadcast(std::vector<uint8_t> job_bytes) {
+    if (job_bytes.size() > 16384) {
+        SL_LOG_ERROR("Refusing to broadcast MiningJob over WebSocket: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
+        return;
+    }
     std::lock_guard<std::mutex> lock(m_mutex);
     m_current_job = job_bytes;
     m_pending_broadcasts.push_back(job_bytes);

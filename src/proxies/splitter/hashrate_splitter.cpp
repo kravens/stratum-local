@@ -142,7 +142,7 @@ kj::Promise<void> HashrateSplitter::connectUpstream(size_t idx) {
         .then([this, idx]() -> kj::Promise<void> {
             auto& u = *m_upstreams[idx];
             uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(u.len_buf));
-            if (length == 0 || length > 16 * 1024 * 1024 || length % sizeof(capnp::word) != 0) {
+            if (length == 0 || length > MAX_FRAME_SIZE || length % sizeof(capnp::word) != 0) {
                 return KJ_EXCEPTION(FAILED, "Invalid frame length from upstream");
             }
 
@@ -195,7 +195,7 @@ kj::Promise<void> HashrateSplitter::upstreamReadLoop(size_t idx) {
     return readExact(*u.stream, u.len_buf, 4).then([this, idx]() -> kj::Promise<void> {
         auto& u = *m_upstreams[idx];
         uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(u.len_buf));
-        if (length == 0 || length > 16 * 1024 * 1024 || length % sizeof(capnp::word) != 0) {
+        if (length == 0 || length > MAX_FRAME_SIZE || length % sizeof(capnp::word) != 0) {
             return KJ_EXCEPTION(FAILED, "Invalid frame length from upstream");
         }
 
@@ -215,6 +215,10 @@ void HashrateSplitter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessage
     auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
 
     if (msg.isMiningJob()) {
+        if (raw_bytes.size() > MAX_MINING_JOB_SIZE) {
+            SL_LOG_ERROR("[SPLITTER] Refusing to forward MiningJob: payload exceeds 16 KiB ceiling (" << raw_bytes.size() << " bytes)");
+            return;
+        }
         auto& u = *m_upstreams[idx];
         // Cache serialized job bytes directly from incoming frame
         u.current_job.assign(raw_bytes.begin(), raw_bytes.end());

@@ -102,7 +102,7 @@ kj::Promise<void> StratumPool::connectUpstream() {
         })
         .then([this]() -> kj::Promise<void> {
             uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(m_len_buf));
-            if (length == 0 || length > 16 * 1024 * 1024 || length % sizeof(capnp::word) != 0) {
+            if (length == 0 || length > MAX_FRAME_SIZE || length % sizeof(capnp::word) != 0) {
                 return KJ_EXCEPTION(FAILED, "Invalid frame length from upstream");
             }
 
@@ -153,7 +153,7 @@ kj::Promise<void> StratumPool::upstreamReadLoop() {
 
     return readExact(*m_upstream_stream, m_len_buf, 4).then([this]() -> kj::Promise<void> {
         uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(m_len_buf));
-        if (length == 0 || length > 16 * 1024 * 1024 || length % sizeof(capnp::word) != 0) {
+        if (length == 0 || length > MAX_FRAME_SIZE || length % sizeof(capnp::word) != 0) {
             return KJ_EXCEPTION(FAILED, "Invalid frame length from upstream");
         }
 
@@ -227,12 +227,24 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
     out_job.setTotalSats(base_job.getTotalSats());
     out_job.setUnallocatedSats(0); // Fully allocated on-chain by pool
     out_job.setTxCount(base_job.getTxCount());
-    out_job.setCoinbaseWeightBudget(base_job.getCoinbaseWeightBudget());
+
+    // Deduct weight consumed by pool-injected outputs from coinbaseWeightBudget (BIP Section 2.6)
+    size_t added_bytes = synthetic_vouts.size() > base_vouts.size() ? (synthetic_vouts.size() - base_vouts.size()) : 0;
+    uint32_t consumed_wu = static_cast<uint32_t>(added_bytes * 4);
+    uint32_t base_budget = base_job.getCoinbaseWeightBudget();
+    uint32_t downstream_budget = (base_budget > consumed_wu) ? (base_budget - consumed_wu) : 0;
+    out_job.setCoinbaseWeightBudget(downstream_budget);
+
     out_job.setTemplateVoutCount(synthetic_vout_count);
     out_job.setGraffitiBudget(base_job.getGraffitiBudget());
 
     auto words = capnp::messageToFlatArray(out_msg);
     auto bytes = words.asBytes();
+
+    if (bytes.size() > MAX_MINING_JOB_SIZE) {
+        SL_LOG_ERROR("[POOL] Refusing to broadcast PPLNS job: payload exceeds 16 KiB ceiling (" << bytes.size() << " bytes)");
+        return;
+    }
 
     {
         std::lock_guard<std::mutex> lock(m_template_mutex);

@@ -232,6 +232,132 @@ void test_coinbase_weight_calculation() {
     std::cout << "  [PASS] BIP 141 coinbase weight calculations and additions budget verified." << std::endl;
 }
 
+void test_bip_canonical_vectors() {
+    std::cout << "[TEST] BIP Canonical Test Vectors (Section 8.1 & 8.2)..." << std::endl;
+
+    // --- Inputs from Test Vector 2 (RegisterResponse) & Test Vector 3 (MiningJob) ---
+    uint32_t coinbase_version = 2;
+    std::vector<uint8_t> script_sig_head = from_hex("0320a107"); // BIP 34 height 840000 push
+    uint32_t worker_nonce = 0x04030201;                          // 01 02 03 04 LE
+    std::vector<uint8_t> script_sig_tail;                        // empty
+    uint32_t coinbase_sequence = 0xFFFFFFFF;
+    uint32_t coinbase_lock_time = 0;
+
+    std::vector<uint8_t> template_vouts = from_hex(
+        "0000000000000000266a24aa21a9ed0000000000000000000000000000000000000000000000000000000000000000"
+    );
+    uint16_t template_vout_count = 1;
+
+    std::vector<std::array<uint8_t, 32>> merkle_path(2);
+    auto branch0 = from_hex("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    auto branch1 = from_hex("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    std::memcpy(merkle_path[0].data(), branch0.data(), 32);
+    std::memcpy(merkle_path[1].data(), branch1.data(), 32);
+
+    uint32_t version = 0x20002000;
+    auto prev_hash_vec = from_hex("ab948491071265ad552351d0ad625745668da54b017201000000000000000000");
+    std::array<uint8_t, 32> prev_hash;
+    std::memcpy(prev_hash.data(), prev_hash_vec.data(), 32);
+
+    uint32_t ntime = 1700000010; // 0x6553f10a -> 0af15365 LE
+    uint32_t nbits = 0x17058a97;
+
+    // =========================================================================
+    // 8.1 Delegated Mode Derivation (TV2 + TV3 + TV4, Empty graffiti and minerVouts)
+    // =========================================================================
+    {
+        std::vector<uint8_t> graffiti;
+        std::vector<uint8_t> miner_vouts;
+        uint16_t miner_vout_count = 0;
+        uint32_t nonce = 0x12345678;
+
+        auto legacy_cb = assemble_legacy_coinbase(
+            coinbase_version, script_sig_head, worker_nonce, graffiti, script_sig_tail,
+            miner_vouts, miner_vout_count, template_vouts, template_vout_count,
+            coinbase_sequence, coinbase_lock_time
+        );
+        assert(legacy_cb.size() == 106);
+
+        std::string expected_cb_hex =
+            "0200000001000000000000000000000000000000000000000000000000000000"
+            "0000000000ffffffff080320a10701020304ffffffff01000000000000000026"
+            "6a24aa21a9ed0000000000000000000000000000000000000000000000000000"
+            "00000000000000000000";
+        assert(to_hex(legacy_cb) == expected_cb_hex);
+
+        // Leaf 0 = SHA256d(legacy_cb)
+        auto leaf0 = sha256d(legacy_cb);
+        assert(to_hex(leaf0) == "c880f0e5dac68f0f73e15c2b5c3842b7edd799e9dd5cea17aace2872f2b14a2e");
+
+        // Merkle root fold
+        auto root = fold_merkle_root(leaf0, merkle_path);
+        assert(to_hex(root) == "5dc283d28b1c551aab77e670c9efdc1bb6453c9bb57d2275d35d9f24e400f1d1");
+
+        // Candidate 80-byte header
+        auto header = assemble_block_header(version, prev_hash, root, ntime, nbits, nonce);
+        std::string expected_header_hex =
+            "00200020ab948491071265ad552351d0ad625745668da54b0172010000000000"
+            "000000005dc283d28b1c551aab77e670c9efdc1bb6453c9bb57d2275d35d9f24"
+            "e400f1d10af15365978a051778563412";
+        assert(to_hex(header) == expected_header_hex);
+
+        // Header PoW Hash
+        auto pow_hash = sha256d(header);
+        assert(to_hex(pow_hash) == "7b1e9f0808487d46e91b69162c478d22256f9ab3db6bb3eb23e65f401410baff");
+
+        std::cout << "  [PASS] Section 8.1 Delegated Mode Derivation verified exactly." << std::endl;
+    }
+
+    // =========================================================================
+    // 8.2 Autonomous / Solo Mode Derivation (TV2 + TV3 + TV5, With minerVouts & graffiti)
+    // =========================================================================
+    {
+        std::vector<uint8_t> graffiti = {'a', 'x', 'e', '0', '1'};
+        std::vector<uint8_t> miner_vouts = from_hex(
+            "a04f9b15000000001976a914111111111111111111111111111111111111111188ac"
+        );
+        uint16_t miner_vout_count = 1;
+        uint32_t nonce = 0x12345679;
+
+        auto legacy_cb = assemble_legacy_coinbase(
+            coinbase_version, script_sig_head, worker_nonce, graffiti, script_sig_tail,
+            miner_vouts, miner_vout_count, template_vouts, template_vout_count,
+            coinbase_sequence, coinbase_lock_time
+        );
+        assert(legacy_cb.size() == 145);
+
+        std::string expected_cb_hex =
+            "0200000001000000000000000000000000000000000000000000000000000000"
+            "0000000000ffffffff0d0320a107010203046178653031ffffffff02a04f9b15"
+            "000000001976a914111111111111111111111111111111111111111188ac0000"
+            "000000000000266a24aa21a9ed00000000000000000000000000000000000000"
+            "0000000000000000000000000000000000";
+        assert(to_hex(legacy_cb) == expected_cb_hex);
+
+        // Leaf 0 = SHA256d(legacy_cb)
+        auto leaf0 = sha256d(legacy_cb);
+        assert(to_hex(leaf0) == "d2a6b6f614c578d9a142949a8a3c259c82325dcb03fba7f992bef21378156bf7");
+
+        // Merkle root fold
+        auto root = fold_merkle_root(leaf0, merkle_path);
+        assert(to_hex(root) == "9abbeb3486f4d07fe1983c0587ce2a70d7902ecf6daca5bed2c732406f19062d");
+
+        // Candidate 80-byte header
+        auto header = assemble_block_header(version, prev_hash, root, ntime, nbits, nonce);
+        std::string expected_header_hex =
+            "00200020ab948491071265ad552351d0ad625745668da54b0172010000000000"
+            "000000009abbeb3486f4d07fe1983c0587ce2a70d7902ecf6daca5bed2c73240"
+            "6f19062d0af15365978a051779563412";
+        assert(to_hex(header) == expected_header_hex);
+
+        // Header PoW Hash
+        auto pow_hash = sha256d(header);
+        assert(to_hex(pow_hash) == "9f46036e87c7f63138cb261a051130464a6627b2c0e81a5dadf127f59751a9de");
+
+        std::cout << "  [PASS] Section 8.2 Autonomous / Solo Mode Derivation verified exactly." << std::endl;
+    }
+}
+
 int main() {
     std::cout << "==========================================" << std::endl;
     std::cout << " Running Coinbase & Consensus Unit Tests  " << std::endl;
@@ -243,6 +369,7 @@ int main() {
     test_payout_script_key();
     test_lru_cache();
     test_coinbase_weight_calculation();
+    test_bip_canonical_vectors();
 
     std::cout << "\nALL COINBASE & CONSENSUS TESTS PASSED! 🚀" << std::endl;
     return 0;

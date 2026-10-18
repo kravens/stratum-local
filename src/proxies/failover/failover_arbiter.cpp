@@ -122,7 +122,7 @@ kj::Promise<void> FailoverArbiter::connectUpstream(size_t idx) {
         .then([this, idx]() -> kj::Promise<void> {
             auto& u = *m_upstreams[idx];
             uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(u.len_buf));
-            if (length == 0 || length > 16 * 1024 * 1024 || length % sizeof(capnp::word) != 0) {
+            if (length == 0 || length > MAX_FRAME_SIZE || length % sizeof(capnp::word) != 0) {
                 return KJ_EXCEPTION(FAILED, "Invalid frame length from upstream");
             }
 
@@ -174,7 +174,7 @@ kj::Promise<void> FailoverArbiter::upstreamReadLoop(size_t idx) {
     return readExact(*u.stream, u.len_buf, 4).then([this, idx]() -> kj::Promise<void> {
         auto& u = *m_upstreams[idx];
         uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(u.len_buf));
-        if (length == 0 || length > 16 * 1024 * 1024 || length % sizeof(capnp::word) != 0) {
+        if (length == 0 || length > MAX_FRAME_SIZE || length % sizeof(capnp::word) != 0) {
             return KJ_EXCEPTION(FAILED, "Invalid frame length from upstream");
         }
 
@@ -272,6 +272,10 @@ void FailoverArbiter::broadcastJob(size_t idx, const UpstreamState::CachedJob& j
 
     auto words = capnp::messageToFlatArray(out_msg);
     auto bytes = words.asBytes();
+    if (bytes.size() > MAX_MINING_JOB_SIZE) {
+        SL_LOG_ERROR("[FAILOVER] Refusing to broadcast MiningJob: payload exceeds 16 KiB ceiling (" << bytes.size() << " bytes)");
+        return;
+    }
     std::vector<uint8_t> out_bytes(bytes.begin(), bytes.end());
 
     m_downstream_server->setCurrentJob(out_bytes);

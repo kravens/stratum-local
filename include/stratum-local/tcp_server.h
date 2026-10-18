@@ -20,9 +20,6 @@
 
 namespace stratum_local {
 
-// 4-byte big-endian framing constants (BIP Section 9.1 & 11)
-constexpr size_t MAX_FRAME_SIZE = 64 * 1024; // 64 KiB DoS bound
-
 // Creates an SO_REUSEPORT listening socket wrapped in a KJ ConnectionReceiver
 kj::Own<kj::ConnectionReceiver> create_reuseport_listener(
     kj::LowLevelAsyncIoProvider& low_level,
@@ -88,7 +85,7 @@ public:
     // Share submission callback
     struct ShareResult {
         stratum::capnp::ShareStatus status{stratum::capnp::ShareStatus::ACCEPTED};
-        std::string reason{"valid-share"};
+        std::string reason{"valid"};
         bool block_found{false};
         std::optional<std::array<uint8_t, 32>> new_target{std::nullopt};
     };
