@@ -118,10 +118,8 @@ public:
 
     // Share submission callback
     using ShareCallback = std::function<WsShareResult(const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<WsClientSession> session)>;
-    using LegacyShareCallback = std::function<bool(const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<WsClientSession> session)>;
 
     void setShareCallback(ShareCallback cb) { m_share_callback = std::move(cb); }
-    void setLegacyShareCallback(LegacyShareCallback cb) { m_legacy_share_callback = std::move(cb); }
 
     // Diagnostic queries
     size_t activeClientCount() const;
@@ -155,7 +153,6 @@ private:
     std::vector<std::vector<uint8_t>> m_pending_broadcasts;
     std::vector<std::string> m_pending_json_broadcasts;
     ShareCallback m_share_callback;
-    LegacyShareCallback m_legacy_share_callback;
     StatsProvider m_stats_provider;
 
     JsonTranscoder m_json_transcoder;

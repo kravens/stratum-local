@@ -207,11 +207,10 @@ void test_websocket_subprotocol_negotiation() {
         assert(resp.find("Sec-WebSocket-Protocol: stratum-local\r\n") != std::string::npos);
     }
 
-    // 2. Backward compatibility with stratum-local.capnp.v1 on /ws
+    // 2. Reject non-canonical subprotocol (e.g. stratum-local.capnp.v1) on /ws
     {
         auto [code, resp] = do_handshake("/ws", "stratum-local.capnp.v1");
-        assert(code == 101);
-        assert(resp.find("Sec-WebSocket-Protocol: stratum-local.capnp.v1\r\n") != std::string::npos);
+        assert(code == 400);
     }
 
     // 3. /ws/json with NO subprotocol -> MUST succeed with 101

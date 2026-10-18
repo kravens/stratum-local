@@ -108,6 +108,32 @@ bool StratumWsServer::isOriginAllowed(kj::StringPtr origin_ptr, const std::vecto
     return false;
 }
 
+namespace {
+
+bool has_subprotocol_token(std::string_view header_val, std::string_view target_token) {
+    size_t start = 0;
+    while (start < header_val.size()) {
+        size_t comma = header_val.find(',', start);
+        std::string_view token = (comma == std::string_view::npos)
+            ? header_val.substr(start)
+            : header_val.substr(start, comma - start);
+        while (!token.empty() && std::isspace(static_cast<unsigned char>(token.front()))) {
+            token.remove_prefix(1);
+        }
+        while (!token.empty() && std::isspace(static_cast<unsigned char>(token.back()))) {
+            token.remove_suffix(1);
+        }
+        if (token == target_token) {
+            return true;
+        }
+        if (comma == std::string_view::npos) break;
+        start = comma + 1;
+    }
+    return false;
+}
+
+} // anonymous namespace
+
 kj::Promise<void> StratumWsServer::request(
     kj::HttpMethod method,
     kj::StringPtr url,
@@ -143,21 +169,16 @@ kj::Promise<void> StratumWsServer::request(
         }
 
         if (url == "/ws/capnp" || url == "/ws") {
-            // Canonical BIP Appendix A.4 subprotocol is "stratum-local"
-            std::string selected_protocol = "stratum-local";
+            // Canonical BIP Appendix A.4 subprotocol is strictly "stratum-local"
             KJ_IF_MAYBE(proto, subprotocol) {
                 std::string_view sv(proto->cStr(), proto->size());
-                if (sv.find("stratum-local.capnp.v1") != std::string_view::npos) {
-                    selected_protocol = "stratum-local.capnp.v1";
-                } else if (sv.find("stratum-local") != std::string_view::npos) {
-                    selected_protocol = "stratum-local";
-                } else {
+                if (!has_subprotocol_token(sv, "stratum-local")) {
                     return response.sendError(400, "Bad Request: Sec-WebSocket-Protocol stratum-local required", *m_header_table);
                 }
             }
 
             kj::HttpHeaders resp_headers(*m_header_table);
-            resp_headers.set(m_hdr_sec_websocket_protocol, selected_protocol);
+            resp_headers.set(m_hdr_sec_websocket_protocol, "stratum-local");
             auto ws = response.acceptWebSocket(resp_headers);
             return acceptSession(kj::mv(ws), SessionType::CAPNP);
         }
@@ -165,7 +186,7 @@ kj::Promise<void> StratumWsServer::request(
         if (url == "/" || url == "") {
             KJ_IF_MAYBE(proto, subprotocol) {
                 std::string_view sv(proto->cStr(), proto->size());
-                if (sv.find("json") != std::string_view::npos) {
+                if (has_subprotocol_token(sv, "stratum-local-json") || has_subprotocol_token(sv, "json") || has_subprotocol_token(sv, "stratum-local.json.v1")) {
                     KJ_IF_MAYBE(orig, origin) {
                         if (!isOriginAllowed(*orig, m_allowed_origins)) {
                             return response.sendError(403, "Forbidden: CSWSH protection rejected Origin", *m_header_table);
@@ -176,15 +197,9 @@ kj::Promise<void> StratumWsServer::request(
                     auto ws = response.acceptWebSocket(resp_headers);
                     return acceptSession(kj::mv(ws), SessionType::JSON);
                 }
-                if (sv.find("stratum-local") != std::string_view::npos) {
+                if (has_subprotocol_token(sv, "stratum-local")) {
                     kj::HttpHeaders resp_headers(*m_header_table);
                     resp_headers.set(m_hdr_sec_websocket_protocol, "stratum-local");
-                    auto ws = response.acceptWebSocket(resp_headers);
-                    return acceptSession(kj::mv(ws), SessionType::CAPNP);
-                }
-                if (sv.find("stratum-local.capnp.v1") != std::string_view::npos) {
-                    kj::HttpHeaders resp_headers(*m_header_table);
-                    resp_headers.set(m_hdr_sec_websocket_protocol, "stratum-local.capnp.v1");
                     auto ws = response.acceptWebSocket(resp_headers);
                     return acceptSession(kj::mv(ws), SessionType::CAPNP);
                 }
@@ -545,9 +560,6 @@ kj::Promise<void> StratumWsServer::handleSubmitShare(
         auto res = m_share_callback(share, session);
         accepted = (res.status == stratum::capnp::ShareStatus::ACCEPTED);
         block_found = res.block_found;
-    } else if (m_legacy_share_callback) {
-        accepted = m_legacy_share_callback(share, session);
-        block_found = accepted;
     }
 
     capnp::MallocMessageBuilder msg;
@@ -578,9 +590,6 @@ kj::Promise<void> StratumWsServer::handleSubmitShareJson(
         accepted = (res.status == stratum::capnp::ShareStatus::ACCEPTED);
         block_found = res.block_found;
         share_hash_rpc = res.share_hash_rpc;
-    } else if (m_legacy_share_callback) {
-        accepted = m_legacy_share_callback(share, session);
-        block_found = accepted;
     }
 
     capnp::MallocMessageBuilder msg;

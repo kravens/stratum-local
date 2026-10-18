@@ -5,7 +5,7 @@ Test 01: Solo Mining Regtest Verification for Stratum Local
 1. Starts Bitcoin Core in regtest mode with native IPC socket bound (-ipcbind=unix:.../mining.sock).
 2. Initializes chain with 101 mature blocks.
 3. Starts stratum-locald daemon connected to Bitcoin Core over IPC.
-4. Simulated miner connects over Direct Framed TCP (127.0.0.1:13332), negotiates stratum-local.capnp.v1.
+4. Simulated miner connects over Direct Framed TCP (127.0.0.1:13332).
 5. Miner receives initial candidate MiningJob block template.
 6. Miner submits a proof-of-work share.
 7. stratum-locald ingests share, verifies, and routes solution to Bitcoin Core via submitSolution().
