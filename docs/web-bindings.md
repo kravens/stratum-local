@@ -104,7 +104,7 @@ Because WebSockets bypass browser Same-Origin Policy, daemons implementing `/ws/
 
 ## 6. JSON Companion Test Vectors (Informative)
 
-This section provides canonical JSON representations and annotated downstream `_meta` payloads corresponding to the binary test vectors in [`test-vectors.md`](test-vectors.md).
+This section provides canonical JSON representations and annotated downstream `_meta` payloads corresponding to the binary test vectors in [`test-vectors.md`](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local/test-vectors.md).
 
 ### 6.1 MiningJob JSON (Corresponds to Binary Test Vector 3)
 

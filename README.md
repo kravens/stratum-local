@@ -2,7 +2,7 @@
 
 > **Binary Mining Protocol for Local Networks with Cap'n Proto Serialization & Consensus Pre-Validation**
 
-`stratum-local` is the reference implementation and companion daemon suite for the **Stratum Local** mining protocol specified in [BIP: Stratum Local](file:///home/mutatrum/workspace-mut/bips/bip-stratum-local.md).
+`stratum-local` is the reference implementation and companion daemon suite for the **Stratum Local** mining protocol specified in [BIP: Stratum Local](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md).
 
 It bridges Bitcoin Core v32+ (and v31.1) multiprocess Cap'n Proto IPC (`interfaces::Mining` via `mining.capnp`) to autonomous local miners (such as the Bitaxe, ESP32 microcontrollers, and ASIC control boards) using a lightweight, zero-allocation binary wire protocol.
 
@@ -90,13 +90,13 @@ python3 tests/regtest/01_solo_mining_regtest.py
 
 ## Documentation & Specification
 
-* **Protocol Specification:** [bip-stratum-local.md](file:///home/mutatrum/workspace-mut/bips/bip-stratum-local.md)
+* **Protocol Specification:** [bip-stratum-local.md](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md)
 * **Proxy Suite Guide:** [src/proxies/README.md](src/proxies/README.md)
 * **Stratum V1 Proxy:** [src/proxies/sv1/README.md](src/proxies/sv1/README.md)
 * **WebSocket Proxy:** [src/proxies/ws/README.md](src/proxies/ws/README.md)
 * **Failover Arbiter:** [src/proxies/failover/README.md](src/proxies/failover/README.md)
 * **Hashrate Splitter:** [src/proxies/splitter/README.md](src/proxies/splitter/README.md)
-* **Upstream Bitcoin Core IPC:** [interfaces::Mining](file:///home/mutatrum/workspace-mut/bitcoin/src/ipc/capnp/mining.capnp)
+* **Upstream Bitcoin Core IPC:** [interfaces::Mining](https://github.com/bitcoin/bitcoin/blob/master/src/ipc/capnp/mining.capnp)
 
 ---
 

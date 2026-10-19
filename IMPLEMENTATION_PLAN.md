@@ -1,8 +1,8 @@
 # Stratum-Local Reference Implementation Plan (`stratum-locald`)
 
 > **Component:** `stratum-locald` (Stratum-Local Companion Daemon)  
-> **Target Specification:** [BIP: Stratum-Local (`bip-stratum-local.md`)](file:///home/mutatrum/workspace-mut/bips/bip-stratum-local.md)  
-> **Schema:** [`proto/stratum.capnp`](file:///home/mutatrum/workspace-mut/stratum-local/proto/stratum.capnp)  
+> **Target Specification:** [BIP: Stratum-Local (`bip-stratum-local.md`)](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md)  
+> **Schema:** [`proto/stratum.capnp`](proto/stratum.capnp)  
 > **Architecture:** Modern C++20, Kenton Varda's Cap'n Proto & KJ Async I/O, RFC 6455 WebSockets  
 > **Primary Upstream:** Bitcoin Core v32+ multiprocess IPC (`interfaces::Mining` via `mining.capnp`)  
 > **Primary Downstream:** Bitaxe / ESP32 microcontrollers, local proxies, and sovereign home miners  

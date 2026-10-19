@@ -51,7 +51,7 @@ stratum-splitter [options]
   - Weighted format: `weight:<val>=<uri>` (e.g. `weight:70=tcp://127.0.0.1:3332`)
   - Tag-based format: `tag:<name>=<uri>` (e.g. `tag:solo=tcp://127.0.0.1:3332`)
   - Simple URI format: `<uri>` (defaults to weight 1.0)
-- `-l, --listen <uri>`: Downstream miner listening endpoint (default: `tcp://0.0.0.0:4330`).
+- `-l, --listen <uri>`: Downstream miner listening endpoint (default: `tcp://0.0.0.0:3332`).
 - `--log-level <level>`: Logging verbosity (`DEBUG`, `INFO`, `WARN`, `ERROR`, default: `INFO`).
 - `-h, --help`: Display help and options.
 

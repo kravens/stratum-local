@@ -1,6 +1,6 @@
 # Engineering Assignment: Inconclusive IPC Handling in `stratum-locald`
 
-**Target Repository:** `/home/mutatrum/workspace-mut/stratum-local`  
+**Target Repository:** `stratum-local`  
 **Focus Area:** Bitcoin Core IPC Consensus Verification & Solution Submission  
 **Priority:** High (Consensus Critical)  
 

@@ -47,7 +47,7 @@ stratum-failover [options]
 
 ### Options:
 - `-u, --upstream <uri>`: Upstream endpoint (can be specified multiple times in priority order).
-- `-l, --listen <uri>`: Downstream miner listening endpoint (default: `tcp://0.0.0.0:4330`).
+- `-l, --listen <uri>`: Downstream miner listening endpoint (default: `tcp://0.0.0.0:3332`).
 - `-p, --policy <policy>`: Arbitration policy: `hot`, `cold`, `race-to-tip`, or `highest-reward` (default: `hot`).
 - `--log-level <level>`: Logging verbosity (`DEBUG`, `INFO`, `WARN`, `ERROR`, default: `INFO`).
 - `-h, --help`: Display help and options.

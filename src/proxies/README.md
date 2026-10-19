@@ -1,6 +1,6 @@
 # Stratum Local Companion Proxies
 
-This directory contains the modular proxy and gateway components for the **Stratum Local** mining architecture specified in [BIP: Stratum Local](file:///home/mutatrum/workspace-mut/bips/bip-stratum-local.md).
+This directory contains the modular proxy and gateway components for the **Stratum Local** mining architecture specified in [BIP: Stratum Local](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md).
 
 Each proxy is cleanly decoupled, independently buildable, and focused on a single responsibility. Because every component uses the canonical `StratumMessage` schema and framing, proxies can be chained seamlessly across complex mining network topologies without translation loss.
 
