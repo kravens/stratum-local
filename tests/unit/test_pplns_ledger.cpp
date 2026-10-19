@@ -136,14 +136,14 @@ void test_pplns_template_vout_synthesis() {
     auto synthetic_vouts = ledger.buildTemplateVouts(block_reward_sats, base_vouts, 1, out_vout_count);
 
     // Expected outputs:
-    // 1. SegWit commitment (0 sats)
-    // 2. Miner payout (98% of 3.125 BTC = 306,250,000 sats)
-    // 3. Pool fee (2% of 3.125 BTC = 6,250,000 sats)
+    // 1. Miner payout (98% of 3.125 BTC = 306,250,000 sats)
+    // 2. Pool fee (2% of 3.125 BTC = 6,250,000 sats)
+    // 3. SegWit commitment (0 sats, placed last by convention)
     assert(out_vout_count == 3);
-    assert(!synthetic_vouts.empty());
+    assert(synthetic_vouts.size() >= base_len);
 
-    // Verify SegWit commitment is preserved at start
-    assert(std::memcmp(synthetic_vouts.data(), base_vouts.data(), base_len) == 0);
+    // Verify SegWit commitment is preserved at end
+    assert(std::memcmp(synthetic_vouts.data() + synthetic_vouts.size() - base_len, base_vouts.data(), base_len) == 0);
 
     std::cout << "  [PASS] Synthesized " << out_vout_count << " templateVouts with preserved SegWit commitment!" << std::endl;
 }

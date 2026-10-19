@@ -165,7 +165,19 @@ std::vector<uint8_t> PplnsLedger::buildTemplateVouts(
     std::vector<uint8_t> out_vouts;
     out_vout_count = 0;
 
-    // 1. Scan and preserve mandatory consensus outputs from base_template_vouts (e.g. SegWit commitment)
+    // 1. Compute PPLNS payouts for the total block reward (placed first)
+    auto payouts = computePayouts(total_sats);
+    for (const auto& p : payouts) {
+        uint8_t out_buf[MAX_COINBASE_OUTPUT_LEN];
+        size_t written = build_coinbase_output(
+            out_buf, sizeof(out_buf), p.amount_sats, p.script_pubkey.data(), p.script_pubkey.size());
+        if (written > 0) {
+            out_vouts.insert(out_vouts.end(), out_buf, out_buf + written);
+            out_vout_count++;
+        }
+    }
+
+    // 2. Scan and preserve mandatory consensus outputs from base_template_vouts last (e.g. SegWit OP_RETURN commitment)
     size_t offset = 0;
     for (uint16_t i = 0; i < base_vout_count && offset + 9 <= base_template_vouts.size(); ++i) {
         uint64_t n_val = 0;
@@ -196,7 +208,7 @@ std::vector<uint8_t> PplnsLedger::buildTemplateVouts(
                                     script_ptr[4] == 0xa9 && script_ptr[5] == 0xed);
 
         if (is_segwit_commitment) {
-            // Re-encode verbatim
+            // Re-encode verbatim at the end
             uint8_t out_buf[MAX_COINBASE_OUTPUT_LEN];
             size_t written = build_coinbase_output(out_buf, sizeof(out_buf), n_val, script_ptr, script_len);
             if (written > 0) {
@@ -206,18 +218,6 @@ std::vector<uint8_t> PplnsLedger::buildTemplateVouts(
         }
 
         offset += script_len;
-    }
-
-    // 2. Compute PPLNS payouts for the total block reward
-    auto payouts = computePayouts(total_sats);
-    for (const auto& p : payouts) {
-        uint8_t out_buf[MAX_COINBASE_OUTPUT_LEN];
-        size_t written = build_coinbase_output(
-            out_buf, sizeof(out_buf), p.amount_sats, p.script_pubkey.data(), p.script_pubkey.size());
-        if (written > 0) {
-            out_vouts.insert(out_vouts.end(), out_buf, out_buf + written);
-            out_vout_count++;
-        }
     }
 
     return out_vouts;

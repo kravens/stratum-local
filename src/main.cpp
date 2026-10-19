@@ -870,10 +870,13 @@ int main(int argc, char* argv[]) {
                     ? job.total_reward_sats
                     : static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0);
                 if (stratum_local::calculate_server_payouts(total_sats, config.payouts, plan, err)) {
+                    std::vector<uint8_t> combined_vouts;
                     for (const auto& txout : plan.server_txouts) {
-                        job.template_vouts.insert(job.template_vouts.end(), txout.begin(), txout.end());
-                        job.template_vout_count++;
+                        combined_vouts.insert(combined_vouts.end(), txout.begin(), txout.end());
                     }
+                    combined_vouts.insert(combined_vouts.end(), job.template_vouts.begin(), job.template_vouts.end());
+                    job.template_vouts = std::move(combined_vouts);
+                    job.template_vout_count += static_cast<uint16_t>(plan.server_txouts.size());
                     job.block_reward_remaining = static_cast<int64_t>(plan.miner_remaining_sats);
                 } else {
                     SL_LOG_ERROR("[PAYOUT ERROR] " << err);
