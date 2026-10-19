@@ -105,4 +105,15 @@ bool calculate_server_payouts(
  */
 bool load_server_config(int argc, char* argv[], ServerConfig& config, std::string& err_msg);
 
+struct MiningJobData;
+
+/**
+ * Applies server-configured graffiti and payout rules to a MiningJobData template,
+ * prepending server payout outputs before required consensus outputs (OP_RETURN)
+ * and updating unallocated_sats, block_reward_remaining, graffiti_budget, and coinbase_weight_budget.
+ */
+void apply_server_policy(const ServerConfig& config, MiningJobData& job);
+
 } // namespace stratum_local
+
+

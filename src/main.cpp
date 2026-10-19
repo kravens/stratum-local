@@ -856,32 +856,7 @@ int main(int argc, char* argv[]) {
         auto last_watchdog = std::chrono::steady_clock::now();
 
         auto apply_server_policy = [&](stratum_local::MiningJobData& job) {
-            if (!config.graffiti.empty()) {
-                job.script_sig_head.insert(
-                    job.script_sig_head.end(),
-                    config.graffiti.begin(),
-                    config.graffiti.end()
-                );
-            }
-            if (!config.payouts.empty()) {
-                stratum_local::ServerPayoutPlan plan;
-                std::string err;
-                uint64_t total_sats = job.total_reward_sats > 0
-                    ? job.total_reward_sats
-                    : static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0);
-                if (stratum_local::calculate_server_payouts(total_sats, config.payouts, plan, err)) {
-                    std::vector<uint8_t> combined_vouts;
-                    for (const auto& txout : plan.server_txouts) {
-                        combined_vouts.insert(combined_vouts.end(), txout.begin(), txout.end());
-                    }
-                    combined_vouts.insert(combined_vouts.end(), job.template_vouts.begin(), job.template_vouts.end());
-                    job.template_vouts = std::move(combined_vouts);
-                    job.template_vout_count += static_cast<uint16_t>(plan.server_txouts.size());
-                    job.block_reward_remaining = static_cast<int64_t>(plan.miner_remaining_sats);
-                } else {
-                    SL_LOG_ERROR("[PAYOUT ERROR] " << err);
-                }
-            }
+            stratum_local::apply_server_policy(config, job);
         };
 
         auto broadcast_job = [&](const std::vector<uint8_t>& job_bytes) {

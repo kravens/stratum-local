@@ -1,7 +1,9 @@
 #include "stratum-local/config.h"
 #include "stratum-local/proxy_config.h"
 #include "stratum-local/common.h"
+#include "stratum-local/mining_client.h"
 #include <cassert>
+#include <cstring>
 #include <iostream>
 #include <fstream>
 #include <filesystem>
@@ -725,6 +727,95 @@ void test_proxy_config_loaders() {
     std::cout << "  [✓] Proxy configuration loaders (dedicated & unified sectioned conf) verified" << std::endl;
 }
 
+void test_apply_server_policy_on_job() {
+    std::cout << "[TEST] Running test_apply_server_policy_on_job..." << std::endl;
+
+    std::string err;
+
+    // Construct a mock SegWit OP_RETURN commitment output (0 sats, 38-byte scriptPubKey)
+    std::vector<uint8_t> op_return_txout(8, 0x00); // 0 sats
+    op_return_txout.push_back(38);                 // CompactSize 38
+    op_return_txout.push_back(0x6a);               // OP_RETURN
+    op_return_txout.push_back(0x24);               // PUSH 36
+    op_return_txout.push_back(0xaa);
+    op_return_txout.push_back(0x21);
+    op_return_txout.push_back(0xa9);
+    op_return_txout.push_back(0xed);
+    op_return_txout.insert(op_return_txout.end(), 32, 0x55);
+
+    auto make_base_job = [&]() {
+        stratum_local::MiningJobData job;
+        job.job_id = 42;
+        job.height = 840000;
+        job.script_sig_head = stratum_local::encode_bip34_height(840000);
+        job.witness_reserved.assign(32, 0x00);
+        job.total_reward_sats = 313203057ULL;
+        job.total_sats = 313203057ULL;
+        job.block_reward_remaining = 313203057LL;
+        job.unallocated_sats = 313203057ULL;
+        job.template_vouts = op_return_txout;
+        job.template_vout_count = 1;
+        job.graffiti_budget = 32;
+        job.max_coinbase_weight = 8000;
+        job.coinbase_weight_budget = 7580;
+        return job;
+    };
+
+    // Case 1: 100% Server Payout (Delegated Mode) + Server Graffiti
+    {
+        stratum_local::ServerConfig cfg;
+        cfg.graffiti = "/mutatrum.com/";
+        stratum_local::PayoutRule r_solo;
+        assert(stratum_local::parse_payout_rule("bc1qur3tyhrzyf707hlhfg90s90ng4c953sslunyrg:100%", r_solo, err));
+        cfg.payouts.push_back(r_solo);
+
+        auto job = make_base_job();
+        uint32_t initial_weight_budget = job.coinbase_weight_budget;
+        stratum_local::apply_server_policy(cfg, job);
+
+        // 1a. Both block_reward_remaining and unallocated_sats MUST be 0 so miners don't double-claim
+        assert(job.block_reward_remaining == 0);
+        assert(job.unallocated_sats == 0);
+
+        // 1b. Template vout count is 2: Output 0 is server payout, Output 1 (last) is OP_RETURN
+        assert(job.template_vout_count == 2);
+        assert(job.template_vouts.size() > op_return_txout.size());
+        size_t payout_len = job.template_vouts.size() - op_return_txout.size();
+        // Verify first output has 313203057 sats
+        uint64_t out0_sats = 0;
+        for (int b = 0; b < 8; ++b) out0_sats |= static_cast<uint64_t>(job.template_vouts[b]) << (8 * b);
+        assert(out0_sats == 313203057ULL);
+        // Verify OP_RETURN is placed last
+        assert(std::memcmp(job.template_vouts.data() + payout_len, op_return_txout.data(), op_return_txout.size()) == 0);
+
+        // 1c. Graffiti budget & coinbase weight budget deducted
+        assert(job.graffiti_budget == 32 - cfg.graffiti.size());
+        assert(job.coinbase_weight_budget < initial_weight_budget);
+    }
+
+    // Case 2: Partial Server Payout (1% Pool Fee -> 99% Unallocated for Miner)
+    {
+        stratum_local::ServerConfig cfg;
+        stratum_local::PayoutRule r_fee;
+        assert(stratum_local::parse_payout_rule("bc1qur3tyhrzyf707hlhfg90s90ng4c953sslunyrg:100bps", r_fee, err));
+        cfg.payouts.push_back(r_fee);
+
+        auto job = make_base_job();
+        stratum_local::apply_server_policy(cfg, job);
+
+        uint64_t expected_fee = (313203057ULL * 10000ULL) / 1000000ULL;
+        uint64_t expected_remaining = 313203057ULL - expected_fee;
+        assert(job.unallocated_sats == expected_remaining);
+        assert(static_cast<uint64_t>(job.block_reward_remaining) == expected_remaining);
+        assert(job.template_vout_count == 2);
+        // OP_RETURN is still last in template_vouts
+        size_t payout_len = job.template_vouts.size() - op_return_txout.size();
+        assert(std::memcmp(job.template_vouts.data() + payout_len, op_return_txout.data(), op_return_txout.size()) == 0);
+    }
+
+    std::cout << "  [✓] apply_server_policy (unallocated_sats=0 on 100% payout, OP_RETURN last, weight & graffiti budgets) verified" << std::endl;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Running Stratum Local Config Unit Tests" << std::endl;
@@ -741,6 +832,7 @@ int main() {
     test_block_reserved_weight_config();
     test_default_ports_config();
     test_proxy_config_loaders();
+    test_apply_server_policy_on_job();
 
     std::cout << "========================================" << std::endl;
     std::cout << " All Config Unit Tests PASSED!          " << std::endl;

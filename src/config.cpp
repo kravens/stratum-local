@@ -1,5 +1,6 @@
 #include "stratum-local/config.h"
 #include "stratum-local/common.h"
+#include "stratum-local/mining_client.h"
 #include "script_builder.h"
 
 #include <algorithm>
@@ -276,6 +277,59 @@ bool calculate_server_payouts(
 
     plan.miner_remaining_sats = total_block_reward - plan.total_server_sats;
     return true;
+}
+
+void apply_server_policy(const ServerConfig& config, MiningJobData& job) {
+    if (!config.graffiti.empty()) {
+        job.script_sig_head.insert(
+            job.script_sig_head.end(),
+            config.graffiti.begin(),
+            config.graffiti.end()
+        );
+        if (job.graffiti_budget >= config.graffiti.size()) {
+            job.graffiti_budget -= static_cast<uint8_t>(config.graffiti.size());
+        } else {
+            job.graffiti_budget = 0;
+        }
+    }
+    if (!config.payouts.empty()) {
+        ServerPayoutPlan plan;
+        std::string err;
+        uint64_t total_sats = job.total_reward_sats > 0
+            ? job.total_reward_sats
+            : static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0);
+        if (calculate_server_payouts(total_sats, config.payouts, plan, err)) {
+            std::vector<uint8_t> combined_vouts;
+            for (const auto& txout : plan.server_txouts) {
+                combined_vouts.insert(combined_vouts.end(), txout.begin(), txout.end());
+            }
+            combined_vouts.insert(combined_vouts.end(), job.template_vouts.begin(), job.template_vouts.end());
+            job.template_vouts = std::move(combined_vouts);
+            job.template_vout_count += static_cast<uint16_t>(plan.server_txouts.size());
+            job.block_reward_remaining = static_cast<int64_t>(plan.miner_remaining_sats);
+            job.unallocated_sats = plan.miner_remaining_sats;
+        } else {
+            SL_LOG_ERROR("[PAYOUT ERROR] " << err);
+        }
+    }
+    if (!config.graffiti.empty() || !config.payouts.empty()) {
+        auto base_cb = assemble_legacy_coinbase(
+            job.coinbase_version,
+            job.script_sig_head,
+            0,
+            {},
+            job.script_sig_tail,
+            {},
+            0,
+            job.template_vouts,
+            job.template_vout_count,
+            job.coinbase_sequence,
+            job.coinbase_lock_time
+        );
+        size_t base_weight = compute_coinbase_weight(base_cb.size() + 16, job.witness_reserved);
+        uint32_t total_max_weight = (job.max_coinbase_weight > 0) ? job.max_coinbase_weight : 8000;
+        job.coinbase_weight_budget = (total_max_weight > base_weight) ? static_cast<uint32_t>(total_max_weight - base_weight) : 0;
+    }
 }
 
 bool load_server_config(int argc, char* argv[], ServerConfig& config, std::string& err_msg) {
