@@ -30,9 +30,11 @@ enum class FailoverPolicy {
 
 struct FailoverConfig {
     std::vector<Endpoint> upstreams;
-    Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:4330")};
+    Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3332")};
     FailoverPolicy policy{FailoverPolicy::HOT_STANDBY};
     std::string user_agent{"stratum-failover/0.1.0"};
+    std::string config_file_path;
+    LogLevel log_level{LogLevel::INFO};
 };
 
 class FailoverArbiter : public kj::AsyncObject {

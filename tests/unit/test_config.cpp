@@ -1,4 +1,5 @@
 #include "stratum-local/config.h"
+#include "stratum-local/proxy_config.h"
 #include "stratum-local/common.h"
 #include <cassert>
 #include <iostream>
@@ -570,6 +571,160 @@ void test_default_ports_config() {
     std::cout << "  [✓] Default ports (TCP 3332, Multicast 3332) and overrides verified" << std::endl;
 }
 
+void test_proxy_config_loaders() {
+    std::cout << "[TEST] Running test_proxy_config_loaders..." << std::endl;
+
+    std::string err;
+
+    // 1. WsProxyConfig: Dedicated file & CLI overrides
+    {
+        std::string conf_file = "test_ws_proxy.conf";
+        {
+            std::ofstream f(conf_file);
+            f << "upstream = 192.168.1.100:3332\n"
+              << "port = 8888\n"
+              << "bind = 127.0.0.1\n"
+              << "jsonmining = 1\n"
+              << "allowedorigins = dashboard.local, mynode.lan\n"
+              << "loglevel = debug\n";
+        }
+        stratum_local::WsProxyConfig config;
+        const char* argv[] = {"stratum-ws-proxy", "-c", conf_file.c_str(), "--port=9999"};
+        assert(stratum_local::load_ws_proxy_config(4, const_cast<char**>(argv), config, err));
+        assert(config.upstream_host == "192.168.1.100");
+        assert(config.upstream_port == 3332);
+        assert(config.http_port == 9999); // CLI override
+        assert(config.bind_address == "127.0.0.1");
+        assert(config.enable_json_mining == true);
+        assert(config.allowed_origins.size() == 2);
+        assert(config.allowed_origins[0] == "dashboard.local");
+        assert(config.allowed_origins[1] == "mynode.lan");
+        assert(config.log_level == stratum_local::LogLevel::DEBUG);
+        std::filesystem::remove(conf_file);
+    }
+
+    // 2. Sv1ProxyConfig: Dedicated file & CLI overrides
+    {
+        std::string conf_file = "test_sv1_proxy.conf";
+        {
+            std::ofstream f(conf_file);
+            f << "mode = downstream\n"
+              << "upstream = 127.0.0.1:3332\n"
+              << "listen = 0.0.0.0:3333\n"
+              << "user = miner01\n"
+              << "pass = secret\n"
+              << "extranonce2size = 4\n"
+              << "diff = 2.5\n"
+              << "loglevel = warn\n";
+        }
+        stratum_local::Sv1ProxyConfig config;
+        const char* argv[] = {"stratum-sv1-proxy", "-c", conf_file.c_str(), "--diff=5.0"};
+        assert(stratum_local::load_sv1_proxy_config(4, const_cast<char**>(argv), config, err));
+        assert(config.mode == "downstream");
+        assert(config.upstream == "127.0.0.1:3332");
+        assert(config.listen == "0.0.0.0:3333");
+        assert(config.user == "miner01");
+        assert(config.pass == "secret");
+        assert(config.extranonce2_size == 4);
+        assert(config.initial_diff == 5.0); // CLI override
+        assert(config.log_level == stratum_local::LogLevel::WARN);
+        std::filesystem::remove(conf_file);
+    }
+
+    // 3. FailoverConfig: Multi-upstream from file & CLI overrides
+    {
+        std::string conf_file = "test_failover.conf";
+        {
+            std::ofstream f(conf_file);
+            f << "upstream = tcp://10.0.0.1:3332\n"
+              << "upstream = tcp://10.0.0.2:3332\n"
+              << "listen = tcp://0.0.0.0:3332\n"
+              << "policy = race-to-tip\n"
+              << "loglevel = error\n";
+        }
+        stratum_local::FailoverConfig config;
+        const char* argv[] = {"stratum-failover", "-c", conf_file.c_str()};
+        assert(stratum_local::load_failover_config(3, const_cast<char**>(argv), config, err));
+        assert(config.upstreams.size() == 2);
+        assert(config.upstreams[0].host_or_path == "10.0.0.1");
+        assert(config.upstreams[1].host_or_path == "10.0.0.2");
+        assert(config.listen_endpoint.port == 3332);
+        assert(config.policy == stratum_local::FailoverPolicy::RACE_TO_TIP);
+        assert(config.log_level == stratum_local::LogLevel::ERROR);
+        std::filesystem::remove(conf_file);
+    }
+
+    // 4. SplitterConfig: Multi-route from file & CLI overrides
+    {
+        std::string conf_file = "test_splitter.conf";
+        {
+            std::ofstream f(conf_file);
+            f << "route = tag:solo=tcp://127.0.0.1:3332\n"
+              << "route = weight:30=tcp://backup.pool:3332\n"
+              << "listen = tcp://0.0.0.0:3332\n"
+              << "loglevel = info\n";
+        }
+        stratum_local::SplitterConfig config;
+        const char* argv[] = {"stratum-splitter", "-c", conf_file.c_str()};
+        assert(stratum_local::load_splitter_config(3, const_cast<char**>(argv), config, err));
+        assert(config.routes.size() == 2);
+        assert(config.routes[0].tag == "solo");
+        assert(config.routes[0].endpoint.host_or_path == "127.0.0.1");
+        assert(config.routes[1].weight == 30.0);
+        assert(config.routes[1].endpoint.host_or_path == "backup.pool");
+        assert(config.listen_endpoint.port == 3332);
+        std::filesystem::remove(conf_file);
+    }
+
+    // 5. Unified stratum-local.conf with sections ([ws-proxy], [sv1-proxy], [failover], [splitter])
+    {
+        std::string unified_conf = "test_unified_proxies.conf";
+        {
+            std::ofstream f(unified_conf);
+            f << "# Shared configuration for all stratum-local daemons\n"
+              << "[server]\n"
+              << "port = 3332\n"
+              << "[ws-proxy]\n"
+              << "port = 8088\n"
+              << "enablejsonmining = 1\n"
+              << "[sv1-proxy]\n"
+              << "mode = upstream\n"
+              << "user = pooluser\n"
+              << "[failover]\n"
+              << "policy = highest-reward\n"
+              << "[splitter]\n"
+              << "route = tag:ocean=tcp://ocean.pool:3332\n";
+        }
+
+        stratum_local::WsProxyConfig ws_cfg;
+        const char* ws_argv[] = {"stratum-ws-proxy", "-c", unified_conf.c_str()};
+        assert(stratum_local::load_ws_proxy_config(3, const_cast<char**>(ws_argv), ws_cfg, err));
+        assert(ws_cfg.http_port == 8088);
+        assert(ws_cfg.enable_json_mining == true);
+
+        stratum_local::Sv1ProxyConfig sv1_cfg;
+        const char* sv1_argv[] = {"stratum-sv1-proxy", "-c", unified_conf.c_str()};
+        assert(stratum_local::load_sv1_proxy_config(3, const_cast<char**>(sv1_argv), sv1_cfg, err));
+        assert(sv1_cfg.mode == "upstream");
+        assert(sv1_cfg.user == "pooluser");
+
+        stratum_local::FailoverConfig fo_cfg;
+        const char* fo_argv[] = {"stratum-failover", "-c", unified_conf.c_str()};
+        assert(stratum_local::load_failover_config(3, const_cast<char**>(fo_argv), fo_cfg, err));
+        assert(fo_cfg.policy == stratum_local::FailoverPolicy::HIGHEST_REWARD);
+
+        stratum_local::SplitterConfig sp_cfg;
+        const char* sp_argv[] = {"stratum-splitter", "-c", unified_conf.c_str()};
+        assert(stratum_local::load_splitter_config(3, const_cast<char**>(sp_argv), sp_cfg, err));
+        assert(sp_cfg.routes.size() == 1);
+        assert(sp_cfg.routes[0].tag == "ocean");
+
+        std::filesystem::remove(unified_conf);
+    }
+
+    std::cout << "  [✓] Proxy configuration loaders (dedicated & unified sectioned conf) verified" << std::endl;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Running Stratum Local Config Unit Tests" << std::endl;
@@ -585,9 +740,11 @@ int main() {
     test_hashrate_and_difficulty_config();
     test_block_reserved_weight_config();
     test_default_ports_config();
+    test_proxy_config_loaders();
 
     std::cout << "========================================" << std::endl;
     std::cout << " All Config Unit Tests PASSED!          " << std::endl;
     std::cout << "========================================" << std::endl;
     return 0;
 }
+

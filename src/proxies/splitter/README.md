@@ -47,6 +47,7 @@ stratum-splitter [options]
 ```
 
 ### Options:
+- `-c, -conf, --conf, --config <path>`: Path to configuration file (default search: `./stratum-splitter.conf`, `~/.stratum-local/stratum-splitter.conf`, `/etc/stratum-local/stratum-splitter.conf`, or `[splitter]` in `stratum-local.conf`).
 - `-r, --route <spec>`: Define route upstream. Can be specified multiple times.
   - Weighted format: `weight:<val>=<uri>` (e.g. `weight:70=tcp://127.0.0.1:3332`)
   - Tag-based format: `tag:<name>=<uri>` (e.g. `tag:solo=tcp://127.0.0.1:3332`)

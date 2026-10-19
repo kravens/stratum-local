@@ -1,5 +1,5 @@
 ##
-## stratum-local.conf - Bitcoin Core INI-style configuration for stratum-locald
+## stratum-local.conf - Bitcoin Core INI-style configuration for Stratum Local
 ##
 ## Configuration Search Hierarchy:
 ##   1. CLI argument: -c, -conf, --conf, or --config (e.g. stratum-locald -c /etc/stratum-local/stratum-local.conf)
@@ -14,7 +14,13 @@
 ##   - Options are specified as key=value (whitespace around '=' is optional)
 ##   - Boolean options can be specified as key=1 / key=0, or bare key / nokey
 ##   - Network-specific options can be grouped under [main], [test], [signet], or [regtest]
+##   - Proxy-specific options can be grouped under [ws-proxy], [sv1-proxy], [failover], or [splitter]
+##     (or in dedicated per-proxy config files such as stratum-ws-proxy.conf)
 ##
+
+# ==============================================================================
+# stratum-locald Core Mining Daemon Settings
+# ==============================================================================
 
 # Bind to given address to listen for incoming miner connections
 # Use 0.0.0.0 for all interfaces, or 127.0.0.1 for localhost only
@@ -57,19 +63,6 @@ valcachesize=1000
 # Optional server/farm graffiti string prepended to coinbase scriptSig (e.g. /MySovereignFarm/)
 # graffiti=/MySovereignFarm/
 
-# Companion HTTP REST and WebSocket server port (BIP Appendix C). Set to 0 to disable.
-# Cleartext HTTP/WS default is 8080; TLS/WSS reverse proxies typically terminate on 8443.
-httpport=8080
-
-# Policy guard: permit mining share submissions over /ws/json (1 or 0)
-# Default is 0 (broadcast observability only; mining restricted to binary stratum+tcp / stratum+tcps).
-jsonmining=0
-
-# CSWSH (Cross-Site WebSocket Hijacking) Origin whitelist for /ws/json.
-# Localhost (localhost, 127.0.0.1, [::1]) and mDNS (*.local) are always permitted by default.
-# Add custom LAN hostnames, reverse proxies, or node dashboard domains here (comma-separated):
-# allowedorigins=umbrel.lan,start9.local,mynode.local
-
 # Direct Framed TCP over TLS (stratum-local+tls://, BIP Appendix A.0)
 # stratum-locald operates with zero external crypto/SSL dependencies.
 # Public/WAN TLS deployments encapsulate port 4332 via standard reverse proxies
@@ -83,6 +76,9 @@ jsonmining=0
 mcast=0
 mcastgroup=239.255.33.32:3332
 mcastttl=1
+
+# Number of worker threads for parallel share validation and hashing (0 = auto-detect hardware concurrency)
+workers=0
 
 # ==============================================================================
 # Network-specific options (Bitcoin Core INI style)
@@ -109,3 +105,55 @@ mcastttl=1
 # Regtest specific options for local development and integration testing
 # ipcsocket=/tmp/bitcoin-regtest/mining.sock
 # payout=bcrt1q...
+
+
+# ==============================================================================
+# Optional Unified Proxy Sections
+# When proxies (stratum-ws-proxy, stratum-sv1-proxy, etc.) share this configuration
+# file, they consume settings from their corresponding section block.
+# Standalone configuration files (e.g. stratum-ws-proxy.conf) are also supported.
+# ==============================================================================
+
+[ws-proxy]
+# Stratum Local WebSocket & JSON Observability Gateway (stratum-ws-proxy)
+# Upstream stratum-locald daemon address
+upstream=127.0.0.1:3332
+# HTTP / WebSocket listening port (cleartext default: 8080)
+port=8080
+bind=0.0.0.0
+# Permit mining share submissions over JSON WebSocket (/ws/json) (1 or 0)
+jsonmining=0
+# Allowed HTTP Origin headers for Cross-Site WebSocket Hijacking (CSWSH) protection
+# allowedorigins=umbrel.lan,start9.local,mynode.local
+loglevel=info
+
+[sv1-proxy]
+# Stratum V1 Translation Bridge (stratum-sv1-proxy)
+# Mode: "downstream" (SV1 miners -> bridge -> Stratum Local daemon)
+#    or "upstream"   (Stratum Local miners -> bridge -> SV1 pool)
+mode=downstream
+upstream=127.0.0.1:3332
+listen=0.0.0.0:3333
+# Initial difficulty presented to SV1 miners (default: 1.0)
+diff=1.0
+loglevel=info
+
+[failover]
+# Stratum Local Multi-Node Failover Arbiter (stratum-failover)
+# Local listener for downstream miners/proxies
+listen=tcp://0.0.0.0:3332
+# Upstream Stratum Local endpoints in priority order (first = primary, rest = backups)
+upstream=tcp://127.0.0.1:3332
+# upstream=tcp://backup-node.local:3332
+heartbeat_ms=500
+timeout_ms=1500
+loglevel=info
+
+[splitter]
+# Stratum Local Hashrate Splitter & Multiplexer (stratum-splitter)
+# Local listener for downstream miners/proxies
+listen=tcp://0.0.0.0:3332
+# Splitter routes: weight:<pct>=<endpoint> or tag:<id>=<endpoint>
+# route=weight:70=tcp://node-a.local:3332
+# route=weight:30=tcp://node-b.local:3332
+loglevel=info

@@ -64,6 +64,7 @@ stratum-sv1-proxy [options]
 ```
 
 ### Options:
+- `-c, -conf, --conf, --config <path>`: Path to configuration file (default search: `./stratum-sv1-proxy.conf`, `~/.stratum-local/stratum-sv1-proxy.conf`, `/etc/stratum-local/stratum-sv1-proxy.conf`, or `[sv1-proxy]` in `stratum-local.conf`).
 - `--mode <downstream|upstream|auto>`: Proxy mode (default: `auto`). In auto mode:
   - If `--user` is specified $\to$ runs in **upstream** bridge mode.
   - Otherwise $\to$ runs in **downstream** gateway mode.

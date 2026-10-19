@@ -230,6 +230,7 @@ add_library(stratum_common STATIC
     src/common.cpp
     src/logging.cpp
     src/config.cpp
+    src/proxy_config.cpp
     src/net/tcp_server.cpp
     src/net/ws_server.cpp
     src/net/multicast.cpp

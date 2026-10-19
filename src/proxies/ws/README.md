@@ -45,12 +45,14 @@ stratum-ws-proxy [options]
 ```
 
 ### Options:
-- `-u, --upstream <host>`: Hostname or IP of upstream `stratum-locald` (default: `127.0.0.1`).
+- `-c, -conf, --conf, --config <path>`: Path to configuration file (default search: `./stratum-ws-proxy.conf`, `~/.stratum-local/stratum-ws-proxy.conf`, `/etc/stratum-local/stratum-ws-proxy.conf`, or `[ws-proxy]` in `stratum-local.conf`).
+- `-u, --upstream <host[:port]>`: Hostname or IP and optional port of upstream `stratum-locald` (default: `127.0.0.1:3332`).
 - `-p, --upstream-port <port>`: Port of upstream `stratum-locald` (default: `3332`).
 - `-port, --port <port>`: HTTP / WebSocket listening port (default: `8080`).
 - `-bind, --bind <ip>`: Bind address for HTTP / WebSocket server (default: `0.0.0.0`).
 - `-enable-json-mining, --enable-json-mining`: Allow clients to submit mining shares over JSON WebSocket (default: disabled, broadcast-only).
 - `-allowed-origins, --allowed-origins <origins>`: Comma-separated list of allowed HTTP origins for WebSocket connections.
+- `--log-level <level>`: Logging verbosity (`debug`, `info`, `warn`, `error`, default: `info`).
 - `-h, --help`: Display help and options.
 
 ### Examples:

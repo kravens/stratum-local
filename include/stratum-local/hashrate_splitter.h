@@ -28,9 +28,11 @@ struct SplitterRouteConfig {
 
 struct SplitterConfig {
     std::vector<SplitterRouteConfig> routes;
-    Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:4330")};
+    Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3332")};
     std::string user_agent{"stratum-splitter/0.1.0"};
     bool allow_fallback{true};
+    std::string config_file_path;
+    LogLevel log_level{LogLevel::INFO};
 };
 
 class HashrateSplitter : public kj::AsyncObject {

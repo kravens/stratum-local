@@ -50,3 +50,21 @@ Per Section 2.6 of the BIP specification, Stratum Local proxies compose naturall
 ```
 
 Concurrently, `stratum-ws-proxy` can tap into any point along the chain to provide real-time browser monitoring and Prometheus telemetry without affecting mining latency.
+
+---
+
+## Configuration Files
+
+All proxies support Bitcoin Core INI-style configuration files following the standard search hierarchy:
+1. Explicit CLI argument: `-c`, `-conf`, `--conf`, or `--config <path>`
+2. Dedicated file in current directory: `./<binary-name>.conf`
+3. Dedicated file in user directory: `~/.stratum-local/<binary-name>.conf`
+4. Dedicated file in system directory: `/etc/stratum-local/<binary-name>.conf`
+5. Unified configuration in `stratum-local.conf` under section header `[ws-proxy]`, `[sv1-proxy]`, `[failover]`, or `[splitter]`
+
+Command-line flags always take precedence over configuration file settings. Example configuration files are located in `config/`:
+- `config/stratum-ws-proxy.conf.example`
+- `config/stratum-sv1-proxy.conf.example`
+- `config/stratum-failover.conf.example`
+- `config/stratum-splitter.conf.example`
+- `config/stratum-local.conf.example` (unified configuration example)

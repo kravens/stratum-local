@@ -2,7 +2,7 @@
 """
 Test 06: Inconclusive IPC & Non-Blocking ACK Regtest Verification
 ================================================================
-Verifies requirements from ASSIGNMENT_INCONCLUSIVE_HANDLING.md:
+Verifies Bitcoin Core IPC consensus handling & non-blocking ACK behavior:
   1. Non-blocking Client ACK: Shares meeting network target immediately return
      ShareResponse(status = accepted, blockFound = true) without waiting on bitcoind.
   2. Solution Relay & Tip Advancement: Solutions in the active solution queue

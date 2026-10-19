@@ -1,0 +1,38 @@
+##
+## stratum-splitter.conf - Standalone Configuration for Stratum Local Hashrate Splitter
+##
+## Configuration Search Hierarchy:
+##   1. CLI argument: -c, -conf, --conf, or --config (e.g. stratum-splitter -c /etc/stratum-local/stratum-splitter.conf)
+##   2. Local directory: ./stratum-splitter.conf
+##   3. User directory: ~/.stratum-local/stratum-splitter.conf
+##   4. System directory: /etc/stratum-local/stratum-splitter.conf
+##   5. Unified config: [splitter] section in stratum-local.conf
+##
+## Command-line arguments always override options specified in this file.
+##
+
+# Local listening endpoint for downstream miners or proxies (default: tcp://0.0.0.0:3332)
+# Supported URI schemes: tcp://<ip>:<port>
+listen=tcp://0.0.0.0:3332
+
+# Upstream routing targets.
+# Can be specified multiple times. At least one route is required.
+#
+# Route syntax options:
+#   1. Weight-based splitting:
+#      route=weight:<pct>=<endpoint>
+#      Example: 70% to node A, 30% to node B
+#        route=weight:70=tcp://192.168.1.10:3332
+#        route=weight:30=tcp://192.168.1.20:3332
+#
+#   2. Worker/tag-based routing:
+#      route=tag:<worker_tag>=<endpoint>
+#      Example: route worker tag "rig01" to node A
+#        route=tag:rig01=tcp://192.168.1.10:3332
+#
+#   3. Direct endpoint:
+#      route=tcp://127.0.0.1:3332
+route=weight:100=tcp://127.0.0.1:3332
+
+# Logging level: debug, info, warn, error (default: info)
+loglevel=info

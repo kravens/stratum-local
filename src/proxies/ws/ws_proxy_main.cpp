@@ -1,4 +1,5 @@
 #include "stratum-local/ws_server.h"
+#include "stratum-local/proxy_config.h"
 #include "stratum-local/common.h"
 #include "stratum-local/logging.h"
 #include "proto/stratum.capnp.h"
@@ -191,87 +192,18 @@ private:
     }
 };
 
-void print_help(const char* prog) {
-    std::cout << "Usage: " << prog << " [options]\n\n"
-              << "Stratum Local WebSocket & JSON Observability Gateway (stratum-ws-proxy)\n\n"
-              << "Options:\n"
-              << "  -upstream <host:port>        Upstream stratum-locald address (default: 127.0.0.1:3332)\n"
-              << "  -upstream-host <host>        Upstream stratum-locald host (default: 127.0.0.1)\n"
-              << "  -upstream-port <port>        Upstream stratum-locald port (default: 3332)\n"
-              << "  -port, -http-port <port>     Downstream HTTP & WebSocket port (default: 8080, WSS reverse proxy: 8443)\n"
-              << "  -bind <address>              Listen IP address (default: 0.0.0.0)\n"
-              << "  -allowed-origins <origins>   Comma-separated CSWSH origin whitelist (default: empty)\n"
-              << "  -enable-json-mining          Permit share submissions over /ws/json (default: broadcast-only)\n"
-              << "  -h, --help                   Display this help message and exit\n";
-}
-
 } // anonymous namespace
 
 int main(int argc, char* argv[]) {
-    std::string upstream_host = "127.0.0.1";
-    uint16_t upstream_port = 3332;
-    uint16_t http_port = 8080;
-    std::string bind_address = "0.0.0.0";
-    bool enable_json_mining = false;
-    std::vector<std::string> allowed_origins;
-
-    for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
-        if (arg == "-h" || arg == "--help") {
-            print_help(argv[0]);
-            return 0;
-        } else if ((arg == "-upstream" || arg == "--upstream") && i + 1 < argc) {
-            std::string val = argv[++i];
-            auto colon = val.find(':');
-            if (colon != std::string::npos) {
-                upstream_host = val.substr(0, colon);
-                upstream_port = static_cast<uint16_t>(std::stoi(val.substr(colon + 1)));
-            } else {
-                upstream_host = val;
-            }
-        } else if (arg.rfind("-upstream=", 0) == 0 || arg.rfind("--upstream=", 0) == 0) {
-            size_t eq = arg.find('=');
-            std::string val = arg.substr(eq + 1);
-            auto colon = val.find(':');
-            if (colon != std::string::npos) {
-                upstream_host = val.substr(0, colon);
-                upstream_port = static_cast<uint16_t>(std::stoi(val.substr(colon + 1)));
-            } else {
-                upstream_host = val;
-            }
-        } else if ((arg == "-upstream-host" || arg == "--upstream-host") && i + 1 < argc) {
-            upstream_host = argv[++i];
-        } else if ((arg == "-upstream-port" || arg == "--upstream-port") && i + 1 < argc) {
-            upstream_port = static_cast<uint16_t>(std::stoi(argv[++i]));
-        } else if ((arg == "-port" || arg == "--port" || arg == "-http-port" || arg == "--http-port") && i + 1 < argc) {
-            http_port = static_cast<uint16_t>(std::stoi(argv[++i]));
-        } else if (arg.rfind("-port=", 0) == 0 || arg.rfind("--port=", 0) == 0 ||
-                   arg.rfind("-http-port=", 0) == 0 || arg.rfind("--http-port=", 0) == 0) {
-            size_t eq = arg.find('=');
-            http_port = static_cast<uint16_t>(std::stoi(arg.substr(eq + 1)));
-        } else if ((arg == "-bind" || arg == "--bind") && i + 1 < argc) {
-            bind_address = argv[++i];
-        } else if (arg.rfind("-bind=", 0) == 0 || arg.rfind("--bind=", 0) == 0) {
-            size_t eq = arg.find('=');
-            bind_address = arg.substr(eq + 1);
-        } else if (arg == "-enable-json-mining" || arg == "--enable-json-mining") {
-            enable_json_mining = true;
-        } else if ((arg == "-allowed-origins" || arg == "--allowed-origins") && i + 1 < argc) {
-            std::string csv = argv[++i];
-            std::stringstream ss(csv);
-            std::string item;
-            while (std::getline(ss, item, ',')) {
-                if (!item.empty()) allowed_origins.push_back(item);
-            }
-        } else if (arg.rfind("-allowed-origins=", 0) == 0 || arg.rfind("--allowed-origins=", 0) == 0) {
-            size_t eq = arg.find('=');
-            std::stringstream ss(arg.substr(eq + 1));
-            std::string item;
-            while (std::getline(ss, item, ',')) {
-                if (!item.empty()) allowed_origins.push_back(item);
-            }
-        }
+    stratum_local::WsProxyConfig config;
+    std::string err_msg;
+    if (!stratum_local::load_ws_proxy_config(argc, argv, config, err_msg)) {
+        if (err_msg == "help") return 0;
+        std::cerr << "Configuration error: " << err_msg << "\n";
+        return 1;
     }
+
+    stratum_local::set_log_level(config.log_level);
 
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
@@ -279,18 +211,18 @@ int main(int argc, char* argv[]) {
     std::cout << "========================================================================\n"
               << " Stratum Local WebSocket & JSON Observability Gateway (stratum-ws-proxy)\n"
               << "========================================================================\n"
-              << "  Upstream stratum-locald : " << upstream_host << ":" << upstream_port << "\n"
-              << "  HTTP / WebSockets Port  : " << http_port << " (" << bind_address << ":" << http_port << ")\n"
+              << "  Upstream stratum-locald : " << config.upstream_host << ":" << config.upstream_port << "\n"
+              << "  HTTP / WebSockets Port  : " << config.http_port << " (" << config.bind_address << ":" << config.http_port << ")\n"
               << "    * Binary WebSocket    : /ws/capnp (stratum-local)\n"
               << "    * JSON WebSocket      : /ws/json (text JSON stream)\n"
               << "    * REST Polling        : /job.json\n"
               << "    * REST Status         : / or /status\n"
               << "    * REST Prometheus     : /metrics\n"
-              << "  JSON Mining Policy      : " << (enable_json_mining ? "ENABLED (shares accepted)" : "DISABLED (broadcast-only)") << "\n";
-    if (!allowed_origins.empty()) {
+              << "  JSON Mining Policy      : " << (config.enable_json_mining ? "ENABLED (shares accepted)" : "DISABLED (broadcast-only)") << "\n";
+    if (!config.allowed_origins.empty()) {
         std::cout << "  CSWSH Allowed Origins   : ";
-        for (size_t i = 0; i < allowed_origins.size(); ++i) {
-            std::cout << allowed_origins[i] << (i + 1 < allowed_origins.size() ? ", " : "\n");
+        for (size_t i = 0; i < config.allowed_origins.size(); ++i) {
+            std::cout << config.allowed_origins[i] << (i + 1 < config.allowed_origins.size() ? ", " : "\n");
         }
     }
     std::cout << "========================================================================\n" << std::endl;
@@ -300,7 +232,7 @@ int main(int argc, char* argv[]) {
     auto& network = ioContext.provider->getNetwork();
     auto& timer = ioContext.provider->getTimer();
 
-    stratum_local::StratumWsServer wsServer(http_port, enable_json_mining, allowed_origins);
+    stratum_local::StratumWsServer wsServer(config.http_port, config.enable_json_mining, config.allowed_origins);
 
     wsServer.setStatsProvider([&wsServer]() -> stratum_local::ServerTelemetryStats {
         stratum_local::ServerTelemetryStats stats;
@@ -315,17 +247,17 @@ int main(int argc, char* argv[]) {
     });
 
     // 1. Bind HTTP/WS Server
-    auto httpAddr = network.parseAddress(bind_address.c_str(), http_port).wait(waitScope);
+    auto httpAddr = network.parseAddress(config.bind_address.c_str(), config.http_port).wait(waitScope);
     auto httpReceiver = httpAddr->listen();
     kj::HttpServer kjHttpServer(timer, wsServer.getHeaderTable(), wsServer);
     auto httpListenPromise = kjHttpServer.listenHttp(*httpReceiver).eagerlyEvaluate([](kj::Exception&& e) {
         SL_LOG_ERROR("[HTTP ACCEPT ERROR] " << e.getDescription().cStr());
     });
 
-    SL_LOG_INFO("[NET] WebSocket & REST Gateway listening on " << bind_address << ":" << http_port);
+    SL_LOG_INFO("[NET] WebSocket & REST Gateway listening on " << config.bind_address << ":" << config.http_port);
 
     // 2. Connect to Upstream stratum-locald
-    UpstreamBridge bridge(network, timer, wsServer, upstream_host, upstream_port);
+    UpstreamBridge bridge(network, timer, wsServer, config.upstream_host, config.upstream_port);
     auto bridgePromise = bridge.start().eagerlyEvaluate([](kj::Exception&& e) {
         SL_LOG_ERROR("[BRIDGE FATAL ERROR] " << e.getDescription().cStr());
     });

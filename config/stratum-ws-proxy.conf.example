@@ -1,0 +1,34 @@
+##
+## stratum-ws-proxy.conf - Standalone Configuration for Stratum Local WebSocket Gateway
+##
+## Configuration Search Hierarchy:
+##   1. CLI argument: -c, -conf, --conf, or --config (e.g. stratum-ws-proxy -c /etc/stratum-local/stratum-ws-proxy.conf)
+##   2. Local directory: ./stratum-ws-proxy.conf
+##   3. User directory: ~/.stratum-local/stratum-ws-proxy.conf
+##   4. System directory: /etc/stratum-local/stratum-ws-proxy.conf
+##   5. Unified config: [ws-proxy] section in stratum-local.conf
+##
+## Command-line arguments always override options specified in this file.
+##
+
+# Upstream stratum-locald host and optional port (default: 127.0.0.1:3332)
+upstream=127.0.0.1:3332
+
+# HTTP / WebSocket server listening port (default: 8080)
+port=8080
+
+# Bind address for HTTP / WebSocket server (0.0.0.0 for all interfaces, 127.0.0.1 for localhost only)
+bind=0.0.0.0
+
+# Permit mining share submissions over /ws/json (1 or 0)
+# Default is 0 (broadcast observability and dashboard monitoring only;
+# mining restricted to binary stratum+tcp / stratum+tcps).
+jsonmining=0
+
+# Cross-Site WebSocket Hijacking (CSWSH) Origin whitelist for /ws/json.
+# Localhost (localhost, 127.0.0.1, [::1]) and mDNS (*.local) are always permitted by default.
+# Add custom LAN hostnames, reverse proxies, or node dashboard domains here (comma-separated):
+# allowedorigins=umbrel.lan,start9.local,mynode.local
+
+# Logging level: debug, info, warn, error (default: info)
+loglevel=info

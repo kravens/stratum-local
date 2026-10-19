@@ -46,6 +46,7 @@ stratum-failover [options]
 ```
 
 ### Options:
+- `-c, -conf, --conf, --config <path>`: Path to configuration file (default search: `./stratum-failover.conf`, `~/.stratum-local/stratum-failover.conf`, `/etc/stratum-local/stratum-failover.conf`, or `[failover]` in `stratum-local.conf`).
 - `-u, --upstream <uri>`: Upstream endpoint (can be specified multiple times in priority order).
 - `-l, --listen <uri>`: Downstream miner listening endpoint (default: `tcp://0.0.0.0:3332`).
 - `-p, --policy <policy>`: Arbitration policy: `hot`, `cold`, `race-to-tip`, or `highest-reward` (default: `hot`).
