@@ -286,7 +286,7 @@ target_link_libraries(stratum-miner-sim PRIVATE
 # 3b. WebSocket & Observability Proxy (stratum-ws-proxy)
 # ------------------------------------------------------------------------------
 add_executable(stratum-ws-proxy
-    src/proxies/ws_proxy_main.cpp
+    src/proxies/ws/ws_proxy_main.cpp
 )
 
 target_link_libraries(stratum-ws-proxy PRIVATE

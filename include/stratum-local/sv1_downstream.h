@@ -24,7 +24,7 @@ namespace stratum_local {
 
 struct Sv1DownstreamConfig {
     std::string upstream_host{"127.0.0.1"};
-    uint16_t upstream_port{4331};
+    uint16_t upstream_port{3332};
     std::string listen_host{"0.0.0.0"};
     uint16_t listen_port{3333};
     uint8_t extranonce2_size{2}; // 2 bytes (default for 32-bit workerNonce slicing) or 4 bytes

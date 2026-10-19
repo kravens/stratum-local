@@ -19,8 +19,8 @@ void print_usage(const char* prog) {
     std::cout << "Usage: " << prog << " [options]\n\n"
               << "Options:\n"
               << "  -u, --upstream <uri>     Upstream endpoint (can specify multiple times in priority order)\n"
-              << "                           e.g. tcp://127.0.0.1:4331 or unix:///run/bitcoin/mining.sock\n"
-              << "  -l, --listen <uri>       Downstream listen endpoint (default: tcp://0.0.0.0:4330)\n"
+              << "                           e.g. tcp://127.0.0.1:3332 or unix:///run/bitcoin/mining.sock\n"
+              << "  -l, --listen <uri>       Downstream listen endpoint (default: tcp://0.0.0.0:3332)\n"
               << "  -p, --policy <policy>    Arbitration policy: hot, cold, race-to-tip, highest-reward\n"
               << "                           (default: hot)\n"
               << "      --log-level <level>  DEBUG, INFO, WARN, ERROR (default: INFO)\n"
@@ -67,7 +67,7 @@ int main(int argc, char* argv[]) {
     set_log_level(parse_log_level(log_level));
 
     if (config.upstreams.empty()) {
-        config.upstreams.push_back(Endpoint::parse("tcp://127.0.0.1:4331"));
+        config.upstreams.push_back(Endpoint::parse("tcp://127.0.0.1:3332"));
     }
 
     std::cout << "Starting stratum-failover with " << config.upstreams.size() << " upstreams...\n";

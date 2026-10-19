@@ -10,11 +10,11 @@ void print_usage(const char* prog) {
     std::cout << "Usage: " << prog << " [options]\n\n"
               << "Options:\n"
               << "  -r, --route <spec>       Define route upstream:\n"
-              << "                           e.g. 'tag:solo=tcp://127.0.0.1:4331'\n"
+              << "                           e.g. 'tag:solo=tcp://127.0.0.1:3332'\n"
               << "                           e.g. 'tag:ocean=unix:///run/bitcoin/ocean.sock'\n"
-              << "                           e.g. 'weight:70=tcp://pool-a.org:4330'\n"
-              << "                           e.g. 'weight:30=tcp://pool-b.org:4330'\n"
-              << "  -l, --listen <uri>       Downstream listen endpoint (default: tcp://0.0.0.0:4330)\n"
+              << "                           e.g. 'weight:70=tcp://pool-a.org:3332'\n"
+              << "                           e.g. 'weight:30=tcp://pool-b.org:3332'\n"
+              << "  -l, --listen <uri>       Downstream listen endpoint (default: tcp://0.0.0.0:3332)\n"
               << "      --log-level <level>  DEBUG, INFO, WARN, ERROR (default: INFO)\n"
               << "  -h, --help               Show this help message\n";
 }
@@ -65,10 +65,10 @@ int main(int argc, char* argv[]) {
 
     if (config.routes.empty()) {
         config.routes.push_back(stratum_local::SplitterRouteConfig{
-            stratum_local::Endpoint::parse("tcp://127.0.0.1:4331"), "solo", 1.0
+            stratum_local::Endpoint::parse("tcp://127.0.0.1:3332"), "solo", 1.0
         });
         config.routes.push_back(stratum_local::SplitterRouteConfig{
-            stratum_local::Endpoint::parse("tcp://127.0.0.1:4332"), "ocean", 1.0
+            stratum_local::Endpoint::parse("tcp://127.0.0.1:3333"), "ocean", 1.0
         });
     }
 

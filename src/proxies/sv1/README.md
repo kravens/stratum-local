@@ -31,7 +31,7 @@ A high-performance, asynchronous Stratum V1 bidirectional bridge and ASIC gatewa
 ## Operating Modes
 
 ### Mode A: Downstream SV1 ASIC Gateway
-- **Upstream:** Connects as a client to `stratum-locald` (default port `4331`) using framed Cap'n Proto messages (`RegisterRequest`, `SetTarget`, `MiningJob`, `SubmitShare`, `ShareAck`).
+- **Upstream:** Connects as a client to `stratum-locald` (default port `3332`) using framed Cap'n Proto messages (`RegisterRequest`, `SetTarget`, `MiningJob`, `SubmitShare`, `ShareAck`).
 - **Hierarchical Nonce Partitioning:**
   - Receives assigned `workerPrefix` and `nonceBudget` from upstream during registration.
   - Dynamically slices the 32-bit search space among connected SV1 ASIC workers via `PrefixSlicer`.
@@ -68,11 +68,11 @@ stratum-sv1-proxy [options]
   - If `--user` is specified $\to$ runs in **upstream** bridge mode.
   - Otherwise $\to$ runs in **downstream** gateway mode.
 - `--upstream <host:port>`: Upstream target endpoint.
-  - Mode A default: `127.0.0.1:4331` (stratum-locald).
+  - Mode A default: `127.0.0.1:3332` (stratum-locald).
   - Mode B default: `127.0.0.1:3333` (SV1 pool).
 - `--listen <host:port>`: Downstream listener endpoint.
   - Mode A default: `0.0.0.0:3333` (SV1 ASICs).
-  - Mode B default: `0.0.0.0:4331` (stratum-local miners).
+  - Mode B default: `0.0.0.0:3332` (stratum-local miners).
 - `--user <username>`: SV1 pool username/worker (Mode B).
 - `--pass <password>`: SV1 pool worker password (Mode B, default: `x`).
 - `--extranonce2-size <bytes>`: Extranonce2 length in bytes (`2` or `4`, default: `2`).
@@ -85,15 +85,15 @@ stratum-sv1-proxy [options]
 ### Examples:
 
 #### 1. Run as Downstream ASIC Gateway (Mode A):
-Connects to local `stratum-locald` on port 4331 and serves SV1 ASICs on port 3333:
+Connects to local `stratum-locald` on port 3332 and serves SV1 ASICs on port 3333:
 ```bash
-./build/stratum-sv1-proxy --mode downstream --upstream 127.0.0.1:4331 --listen 0.0.0.0:3333
+./build/stratum-sv1-proxy --mode downstream --upstream 127.0.0.1:3332 --listen 0.0.0.0:3333
 ```
 
 #### 2. Run as Upstream Pool Bridge (Mode B):
-Connects to an external pool (e.g. `solo.ckpool.org:3333`) and exposes a `stratum-local` Cap'n Proto endpoint on port 4331:
+Connects to an external pool (e.g. `solo.ckpool.org:3333`) and exposes a `stratum-local` Cap'n Proto endpoint on port 3332:
 ```bash
-./build/stratum-sv1-proxy --mode upstream --upstream solo.ckpool.org:3333 --user bc1qmyaddress.worker1 --pass x --listen 0.0.0.0:4331
+./build/stratum-sv1-proxy --mode upstream --upstream solo.ckpool.org:3333 --user bc1qmyaddress.worker1 --pass x --listen 0.0.0.0:3332
 ```
 
 ---

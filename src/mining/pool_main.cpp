@@ -9,7 +9,7 @@ namespace {
 void print_usage(const char* prog) {
     std::cout << "Usage: " << prog << " [options]\n\n"
               << "Options:\n"
-              << "  -u, --upstream <uri>         Upstream Bitcoin node endpoint (default: tcp://127.0.0.1:4331)\n"
+              << "  -u, --upstream <uri>         Upstream Bitcoin node endpoint (default: tcp://127.0.0.1:3332)\n"
               << "                               e.g. unix:///run/bitcoin/node.sock or tcp://127.0.0.1:8332\n"
               << "  -l, --listen <uri>           Downstream miner listen endpoint (default: tcp://0.0.0.0:3333)\n"
               << "      --fee <percent>          Pool fee percentage (e.g. 1.0 for 1%, default: 0.0)\n"

@@ -26,7 +26,7 @@ struct Sv1UpstreamConfig {
     std::string user{"proxy_worker"};
     std::string pass{"x"};
     std::string listen_host{"0.0.0.0"};
-    uint16_t listen_port{4331};
+    uint16_t listen_port{3332};
 };
 
 class Sv1UpstreamBridge : public kj::AsyncObject {

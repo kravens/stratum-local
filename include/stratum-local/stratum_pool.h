@@ -22,7 +22,7 @@
 namespace stratum_local {
 
 struct PoolConfig {
-    Endpoint upstream_endpoint{Endpoint::parse("tcp://127.0.0.1:4331")};
+    Endpoint upstream_endpoint{Endpoint::parse("tcp://127.0.0.1:3332")};
     Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3333")};
     PplnsConfig pplns;
     std::string user_agent{"stratum-pool/0.1.0"};

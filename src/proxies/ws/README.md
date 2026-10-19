@@ -1,0 +1,68 @@
+# Stratum Local WebSocket & Observability Proxy (`stratum-ws-proxy`)
+
+A lightweight, asynchronous WebSocket and HTTP observability gateway bridging web browsers, monitoring dashboards, and telemetry clients to upstream `stratum-locald` instances over the **BIP Stratum Local** protocol.
+
+---
+
+## Architecture Overview
+
+```
+ ┌──────────────────────┐             ┌────────────────────┐             ┌─────────────────────┐
+ │  Web Browsers /      │   HTTP/WS   │  stratum-ws-proxy  │   Cap'n     │  stratum-locald /   │
+ │  Dashboards /        │ ──────────> │                    │ ──────────> │  Bitcoin Core Node  │
+ │  Prometheus Scrapers │ <────────── │                    │ <────────── │  (stratum-local)    │
+ └──────────────────────┘             └────────────────────┘             └─────────────────────┘
+```
+
+`stratum-ws-proxy` decouples browser WebSockets and HTTP polling from the core mining server, ensuring that high-concurrency dashboard traffic or slow web clients cannot block low-latency hardware mining loops.
+
+---
+
+## Exposed Endpoints
+
+| Endpoint | Protocol | Description |
+| :--- | :--- | :--- |
+| `/ws/capnp` | Binary WebSocket | Full duplex binary Cap'n Proto stream (`Sec-WebSocket-Protocol: stratum-local`). |
+| `/ws/json` | Text WebSocket | Real-time JSON text stream broadcasting incoming `MiningJob`, `SetTarget`, and block notifications. |
+| `/job.json` | HTTP REST | On-demand HTTP GET returning the active candidate block template in human-readable JSON. |
+| `/` or `/status` | HTTP REST | JSON telemetry status (active clients, tip height, accepted/rejected share counters). |
+| `/metrics` | HTTP REST | Prometheus-compatible metrics endpoint for Grafana and cluster scraping. |
+
+---
+
+## Security & Origin Validation (CSWSH)
+
+To mitigate Cross-Site WebSocket Hijacking (CSWSH) in browser environments:
+- By default, requests with standard browser `Origin` headers are checked against configured allowed origins.
+- Custom origins can be provided via `--allowed-origins <origin1,origin2,...>` (e.g. `https://pool.example.com,http://localhost:3000`).
+
+---
+
+## Command-Line Usage
+
+```bash
+stratum-ws-proxy [options]
+```
+
+### Options:
+- `-u, --upstream <host>`: Hostname or IP of upstream `stratum-locald` (default: `127.0.0.1`).
+- `-p, --upstream-port <port>`: Port of upstream `stratum-locald` (default: `3332`).
+- `-port, --port <port>`: HTTP / WebSocket listening port (default: `8080`).
+- `-bind, --bind <ip>`: Bind address for HTTP / WebSocket server (default: `0.0.0.0`).
+- `-enable-json-mining, --enable-json-mining`: Allow clients to submit mining shares over JSON WebSocket (default: disabled, broadcast-only).
+- `-allowed-origins, --allowed-origins <origins>`: Comma-separated list of allowed HTTP origins for WebSocket connections.
+- `-h, --help`: Display help and options.
+
+### Examples:
+
+#### 1. Standard Dashboard Gateway:
+Connects to local `stratum-locald` on port 3332 and serves web frontends on port 8080:
+```bash
+./build/stratum-ws-proxy --upstream 127.0.0.1 --upstream-port 3332 --port 8080
+```
+
+#### 2. Public Frontend with Origin Restriction:
+Serves browser clients on port 80, restricting WebSockets to trusted domains:
+```bash
+./build/stratum-ws-proxy --upstream 10.0.0.5 --upstream-port 3332 --port 80 --allowed-origins "https://miner.mydomain.com,https://dash.mydomain.com"
+```

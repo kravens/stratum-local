@@ -23,11 +23,11 @@ void print_help(const char* prog) {
               << "  --mode auto        (Auto-select mode based on upstream scheme; default)\n\n"
               << "Options:\n"
               << "  --upstream <url|host:port>   Upstream endpoint\n"
-              << "                               Mode A default: 127.0.0.1:4331 (stratum-locald)\n"
+              << "                               Mode A default: 127.0.0.1:3332 (stratum-locald)\n"
               << "                               Mode B example: stratum+tcp://pool.example.com:3333\n"
               << "  --listen <host:port>         Downstream listen address\n"
               << "                               Mode A default: 0.0.0.0:3333\n"
-              << "                               Mode B default: 0.0.0.0:4331\n"
+              << "                               Mode B default: 0.0.0.0:3332\n"
               << "  --user <username>            Worker username for Mode B pool authentication\n"
               << "  --pass <password>            Worker password for Mode B pool (default: 'x')\n"
               << "  --extranonce2-size <bytes>   Extranonce2 size in bytes for downstream SV1 (default: 2)\n"
@@ -121,22 +121,22 @@ int main(int argc, char* argv[]) {
 
     // Set default endpoints based on resolved mode
     if (upstream_str.empty()) {
-        upstream_str = is_upstream_mode ? "127.0.0.1:3333" : "127.0.0.1:4331";
+        upstream_str = is_upstream_mode ? "127.0.0.1:3333" : "127.0.0.1:3332";
     }
     if (listen_str.empty()) {
-        listen_str = is_upstream_mode ? "0.0.0.0:4331" : "0.0.0.0:3333";
+        listen_str = is_upstream_mode ? "0.0.0.0:3332" : "0.0.0.0:3333";
     }
 
     std::string up_host;
     uint16_t up_port = 0;
-    if (!parse_host_port(upstream_str, up_host, up_port, is_upstream_mode ? 3333 : 4331)) {
+    if (!parse_host_port(upstream_str, up_host, up_port, is_upstream_mode ? 3333 : 3332)) {
         std::cerr << "Invalid --upstream address: " << upstream_str << "\n";
         return 1;
     }
 
     std::string listen_host;
     uint16_t listen_port = 0;
-    if (!parse_host_port(listen_str, listen_host, listen_port, is_upstream_mode ? 4331 : 3333)) {
+    if (!parse_host_port(listen_str, listen_host, listen_port, is_upstream_mode ? 3332 : 3333)) {
         std::cerr << "Invalid --listen address: " << listen_str << "\n";
         return 1;
     }
