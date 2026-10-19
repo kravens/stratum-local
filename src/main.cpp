@@ -306,7 +306,7 @@ int main(int argc, char* argv[]) {
             }
 
             std::ostringstream ss;
-            ss << "[SHARE REJECT] #" << share.getShareId()
+            ss << "[SHARE REJECT] #" << static_cast<unsigned int>(share.getShareId())
                << " worker=" << user_identity
                << " reason=" << reason;
             if (!detail.empty()) {
@@ -603,7 +603,7 @@ int main(int argc, char* argv[]) {
                     now
                 });
             }
-            SL_LOG_INFO("[SHARE ACCEPTED] #" << share.getShareId()
+            SL_LOG_INFO("[SHARE ACCEPTED] #" << static_cast<unsigned int>(share.getShareId())
                         << " worker=" << user_identity
                         << " job=" << job_id
                         << " nonce=0x" << std::hex << share.getNonce() << std::dec
@@ -614,7 +614,7 @@ int main(int argc, char* argv[]) {
             return {stratum::capnp::ShareStatus::ACCEPTED, "block-accepted", true, new_target_opt};
         }
 
-        SL_LOG_DEBUG("[SHARE ACCEPTED] #" << share.getShareId()
+        SL_LOG_DEBUG("[SHARE ACCEPTED] #" << static_cast<unsigned int>(share.getShareId())
                      << " worker=" << user_identity
                      << " job=" << job_id
                      << " nonce=0x" << std::hex << share.getNonce() << std::dec
@@ -650,7 +650,7 @@ int main(int argc, char* argv[]) {
 
         worker->server->setShareCallback([&](const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<stratum_local::ClientSession> session) -> stratum_local::StratumTcpServer::ShareResult {
             if (!session) {
-                SL_LOG_WARN("[SHARE REJECT] #" << share.getShareId() << " invalid session");
+                SL_LOG_WARN("[SHARE REJECT] #" << static_cast<unsigned int>(share.getShareId()) << " invalid session");
                 return {stratum::capnp::ShareStatus::OTHER_ERROR, "invalid-session", false};
             }
             return process_share(share, session->session_id, session->user_identity, session->worker_prefix, session->nonce_budget, session->target, &session->vardiff_state);

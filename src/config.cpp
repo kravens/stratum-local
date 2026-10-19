@@ -286,10 +286,10 @@ void apply_server_policy(const ServerConfig& config, MiningJobData& job) {
             config.graffiti.begin(),
             config.graffiti.end()
         );
-        if (job.graffiti_budget >= config.graffiti.size()) {
-            job.graffiti_budget -= static_cast<uint8_t>(config.graffiti.size());
-        } else {
-            job.graffiti_budget = 0;
+        size_t fixed_sig_len = job.script_sig_head.size() + 4 + job.script_sig_tail.size();
+        size_t max_headroom = (fixed_sig_len < 100) ? (100 - fixed_sig_len) : 0;
+        if (max_headroom < job.graffiti_budget) {
+            job.graffiti_budget = static_cast<uint8_t>(max_headroom);
         }
     }
     if (!config.payouts.empty()) {
