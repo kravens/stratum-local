@@ -224,42 +224,115 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 # ------------------------------------------------------------------------------
-# 3. Core Domain Library (stratum_common)
+# 3. Core Domain & Infrastructure Libraries
 # ------------------------------------------------------------------------------
-add_library(stratum_common STATIC
+
+# 3a. Core Engine (Common utils, logging, config, vardiff, prefix slicer)
+add_library(stratum_core STATIC
     src/common.cpp
     src/logging.cpp
     src/config.cpp
-    src/proxy_config.cpp
-    src/net/tcp_server.cpp
-    src/net/ws_server.cpp
-    src/net/multicast.cpp
-    src/ipc/mining_client.cpp
     src/mining/vardiff.cpp
     src/mining/prefix_slicer.cpp
-    src/mining/coinbase_splitter.cpp
-    src/proxies/sv1/sv1_protocol.cpp
-    src/proxies/sv1/sv1_downstream.cpp
-    src/proxies/sv1/sv1_upstream.cpp
-    src/net/endpoint.cpp
-    src/proxies/failover/failover_arbiter.cpp
-    src/proxies/splitter/hashrate_splitter.cpp
-    src/mining/pplns_ledger.cpp
-    src/mining/stratum_pool.cpp
-    src/proto/json_codec.cpp
-    src/proto/meta_enricher.cpp
 )
-
-target_include_directories(stratum_common PUBLIC
+target_include_directories(stratum_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_BINARY_DIR}
 )
-
-target_link_libraries(stratum_common PUBLIC
+target_link_libraries(stratum_core PUBLIC
     stratum_compat
     stratum_crypto
     stratum_proto
     PkgConfig::CAPNP
+)
+
+# 3b. Protocol & Share Validation Engine
+add_library(stratum_protocol STATIC
+    src/validator.cpp
+    src/proto/json_codec.cpp
+    src/proto/meta_enricher.cpp
+)
+target_include_directories(stratum_protocol PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_BINARY_DIR}
+)
+target_link_libraries(stratum_protocol PUBLIC
+    stratum_core
+)
+
+# 3c. Network Transports (TCP Server, WebSocket Server, Multicast, Endpoint)
+add_library(stratum_net STATIC
+    src/net/tcp_server.cpp
+    src/net/ws_server.cpp
+    src/net/multicast.cpp
+    src/net/endpoint.cpp
+)
+target_include_directories(stratum_net PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_BINARY_DIR}
+)
+target_link_libraries(stratum_net PUBLIC
+    stratum_protocol
+    stratum_core
+)
+
+# 3d. Bitcoin Node Multiprocess IPC Client
+add_library(stratum_ipc STATIC
+    src/ipc/mining_client.cpp
+)
+target_include_directories(stratum_ipc PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_BINARY_DIR}
+)
+target_link_libraries(stratum_ipc PUBLIC
+    stratum_core
+)
+
+# 3e. Mining & PPLNS Micro-Pool Coordinator
+add_library(stratum_mining STATIC
+    src/mining/pplns_ledger.cpp
+    src/mining/stratum_pool.cpp
+)
+target_include_directories(stratum_mining PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_BINARY_DIR}
+)
+target_link_libraries(stratum_mining PUBLIC
+    stratum_net
+    stratum_protocol
+    stratum_core
+)
+
+# 3f. Companion Proxies (Failover, Splitter, SV1 Bridge, Proxy Config)
+add_library(stratum_proxies STATIC
+    src/proxies/proxy_config.cpp
+    src/proxies/failover/failover_arbiter.cpp
+    src/proxies/splitter/hashrate_splitter.cpp
+    src/proxies/sv1/sv1_protocol.cpp
+    src/proxies/sv1/sv1_downstream.cpp
+    src/proxies/sv1/sv1_upstream.cpp
+    src/proxies/sv1/coinbase_splitter.cpp
+)
+target_include_directories(stratum_proxies PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_BINARY_DIR}
+)
+target_link_libraries(stratum_proxies PUBLIC
+    stratum_mining
+    stratum_net
+    stratum_protocol
+    stratum_core
+)
+
+# 3g. Umbrella Interface Library (stratum_common) for unified linking
+add_library(stratum_common INTERFACE)
+target_link_libraries(stratum_common INTERFACE
+    stratum_proxies
+    stratum_mining
+    stratum_ipc
+    stratum_net
+    stratum_protocol
+    stratum_core
 )
 
 # ------------------------------------------------------------------------------

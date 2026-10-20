@@ -49,19 +49,22 @@ stratum-local/
 ├── include/stratum-local/     # Public C++ headers (TCP, endpoints, vardiff, proxies)
 ├── src/
 │   ├── main.cpp               # Core mining daemon (stratum-locald)
+│   ├── validator.cpp          # 6-layer protocol share & job validation engine
 │   ├── net/                   # Direct Framed TCP server, endpoints, and UDP multicast
 │   ├── ipc/                   # Bitcoin Core multiprocess IPC client (interfaces::Mining)
 │   ├── crypto/                # Vendored Bitcoin Core SIMD SHA-256 (AVX2, SSE4.1, SHA-NI)
-│   ├── mining/                # PPLNS pool, vardiff, coinbase splitter, prefix slicer
+│   ├── mining/                # PPLNS micro-pool coordinator, vardiff, prefix slicer
 │   └── proxies/               # Modular companion proxies:
+│       ├── proxy_config.cpp   # Unified INI / CLI proxy configuration parser
 │       ├── ws/                # stratum-ws-proxy (WebSocket & JSON/Prometheus gateway)
-│       ├── sv1/               # stratum-sv1-proxy (Bidirectional Stratum V1 bridge)
+│       ├── sv1/               # stratum-sv1-proxy (Bidirectional Stratum V1 bridge & coinbase splitter)
 │       ├── failover/          # stratum-failover (Upstream failover & template arbiter)
 │       └── splitter/          # stratum-splitter (Dynamic hashrate splitter & router)
 ├── tools/
 │   └── stratum-miner-sim.cpp  # Headless hardware miner simulator
 └── tests/
-    ├── unit/                  # CTest unit suite (Cap'n Proto codec, TCP, endpoints, vardiff)
+    ├── unit/                  # Unit tests (varint, Cap'n Proto wire, TCP, codecs, vardiff)
+    ├── integration/           # Asynchronous end-to-end multi-socket integration tests
     └── regtest/               # Integration tests with Bitcoin Core multiprocess node
 ```
 

@@ -4,6 +4,7 @@
 #include "stratum-local/endpoint.h"
 #include "stratum-local/failover_arbiter.h"
 #include "stratum-local/hashrate_splitter.h"
+#include "stratum-local/stratum_pool.h"
 
 #include <string>
 #include <vector>
@@ -69,5 +70,14 @@ bool load_failover_config(int argc, char* argv[], FailoverConfig& config, std::s
  * Returns true if successful, false if fatal error or help displayed.
  */
 bool load_splitter_config(int argc, char* argv[], SplitterConfig& config, std::string& err_msg);
+
+/**
+ * Loads configuration for stratum-pool from INI config file and CLI arguments.
+ * Searches: explicit -c/-conf/--conf/--config, then ./stratum-pool.conf,
+ * ~/.stratum-local/stratum-pool.conf, /etc/stratum-local/stratum-pool.conf,
+ * and finally [pool]/[stratum-pool] sections in stratum-local.conf.
+ * Returns true if successful, false if fatal error or help displayed.
+ */
+bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& err_msg);
 
 } // namespace stratum_local

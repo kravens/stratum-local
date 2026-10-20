@@ -2,7 +2,7 @@
 
 #include "stratum-local/endpoint.h"
 #include "stratum-local/tcp_server.h"
-#include "stratum-local/mining_client.h"
+#include "stratum-local/job.h"
 #include "stratum-local/prefix_slicer.h"
 #include "stratum-local/pplns_ledger.h"
 #include "stratum-local/logging.h"
@@ -29,6 +29,8 @@ struct PoolConfig {
     VardiffConfig vardiff;
     std::string user_agent{"stratum-pool/0.1.0"};
     double vardiff_min_diff{1.0};
+    std::string config_file_path;
+    LogLevel log_level{LogLevel::INFO};
 };
 
 class StratumPool : public kj::AsyncObject {

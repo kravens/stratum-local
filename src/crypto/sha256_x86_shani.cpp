@@ -12,7 +12,7 @@
 #include <cstdint>
 #include <immintrin.h>
 
-#include <attributes.h>
+#include <compat/attributes.h>
 
 namespace {
 

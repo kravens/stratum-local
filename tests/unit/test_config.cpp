@@ -1,7 +1,7 @@
 #include "stratum-local/config.h"
 #include "stratum-local/proxy_config.h"
 #include "stratum-local/common.h"
-#include "stratum-local/mining_client.h"
+#include "stratum-local/job.h"
 #include <cassert>
 #include <cstring>
 #include <iostream>
@@ -783,7 +783,7 @@ void test_apply_server_policy_on_job() {
         size_t payout_len = job.template_vouts.size() - op_return_txout.size();
         // Verify first output has 313203057 sats
         uint64_t out0_sats = 0;
-        for (int b = 0; b < 8; ++b) out0_sats |= static_cast<uint64_t>(job.template_vouts[b]) << (8 * b);
+        for (size_t b = 0; b < 8; ++b) out0_sats |= static_cast<uint64_t>(job.template_vouts[b]) << (8 * b);
         assert(out0_sats == 313203057ULL);
         // Verify OP_RETURN is placed last
         assert(std::memcmp(job.template_vouts.data() + payout_len, op_return_txout.data(), op_return_txout.size()) == 0);

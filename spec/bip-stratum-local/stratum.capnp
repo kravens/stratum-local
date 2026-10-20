@@ -36,7 +36,7 @@ struct RegisterResponse {
     status            @0 :RegisterStatus;
     serverAgent       @1 :Text;     # Server software/version banner (BIP 14 format recommended, e.g. "stratum-locald/0.1.0")
     networkMagic      @2 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
-    workerPrefix      @3 :UInt32;   # Session-local LEB4 single-hop partition prefix (see §4.2); budget is derived
+    workerPrefix      @3 :UInt32;   # Self-describing 1-based Nibble-LEB4 session prefix in 32-bit workerNonce (LE)
     rejectReason      @4 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
 }
 
@@ -104,7 +104,7 @@ struct SubmitShare {
     minerVoutCount    @5 :UInt16;      # Number of serialized TxOuts in minerVouts (0 if minerVouts is empty)
 
     # --- Miner's Coinbase Solution ---
-    workerNonce       @6 :UInt32;      # Fixed 4-byte LE worker rolling slot: (effectivePrefix & ~mask) | (counter & mask)
+    workerNonce       @6 :UInt32;      # Fixed 4-byte LE worker rolling slot (workerPrefix | (counter & mask))
     graffiti          @7 :Data;        # Miner's optional vanity text (empty if graffitiBudget == 0)
     minerVouts        @8 :Data;        # Serialized Bitcoin TxOuts paying the miner
                                        # (Sum of values must be <= unallocatedSats; empty if unallocatedSats == 0)

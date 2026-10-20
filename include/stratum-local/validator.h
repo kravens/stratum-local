@@ -1,0 +1,102 @@
+#pragma once
+
+#include "stratum-local/job.h"
+#include "stratum-local/vardiff.h"
+#include "proto/stratum.capnp.h"
+
+#include <atomic>
+#include <mutex>
+#include <map>
+#include <unordered_set>
+#include <string>
+#include <array>
+#include <vector>
+#include <memory>
+#include <optional>
+#include <chrono>
+
+namespace stratum_local {
+
+struct ValidatedShare {
+    stratum::capnp::ShareStatus status{stratum::capnp::ShareStatus::ACCEPTED};
+    std::string reason{"valid"};
+    std::string detail;
+    MiningJobData job;
+    std::array<uint8_t, 80> header{};
+    std::array<uint8_t, 32> header_hash{};
+    std::array<uint8_t, 32> net_target{};
+    std::vector<uint8_t> extended_cb;
+    bool meets_network{false};
+    double share_diff{0.0};
+    double target_diff{0.0};
+    uint64_t payout_total_sats{0};
+};
+
+// Thread-safe 6-layer protocol share validator & active job registry (BIP Sections 3 & 5)
+class StratumValidator {
+public:
+    StratumValidator() = default;
+
+    void setEnabled(bool enabled) { m_enabled.store(enabled, std::memory_order_relaxed); }
+    bool isEnabled() const { return m_enabled.load(std::memory_order_relaxed); }
+
+    void setDisallowUnallocatedFunds(bool disallow) { m_disallow_unallocated_funds = disallow; }
+    bool getDisallowUnallocatedFunds() const { return m_disallow_unallocated_funds; }
+
+    void setMinDifficulty(double min_diff) { m_min_difficulty = min_diff; }
+    double getMinDifficulty() const { return m_min_difficulty; }
+
+    void setMaxHashrate(uint64_t max_hashrate) { m_max_hashrate = max_hashrate; }
+    uint64_t getMaxHashrate() const { return m_max_hashrate; }
+
+    // Register or update an active job and prune expired/old-tip jobs.
+    // Clears the per-tip duplicate share set whenever prev_hash advances.
+    std::unordered_set<uint32_t> upsertAndPruneJobs(
+        const MiningJobData& job,
+        std::chrono::seconds expiry_dur = std::chrono::seconds(180));
+
+    void upsertJob(const MiningJobData& job);
+    std::optional<MiningJobData> getJob(uint32_t job_id) const;
+
+    // Execute the 6-layer protocol share validation pipeline:
+    //   1. Job Lookup & Tip Freshness
+    //   2. Header & Prefix Bounds (LEB4 prefix, graffiti/scriptSig budget, BIP 320 mask, nTime)
+    //   3. Payout Structural & Budget Checks
+    //   4. Coinbase & Merkle Root Reconstruction + BIP 141 Weight Checks
+    //   5. 80-Byte Block Header & SHA-256d Target Check (+ Pool Hashrate Cap)
+    //   6. Per-Tip Duplicate Share Detection
+    ValidatedShare validateShare(
+        const stratum::capnp::SubmitShare::Reader& share,
+        uint32_t worker_prefix,
+        const std::array<uint8_t, 32>& session_target,
+        const VardiffSessionState* vardiff_state,
+        const std::shared_ptr<VardiffEngine>& vardiff,
+        uint64_t max_hashrate_override = 0);
+
+    void recordAcceptedShare() { m_total_shares_accepted.fetch_add(1, std::memory_order_relaxed); }
+    void recordRejectedShare() { m_total_shares_rejected.fetch_add(1, std::memory_order_relaxed); }
+    uint64_t totalSharesAccepted() const { return m_total_shares_accepted.load(std::memory_order_relaxed); }
+    uint64_t totalSharesRejected() const { return m_total_shares_rejected.load(std::memory_order_relaxed); }
+
+    static void logShareReject(
+        uint32_t share_id,
+        const std::string& user_identity,
+        const std::string& reason,
+        const std::string& detail = "");
+
+private:
+    std::atomic<bool> m_enabled{false};
+    bool m_disallow_unallocated_funds{true};
+    double m_min_difficulty{1.0};
+    uint64_t m_max_hashrate{0};
+
+    mutable std::mutex m_mutex;
+    std::map<uint32_t, MiningJobData> m_active_jobs;
+    std::array<uint8_t, 32> m_active_tip_prev_hash{};
+    std::unordered_set<std::string> m_seen_share_hashes;
+
+    std::atomic<uint64_t> m_total_shares_accepted{0};
+    std::atomic<uint64_t> m_total_shares_rejected{0};
+};
+
+} // namespace stratum_local

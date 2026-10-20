@@ -1,7 +1,7 @@
 #include "stratum-local/config.h"
 #include "stratum-local/common.h"
-#include "stratum-local/mining_client.h"
-#include "script_builder.h"
+#include "stratum-local/job.h"
+#include "stratum-local/compat/script_builder.h"
 
 #include <algorithm>
 #include <cctype>

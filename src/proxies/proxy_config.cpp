@@ -746,4 +746,141 @@ bool load_splitter_config(int argc, char* argv[], SplitterConfig& config, std::s
     return true;
 }
 
+bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& err_msg) {
+    bool help_requested = false;
+    std::string explicit_path;
+    extract_cli_conf(argc, argv, explicit_path, help_requested);
+
+    if (help_requested) {
+        std::cout << "Usage: stratum-pool [options]\n\n"
+                  << "Stratum PPLNS Micro-Pool Coordinator (stratum-pool)\n\n"
+                  << "Configuration File (Bitcoin Core INI style):\n"
+                  << "  -c, -conf, --conf, --config <path>  Path to configuration file\n"
+                  << "                                      (default search: ./stratum-pool.conf,\n"
+                  << "                                       ~/.stratum-local/stratum-pool.conf,\n"
+                  << "                                       /etc/stratum-local/stratum-pool.conf,\n"
+                  << "                                       or [pool]/[stratum-pool] in stratum-local.conf)\n\n"
+                  << "Options:\n"
+                  << "  -u, --upstream <uri>         Upstream Bitcoin node endpoint (default: tcp://127.0.0.1:3332)\n"
+                  << "                               e.g. unix:///run/bitcoin/node.sock or tcp://127.0.0.1:8332\n"
+                  << "  -l, --listen <uri>           Downstream miner listen endpoint (default: tcp://0.0.0.0:3333)\n"
+                  << "      --fee <percent>          Pool fee percentage (e.g. 1.0 for 1%, default: 0.0)\n"
+                  << "      --fee-address <addr>     Bitcoin address for pool fee rewards\n"
+                  << "      --fallback-address <addr>Bitcoin address for 100% coinbase if window empty\n"
+                  << "      --window-diff <diff>     PPLNS window cumulative difficulty capacity (default: 10000.0)\n"
+                  << "      --min-diff <diff>        Minimum vardiff share difficulty (default: 1.0)\n"
+                  << "      --initial-diff <diff>    Initial vardiff difficulty for undeclared workers (default: 1.0)\n"
+                  << "      --log-level <level>      DEBUG, INFO, WARN, ERROR (default: INFO)\n"
+                  << "  -h, --help                   Show this help message\n";
+        err_msg = "help";
+        return false;
+    }
+
+    bool is_explicit = false;
+    std::string conf_path = find_proxy_config_path("stratum-pool.conf", explicit_path, is_explicit);
+
+    if (!conf_path.empty()) {
+        std::ifstream f(conf_path);
+        if (!f.is_open()) {
+            if (is_explicit) {
+                err_msg = "unable to open specified config file: " + conf_path;
+                return false;
+            }
+        } else {
+            config.config_file_path = conf_path;
+            bool is_dedicated = !is_shared_config_file(conf_path);
+            std::vector<std::string> aliases = {"pool", "stratumpool", "micropool"};
+            std::string current_section;
+            bool active = is_proxy_section_active(current_section, aliases, is_dedicated);
+
+            std::string line;
+            while (std::getline(f, line)) {
+                std::string t = trim(line);
+                if (t.empty() || t[0] == '#' || t[0] == ';') continue;
+                if (t.front() == '[' && t.back() == ']') {
+                    current_section = trim(t.substr(1, t.size() - 2));
+                    active = is_proxy_section_active(current_section, aliases, is_dedicated);
+                    continue;
+                }
+                if (!active) continue;
+
+                ParsedLine pl;
+                if (!parse_ini_key_val(t, pl)) continue;
+
+                if (pl.key == "upstream") {
+                    config.upstream_endpoint = Endpoint::parse(pl.val);
+                } else if (pl.key == "listen") {
+                    config.listen_endpoint = Endpoint::parse(pl.val);
+                } else if (pl.key == "fee" || pl.key == "poolfee") {
+                    try { config.pplns.pool_fee_percent = std::stod(pl.val); } catch (...) {}
+                } else if (pl.key == "feeaddress" || pl.key == "poolfeeaddress") {
+                    config.pplns.pool_fee_address = pl.val;
+                } else if (pl.key == "fallbackaddress") {
+                    config.pplns.fallback_address = pl.val;
+                } else if (pl.key == "windowdiff" || pl.key == "windowdifficulty") {
+                    try { config.pplns.window_total_difficulty = std::stod(pl.val); } catch (...) {}
+                } else if (pl.key == "mindiff" || pl.key == "mindifficulty") {
+                    try { config.vardiff.min_difficulty = std::stod(pl.val); } catch (...) {}
+                } else if (pl.key == "initialdiff" || pl.key == "initialdifficulty") {
+                    try { config.vardiff.initial_difficulty = std::stod(pl.val); } catch (...) {}
+                } else if (pl.key == "loglevel") {
+                    config.log_level = parse_log_level(pl.val);
+                }
+            }
+        }
+    }
+
+    for (int i = 1; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg == "-c" || arg == "-conf" || arg == "--conf" || arg == "-config" || arg == "--config") {
+            if (i + 1 < argc) ++i;
+            continue;
+        }
+        if (arg.rfind("-conf=", 0) == 0 || arg.rfind("--conf=", 0) == 0 ||
+            arg.rfind("-config=", 0) == 0 || arg.rfind("--config=", 0) == 0 ||
+            arg.rfind("-c=", 0) == 0) {
+            continue;
+        }
+        if ((arg == "-u" || arg == "--upstream") && i + 1 < argc) {
+            config.upstream_endpoint = Endpoint::parse(argv[++i]);
+        } else if (arg.rfind("-u=", 0) == 0 || arg.rfind("--upstream=", 0) == 0) {
+            config.upstream_endpoint = Endpoint::parse(arg.substr(arg.find('=') + 1));
+        } else if ((arg == "-l" || arg == "--listen") && i + 1 < argc) {
+            config.listen_endpoint = Endpoint::parse(argv[++i]);
+        } else if (arg.rfind("-l=", 0) == 0 || arg.rfind("--listen=", 0) == 0) {
+            config.listen_endpoint = Endpoint::parse(arg.substr(arg.find('=') + 1));
+        } else if (arg == "--fee" && i + 1 < argc) {
+            try { config.pplns.pool_fee_percent = std::stod(argv[++i]); } catch (...) {}
+        } else if (arg.rfind("--fee=", 0) == 0) {
+            try { config.pplns.pool_fee_percent = std::stod(arg.substr(6)); } catch (...) {}
+        } else if (arg == "--fee-address" && i + 1 < argc) {
+            config.pplns.pool_fee_address = argv[++i];
+        } else if (arg.rfind("--fee-address=", 0) == 0) {
+            config.pplns.pool_fee_address = arg.substr(14);
+        } else if (arg == "--fallback-address" && i + 1 < argc) {
+            config.pplns.fallback_address = argv[++i];
+        } else if (arg.rfind("--fallback-address=", 0) == 0) {
+            config.pplns.fallback_address = arg.substr(19);
+        } else if (arg == "--window-diff" && i + 1 < argc) {
+            try { config.pplns.window_total_difficulty = std::stod(argv[++i]); } catch (...) {}
+        } else if (arg.rfind("--window-diff=", 0) == 0) {
+            try { config.pplns.window_total_difficulty = std::stod(arg.substr(14)); } catch (...) {}
+        } else if (arg == "--min-diff" && i + 1 < argc) {
+            try { config.vardiff.min_difficulty = std::stod(argv[++i]); } catch (...) {}
+        } else if (arg.rfind("--min-diff=", 0) == 0) {
+            try { config.vardiff.min_difficulty = std::stod(arg.substr(11)); } catch (...) {}
+        } else if (arg == "--initial-diff" && i + 1 < argc) {
+            try { config.vardiff.initial_difficulty = std::stod(argv[++i]); } catch (...) {}
+        } else if (arg.rfind("--initial-diff=", 0) == 0) {
+            try { config.vardiff.initial_difficulty = std::stod(arg.substr(15)); } catch (...) {}
+        } else if ((arg == "--log-level" || arg == "-log-level") && i + 1 < argc) {
+            config.log_level = parse_log_level(argv[++i]);
+        } else if (arg.rfind("--log-level=", 0) == 0 || arg.rfind("-log-level=", 0) == 0) {
+            config.log_level = parse_log_level(arg.substr(arg.find('=') + 1));
+        }
+    }
+
+    return true;
+}
+
 } // namespace stratum_local

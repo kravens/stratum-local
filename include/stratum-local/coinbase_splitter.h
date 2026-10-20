@@ -5,7 +5,7 @@
 #include <vector>
 #include <array>
 #include "stratum-local/common.h"
-#include "stratum-local/mining_client.h"
+#include "stratum-local/job.h"
 
 namespace stratum_local {
 

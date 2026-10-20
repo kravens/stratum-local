@@ -1,6 +1,10 @@
 # Test CMakeLists.txt
 add_compile_options(-UNDEBUG)
 
+# ==============================================================================
+# 1. Unit Tests (Pure Logic, Codecs, Transports & IPC)
+# ==============================================================================
+
 # 1. Varint Unit Tests
 add_executable(test_varint unit/test_varint.cpp)
 target_link_libraries(test_varint PRIVATE stratum_common)
@@ -46,75 +50,76 @@ add_executable(test_multicast unit/test_multicast.cpp)
 target_link_libraries(test_multicast PRIVATE stratum_common stratum_proto)
 add_test(NAME test_multicast COMMAND test_multicast)
 
-
-# 11. Cap'n Proto JSON Transcoder & Hex Handler Tests
+# 10. Cap'n Proto JSON Transcoder & Hex Handler Tests
 add_executable(test_json_codec unit/test_json_codec.cpp)
 target_link_libraries(test_json_codec PRIVATE stratum_common stratum_proto)
 add_test(NAME test_json_codec COMMAND test_json_codec)
 
-# 12. MetaEnricher Downstream Annotation Tests
+# 11. MetaEnricher Downstream Annotation Tests
 add_executable(test_meta_enricher unit/test_meta_enricher.cpp)
 target_link_libraries(test_meta_enricher PRIVATE stratum_common stratum_proto)
 add_test(NAME test_meta_enricher COMMAND test_meta_enricher)
 
-# 13. CSWSH Security & JSON Companion Tests
+# 12. CSWSH Security & JSON Companion Tests
 add_executable(test_cswsh_security unit/test_cswsh_security.cpp)
 target_link_libraries(test_cswsh_security PRIVATE stratum_common stratum_proto)
 add_test(NAME test_cswsh_security COMMAND test_cswsh_security)
 
-# 14. Inconclusive IPC Consensus & Solution Retry Handling Tests
+# 13. Inconclusive IPC Consensus & Solution Retry Handling Tests
 add_executable(test_inconclusive_handling unit/test_inconclusive_handling.cpp)
 target_link_libraries(test_inconclusive_handling PRIVATE stratum_common stratum_proto)
 add_test(NAME test_inconclusive_handling COMMAND test_inconclusive_handling)
 
-# 15. Configurable Logging Subsystem Tests
+# 14. Configurable Logging Subsystem Tests
 add_executable(test_logging unit/test_logging.cpp)
 target_link_libraries(test_logging PRIVATE stratum_common stratum_proto)
 add_test(NAME test_logging COMMAND test_logging)
 
-# 16. Prefix Slicer Unit Tests
+# 15. Prefix Slicer Unit Tests
 add_executable(test_prefix_slicer unit/test_prefix_slicer.cpp)
 target_link_libraries(test_prefix_slicer PRIVATE stratum_common stratum_proto)
 add_test(NAME test_prefix_slicer COMMAND test_prefix_slicer)
 
-# 17. Coinbase Splitter Unit Tests
+# 16. Coinbase Splitter Unit Tests
 add_executable(test_coinbase_splitter unit/test_coinbase_splitter.cpp)
 target_link_libraries(test_coinbase_splitter PRIVATE stratum_common stratum_proto)
 add_test(NAME test_coinbase_splitter COMMAND test_coinbase_splitter)
 
-# 18. SV1 Protocol Codec Unit Tests
+# 17. SV1 Protocol Codec Unit Tests
 add_executable(test_sv1_protocol unit/test_sv1_protocol.cpp)
 target_link_libraries(test_sv1_protocol PRIVATE stratum_common stratum_proto)
 add_test(NAME test_sv1_protocol COMMAND test_sv1_protocol)
 
-# 19. SV1 Proxy End-to-End Integration Tests (Mode A & Mode B)
-add_executable(test_sv1_proxy_e2e unit/test_sv1_proxy_e2e.cpp)
-target_link_libraries(test_sv1_proxy_e2e PRIVATE stratum_common stratum_proto)
-add_test(NAME test_sv1_proxy_e2e COMMAND test_sv1_proxy_e2e)
-
-# 20. Endpoint Universal Transport Tests (TCP, UNIX socket)
+# 18. Endpoint Universal Transport Tests (TCP, UNIX socket)
 add_executable(test_endpoint unit/test_endpoint.cpp)
 target_link_libraries(test_endpoint PRIVATE stratum_common stratum_proto)
 add_test(NAME test_endpoint COMMAND test_endpoint)
 
-# 21. Failover Arbiter End-to-End Integration Tests
-add_executable(test_failover_e2e unit/test_failover_e2e.cpp)
-target_link_libraries(test_failover_e2e PRIVATE stratum_common stratum_proto)
-add_test(NAME test_failover_e2e COMMAND test_failover_e2e)
-
-# 22. Hashrate Splitter & Fleet Router End-to-End Integration Tests
-add_executable(test_splitter_e2e unit/test_splitter_e2e.cpp)
-target_link_libraries(test_splitter_e2e PRIVATE stratum_common stratum_proto)
-add_test(NAME test_splitter_e2e COMMAND test_splitter_e2e)
-
-# 23. PPLNS Ledger Reward Accounting Unit Tests
+# 19. PPLNS Ledger Reward Accounting Unit Tests
 add_executable(test_pplns_ledger unit/test_pplns_ledger.cpp)
 target_link_libraries(test_pplns_ledger PRIVATE stratum_common stratum_proto)
 add_test(NAME test_pplns_ledger COMMAND test_pplns_ledger)
 
-# 24. Stratum Pool End-to-End PPLNS On-Chain Payout Tests
-add_executable(test_pool_e2e unit/test_pool_e2e.cpp)
+# ==============================================================================
+# 2. Integration Tests (End-to-End Multi-Socket Asynchronous Topologies)
+# ==============================================================================
+
+# 20. SV1 Proxy End-to-End Integration Tests (Mode A & Mode B)
+add_executable(test_sv1_proxy_e2e integration/test_sv1_proxy_e2e.cpp)
+target_link_libraries(test_sv1_proxy_e2e PRIVATE stratum_common stratum_proto)
+add_test(NAME test_sv1_proxy_e2e COMMAND test_sv1_proxy_e2e)
+
+# 21. Failover Arbiter End-to-End Integration Tests
+add_executable(test_failover_e2e integration/test_failover_e2e.cpp)
+target_link_libraries(test_failover_e2e PRIVATE stratum_common stratum_proto)
+add_test(NAME test_failover_e2e COMMAND test_failover_e2e)
+
+# 22. Hashrate Splitter & Fleet Router End-to-End Integration Tests
+add_executable(test_splitter_e2e integration/test_splitter_e2e.cpp)
+target_link_libraries(test_splitter_e2e PRIVATE stratum_common stratum_proto)
+add_test(NAME test_splitter_e2e COMMAND test_splitter_e2e)
+
+# 23. Stratum Pool End-to-End PPLNS On-Chain Payout Tests
+add_executable(test_pool_e2e integration/test_pool_e2e.cpp)
 target_link_libraries(test_pool_e2e PRIVATE stratum_common stratum_proto)
 add_test(NAME test_pool_e2e COMMAND test_pool_e2e)
-
-

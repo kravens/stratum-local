@@ -1,4 +1,6 @@
 #include "stratum-local/tcp_server.h"
+#include "stratum-local/validator.h"
+#include "stratum-local/job.h"
 #include "stratum-local/multicast.h"
 #include "stratum-local/mining_client.h"
 #include "stratum-local/common.h"
