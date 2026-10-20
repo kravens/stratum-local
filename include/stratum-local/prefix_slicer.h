@@ -5,6 +5,7 @@
 #include <vector>
 #include <mutex>
 #include <cstddef>
+#include <bit>
 
 namespace stratum_local {
 
@@ -61,12 +62,7 @@ public:
      */
     static constexpr uint8_t leb4_bits(uint32_t p) noexcept {
         if (p == 0) return 0;
-        uint8_t tz_nibbles = 0;
-        while ((p & 0xFU) == 0) {
-            tz_nibbles++;
-            p >>= 4;
-        }
-        return static_cast<uint8_t>(32 - 4 * tz_nibbles);
+        return static_cast<uint8_t>(32 - (std::countr_zero(p) & ~3));
     }
 
     /**
@@ -135,24 +131,26 @@ public:
      *   ... up to Tier 7 (32 bits).
      */
     static constexpr std::optional<uint32_t> leb4_encode_slot(uint32_t slot_id) noexcept {
-        uint64_t rem = slot_id;
-        for (uint8_t tier = 0; tier < 8; ++tier) {
-            uint64_t tier_capacity = 7ULL * (1ULL << (3 * tier));
-            if (rem < tier_capacity) {
-                uint8_t term = static_cast<uint8_t>(1 + (rem % 7));
-                uint64_t cont_val = rem / 7;
-                uint32_t prefix = 0;
-                for (uint8_t c = 0; c < tier; ++c) {
-                    uint8_t shift_oct = static_cast<uint8_t>(3 * (tier - 1 - c));
-                    uint8_t nib = static_cast<uint8_t>(0x8U | ((cont_val >> shift_oct) & 0x7U));
-                    prefix |= (static_cast<uint32_t>(nib) << (28 - 4 * c));
-                }
-                prefix |= (static_cast<uint32_t>(term) << (28 - 4 * tier));
-                return prefix;
-            }
-            rem -= tier_capacity;
+        // Tier capacity sum before tier T is (1 << 3T) - 1.
+        // Thus, slot_id belongs to tier T where (1 << 3T) <= slot_id + 1 < (1 << 3(T+1)).
+        uint8_t tier = static_cast<uint8_t>((std::bit_width(slot_id + 1) - 1) / 3);
+        if (tier >= 8) {
+            return std::nullopt;
         }
-        return std::nullopt;
+
+        uint64_t offset = (1ULL << (3 * tier)) - 1;
+        uint64_t rem = slot_id - offset;
+        uint8_t term = static_cast<uint8_t>(1 + (rem % 7));
+        uint64_t cont_val = rem / 7;
+
+        uint32_t prefix = 0;
+        for (uint8_t c = 0; c < tier; ++c) {
+            uint8_t shift_oct = static_cast<uint8_t>(3 * (tier - 1 - c));
+            uint8_t nib = static_cast<uint8_t>(0x8U | ((cont_val >> shift_oct) & 0x7U));
+            prefix |= (static_cast<uint32_t>(nib) << (28 - 4 * c));
+        }
+        prefix |= (static_cast<uint32_t>(term) << (28 - 4 * tier));
+        return prefix;
     }
 
     /**
@@ -166,10 +164,8 @@ public:
         uint8_t nibbles = bits / 4;
         uint8_t tier = nibbles - 1;
 
-        uint64_t offset = 0;
-        for (uint8_t t = 0; t < tier; ++t) {
-            offset += 7ULL * (1ULL << (3 * t));
-        }
+        // Closed-form sum of capacities: sum_{t=0}^{tier-1} 7 * 8^t = (1 << 3*tier) - 1
+        uint64_t offset = (1ULL << (3 * tier)) - 1;
 
         uint64_t cont_val = 0;
         for (uint8_t c = 0; c < tier; ++c) {
@@ -244,10 +240,9 @@ public:
         uint8_t max_bits_for_hop = base_budget - min_child_budget;
         uint8_t max_nibbles = max_bits_for_hop / 4;
         if (max_nibbles == 0) return 0;
-        uint64_t total = 0;
-        for (uint8_t tier = 0; tier < max_nibbles && tier < 8; ++tier) {
-            total += 7ULL * (1ULL << (3 * tier));
-        }
+        uint8_t n = max_nibbles < 8 ? max_nibbles : 8;
+        // Closed-form geometric progression: sum_{t=0}^{n-1} 7 * 8^t = (1 << 3*n) - 1
+        uint64_t total = (1ULL << (3 * n)) - 1;
         if (total > 0xFFFFFFFFULL) return 0xFFFFFFFFU;
         return static_cast<size_t>(total);
     }
