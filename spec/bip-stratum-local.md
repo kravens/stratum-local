@@ -22,7 +22,7 @@ This specification defines **Stratum Local**, a binary local mining protocol for
 
 Stratum Local defines:
 * **Message Layer:** Unpacked Cap'n Proto binary serialization (`stratum.capnp`), enabling in-place direct memory access from network receive buffers without decoding passes or dynamic memory allocation.
-* **Transport Framing:** Direct Framed TCP (`stratum-local://` on port `3332`, or `stratum-local+tls://` on port `4332`) as the normative wire transport. Optional transport bindings (such as UDP multicast and local IPC) are specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
+* **Transport Framing:** Direct Framed TCP (`stratum-local://` on port `3332`) is the normative wire transport. Optional transport bindings - including TLS encapsulation (`stratum-local+tls://` on port `4332`) for public WAN routing, UDP multicast for farm distribution, and local IPC - are specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
 
 Stratum Local specifies:
 1. **Autonomous and Delegated Modes:** Work distribution supports custom miner payouts, scriptSig tagging, and soft-fork version signaling, alongside delegated operation where devices require no local payout configuration.
@@ -564,7 +564,7 @@ Share difficulty is governed by the 32-byte little-endian `target` boundary defi
 
 ### 6. Transport Layer
 
-Direct Framed TCP (`stratum-local://` on port `3332`, `stratum-local+tls://` on port `4332`) is the normative default transport; full framing profiles, URI schemes, optional UDP Multicast (`stratum-local+mcast://`), local IPC (`stratum-local+unix://`), and binary WebSocket (`stratum-local+ws://`, `stratum-local+wss://`) are specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
+Direct Framed TCP (`stratum-local://` on port `3332`) is the normative transport that all compliant implementations MUST support. Optional transport bindings - including TLS encapsulation (`stratum-local+tls://` on port `4332`) for public WAN routing, UDP multicast (`stratum-local+mcast://`), local IPC (`stratum-local+unix://`), and binary WebSocket (`stratum-local+ws://`, `stratum-local+wss://`) - are specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
 
 ---
 
@@ -595,7 +595,7 @@ Stratum Local defines its own schema (`stratum.capnp`) rather than exposing Bitc
 Partitioning worker search spaces at registration via `RegisterResponse.workerPrefix` keeps `MiningJob` messages free of per-worker state. Transmitting template updates sequentially over large numbers of unicast TCP connections introduces propagation delay during chain tip updates; multicasting the shared `MiningJob` datagram delivers templates to farm subnets simultaneously, minimizing stale work.
 
 ### 4. Public Network Operation
-While optimized for local networks and mining daemons, Stratum Local MAY be used across public networks by encapsulating connections in TLS (`stratum-local+tls://`) on port `4332`, providing confidentiality and authentication without protocol-level changes.
+While optimized for local networks and mining daemons, Stratum Local MAY be used across public networks by encapsulating connections in TLS (`stratum-local+tls://`) on port `4332`, providing confidentiality and authentication without protocol-level changes. Because Stratum Local cleanly decouples message framing from transport encryption, implementations do not need to embed TLS libraries (such as OpenSSL or mbedTLS) directly; WAN deployments can terminate TLS via standard external reverse proxies (e.g., HAProxy, stunnel, Caddy, or VPN tunnels) forwarding to the plaintext daemon.
 
 ### 5. Consensus Pre-Validation and Caching
 In open template modes, a misconfigured client could construct malformed `minerVouts` or violate coinbase weight or scriptSig rules. By invoking Bitcoin Core's non-PoW validation interface (`checkBlock(checkPow = false)`) on the first share introducing a new coinbase shape and caching the result (e.g., keyed by `(jobId, workerNonce, minerVouts)` or simply `jobId` in delegated mode), a mining daemon can reject consensus-invalid coinbases immediately while avoiding repeated node IPC calls on subsequent shares. Detailed server pipeline, caching, and IPC resilience patterns are documented in the reference implementation (`server-implementation.md`).
@@ -660,11 +660,12 @@ Mining endpoints and hardware configurations MUST use the following canonical UR
 
 If the port is omitted from a network URI, the client MUST assume the default port specified in the table above. For `stratum-local+unix://`, the path specifies a filesystem socket path or Linux abstract namespace socket (e.g., `stratum-local+unix://@stratum-locald`).
 
-### A.1 Direct Framed TCP (`stratum-local://`, `stratum-local+tls://`) (Normative Default)
+<a id="a1-direct-framed-tcp"></a>
+### A.1 Direct Framed TCP (`stratum-local://`) (Normative Baseline)
 
 Direct Framed TCP is the primary transport for Stratum Local, optimized for resource-constrained microcontrollers, ASIC control boards, and local mining daemons:
 
-* **Default Ports:** `3332` (cleartext on local area networks); `4332` (TLS-encapsulated TCP).
+* **Default Ports:** `3332` (cleartext on local area networks, normative baseline); `4332` (TLS-encapsulated TCP for public networks, typically terminated via an external reverse proxy).
 * **Framing:** Every message is framed with a **4-byte big-endian length prefix** (standard network byte order) denoting the byte length $L$ of the payload:
   ```
   [4 bytes: Message Length L (Big-Endian UInt32)] [L bytes: Unpacked Cap'n Proto StratumMessage]
@@ -692,7 +693,7 @@ Because every worker on a template stream receives an identical `MiningJob` ([Se
 
 Where intermediate proxies, concentrators, or test runners execute on the same physical host, container namespace, or tightly coupled cluster as the mining daemon ([Section 2.6](#26-composable-server-chaining--multi-tier-roles)), implementations MAY support local inter-process communication (IPC) via Unix domain stream sockets (`AF_UNIX`, `SOCK_STREAM`) or platform equivalents (such as Windows named pipes):
 
-* **Framing & Serialization:** Byte-stream IPC connections use the exact same 4-byte big-endian length prefix and unpacked Cap'n Proto `StratumMessage` serialization specified for Direct Framed TCP ([Section A.1](#a1-direct-framed-tcp-stratum-local-stratum-localtls-normative-default)). Senders and receivers require no translation logic or dual parsers between TCP and IPC streams.
+* **Framing & Serialization:** Byte-stream IPC connections use the exact same 4-byte big-endian length prefix and unpacked Cap'n Proto `StratumMessage` serialization specified for Direct Framed TCP ([Section A.1](#a1-direct-framed-tcp)). Senders and receivers require no translation logic or dual parsers between TCP and IPC streams.
 * **Connection Lifecycle & Multiplexing:** Handshake registration (`RegisterRequest` / `RegisterResponse`), template dispatch (`MiningJob`), share submission (`SubmitShare`), feedback (`ShareResponse`), and difficulty updates (`SetTarget`) are multiplexed bidirectionally over the socket identically to a framed TCP session.
 * **Access Control & Resource Efficiency:** IPC endpoints avoid loopback TCP stack overhead (checksums, window management, ephemeral port exhaustion) and SHOULD utilize standard POSIX filesystem permissions (e.g., `chmod 0660` restricted to a dedicated mining service group) or container volume boundaries to restrict socket access without requiring TLS.
 * **Architectural Boundary:** Local IPC transports Stratum Local messages between mining nodes (e.g., edge proxy to `stratum-locald`). It is strictly distinct from, and does not replace, Bitcoin Core's internal multiprocess Mining IPC (`interfaces::Mining`).
@@ -701,7 +702,7 @@ Where intermediate proxies, concentrators, or test runners execute on the same p
 
 To enable native connectivity from browser applications (such as WebAssembly / WebGPU hashing engines, embedded device dashboards, and web-based telemetry monitors) and reverse proxies multiplexing endpoints via DNS and URL paths, implementations MAY support a binary WebSocket transport (RFC 6455):
 
-* **URI Schemes & Default Ports:** `stratum-local+ws://[user@]host[:port][/path]` (cleartext, default port `80`); `stratum-local+wss://[user@]host[:port][/path]` (TLS-encrypted, default port `443`). Custom ports (e.g., `:3332` or `:8443`) MAY be specified explicitly in the URI.
+* **URI Schemes & Default Ports:** `stratum-local+ws://[user@]host[:port][/path]` (cleartext, default port `80`); `stratum-local+wss://[user@]host[:port][/path]` (TLS-encrypted, default port `443`, typically terminated via reverse proxy). Custom ports (e.g., `:3332` or `:8443`) MAY be specified explicitly in the URI.
 * **Subprotocol Negotiation:** Implementations SHOULD advertise and negotiate the WebSocket subprotocol `"stratum-local"` using the `Sec-WebSocket-Protocol` header during the HTTP upgrade handshake.
 * **Framing & Serialization:** Every message MUST be transmitted as a binary WebSocket message (opcode `0x02`). Because WebSocket frames natively delimit message boundaries, the 4-byte length prefix used in stream TCP is omitted; each binary frame encapsulates exactly one unpacked Cap'n Proto `StratumMessage` stream starting directly with Word 0 (the Cap'n Proto segment table header).
 * **Connection Lifecycle:** Handshake registration (`RegisterRequest` / `RegisterResponse`), template dispatch (`MiningJob`), difficulty adjustments (`SetTarget`), and share submissions (`SubmitShare` / `ShareResponse`) are multiplexed bidirectionally over the WebSocket connection identically to a Direct Framed TCP session.

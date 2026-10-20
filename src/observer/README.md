@@ -68,3 +68,26 @@ Serves browser clients on port 80, restricting WebSockets to trusted domains:
 ```bash
 ./build/stratum-observer --upstream 10.0.0.5 --upstream-port 3332 --port 80 --allowed-origins "https://miner.mydomain.com,https://dash.mydomain.com"
 ```
+
+#### 3. Production Deployment with TLS (HTTPS / WSS):
+`stratum-observer` serves cleartext HTTP/WebSockets on its configured port (default `8080`), avoiding runtime SSL library dependencies. In production environments exposed across public networks, TLS is terminated by an external reverse proxy (e.g., Caddy, nginx, or Cloudflare):
+
+```nginx
+# Example nginx configuration terminating HTTPS / WSS on port 443
+server {
+    listen 443 ssl http2;
+    server_name observer.example.com;
+
+    ssl_certificate     /etc/ssl/certs/observer.crt;
+    ssl_certificate_key /etc/ssl/private/observer.key;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "Upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+}
+```
