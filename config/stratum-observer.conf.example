@@ -3,10 +3,10 @@
 ##
 ## Configuration Search Hierarchy:
 ##   1. CLI argument: -c, -conf, --conf, or --config (e.g. stratum-observer -c /etc/stratum-local/stratum-observer.conf)
-##   2. Local directory: ./stratum-observer.conf (or ./stratum-ws-proxy.conf)
+##   2. Local directory: ./stratum-observer.conf
 ##   3. User directory: ~/.stratum-local/stratum-observer.conf
 ##   4. System directory: /etc/stratum-local/stratum-observer.conf
-##   5. Unified config: [observer] or [ws-proxy] section in stratum-local.conf
+##   5. Unified config: [observer] section in stratum-local.conf
 ##
 ## Command-line arguments always override options specified in this file.
 ##

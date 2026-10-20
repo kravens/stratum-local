@@ -1,4 +1,4 @@
-#include "stratum-local/proto/json_codec.h"
+#include "stratum-local/json_codec.h"
 
 #include <iomanip>
 #include <sstream>

@@ -1,5 +1,5 @@
 #include "stratum-local/stratum_pool.h"
-#include "stratum-local/proxy_config.h"
+#include "stratum-local/service_config.h"
 #include <iostream>
 #include <memory>
 #include <csignal>

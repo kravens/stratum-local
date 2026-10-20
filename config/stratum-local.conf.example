@@ -14,8 +14,8 @@
 ##   - Options are specified as key=value (whitespace around '=' is optional)
 ##   - Boolean options can be specified as key=1 / key=0, or bare key / nokey
 ##   - Network-specific options can be grouped under [main], [test], [signet], or [regtest]
-##   - Proxy-specific options can be grouped under [ws-proxy], [sv1-proxy], [failover], or [splitter]
-##     (or in dedicated per-proxy config files such as stratum-ws-proxy.conf)
+##   - Service-specific options can be grouped under [observer], [sv1-proxy], [failover], [splitter], or [pool]
+##     (or in dedicated per-daemon config files such as stratum-observer.conf)
 ##
 
 # ==============================================================================
@@ -108,14 +108,14 @@ workers=0
 
 
 # ==============================================================================
-# Optional Unified Proxy Sections
-# When proxies (stratum-ws-proxy, stratum-sv1-proxy, etc.) share this configuration
+# Optional Unified Companion Daemon Sections
+# When companion daemons (stratum-observer, stratum-sv1-proxy, etc.) share this configuration
 # file, they consume settings from their corresponding section block.
-# Standalone configuration files (e.g. stratum-ws-proxy.conf) are also supported.
+# Standalone configuration files (e.g. stratum-observer.conf) are also supported.
 # ==============================================================================
 
-[ws-proxy]
-# Stratum Local WebSocket & JSON Observability Gateway (stratum-ws-proxy)
+[observer]
+# Stratum Local Observability & Telemetry Gateway (stratum-observer)
 # Upstream stratum-locald daemon address
 upstream=127.0.0.1:3332
 # HTTP / WebSocket listening port (cleartext default: 8080)

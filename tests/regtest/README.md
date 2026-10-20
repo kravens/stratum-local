@@ -16,7 +16,7 @@ tests/regtest/
 │   ├── stratum_locald_proc.py                  # stratum-locald daemon manager
 │   ├── tcp_client.py                           # Direct framed TCP test client
 │   ├── ws_client.py                            # WebSocket test client
-│   └── ws_proxy_proc.py                        # stratum-ws-proxy daemon manager
+│   └── observer_proc.py                        # stratum-observer daemon manager
 │
 ├── 01_solo_mining_regtest.py                   # Test 1: Solo Mining Regtest Verification (Bitcoin Core IPC + stratum-locald)
 ├── 02_adversarial_and_policy_guards.py         # Test 2: Adversarial defenses, consensus pre-validation & policy boundaries
@@ -69,7 +69,7 @@ tests/regtest/
 ### 4. Topology 5: Companion HTTP REST & JSON Observability Stream ([`05_json_observability_regtest.py`](05_json_observability_regtest.py))
 * **Focus:** Web observability, telemetry endpoints, and CSWSH origin security.
 * **Flow:**
-  - Starts `stratum-locald` and `stratum-ws-proxy` with companion HTTP & WebSockets enabled.
+  - Starts `stratum-locald` and `stratum-observer` with companion HTTP & WebSockets enabled.
   - Verifies HTTP REST endpoints: `GET /` (status JSON), `GET /metrics` (Prometheus), `GET /job.json` (annotated template with `_meta`).
   - Validates CSWSH allowed origin policy and rejection of untrusted third-party origins.
 

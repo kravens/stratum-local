@@ -9,7 +9,7 @@ A lightweight, asynchronous WebSocket and HTTP observability gateway bridging we
 ```
  ┌──────────────────────┐             ┌────────────────────┐             ┌─────────────────────┐
  │  Web Browsers /      │   HTTP/WS   │  stratum-observer  │   Cap'n     │  stratum-locald /   │
- │  Dashboards /        │ ──────────> │  (or ws-proxy)     │ ──────────> │  Bitcoin Core Node  │
+ │  Dashboards /        │ ──────────> │  Gateway           │ ──────────> │  Bitcoin Core Node  │
  │  Prometheus Scrapers │ <────────── │                    │ <────────── │  (stratum-local)    │
  └──────────────────────┘             └────────────────────┘             └─────────────────────┘
 ```
@@ -41,11 +41,11 @@ To mitigate Cross-Site WebSocket Hijacking (CSWSH) in browser environments:
 ## Command-Line Usage
 
 ```bash
-stratum-ws-proxy [options]
+stratum-observer [options]
 ```
 
 ### Options:
-- `-c, -conf, --conf, --config <path>`: Path to configuration file (default search: `./stratum-ws-proxy.conf`, `~/.stratum-local/stratum-ws-proxy.conf`, `/etc/stratum-local/stratum-ws-proxy.conf`, or `[ws-proxy]` in `stratum-local.conf`).
+- `-c, -conf, --conf, --config <path>`: Path to configuration file (default search: `./stratum-observer.conf`, `~/.stratum-local/stratum-observer.conf`, `/etc/stratum-local/stratum-observer.conf`, or `[observer]` in `stratum-local.conf`).
 - `-u, --upstream <host[:port]>`: Hostname or IP and optional port of upstream `stratum-locald` (default: `127.0.0.1:3332`).
 - `-p, --upstream-port <port>`: Port of upstream `stratum-locald` (default: `3332`).
 - `-port, --port <port>`: HTTP / WebSocket listening port (default: `8080`).
@@ -60,11 +60,11 @@ stratum-ws-proxy [options]
 #### 1. Standard Dashboard Gateway:
 Connects to local `stratum-locald` on port 3332 and serves web frontends on port 8080:
 ```bash
-./build/stratum-ws-proxy --upstream 127.0.0.1 --upstream-port 3332 --port 8080
+./build/stratum-observer --upstream 127.0.0.1 --upstream-port 3332 --port 8080
 ```
 
 #### 2. Public Frontend with Origin Restriction:
 Serves browser clients on port 80, restricting WebSockets to trusted domains:
 ```bash
-./build/stratum-ws-proxy --upstream 10.0.0.5 --upstream-port 3332 --port 80 --allowed-origins "https://miner.mydomain.com,https://dash.mydomain.com"
+./build/stratum-observer --upstream 10.0.0.5 --upstream-port 3332 --port 80 --allowed-origins "https://miner.mydomain.com,https://dash.mydomain.com"
 ```

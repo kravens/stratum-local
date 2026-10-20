@@ -1,6 +1,6 @@
 #include "stratum-local/sv1_downstream.h"
 #include "stratum-local/sv1_upstream.h"
-#include "stratum-local/proxy_config.h"
+#include "stratum-local/service_config.h"
 #include "stratum-local/logging.h"
 #include "stratum-local/common.h"
 

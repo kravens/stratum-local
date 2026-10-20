@@ -1,5 +1,5 @@
 #include "stratum-local/config.h"
-#include "stratum-local/proxy_config.h"
+#include "stratum-local/service_config.h"
 #include "stratum-local/common.h"
 #include "stratum-local/job.h"
 #include <cassert>
@@ -573,14 +573,14 @@ void test_default_ports_config() {
     std::cout << "  [✓] Default ports (TCP 3332, Multicast 3332) and overrides verified" << std::endl;
 }
 
-void test_proxy_config_loaders() {
-    std::cout << "[TEST] Running test_proxy_config_loaders..." << std::endl;
+void test_service_config_loaders() {
+    std::cout << "[TEST] Running test_service_config_loaders..." << std::endl;
 
     std::string err;
 
-    // 1. WsProxyConfig: Dedicated file & CLI overrides
+    // 1. ObserverConfig: Dedicated file & CLI overrides
     {
-        std::string conf_file = "test_ws_proxy.conf";
+        std::string conf_file = "test_observer.conf";
         {
             std::ofstream f(conf_file);
             f << "upstream = 192.168.1.100:3332\n"
@@ -590,9 +590,9 @@ void test_proxy_config_loaders() {
               << "allowedorigins = dashboard.local, mynode.lan\n"
               << "loglevel = debug\n";
         }
-        stratum_local::WsProxyConfig config;
-        const char* argv[] = {"stratum-ws-proxy", "-c", conf_file.c_str(), "--port=9999"};
-        assert(stratum_local::load_ws_proxy_config(4, const_cast<char**>(argv), config, err));
+        stratum_local::ObserverConfig config;
+        const char* argv[] = {"stratum-observer", "-c", conf_file.c_str(), "--port=9999"};
+        assert(stratum_local::load_observer_config(4, const_cast<char**>(argv), config, err));
         assert(config.upstream_host == "192.168.1.100");
         assert(config.upstream_port == 3332);
         assert(config.http_port == 9999); // CLI override
@@ -678,7 +678,7 @@ void test_proxy_config_loaders() {
         std::filesystem::remove(conf_file);
     }
 
-    // 5. Unified stratum-local.conf with sections ([ws-proxy], [sv1-proxy], [failover], [splitter])
+    // 5. Unified stratum-local.conf with sections ([observer], [sv1-proxy], [failover], [splitter])
     {
         std::string unified_conf = "test_unified_proxies.conf";
         {
@@ -686,7 +686,7 @@ void test_proxy_config_loaders() {
             f << "# Shared configuration for all stratum-local daemons\n"
               << "[server]\n"
               << "port = 3332\n"
-              << "[ws-proxy]\n"
+              << "[observer]\n"
               << "port = 8088\n"
               << "enablejsonmining = 1\n"
               << "[sv1-proxy]\n"
@@ -697,12 +697,6 @@ void test_proxy_config_loaders() {
               << "[splitter]\n"
               << "route = tag:ocean=tcp://ocean.pool:3332\n";
         }
-
-        stratum_local::WsProxyConfig ws_cfg;
-        const char* ws_argv[] = {"stratum-ws-proxy", "-c", unified_conf.c_str()};
-        assert(stratum_local::load_ws_proxy_config(3, const_cast<char**>(ws_argv), ws_cfg, err));
-        assert(ws_cfg.http_port == 8088);
-        assert(ws_cfg.enable_json_mining == true);
 
         stratum_local::ObserverConfig obs_cfg;
         const char* obs_argv[] = {"stratum-observer", "-c", unified_conf.c_str()};
@@ -730,7 +724,7 @@ void test_proxy_config_loaders() {
         std::filesystem::remove(unified_conf);
     }
 
-    std::cout << "  [✓] Proxy configuration loaders (dedicated & unified sectioned conf) verified" << std::endl;
+    std::cout << "  [✓] Service configuration loaders (dedicated & unified sectioned conf) verified" << std::endl;
 }
 
 void test_apply_server_policy_on_job() {
@@ -838,7 +832,7 @@ int main() {
     test_hashrate_and_difficulty_config();
     test_block_reserved_weight_config();
     test_default_ports_config();
-    test_proxy_config_loaders();
+    test_service_config_loaders();
     test_apply_server_policy_on_job();
 
     std::cout << "========================================" << std::endl;

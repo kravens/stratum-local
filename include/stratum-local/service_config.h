@@ -23,8 +23,14 @@ struct ObserverConfig {
     LogLevel log_level = LogLevel::INFO;
 };
 
-// Backward-compatible alias
-using WsProxyConfig = ObserverConfig;
+/**
+ * Loads configuration for stratum-observer from INI config file and CLI arguments.
+ * Searches: explicit -c/-conf/--conf/--config, then ./stratum-observer.conf,
+ * ~/.stratum-local/stratum-observer.conf, /etc/stratum-local/stratum-observer.conf,
+ * and finally [observer] section in stratum-local.conf.
+ * Returns true if successful, false if fatal error or help displayed.
+ */
+bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::string& err_msg);
 
 struct Sv1ProxyConfig {
     std::string mode = "auto"; // "auto", "downstream", "upstream"
@@ -37,16 +43,6 @@ struct Sv1ProxyConfig {
     std::string config_file_path;
     LogLevel log_level = LogLevel::INFO;
 };
-
-/**
- * Loads configuration for stratum-observer (and stratum-ws-proxy) from INI config file and CLI arguments.
- * Searches: explicit -c/-conf/--conf/--config, then ./stratum-observer.conf (or ./stratum-ws-proxy.conf),
- * ~/.stratum-local/stratum-observer.conf, /etc/stratum-local/stratum-observer.conf,
- * and finally [observer]/[ws-proxy]/[ws]/[http] sections in stratum-local.conf.
- * Returns true if successful, false if fatal error or help displayed.
- */
-bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::string& err_msg);
-bool load_ws_proxy_config(int argc, char* argv[], WsProxyConfig& config, std::string& err_msg);
 
 /**
  * Loads configuration for stratum-sv1-proxy from INI config file and CLI arguments.

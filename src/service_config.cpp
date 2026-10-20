@@ -1,4 +1,4 @@
-#include "stratum-local/proxy_config.h"
+#include "stratum-local/service_config.h"
 
 #include <algorithm>
 #include <cctype>
@@ -65,7 +65,7 @@ bool extract_cli_conf(int argc, char* argv[], std::string& out_path, bool& help_
     return !out_path.empty();
 }
 
-std::string find_proxy_config_path(const std::string& proxy_filename, const std::string& explicit_path, bool& is_explicit) {
+std::string find_service_config_path(const std::string& service_filename, const std::string& explicit_path, bool& is_explicit) {
     if (!explicit_path.empty()) {
         is_explicit = true;
         return explicit_path;
@@ -73,14 +73,14 @@ std::string find_proxy_config_path(const std::string& proxy_filename, const std:
     is_explicit = false;
 
     std::vector<std::string> candidates = {
-        proxy_filename,
+        service_filename,
     };
     const char* home = std::getenv("HOME");
     if (home) {
-        candidates.push_back(std::string(home) + "/.stratum-local/" + proxy_filename);
+        candidates.push_back(std::string(home) + "/.stratum-local/" + service_filename);
     }
-    candidates.push_back("/etc/stratum-local/" + proxy_filename);
-    candidates.push_back("/etc/" + proxy_filename);
+    candidates.push_back("/etc/stratum-local/" + service_filename);
+    candidates.push_back("/etc/" + service_filename);
 
     // Also check shared stratum-local.conf
     candidates.push_back("stratum-local.conf");
@@ -147,7 +147,7 @@ bool is_shared_config_file(const std::string& path) {
     return false;
 }
 
-bool is_proxy_section_active(const std::string& section, const std::vector<std::string>& aliases, bool is_dedicated_file) {
+bool is_service_section_active(const std::string& section, const std::vector<std::string>& aliases, bool is_dedicated_file) {
     if (section.empty()) {
         return is_dedicated_file;
     }
@@ -162,7 +162,7 @@ bool is_proxy_section_active(const std::string& section, const std::vector<std::
         }
         if (norm_sec == norm_a) return true;
     }
-    if (is_dedicated_file && (norm_sec == "main" || norm_sec == "general" || norm_sec == "server" || norm_sec == "proxy")) {
+    if (is_dedicated_file && (norm_sec == "main" || norm_sec == "general" || norm_sec == "server" || norm_sec == "service")) {
         return true;
     }
     return false;
@@ -203,7 +203,7 @@ bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::s
                   << "                                      (default search: ./stratum-observer.conf,\n"
                   << "                                       ~/.stratum-local/stratum-observer.conf,\n"
                   << "                                       /etc/stratum-local/stratum-observer.conf,\n"
-                  << "                                       or [observer]/[ws-proxy] in stratum-local.conf)\n\n"
+                  << "                                       or [observer] in stratum-local.conf)\n\n"
                   << "Options:\n"
                   << "  -u, --upstream <host[:port]> Host/IP and optional port of upstream stratum-locald\n"
                   << "                               (default: 127.0.0.1:3332)\n"
@@ -219,10 +219,7 @@ bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::s
     }
 
     bool is_explicit = false;
-    std::string conf_path = find_proxy_config_path("stratum-observer.conf", explicit_path, is_explicit);
-    if (conf_path.empty() && !is_explicit) {
-        conf_path = find_proxy_config_path("stratum-ws-proxy.conf", explicit_path, is_explicit);
-    }
+    std::string conf_path = find_service_config_path("stratum-observer.conf", explicit_path, is_explicit);
 
     if (!conf_path.empty()) {
         std::ifstream f(conf_path);
@@ -234,9 +231,9 @@ bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::s
         } else {
             config.config_file_path = conf_path;
             bool is_dedicated = !is_shared_config_file(conf_path);
-            std::vector<std::string> aliases = {"observer", "wsproxy", "ws", "http", "companion"};
+            std::vector<std::string> aliases = {"observer"};
             std::string current_section;
-            bool active = is_proxy_section_active(current_section, aliases, is_dedicated);
+            bool active = is_service_section_active(current_section, aliases, is_dedicated);
 
             std::string line;
             while (std::getline(f, line)) {
@@ -244,7 +241,7 @@ bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::s
                 if (t.empty() || t[0] == '#' || t[0] == ';') continue;
                 if (t.front() == '[' && t.back() == ']') {
                     current_section = trim(t.substr(1, t.size() - 2));
-                    active = is_proxy_section_active(current_section, aliases, is_dedicated);
+                    active = is_service_section_active(current_section, aliases, is_dedicated);
                     continue;
                 }
                 if (!active) continue;
@@ -360,10 +357,6 @@ bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::s
     return true;
 }
 
-bool load_ws_proxy_config(int argc, char* argv[], WsProxyConfig& config, std::string& err_msg) {
-    return load_observer_config(argc, argv, config, err_msg);
-}
-
 bool load_sv1_proxy_config(int argc, char* argv[], Sv1ProxyConfig& config, std::string& err_msg) {
     bool help_requested = false;
     std::string explicit_path;
@@ -378,7 +371,7 @@ bool load_sv1_proxy_config(int argc, char* argv[], Sv1ProxyConfig& config, std::
                   << "                                      (default search: ./stratum-sv1-proxy.conf,\n"
                   << "                                       ~/.stratum-local/stratum-sv1-proxy.conf,\n"
                   << "                                       /etc/stratum-local/stratum-sv1-proxy.conf,\n"
-                  << "                                       or [sv1-proxy]/[sv1] in stratum-local.conf)\n\n"
+                  << "                                       or [sv1-proxy] in stratum-local.conf)\n\n"
                   << "Operational Modes:\n"
                   << "  --mode downstream            (Mode A: local upstream -> SV1 downstream ASIC gateway)\n"
                   << "  --mode upstream              (Mode B: SV1 upstream pool -> local downstream bridge)\n"
@@ -401,7 +394,7 @@ bool load_sv1_proxy_config(int argc, char* argv[], Sv1ProxyConfig& config, std::
     }
 
     bool is_explicit = false;
-    std::string conf_path = find_proxy_config_path("stratum-sv1-proxy.conf", explicit_path, is_explicit);
+    std::string conf_path = find_service_config_path("stratum-sv1-proxy.conf", explicit_path, is_explicit);
 
     if (!conf_path.empty()) {
         std::ifstream f(conf_path);
@@ -413,9 +406,9 @@ bool load_sv1_proxy_config(int argc, char* argv[], Sv1ProxyConfig& config, std::
         } else {
             config.config_file_path = conf_path;
             bool is_dedicated = !is_shared_config_file(conf_path);
-            std::vector<std::string> aliases = {"sv1proxy", "sv1", "v1"};
+            std::vector<std::string> aliases = {"sv1-proxy", "sv1proxy", "sv1"};
             std::string current_section;
-            bool active = is_proxy_section_active(current_section, aliases, is_dedicated);
+            bool active = is_service_section_active(current_section, aliases, is_dedicated);
 
             std::string line;
             while (std::getline(f, line)) {
@@ -423,7 +416,7 @@ bool load_sv1_proxy_config(int argc, char* argv[], Sv1ProxyConfig& config, std::
                 if (t.empty() || t[0] == '#' || t[0] == ';') continue;
                 if (t.front() == '[' && t.back() == ']') {
                     current_section = trim(t.substr(1, t.size() - 2));
-                    active = is_proxy_section_active(current_section, aliases, is_dedicated);
+                    active = is_service_section_active(current_section, aliases, is_dedicated);
                     continue;
                 }
                 if (!active) continue;
@@ -515,7 +508,7 @@ bool load_failover_config(int argc, char* argv[], FailoverConfig& config, std::s
                   << "                                      (default search: ./stratum-failover.conf,\n"
                   << "                                       ~/.stratum-local/stratum-failover.conf,\n"
                   << "                                       /etc/stratum-local/stratum-failover.conf,\n"
-                  << "                                       or [failover-proxy]/[failover] in stratum-local.conf)\n\n"
+                  << "                                       or [failover] in stratum-local.conf)\n\n"
                   << "Options:\n"
                   << "  -u, --upstream <uri>     Upstream endpoint (can specify multiple times in priority order)\n"
                   << "                           e.g. tcp://127.0.0.1:3332 or unix:///run/bitcoin/mining.sock\n"
@@ -529,7 +522,7 @@ bool load_failover_config(int argc, char* argv[], FailoverConfig& config, std::s
     }
 
     bool is_explicit = false;
-    std::string conf_path = find_proxy_config_path("stratum-failover.conf", explicit_path, is_explicit);
+    std::string conf_path = find_service_config_path("stratum-failover.conf", explicit_path, is_explicit);
 
     if (!conf_path.empty()) {
         std::ifstream f(conf_path);
@@ -541,9 +534,9 @@ bool load_failover_config(int argc, char* argv[], FailoverConfig& config, std::s
         } else {
             config.config_file_path = conf_path;
             bool is_dedicated = !is_shared_config_file(conf_path);
-            std::vector<std::string> aliases = {"failoverproxy", "failover", "arbiter"};
+            std::vector<std::string> aliases = {"failover"};
             std::string current_section;
-            bool active = is_proxy_section_active(current_section, aliases, is_dedicated);
+            bool active = is_service_section_active(current_section, aliases, is_dedicated);
 
             std::string line;
             while (std::getline(f, line)) {
@@ -551,7 +544,7 @@ bool load_failover_config(int argc, char* argv[], FailoverConfig& config, std::s
                 if (t.empty() || t[0] == '#' || t[0] == ';') continue;
                 if (t.front() == '[' && t.back() == ']') {
                     current_section = trim(t.substr(1, t.size() - 2));
-                    active = is_proxy_section_active(current_section, aliases, is_dedicated);
+                    active = is_service_section_active(current_section, aliases, is_dedicated);
                     continue;
                 }
                 if (!active) continue;
@@ -654,7 +647,7 @@ bool load_splitter_config(int argc, char* argv[], SplitterConfig& config, std::s
                   << "                                      (default search: ./stratum-splitter.conf,\n"
                   << "                                       ~/.stratum-local/stratum-splitter.conf,\n"
                   << "                                       /etc/stratum-local/stratum-splitter.conf,\n"
-                  << "                                       or [splitter-proxy]/[splitter] in stratum-local.conf)\n\n"
+                  << "                                       or [splitter] in stratum-local.conf)\n\n"
                   << "Options:\n"
                   << "  -r, --route <spec>       Define route upstream:\n"
                   << "                           e.g. 'tag:solo=tcp://127.0.0.1:3332'\n"
@@ -669,7 +662,7 @@ bool load_splitter_config(int argc, char* argv[], SplitterConfig& config, std::s
     }
 
     bool is_explicit = false;
-    std::string conf_path = find_proxy_config_path("stratum-splitter.conf", explicit_path, is_explicit);
+    std::string conf_path = find_service_config_path("stratum-splitter.conf", explicit_path, is_explicit);
 
     if (!conf_path.empty()) {
         std::ifstream f(conf_path);
@@ -681,9 +674,9 @@ bool load_splitter_config(int argc, char* argv[], SplitterConfig& config, std::s
         } else {
             config.config_file_path = conf_path;
             bool is_dedicated = !is_shared_config_file(conf_path);
-            std::vector<std::string> aliases = {"splitterproxy", "splitter", "router"};
+            std::vector<std::string> aliases = {"splitter"};
             std::string current_section;
-            bool active = is_proxy_section_active(current_section, aliases, is_dedicated);
+            bool active = is_service_section_active(current_section, aliases, is_dedicated);
 
             std::string line;
             while (std::getline(f, line)) {
@@ -691,7 +684,7 @@ bool load_splitter_config(int argc, char* argv[], SplitterConfig& config, std::s
                 if (t.empty() || t[0] == '#' || t[0] == ';') continue;
                 if (t.front() == '[' && t.back() == ']') {
                     current_section = trim(t.substr(1, t.size() - 2));
-                    active = is_proxy_section_active(current_section, aliases, is_dedicated);
+                    active = is_service_section_active(current_section, aliases, is_dedicated);
                     continue;
                 }
                 if (!active) continue;
@@ -766,7 +759,7 @@ bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& e
                   << "                                      (default search: ./stratum-pool.conf,\n"
                   << "                                       ~/.stratum-local/stratum-pool.conf,\n"
                   << "                                       /etc/stratum-local/stratum-pool.conf,\n"
-                  << "                                       or [pool]/[stratum-pool] in stratum-local.conf)\n\n"
+                  << "                                       or [pool] in stratum-local.conf)\n\n"
                   << "Options:\n"
                   << "  -u, --upstream <uri>         Upstream Bitcoin node endpoint (default: tcp://127.0.0.1:3332)\n"
                   << "                               e.g. unix:///run/bitcoin/node.sock or tcp://127.0.0.1:8332\n"
@@ -784,7 +777,7 @@ bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& e
     }
 
     bool is_explicit = false;
-    std::string conf_path = find_proxy_config_path("stratum-pool.conf", explicit_path, is_explicit);
+    std::string conf_path = find_service_config_path("stratum-pool.conf", explicit_path, is_explicit);
 
     if (!conf_path.empty()) {
         std::ifstream f(conf_path);
@@ -796,9 +789,9 @@ bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& e
         } else {
             config.config_file_path = conf_path;
             bool is_dedicated = !is_shared_config_file(conf_path);
-            std::vector<std::string> aliases = {"pool", "stratumpool", "micropool"};
+            std::vector<std::string> aliases = {"pool"};
             std::string current_section;
-            bool active = is_proxy_section_active(current_section, aliases, is_dedicated);
+            bool active = is_service_section_active(current_section, aliases, is_dedicated);
 
             std::string line;
             while (std::getline(f, line)) {
@@ -806,7 +799,7 @@ bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& e
                 if (t.empty() || t[0] == '#' || t[0] == ';') continue;
                 if (t.front() == '[' && t.back() == ']') {
                     current_section = trim(t.substr(1, t.size() - 2));
-                    active = is_proxy_section_active(current_section, aliases, is_dedicated);
+                    active = is_service_section_active(current_section, aliases, is_dedicated);
                     continue;
                 }
                 if (!active) continue;

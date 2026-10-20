@@ -1,5 +1,5 @@
-#include "stratum-local/proto/meta_enricher.h"
-#include "stratum-local/proto/json_codec.h"
+#include "stratum-local/meta_enricher.h"
+#include "stratum-local/json_codec.h"
 #include "stratum-local/common.h"
 #include "stratum-local/vardiff.h"
 #include "stratum-local/compat/segwit_addr.h"

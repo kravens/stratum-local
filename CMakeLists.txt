@@ -366,12 +366,6 @@ target_link_libraries(stratum-observer PRIVATE
     stratum_proto
 )
 
-# Backward-compatibility alias symlink for stratum-ws-proxy
-add_custom_target(stratum-ws-proxy ALL
-    COMMAND ${CMAKE_COMMAND} -E create_symlink stratum-observer stratum-ws-proxy
-    DEPENDS stratum-observer
-    COMMENT "Creating backward-compatible symlink: stratum-ws-proxy -> stratum-observer"
-)
 
 # Stratum V1 Bidirectional Bridge (stratum-sv1-proxy)
 add_executable(stratum-sv1-proxy
