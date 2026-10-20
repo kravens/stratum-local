@@ -37,7 +37,7 @@ tests/regtest/
   - Spawns isolated `bitcoind -regtest` and matures 101 blocks.
   - Launches `stratum-locald` connecting to Bitcoin Core over native Cap'n Proto domain socket IPC.
   - Simulated miner connects over Direct Framed TCP (`13332`).
-  - Worker registers (`RegisterRequest` $\rightarrow$ `RegisterResponse`) and receives candidate template (`MiningJob`).
+  - Worker registers (`RegisterRequest` → `RegisterResponse`) and receives candidate template (`MiningJob`).
   - Worker searches nonce space, solves regtest block, and submits solution (`SubmitShare`).
   - Receives immediate Share ACK (`ShareResponse`, status `accepted`).
   - **On-chain consensus acceptance:** Confirms block height advances to 102 and best block hash matches solved block.
@@ -47,9 +47,9 @@ tests/regtest/
 * **Focus:** Security enforcement, subsidy theft protection, protocol fuzzing, and reorg resilience.
 * **Verifications:**
   1. **Concurrent Miners & Prefix Allocation:** Validates unique non-overlapping extranonce prefix allocation.
-  2. **ScriptSig Length Ceiling Guard:** Rejects scriptSig $> 100$ bytes with `INVALID_COINBASE`.
+  2. **ScriptSig Length Ceiling Guard:** Rejects scriptSig > 100 bytes with `INVALID_COINBASE`.
   3. **BIP 320 Version Mask Guard:** Rejects unauthorized version bits outside the rolling mask (`INVALID_VERSION`).
-  4. **nTime Rollback & Drift Guard:** Rejects timestamps older than median time past or drifted $> 7200\text{s}$ into the future (`INVALID_TIME`).
+  4. **nTime Rollback & Drift Guard:** Rejects timestamps older than median time past or drifted > 7200s into the future (`INVALID_TIME`).
   5. **Script {0} Prohibition:** Rejects empty output scriptPubKey (`INVALID_COINBASE`).
   6. **Reward Overclaim Guard:** Rejects payouts exceeding unallocated sats (`INVALID_COINBASE`).
   7. **Baseline PoW Guard:** Rejects nonces not meeting minimum difficulty (`LOW_DIFFICULTY`).

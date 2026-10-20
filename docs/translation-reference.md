@@ -18,7 +18,7 @@ This document provides a translation reference for developers implementing proxy
 
 | Lifecycle Phase | Stratum Local Message | Stratum V1 Equivalent | Stratum V2 Equivalent |
 | :--- | :--- | :--- | :--- |
-| **Registration / Handshake** | `RegisterRequest` $\rightarrow$ `RegisterResponse` | `mining.subscribe` + `mining.authorize` | `SetupConnection` + `OpenStandardMiningChannel` |
+| **Registration / Handshake** | `RegisterRequest` → `RegisterResponse` | `mining.subscribe` + `mining.authorize` | `SetupConnection` + `OpenStandardMiningChannel` |
 | **Job Distribution** | `MiningJob` | `mining.notify` | `NewExtendedMiningJob` + `SetNewPrevHash` |
 | **Difficulty Management** | `SetTarget` | `mining.set_difficulty` | `SetTarget` |
 | **Share Submission** | `SubmitShare` | `mining.submit` | `SubmitSharesStandard` / `SubmitSharesExtended` |
@@ -30,7 +30,7 @@ This document provides a translation reference for developers implementing proxy
 
 ### 3.1 Registration & Handshake
 
-#### `RegisterRequest` (Miner $\rightarrow$ Server)
+#### `RegisterRequest` (Miner → Server)
 
 | Stratum Local Field | Type | Stratum V1 Equivalent | Stratum V2 Equivalent | Conversion / Semantic Notes |
 | :--- | :--- | :--- | :--- | :--- |
@@ -38,7 +38,7 @@ This document provides a translation reference for developers implementing proxy
 | `nominalHashRate` | `UInt64` | *None* (server estimates via vardiff) | `OpenStandardMiningChannel.nominal_hash_rate` | Device hashrate in Hashes/sec (`UInt64`). Translators bridging to SV1 consume this locally to set an appropriate initial diff. |
 | `userAgent` | `Text` | `params[1]` in `mining.subscribe` | `SetupConnection.vendor` | Firmware and hardware banner formatted per BIP 14 (e.g. `"ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)"`). |
 
-#### `RegisterResponse` (Server $\rightarrow$ Miner)
+#### `RegisterResponse` (Server → Miner)
 
 | Stratum Local Field | Type | Stratum V1 Equivalent | Stratum V2 Equivalent | Conversion / Semantic Notes |
 | :--- | :--- | :--- | :--- | :--- |
@@ -69,7 +69,7 @@ The legacy `cleanJobs` / `flushWork` flag has been removed.
 | `templateVouts` | `Data` | Serialized outputs in `coinb2` | Serialized outputs | Mandatory consensus outputs concatenated verbatim (SegWit commitment, pool PPLNS outputs, fee cut). |
 | `coinbaseLockTime` | `UInt32` | Locktime in `coinb2` (4 bytes LE) | Suffix locktime | Consensus `nLockTime` field of the coinbase transaction (default `0`). |
 | `scriptSigTail` | `Data` | Head of `coinb2` scriptSig suffix | Tail of `coinbase_tx_prefix` | Optional trailing `scriptSig` bytes following `workerNonce || graffiti`. |
-| `merklePath` | `Data` | `params[4]` (`merkle_branch` hex array) | `merkle_path` | Contiguous $32 \times N$ byte buffer of intermediate transaction hashes in internal SHA256d order. |
+| `merklePath` | `Data` | `params[4]` (`merkle_branch` hex array) | `merkle_path` | Contiguous 32 × N byte buffer of intermediate transaction hashes in internal SHA256d order. |
 | `version` | `UInt32` | `params[5]` (`version` hex) in `mining.notify` | `version` | Base block header version (4 bytes, little-endian). |
 | `prevHash` | `Data` (32B LE) | `params[1]` (`prevhash` hex) in `mining.notify` | `prev_hash` (32 bytes) | Consensus wire order (LE). In SV1, pools transmit 8 32-bit big-endian words (see [Section 4.1](#41-byte-ordering--hash-reversal)). Governs consensus work invalidation. |
 | `ntime` | `UInt32` | `params[7]` (`ntime` hex) in `mining.notify` | `min_ntime` / `ntime` | Candidate block header timestamp (unix epoch seconds). |
@@ -141,12 +141,12 @@ A frequent source of bugs in Stratum translation shims is mismatched hash byte o
 
 ### 4.2 Difficulty Target Conversion
 
-Legacy Stratum V1 specifies share difficulty as a floating-point multiplier relative to Bitcoin's historic difficulty 1 target ($\text{target}_1 = \text{0x00000000ffff0000000000000000000000000000000000000000000000000000}$).
+Legacy Stratum V1 specifies share difficulty as a floating-point multiplier relative to Bitcoin's historic difficulty 1 target (`target_1 = 0x00000000ffff0000000000000000000000000000000000000000000000000000`).
 
 Stratum Local specifies difficulty directly as an exact **32-byte little-endian target boundary** (`SetTarget.target`, emitted at registration and on vardiff retargets), eliminating floating-point rounding divergence across hardware.
 
 #### Converting SV1 Difficulty Float to Stratum Local 32-Byte Target:
-$$\text{target}_{256} = \left\lfloor \frac{\text{0x00000000ffff0000000000000000000000000000000000000000000000000000}}{\text{difficulty}} \right\rfloor$$
+`target_256 = floor(0x00000000ffff0000000000000000000000000000000000000000000000000000 / difficulty)`
 
 ```python
 DIFF1_TARGET = 0x00000000FFFF0000000000000000000000000000000000000000000000000000
@@ -171,13 +171,13 @@ def stratum_local_target_to_diff(target_bytes: bytes) -> float:
 
 #### Legacy Stratum V1 Split:
 In Stratum V1, the pool splits the raw coinbase transaction into two hex pieces around the extranonce fields:
-$$\text{coinbase} = \text{coinb1} \,||\, \text{extranonce1} \,||\, \text{extranonce2} \,||\, \text{coinb2}$$
+`coinbase = coinb1 || extranonce1 || extranonce2 || coinb2`
 
 Where:
 * `coinb1` contains the transaction version (`4 bytes`), input count (`1 byte`), null prevout (`36 bytes`), `scriptSig` varint length, and the initial `scriptSig` bytes (BIP 34 height push).
 * `coinb2` contains the input sequence (`4 bytes`), output count varint, all transaction outputs (`templateVouts`), and the locktime (`4 bytes`).
 
-#### Translating SV1 $\rightarrow$ Stratum Local (Mode B Upstream Bridge):
+#### Translating SV1 → Stratum Local (Mode B Upstream Bridge):
 When an intermediary bridge consumes an SV1 pool job and serves Stratum Local miners:
 1. **`scriptSigHead` Extraction:** The bridge parses `coinb1`, extracting transaction version, input sequence, scriptSig length, and initial scriptSig bytes. Combined with the pool's `extranonce1`, this forms `MiningJob.scriptSigHead`.
 2. **`workerNonce` Allocation:** The miner's 32-bit `workerNonce` (4 bytes LE) maps directly to the SV1 pool's `extranonce2` field.

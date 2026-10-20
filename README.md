@@ -19,7 +19,7 @@ Building this repository (`cmake --build build`) produces the following componen
 | **`stratum-sv1-proxy`** | [`src/sv1/`](src/sv1/README.md) | Translation Bridge | Bidirectional Stratum V1 bridge. Translates between legacy SV1 ASIC hardware and Stratum Local daemons (Mode A: ASIC Gateway; Mode B: Upstream Pool Bridge). |
 | **`stratum-failover`** | [`src/failover/`](src/failover/README.md) | High Availability | Upstream failover arbiter and template multiplexer. Maintains persistent connections across multiple upstreams with Hot Standby, Cold Standby, Race-to-Tip, and Highest-Reward policies. |
 | **`stratum-splitter`** | [`src/splitter/`](src/splitter/README.md) | Traffic Management | Hashrate splitter and fleet router. Distributes connected miners across multiple upstream targets by proportional weight (e.g. 70/30 split) or worker identity tags. |
-| **`stratum-pool`** | [`src/pool/`](src/pool/README.md) | Micro-Pool | Accountless on-chain PPLNS pool coordinator. Reserves a $\ge 546$-sat `unallocatedSats` finder slot so miners self-declare PoW-committed `scriptPubKey`s via `SubmitShare.minerVouts` from share #1 while keeping `MiningJob` broadcasts byte-identical. |
+| **`stratum-pool`** | [`src/pool/`](src/pool/README.md) | Micro-Pool | Accountless on-chain PPLNS pool coordinator. Reserves a ≥ 546-sat `unallocatedSats` finder slot so miners self-declare PoW-committed `scriptPubKey`s via `SubmitShare.minerVouts` from share #1 while keeping `MiningJob` broadcasts byte-identical. |
 | **`stratum-miner-sim`** | [`tools/stratum-miner-sim.cpp`](tools/stratum-miner-sim.cpp) | Test Harness | Headless simulated miner client for benchmarking, automated testing, and network verification. |
 
 ---
@@ -27,16 +27,16 @@ Building this repository (`cmake --build build`) produces the following componen
 ## Key Features
 
 * **Default Transport: Direct Framed TCP (`stratum-local://`):** Uses standard port `3332` with a 4-byte big-endian length prefix and unpacked Cap'n Proto serialization. Cleanly decoupled from TLS; wide-area public deployments encapsulate port `4332` (`stratum-local+tls://`) via standard reverse proxies (HAProxy, stunnel, Caddy).
-* **Optional Multicast Job Distribution (`stratum-local+mcast://`):** UDP multicast job distribution fits an entire candidate block template into a single ~800–850 byte datagram for $\mathcal{O}(1)$ distribution across dense local mining farms.
+* **Optional Multicast Job Distribution (`stratum-local+mcast://`):** UDP multicast job distribution fits an entire candidate block template into a single ~800–850 byte datagram for O(1) distribution across dense local mining farms.
 * **Modular Companion Proxies:** A composable suite of companion proxies (`ws`, `sv1`, `failover`, `splitter`) decouples transcoding, fleet routing, and dashboard traffic from the core mining loop.
 * **Vendored Bitcoin Core SHA-256 & Zero Crypto Dependencies:** Incorporates Bitcoin Core's hardware-accelerated `CSHA256` (AVX2, SSE4.1, x86 SHA-NI, ARMv8 Crypto), eliminating external `libssl`/`libcrypto` runtime dependencies.
 * **Cap'n Proto Zero-Copy Serialization:** Embedded-friendly binary schema eliminating JSON heap fragmentation, ASCII string parsing, and hexadecimal decoding on microcontrollers.
 * **Autonomous & Delegated Templates:** Autonomous miners can specify custom payout addresses and soft-fork versionbits, while fleet managers can configure centralized cold-storage payouts with `unallocatedSats = 0`.
-* **Accountless On-Chain PPLNS Pooling (`stratum-pool`):** Leaves a $\ge 546$-sat `unallocatedSats` finder reservation on synthesized jobs so miners automatically include PoW-committed payout `scriptPubKey`s in `SubmitShare.minerVouts` on every share without misusing `RegisterRequest.userIdentity`, while preserving byte-identical `MiningJob` broadcasts and associative coinbase output composition ($V_{\text{miner}} \;\|\; V_{\text{pool}} \;\|\; T_{\text{up}}$).
+* **Accountless On-Chain PPLNS Pooling (`stratum-pool`):** Leaves a ≥ 546-sat `unallocatedSats` finder reservation on synthesized jobs so miners automatically include PoW-committed payout `scriptPubKey`s in `SubmitShare.minerVouts` on every share without misusing `RegisterRequest.userIdentity`, while preserving byte-identical `MiningJob` broadcasts and associative coinbase output composition (`V_miner || V_pool || T_up`).
 * **Consensus Pre-Validation:** Leverages Bitcoin Core's `Mining.checkBlock(checkPow = false)` IPC interface to validate custom coinbase constructions, BIP 34 height commitments, and BIP 141 SegWit commitments on lower-difficulty shares before a block is solved.
-* **Non-Custodial Fee & Output Injection:** Intermediary proxies and pools can inject mandatory fee payouts with $\mathcal{O}(1)$ computational complexity (0 SHA-256 hashes, 0 Merkle recalculations).
+* **Non-Custodial Fee & Output Injection:** Intermediary proxies and pools can inject mandatory fee payouts with O(1) computational complexity (0 SHA-256 hashes, 0 Merkle recalculations).
 * **Self-Describing Multi-Hop Nonce Partitioning (`LEB4` + `jobPrefix`):** 1-based Nibble-LEB4 encoding with associative `Combine(jobPrefix, workerPrefix)` guarantees disjoint extranonce search spaces across multi-hop proxy trees, failovers, and splitters while keeping `MiningJob` messages 100% broadcast-identical.
-* **Single MTU Efficiency:** All candidate mining jobs fit within ~800–850 bytes ($\le 58\%$ of standard 1,448-byte TCP MSS), preventing network fragmentation and Wi-Fi packet assembly jitter.
+* **Single MTU Efficiency:** All candidate mining jobs fit within ~800–850 bytes (≤ 58% of standard 1,448-byte TCP MSS), preventing network fragmentation and Wi-Fi packet assembly jitter.
 
 ---
 

@@ -2,7 +2,7 @@
 
 > **Accountless On-Chain PPLNS Micro-Pool Coordinator for Stratum Local**
 
-`stratum-pool` is a standalone, non-custodial PPLNS (Pay-Per-Last-$N$-Shares) micro-pool coordinator that sits between an upstream Stratum Local template provider (`stratum-locald` or another intermediary) and downstream Stratum Local miners or proxies.
+`stratum-pool` is a standalone, non-custodial PPLNS (Pay-Per-Last-N-Shares) micro-pool coordinator that sits between an upstream Stratum Local template provider (`stratum-locald` or another intermediary) and downstream Stratum Local miners or proxies.
 
 Unlike traditional mining pools that maintain custodial balances and require miners to register Bitcoin addresses inside their username (`userIdentity`), `stratum-pool` operates **100% accountlessly** using native Stratum Local primitives (`MiningJob.unallocatedSats` and `SubmitShare.minerVouts`) and settles all contributor payouts directly in the candidate block's coinbase transaction (`MiningJob.templateVouts`).
 
@@ -28,16 +28,16 @@ A naive on-chain pool design might set `MiningJob.unallocatedSats = 0` so the po
    - When the PPLNS sliding window is empty (cold start) and no `fallback_address` is configured, `stratum-pool` places only the configured pool fee output (if any) into `V_pool` and leaves the **entire remaining block reward** (e.g., 99% of `available_sats`) in `MiningJob.unallocatedSats`.
    - If the very first share submitted to the pool happens to solve a block on cold start, the miner who found it claims the full distributable block reward directly via its own `SubmitShare.minerVouts`.
 
-4. **Associative Coinbase Output Composition ($V_{\text{miner}} \;\|\; V_{\text{pool}} \;\|\; T_{\text{up}}$)**:
+4. **Associative Coinbase Output Composition (`V_miner || V_pool || T_up`)**:
    - In Stratum Local, candidate coinbase outputs are assembled in deterministic order:
-     $$\text{TxOut}_{\text{total}} = \text{minerVouts} \;\|\; \text{templateVouts}$$
-   - When `stratum-pool` synthesizes a downstream job from an upstream job with outputs $T_{\text{up}}$ (which may contain an upstream server fee output followed by the mandatory 0-value BIP 141 SegWit witness commitment `OP_RETURN 0xaa21a9ed...`), `stratum-pool` **prepends** its PPLNS contributor and pool-fee outputs $V_{\text{pool}}$ ahead of $T_{\text{up}}$:
-     $$T_{\text{down}} = V_{\text{pool}} \;\|\; T_{\text{up}}$$
+     `TxOut_total = minerVouts || templateVouts`
+   - When `stratum-pool` synthesizes a downstream job from an upstream job with outputs `T_up` (which may contain an upstream server fee output followed by the mandatory 0-value BIP 141 SegWit witness commitment `OP_RETURN 0xaa21a9ed...`), `stratum-pool` **prepends** its PPLNS contributor and pool-fee outputs `V_pool` ahead of `T_up`:
+     `T_down = V_pool || T_up`
    - Downstream miners hash the candidate coinbase with outputs:
-     $$V_{\text{miner}} \;\|\; T_{\text{down}} = V_{\text{miner}} \;\|\; (V_{\text{pool}} \;\|\; T_{\text{up}})$$
+     `V_miner || T_down = V_miner || (V_pool || T_up)`
    - When a downstream share meets the upstream target, `stratum-pool` forwards `SubmitShare` upstream with:
-     $$\text{minerVouts}_{\text{up}} = V_{\text{miner}} \;\|\; V_{\text{pool}}$$
-   - By associativity of concatenation, $(V_{\text{miner}} \;\|\; V_{\text{pool}}) \;\|\; T_{\text{up}} \equiv V_{\text{miner}} \;\|\; (V_{\text{pool}} \;\|\; T_{\text{up}})$, allowing the upstream `stratum-locald` daemon to reconstruct the exact coinbase transaction hashed by the leaf ASIC without post-PoW mutation.
+     `minerVouts_up = V_miner || V_pool`
+   - By associativity of concatenation, `(V_miner || V_pool) || T_up == V_miner || (V_pool || T_up)`, allowing the upstream `stratum-locald` daemon to reconstruct the exact coinbase transaction hashed by the leaf ASIC without post-PoW mutation.
 
 ---
 
@@ -46,19 +46,19 @@ A naive on-chain pool design might set `MiningJob.unallocatedSats = 0` so the po
 Given an upstream `MiningJob` with `available_sats = base_job.unallocatedSats`:
 
 1. **Upstream Fee Preservation & Sanity Check**:
-   - Upstream value outputs in $T_{\text{up}}$ (such as an upstream node operator fee) are preserved intact, and `stratum-pool` only divides `base_job.unallocatedSats`.
+   - Upstream value outputs in `T_up` (such as an upstream node operator fee) are preserved intact, and `stratum-pool` only divides `base_job.unallocatedSats`.
    - If the upstream server allocated 100% of the block reward (`unallocatedSats == 0` or `< dust_threshold_sats`), `stratum-pool` rejects the upstream template and logs an error rather than broadcasting an unpayable job.
 2. **Finder Reservation**:
    - Reserves `finder_reward_sats` (default `546` sats) in downstream `MiningJob.unallocatedSats`, leaving `pool_budget_sats = available_sats - finder_reward_sats` for the PPLNS ledger (`V_pool`).
 3. **Pool Fee & Proportional PPLNS Split**:
    - If `pool_fee_percent > 0` and a valid `pool_fee_address` is configured, deducts `pool_fee_sats = floor(pool_budget_sats * pool_fee_percent / 100.0)`.
-   - Divides `distributable_sats = pool_budget_sats - pool_fee_sats` across active `scriptPubKey` contributors in the sliding window ($W$) proportionally to their accumulated difficulty:
-     $$\text{share\_sats}_i = \left\lfloor \text{distributable\_sats} \times \frac{D_i}{\sum_j D_j} \right\rfloor$$
+   - Divides `distributable_sats = pool_budget_sats - pool_fee_sats` across active `scriptPubKey` contributors in the sliding window (`W`) proportionally to their accumulated difficulty:
+     `share_sats_i = floor(distributable_sats * D_i / sum(D))`
 4. **Dust Pruning & Exact Remainder Conservation**:
-   - Any contributor output below `dust_threshold_sats` (`546` sats) is suppressed from `V_pool` (while their shares remain in the sliding window until they either cross the dust threshold or age out of $W$).
+   - Any contributor output below `dust_threshold_sats` (`546` sats) is suppressed from `V_pool` (while their shares remain in the sliding window until they either cross the dust threshold or age out of `W`).
    - Integer truncation remainders and suppressed sub-dust amounts (`rem_sats`) are folded into the pool fee output if a valid pool fee output is emitted, or awarded to the **top contributor** (`payouts[0]`) when `pool_fee_percent == 0`, guaranteeing `sum(V_pool) + out_unallocated_sats == available_sats` to the exact satoshi.
 5. **Deterministic Output Ordering**:
-   - Contributor outputs in $V_{\text{pool}}$ are sorted descending by `amount_sats` (tie-broken lexicographically by `scriptPubKey`), followed by the pool fee output, followed by $T_{\text{up}}$ (keeping the BIP 141 witness commitment at the highest output index).
+   - Contributor outputs in `V_pool` are sorted descending by `amount_sats` (tie-broken lexicographically by `scriptPubKey`), followed by the pool fee output, followed by `T_up` (keeping the BIP 141 witness commitment at the highest output index).
 
 ---
 
@@ -80,5 +80,5 @@ stratum-pool \
 | `--fee <percent>` | `0.0` | Pool fee percentage deducted from `available_sats`. |
 | `--fee-address <addr>` | *(none)* | Bitcoin address (Bech32/Bech32m/Base58) for pool fee output. |
 | `--fallback-address <addr>` | *(none)* | Optional fallback address when the PPLNS window is empty. |
-| `--window-diff <diff>` | `10000.0` | Sliding window cumulative difficulty capacity ($N$). |
+| `--window-diff <diff>` | `10000.0` | Sliding window cumulative difficulty capacity (N). |
 | `--log-level <level>` | `INFO` | Log verbosity (`DEBUG`, `INFO`, `WARN`, `ERROR`). |
