@@ -210,9 +210,128 @@ void test_tcp_server_hashrate_cap() {
     }
 }
 
+void test_stratum_server_6_layer_validation() {
+    std::cout << "[RUN] test_stratum_server_6_layer_validation..." << std::endl;
+
+    stratum_local::init_crypto();
+    stratum_local::StratumServer::resetClientIdCounter(1);
+    stratum_local::StratumServer server(3332);
+
+    auto validator = server.getValidator();
+    assert(validator != nullptr);
+    validator->setDisallowUnallocatedFunds(false);
+    validator->setMinDifficulty(0.0);
+
+    // Configure an easy worker target (0xFFFF...FF) so any valid header meets PoW
+    std::array<uint8_t, 32> easy_target{};
+    easy_target.fill(0xFF);
+    stratum_local::VardiffConfig vcfg;
+    vcfg.min_difficulty = 1e-12;
+    vcfg.initial_difficulty = 1e-12;
+    auto vardiff = std::make_shared<stratum_local::VardiffEngine>(vcfg);
+    server.setVardiffEngine(vardiff);
+    server.setNetworkTarget(easy_target);
+
+    stratum_local::MiningJobData job;
+    job.job_id = 500;
+    job.version = 0x20000000;
+    job.version_rolling_mask = 0x1fffe000;
+    job.job_prefix = 0;
+    job.prev_hash.fill(0xAA);
+    job.nbits = 0x207fffff;
+    job.ntime = 1700000000;
+    job.height = 840000;
+    job.block_reward_remaining = 312500000;
+    job.unallocated_sats = 312500000;
+    job.script_sig_head = {0x03, 0x00, 0xd1, 0x0c};
+    job.graffiti_budget = 16;
+    job.coinbase_weight_budget = 4000;
+    job.max_coinbase_weight = 8000;
+    validator->upsertJob(job);
+    assert(validator->isEnabled());
+
+    uint32_t worker_prefix = 0x10000000U;
+    uint32_t valid_worker_nonce = worker_prefix | 1U;
+
+    auto make_share = [&](uint32_t job_id, uint32_t worker_nonce, uint32_t version, uint32_t ntime, uint32_t nonce) {
+        auto msg = std::make_unique<capnp::MallocMessageBuilder>();
+        auto root = msg->initRoot<stratum::capnp::StratumMessage>();
+        auto s = root.initSubmitShare();
+        s.setShareId(1);
+        s.setJobId(job_id);
+        s.setWorkerNonce(worker_nonce);
+        s.setVersion(version);
+        s.setNtime(ntime);
+        s.setNonce(nonce);
+        return msg;
+    };
+
+    // Layer 1: Stale job
+    {
+        auto msg = make_share(999, valid_worker_nonce, job.version, job.ntime, 1);
+        auto res = validator->validateShare(
+            msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
+            worker_prefix, easy_target, nullptr, nullptr);
+        assert(res.status == stratum::capnp::ShareStatus::STALE_SHARE);
+        assert(res.reason == "stale-job");
+    }
+
+    // Layer 2a: Invalid worker prefix
+    {
+        auto msg = make_share(500, 0x20000001U, job.version, job.ntime, 1);
+        auto res = validator->validateShare(
+            msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
+            worker_prefix, easy_target, nullptr, nullptr);
+        assert(res.status == stratum::capnp::ShareStatus::INVALID_COINBASE);
+        assert(res.reason == "invalid-worker-prefix");
+    }
+
+    // Layer 2b: Invalid BIP 320 version mask
+    {
+        auto msg = make_share(500, valid_worker_nonce, job.version ^ 0x00000004U, job.ntime, 1);
+        auto res = validator->validateShare(
+            msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
+            worker_prefix, easy_target, nullptr, nullptr);
+        assert(res.status == stratum::capnp::ShareStatus::INVALID_VERSION);
+        assert(res.reason == "invalid-version-mask");
+    }
+
+    // Layer 2c: Invalid ntime (time-too-old)
+    {
+        auto msg = make_share(500, valid_worker_nonce, job.version, job.ntime - 10, 1);
+        auto res = validator->validateShare(
+            msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
+            worker_prefix, easy_target, nullptr, nullptr);
+        assert(res.status == stratum::capnp::ShareStatus::INVALID_TIME);
+        assert(res.reason == "time-too-old");
+    }
+
+    // Layers 3-5: Valid share accepted
+    {
+        auto msg = make_share(500, valid_worker_nonce, job.version, job.ntime, 0x42424242U);
+        auto res = validator->validateShare(
+            msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
+            worker_prefix, easy_target, nullptr, nullptr);
+        assert(res.status == stratum::capnp::ShareStatus::ACCEPTED);
+    }
+
+    // Layer 6: Duplicate share on the same tip rejected with DUPLICATE_SHARE
+    {
+        auto msg = make_share(500, valid_worker_nonce, job.version, job.ntime, 0x42424242U);
+        auto res = validator->validateShare(
+            msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
+            worker_prefix, easy_target, nullptr, nullptr);
+        assert(res.status == stratum::capnp::ShareStatus::DUPLICATE_SHARE);
+        assert(res.reason == "duplicate");
+    }
+
+    std::cout << "  [PASS] 6-layer protocol share validation & duplicate detection verified." << std::endl;
+}
+
 int main() {
     test_tcp_server_lifecycle();
     test_tcp_server_hashrate_cap();
+    test_stratum_server_6_layer_validation();
     std::cout << "[SUCCESS] test_tcp_server completed successfully." << std::endl;
     return 0;
 }

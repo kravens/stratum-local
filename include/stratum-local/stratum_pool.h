@@ -2,6 +2,7 @@
 
 #include "stratum-local/endpoint.h"
 #include "stratum-local/tcp_server.h"
+#include "stratum-local/mining_client.h"
 #include "stratum-local/prefix_slicer.h"
 #include "stratum-local/pplns_ledger.h"
 #include "stratum-local/logging.h"
@@ -57,20 +58,25 @@ private:
     uint8_t m_len_buf[4]{};
     uint32_t m_upstream_worker_prefix{0};
 
-    // Upstream raw template
+    // Upstream raw template & synthesized pool vouts
     std::mutex m_template_mutex;
     uint32_t m_current_upstream_job_id{0};
     std::vector<uint8_t> m_current_base_vouts;
     uint16_t m_current_base_vout_count{0};
+    std::vector<uint8_t> m_current_pool_vouts;
+    uint16_t m_current_pool_vout_count{0};
+    MiningJobData m_current_job_data;
+    bool m_has_current_job{false};
     uint64_t m_current_total_sats{0};
     uint64_t m_current_unallocated_sats{0};
     std::atomic<uint64_t> m_rejected_upstream_jobs{0};
+    std::atomic<uint8_t> m_next_upstream_share_id{1};
     std::vector<uint8_t> m_latest_broadcast_job;
 
-    // Target & Vardiff tracking
+    // Target tracking (upstream SetTarget vs block nbits network target)
+    std::array<uint8_t, 32> m_upstream_target{target_from_difficulty(1.0)};
     std::array<uint8_t, 32> m_network_target{target_from_difficulty(1.0)};
     std::mutex m_target_mutex;
-    std::shared_ptr<VardiffEngine> m_vardiff;
 
     // Downstream miner server
     std::unique_ptr<StratumTcpServer> m_downstream_server;

@@ -119,7 +119,29 @@ void test_pool_pplns_onchain_payouts_e2e() {
 
     // 1. Mock Bitcoin Core Node upstream
     stratum_local::StratumTcpServer node_server(node_port);
+    std::array<uint8_t, 32> easy_target;
+    easy_target.fill(0xff);
+    node_server.setNetworkTarget(easy_target);
+    stratum_local::VardiffConfig easy_vcfg;
+    easy_vcfg.min_difficulty = 1e-12;
+    easy_vcfg.initial_difficulty = 1e-12;
+    easy_vcfg.target_share_interval_s = 0.0;
+    easy_vcfg.min_shares_for_retarget = 100;
+    node_server.setVardiffEngine(std::make_shared<stratum_local::VardiffEngine>(easy_vcfg));
     node_server.setCurrentJob(make_node_template_bytes(1, 312500000ULL)); // 3.125 BTC
+    bool upstream_share_received = false;
+    uint16_t upstream_received_vout_count = 0;
+    uint32_t upstream_received_worker_nonce = 0;
+    node_server.setShareCallback([&](
+        const stratum::capnp::SubmitShare::Reader& up_share,
+        std::shared_ptr<stratum_local::ClientSession>) -> stratum_local::StratumTcpServer::ShareResult {
+        if (up_share.getJobId() == 2) {
+            upstream_share_received = true;
+            upstream_received_vout_count = up_share.getMinerVoutCount();
+            upstream_received_worker_nonce = up_share.getWorkerNonce();
+        }
+        return {stratum::capnp::ShareStatus::ACCEPTED, "valid", true, std::nullopt};
+    });
     auto node_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", node_port).wait(waitScope);
     auto node_rx = node_addr->listen();
 
@@ -274,6 +296,40 @@ void test_pool_pplns_onchain_payouts_e2e() {
         assert(msg.isMiningJob());
         assert(msg.getMiningJob().getJobId() == 2);
         assert(msg.getMiningJob().getJobPrefix() == 0x10000000U);
+    }
+
+    // 8b. Alice submits a share on Job 2 claiming the 546-sat finder reward.
+    //     Since node_server's default target is regtest (0x207fffff) or diff 1, let's set node_server's
+    //     target to all-0xFF so any hash meets the upstream target and verify StratumPool forwards
+    //     minerVouts_up = V_miner (1 output) || V_pool (3 outputs: Bob, Alice, Pool Fee) = 4 outputs!
+    {
+        uint8_t finder_vout[64];
+        size_t finder_vout_len = build_coinbase_output(
+            finder_vout, sizeof(finder_vout), pool_cfg.pplns.finder_reward_sats, alice_script.data(), alice_script.size());
+
+        ::capnp::MallocMessageBuilder sub_msg;
+        auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto sub = root.initSubmitShare();
+        sub.setShareId(10);
+        sub.setJobId(2);
+        sub.setWorkerNonce(0x11000005U);
+        sub.setNonce(0x12345678U);
+        sub.setNtime(1700000000U);
+        sub.setVersion(0x20000000U);
+        sub.setMinerVoutCount(1);
+        sub.setMinerVouts(capnp::Data::Reader(finder_vout, finder_vout_len));
+        writeFrame(*alice_miner, sub_msg).wait(waitScope);
+
+        auto words = readFrame(*alice_miner).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(words);
+        assert(reader.getRoot<stratum::capnp::StratumMessage>().getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
+
+        io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
+        assert(upstream_share_received);
+        assert(upstream_received_vout_count == 4); // 1 finder output + 3 pool PPLNS outputs (Bob, Alice, Pool fee)
+        assert(upstream_received_worker_nonce == 0x11000005U);
+        std::cout << "  [PASS] Pool forwarded upstream-qualifying share with associative V_miner || V_pool ("
+                  << upstream_received_vout_count << " outputs)!" << std::endl;
     }
 
     // 9. Upstream sends Job 3 with 100% allocated upstream (unallocatedSats == 0) -> Pool MUST reject it!

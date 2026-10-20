@@ -134,7 +134,11 @@ VardiffSessionState VardiffEngine::initSession(
         state.current_difficulty = m_config.max_difficulty;
     }
 
-    state.current_target = target_from_difficulty(state.current_difficulty, max_target);
+    if (nominal_hashrate == 0 && net_diff < 1.0 && net_diff > 0.0 && state.current_difficulty <= net_diff * 1.001) {
+        state.current_target = max_target;
+    } else {
+        state.current_target = target_from_difficulty(state.current_difficulty, max_target);
+    }
     state.previous_target = state.current_target;
     state.previous_target_expiry = now;
 
@@ -211,8 +215,8 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
         : m_config.min_difficulty;
 
     bool is_flood = (state.current_difficulty < effective_min_diff && state.window_shares >= 2) ||
-                    (avg_interval < 0.2 && state.window_shares >= 4) ||
-                    (m_config.target_share_interval_s > 0.0 && avg_interval < m_config.target_share_interval_s * 0.1 && state.window_shares >= 2);
+                    (avg_interval < 0.2 && state.window_shares >= m_config.min_shares_for_retarget) ||
+                    (m_config.target_share_interval_s > 0.0 && avg_interval < m_config.target_share_interval_s * 0.1 && state.window_shares >= m_config.min_shares_for_retarget);
 
     if (!is_flood && state.window_shares < m_config.min_shares_for_retarget) {
         return std::nullopt;

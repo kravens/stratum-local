@@ -1,6 +1,7 @@
 #pragma once
 
 #include "stratum-local/common.h"
+#include "stratum-local/mining_client.h"
 #include "stratum-local/prefix_slicer.h"
 #include "stratum-local/vardiff.h"
 #include "proto/stratum.capnp.h"
@@ -10,6 +11,8 @@
 #include <capnp/serialize.h>
 
 #include <unordered_map>
+#include <unordered_set>
+#include <map>
 #include <memory>
 #include <atomic>
 #include <mutex>
@@ -18,6 +21,7 @@
 #include <array>
 #include <string>
 #include <optional>
+#include <chrono>
 
 namespace stratum_local {
 
@@ -41,10 +45,92 @@ struct ClientSession {
     kj::AsyncIoStream* stream{nullptr};
 };
 
-class StratumTcpServer {
+struct ValidatedShare {
+    stratum::capnp::ShareStatus status{stratum::capnp::ShareStatus::ACCEPTED};
+    std::string reason{"valid"};
+    std::string detail;
+    MiningJobData job;
+    std::array<uint8_t, 80> header{};
+    std::array<uint8_t, 32> header_hash{};
+    std::array<uint8_t, 32> net_target{};
+    std::vector<uint8_t> extended_cb;
+    bool meets_network{false};
+    double share_diff{0.0};
+    double target_diff{0.0};
+    uint64_t payout_total_sats{0};
+};
+
+// Thread-safe 6-layer protocol share validator & active job registry (BIP Sections 3 & 5)
+class StratumValidator {
 public:
-    explicit StratumTcpServer(uint16_t port = 3332);
-    ~StratumTcpServer();
+    StratumValidator() = default;
+
+    void setEnabled(bool enabled) { m_enabled.store(enabled, std::memory_order_relaxed); }
+    bool isEnabled() const { return m_enabled.load(std::memory_order_relaxed); }
+
+    void setDisallowUnallocatedFunds(bool disallow) { m_disallow_unallocated_funds = disallow; }
+    bool getDisallowUnallocatedFunds() const { return m_disallow_unallocated_funds; }
+
+    void setMinDifficulty(double min_diff) { m_min_difficulty = min_diff; }
+    double getMinDifficulty() const { return m_min_difficulty; }
+
+    void setMaxHashrate(uint64_t max_hashrate) { m_max_hashrate = max_hashrate; }
+    uint64_t getMaxHashrate() const { return m_max_hashrate; }
+
+    // Register or update an active job and prune expired/old-tip jobs.
+    // Clears the per-tip duplicate share set whenever prev_hash advances.
+    std::unordered_set<uint32_t> upsertAndPruneJobs(
+        const MiningJobData& job,
+        std::chrono::seconds expiry_dur = std::chrono::seconds(180));
+
+    void upsertJob(const MiningJobData& job);
+    std::optional<MiningJobData> getJob(uint32_t job_id) const;
+
+    // Execute the 6-layer protocol share validation pipeline:
+    //   1. Job Lookup & Tip Freshness
+    //   2. Header & Prefix Bounds (LEB4 prefix, graffiti/scriptSig budget, BIP 320 mask, nTime)
+    //   3. Payout Structural & Budget Checks
+    //   4. Coinbase & Merkle Root Reconstruction + BIP 141 Weight Checks
+    //   5. 80-Byte Block Header & SHA-256d Target Check (+ Pool Hashrate Cap)
+    //   6. Per-Tip Duplicate Share Detection
+    ValidatedShare validateShare(
+        const stratum::capnp::SubmitShare::Reader& share,
+        uint32_t worker_prefix,
+        const std::array<uint8_t, 32>& session_target,
+        const VardiffSessionState* vardiff_state,
+        const std::shared_ptr<VardiffEngine>& vardiff,
+        uint64_t max_hashrate_override = 0);
+
+    void recordAcceptedShare() { m_total_shares_accepted.fetch_add(1, std::memory_order_relaxed); }
+    void recordRejectedShare() { m_total_shares_rejected.fetch_add(1, std::memory_order_relaxed); }
+    uint64_t totalSharesAccepted() const { return m_total_shares_accepted.load(std::memory_order_relaxed); }
+    uint64_t totalSharesRejected() const { return m_total_shares_rejected.load(std::memory_order_relaxed); }
+
+    static void logShareReject(
+        uint32_t share_id,
+        const std::string& user_identity,
+        const std::string& reason,
+        const std::string& detail = "");
+
+private:
+    std::atomic<bool> m_enabled{false};
+    bool m_disallow_unallocated_funds{true};
+    double m_min_difficulty{1.0};
+    uint64_t m_max_hashrate{0};
+
+    mutable std::mutex m_mutex;
+    std::map<uint32_t, MiningJobData> m_active_jobs;
+    std::array<uint8_t, 32> m_active_tip_prev_hash{};
+    std::unordered_set<std::string> m_seen_share_hashes;
+
+    std::atomic<uint64_t> m_total_shares_accepted{0};
+    std::atomic<uint64_t> m_total_shares_rejected{0};
+};
+
+class StratumServer {
+public:
+    explicit StratumServer(uint16_t port = 3332);
+    ~StratumServer();
 
     // Accept and register a new TCP stream
     kj::Promise<void> acceptSession(kj::Own<kj::AsyncIoStream> stream);
@@ -67,6 +153,10 @@ public:
     // Vardiff engine management
     void setVardiffEngine(std::shared_ptr<VardiffEngine> engine);
     std::shared_ptr<VardiffEngine> getVardiffEngine() const;
+
+    // 6-layer protocol share validator management
+    void setValidator(std::shared_ptr<StratumValidator> validator);
+    std::shared_ptr<StratumValidator> getValidator() const;
 
     // Hashrate cap policy (micro-miner pool support)
     void setMaxHashrate(uint64_t max_hashrate) { m_max_hashrate = max_hashrate; }
@@ -92,6 +182,9 @@ public:
 
     using ShareCallback = std::function<ShareResult(const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<ClientSession> session)>;
     void setShareCallback(ShareCallback cb) { m_share_callback = std::move(cb); }
+
+    using ValidatedShareCallback = std::function<ShareResult(const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<ClientSession> session, const ValidatedShare& validated)>;
+    void setValidatedShareCallback(ValidatedShareCallback cb) { m_validated_share_callback = std::move(cb); }
 
     using AsyncShareCallback = std::function<kj::Promise<ShareResult>(const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<ClientSession> session)>;
     void setAsyncShareCallback(AsyncShareCallback cb) { m_async_share_callback = std::move(cb); }
@@ -134,12 +227,14 @@ private:
     std::vector<uint8_t> m_current_job;
     std::vector<std::vector<uint8_t>> m_pending_broadcasts;
     ShareCallback m_share_callback;
+    ValidatedShareCallback m_validated_share_callback;
     AsyncShareCallback m_async_share_callback;
     RegisterCallback m_register_callback;
     CustomJobProvider m_custom_job_provider;
     DisconnectCallback m_disconnect_callback;
-    std::shared_ptr<VardiffEngine> m_vardiff;
-    std::array<uint8_t, 32> m_network_target{};
+    std::shared_ptr<VardiffEngine> m_vardiff{std::make_shared<VardiffEngine>()};
+    std::shared_ptr<StratumValidator> m_validator{std::make_shared<StratumValidator>()};
+    std::array<uint8_t, 32> m_network_target{target_from_difficulty(1.0)};
     uint32_t m_network_magic{0xD9B4BEF9};
     uint64_t m_max_hashrate{0};
     kj::Timer* m_timer{nullptr};
@@ -161,5 +256,7 @@ private:
         std::shared_ptr<ClientSession> session,
         const stratum::capnp::SubmitShare::Reader& share);
 };
+
+using StratumTcpServer = StratumServer;
 
 } // namespace stratum_local

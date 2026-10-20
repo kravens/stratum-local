@@ -44,10 +44,9 @@ StratumPool::StratumPool(kj::AsyncIoContext& context, PoolConfig config)
         vcfg.min_difficulty = m_config.vardiff_min_diff;
     }
     vcfg.initial_difficulty = std::max(vcfg.min_difficulty, vcfg.initial_difficulty);
-    m_vardiff = std::make_shared<VardiffEngine>(vcfg);
 
     m_downstream_server = std::make_unique<StratumTcpServer>(m_config.listen_endpoint.port);
-    m_downstream_server->setVardiffEngine(m_vardiff);
+    m_downstream_server->setVardiffEngine(std::make_shared<VardiffEngine>(vcfg));
 
     m_downstream_server->setRegisterCallback([this](std::shared_ptr<ClientSession> session, const stratum::capnp::RegisterRequest::Reader& req) {
         onClientRegister(session, req);
@@ -185,8 +184,7 @@ void StratumPool::handleUpstreamMessage(capnp::FlatArrayMessageReader& reader) {
         auto tgt_data = st.getTarget();
         if (tgt_data.size() == 32) {
             std::lock_guard<std::mutex> lock(m_target_mutex);
-            std::memcpy(m_network_target.data(), tgt_data.begin(), 32);
-            m_downstream_server->setNetworkTarget(m_network_target);
+            std::memcpy(m_upstream_target.data(), tgt_data.begin(), 32);
         }
     }
 }
@@ -226,9 +224,45 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
     auto synthetic_vouts = m_ledger.buildTemplateVouts(
         unallocated_sats, base_vouts, base_vout_count, synthetic_vout_count, downstream_unallocated_sats);
 
+    size_t pool_vout_bytes = (synthetic_vouts.size() >= base_vouts.size())
+        ? (synthetic_vouts.size() - base_vouts.size()) : 0;
+    uint16_t pool_vout_count = (synthetic_vout_count >= base_vout_count)
+        ? static_cast<uint16_t>(synthetic_vout_count - base_vout_count) : 0;
+
     {
         std::lock_guard<std::mutex> lock(m_template_mutex);
         m_current_unallocated_sats = downstream_unallocated_sats;
+        m_current_pool_vouts.assign(
+            synthetic_vouts.begin(),
+            synthetic_vouts.begin() + static_cast<std::ptrdiff_t>(pool_vout_bytes));
+        m_current_pool_vout_count = pool_vout_count;
+
+        m_current_job_data.job_id = base_job.getJobId();
+        m_current_job_data.version = base_job.getVersion();
+        m_current_job_data.coinbase_version = base_job.getCoinbaseVersion();
+        m_current_job_data.coinbase_sequence = base_job.getCoinbaseSequence();
+        m_current_job_data.coinbase_lock_time = base_job.getCoinbaseLockTime();
+        auto ph = base_job.getPrevHash();
+        if (ph.size() == 32) {
+            std::memcpy(m_current_job_data.prev_hash.data(), ph.begin(), 32);
+        }
+        m_current_job_data.nbits = base_job.getNbits();
+        m_current_job_data.ntime = base_job.getNtime();
+        m_current_job_data.height = base_job.getHeight();
+        auto ssh = base_job.getScriptSigHead();
+        m_current_job_data.script_sig_head.assign(ssh.begin(), ssh.end());
+        auto sst = base_job.getScriptSigTail();
+        m_current_job_data.script_sig_tail.assign(sst.begin(), sst.end());
+        m_current_job_data.template_vouts = synthetic_vouts;
+        m_current_job_data.template_vout_count = synthetic_vout_count;
+        auto mp = base_job.getMerklePath();
+        m_current_job_data.merkle_path.clear();
+        for (size_t off = 0; off + 32 <= mp.size(); off += 32) {
+            std::array<uint8_t, 32> h{};
+            std::memcpy(h.data(), mp.begin() + off, 32);
+            m_current_job_data.merkle_path.push_back(h);
+        }
+        m_has_current_job = true;
     }
 
     // Build synthesized MiningJob frame
@@ -324,36 +358,104 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
     // Record share in PPLNS ledger directly from the miner's PoW-committed SubmitShare.minerVouts
     bool recorded = m_ledger.recordShareFromVouts(miner_vouts, miner_vout_count, diff);
     if (!recorded) {
-        if (m_vardiff && session) {
-            m_vardiff->recordRejectedShare(session->vardiff_state);
-        }
         StratumTcpServer::ShareResult res;
         res.status = stratum::capnp::ShareStatus::INVALID_COINBASE;
         res.reason = "missing-or-invalid-miner-vouts";
         return kj::Promise<StratumTcpServer::ShareResult>(res);
     }
 
-    std::optional<std::array<uint8_t, 32>> new_target_opt;
-    if (m_vardiff && session) {
-        std::array<uint8_t, 32> net_target;
+    // Check if the share also satisfies the upstream target (or block nbits target) and forward upstream
+    bool block_found = false;
+    if (m_upstream_connected.load() && m_upstream_stream.get() != nullptr) {
+        MiningJobData job_snapshot;
+        std::vector<uint8_t> pool_vouts;
+        uint16_t pool_vout_count = 0;
+        uint32_t upstream_job_id = 0;
+        bool has_job = false;
         {
-            std::lock_guard<std::mutex> lock(m_target_mutex);
-            net_target = m_network_target;
+            std::lock_guard<std::mutex> lock(m_template_mutex);
+            has_job = m_has_current_job && (share.getJobId() == m_current_upstream_job_id);
+            if (has_job) {
+                job_snapshot = m_current_job_data;
+                pool_vouts = m_current_pool_vouts;
+                pool_vout_count = m_current_pool_vout_count;
+                upstream_job_id = m_current_upstream_job_id;
+            }
         }
-        new_target_opt = m_vardiff->recordShare(session->vardiff_state, net_target);
-        if (new_target_opt.has_value()) {
-            session->target = *new_target_opt;
-            SL_LOG_DEBUG("[POOL VARDIFF] Session ID=" << session->session_id
-                         << " user=" << session->user_identity
-                         << " retargeted to diff " << format_difficulty(session->vardiff_state.current_difficulty));
+
+        if (has_job) {
+            auto graf_reader = share.getGraffiti();
+            std::span<const uint8_t> graffiti(
+                reinterpret_cast<const uint8_t*>(graf_reader.begin()),
+                graf_reader.size());
+
+            auto cb_tx = assemble_legacy_coinbase(
+                job_snapshot.coinbase_version,
+                job_snapshot.script_sig_head,
+                share.getWorkerNonce(),
+                graffiti,
+                job_snapshot.script_sig_tail,
+                miner_vouts,
+                miner_vout_count,
+                job_snapshot.template_vouts,
+                job_snapshot.template_vout_count,
+                job_snapshot.coinbase_sequence,
+                job_snapshot.coinbase_lock_time);
+            auto cb_txid = sha256d(cb_tx);
+            auto merkle_root = fold_merkle_root(cb_txid, job_snapshot.merkle_path);
+            uint32_t ver = share.getVersion() != 0 ? share.getVersion() : job_snapshot.version;
+            uint32_t ntime = share.getNtime() != 0 ? share.getNtime() : job_snapshot.ntime;
+            auto header = assemble_block_header(ver, job_snapshot.prev_hash, merkle_root, ntime, job_snapshot.nbits, share.getNonce());
+            auto header_hash = sha256d(header);
+
+            std::array<uint8_t, 32> up_target;
+            std::array<uint8_t, 32> net_target;
+            {
+                std::lock_guard<std::mutex> lock(m_target_mutex);
+                up_target = m_upstream_target;
+                net_target = m_network_target;
+            }
+
+            block_found = check_target(header_hash, net_target);
+            bool meets_upstream = block_found || check_target(header_hash, up_target);
+
+            if (meets_upstream) {
+                // Associative upstream submission: minerVouts_up = V_miner || V_pool
+                std::vector<uint8_t> combined_miner_vouts;
+                combined_miner_vouts.reserve(miner_vouts.size() + pool_vouts.size());
+                combined_miner_vouts.insert(combined_miner_vouts.end(), miner_vouts.begin(), miner_vouts.end());
+                combined_miner_vouts.insert(combined_miner_vouts.end(), pool_vouts.begin(), pool_vouts.end());
+                uint16_t combined_vout_count = static_cast<uint16_t>(miner_vout_count + pool_vout_count);
+
+                ::capnp::MallocMessageBuilder up_msg;
+                auto root = up_msg.initRoot<stratum::capnp::StratumMessage>();
+                auto up_sub = root.initSubmitShare();
+                up_sub.setShareId(m_next_upstream_share_id.fetch_add(1));
+                up_sub.setJobId(upstream_job_id);
+                up_sub.setWorkerNonce(share.getWorkerNonce());
+                up_sub.setNonce(share.getNonce());
+                up_sub.setNtime(ntime);
+                up_sub.setVersion(ver);
+                up_sub.setGraffiti(graf_reader);
+                up_sub.setMinerVoutCount(combined_vout_count);
+                up_sub.setMinerVouts(capnp::Data::Reader(combined_miner_vouts.data(), combined_miner_vouts.size()));
+
+                StratumTcpServer::ShareResult res;
+                res.status = stratum::capnp::ShareStatus::ACCEPTED;
+                res.reason = "pplns-share-accepted";
+                res.block_found = block_found;
+
+                return writeFrame(*m_upstream_stream, up_msg).then([res]() {
+                    return res;
+                });
+            }
         }
     }
 
     StratumTcpServer::ShareResult res;
     res.status = stratum::capnp::ShareStatus::ACCEPTED;
     res.reason = "pplns-share-accepted";
-    res.block_found = false;
-    res.new_target = new_target_opt;
+    res.block_found = block_found;
 
     return kj::Promise<StratumTcpServer::ShareResult>(res);
 }
