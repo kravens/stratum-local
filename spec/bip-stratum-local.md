@@ -20,15 +20,12 @@ This BIP is dual-licensed under the Open Source Initiative BSD 2-Clause License 
 
 This specification defines **Stratum Local**, a binary local mining protocol for embedded microcontrollers, farm infrastructure, and mining daemons interfacing with Bitcoin Core's Mining IPC.
 
-Stratum Local defines:
-* **Message Layer:** Unpacked Cap'n Proto binary serialization (`stratum.capnp`), enabling in-place direct memory access from network receive buffers without decoding passes or dynamic memory allocation.
-* **Transport Framing:** Direct Framed TCP (`stratum-local://` on port `3332`) is the normative wire transport. Optional transport bindings - including TLS encapsulation (`stratum-local+tls://` on port `4332`) for public WAN routing, UDP multicast for farm distribution, and local IPC - are specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
-
 Stratum Local specifies:
-1. **Autonomous and Delegated Modes:** Work distribution supports custom miner payouts, scriptSig tagging, and soft-fork version signaling, alongside delegated operation where devices require no local payout configuration.
-2. **Search Collision Prevention:** Server-assigned per-session coinbase tags eliminate proof-of-work search collisions across workers without requiring inter-worker coordination.
-3. **Consensus Pre-Validation:** Daemons can validate candidate coinbases on lower-difficulty shares via Bitcoin Core's non-PoW validation interface (`checkBlock`), detecting malformed coinbase outputs before a block is solved.
-4. **Constrained Device Profile:** Fixed-offset binary fields and byte-concatenated coinbases allow operation on constrained microcontrollers without dynamic memory allocation ([Appendix B](#appendix-b-minimal-embedded-profile-buffer-sizing)).
+1. **Normative Default Transport:** Direct Framed TCP (`stratum-local://` on port `3332`) for mining hardware and core daemons, with specialized transport bindings specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
+2. **Zero-Copy Message Layer:** Unpacked Cap'n Proto binary serialization (`stratum.capnp`), enabling in-place direct memory access from network receive buffers without decoding passes or dynamic heap allocation ([Appendix B](#appendix-b-minimal-embedded-profile-buffer-sizing)).
+3. **Uniform Job Distribution:** Candidate `MiningJob` messages are broadcast-identical for all workers on a template stream; search-space partitioning (`workerPrefix`) is assigned once at registration, eliminating per-client job serialization and multi-worker search collisions.
+4. **Autonomous and Delegated Modes:** Work distribution supporting custom miner payouts (`minerVouts`), scriptSig tagging, and soft-fork version signaling alongside zero-configuration delegated fleets over a single connection and port.
+5. **Composable Pipeline:** Associative prefix routing and associative coinbase output concatenation, allowing independent stages - such as farm aggregators, splitters, fee injectors, and pool coordinators - to be chained or nested without per-stage job reconstruction.
 
 ---
 
@@ -564,7 +561,7 @@ Share difficulty is governed by the 32-byte little-endian `target` boundary defi
 
 ### 6. Transport Layer
 
-Direct Framed TCP (`stratum-local://` on port `3332`) is the normative transport that all compliant implementations MUST support. Optional transport bindings - including TLS encapsulation (`stratum-local+tls://` on port `4332`) for public WAN routing, UDP multicast (`stratum-local+mcast://`), local IPC (`stratum-local+unix://`), and binary WebSocket (`stratum-local+ws://`, `stratum-local+wss://`) - are specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
+Direct Framed TCP (`stratum-local://` on port `3332`) is the normative default transport for mining hardware and core daemons. Implementations MAY specialize in alternative transport bindings defined in [Appendix A](#appendix-a-transport-bindings-network-framing) - such as binary WebSockets (`stratum-local+ws://`, `stratum-local+wss://`) for web observers and browser interfaces, local IPC (`stratum-local+unix://`), or UDP multicast (`stratum-local+mcast://`) - without implementing Direct Framed TCP.
 
 ---
 
