@@ -16,6 +16,8 @@ void print_usage(const char* prog) {
               << "      --fee-address <addr>     Bitcoin address for pool fee rewards\n"
               << "      --fallback-address <addr>Bitcoin address for 100% coinbase if window empty\n"
               << "      --window-diff <diff>     PPLNS window cumulative difficulty capacity (default: 10000.0)\n"
+              << "      --min-diff <diff>        Minimum vardiff share difficulty (default: 0.00001)\n"
+              << "      --initial-diff <diff>    Initial vardiff difficulty for undeclared workers (default: 1.0)\n"
               << "      --log-level <level>      DEBUG, INFO, WARN, ERROR (default: INFO)\n"
               << "  -h, --help                   Show this help message\n";
 }
@@ -40,6 +42,10 @@ int main(int argc, char* argv[]) {
             config.pplns.fallback_address = argv[++i];
         } else if (arg == "--window-diff" && i + 1 < argc) {
             config.pplns.window_total_difficulty = std::stod(argv[++i]);
+        } else if (arg == "--min-diff" && i + 1 < argc) {
+            config.vardiff.min_difficulty = std::stod(argv[++i]);
+        } else if (arg == "--initial-diff" && i + 1 < argc) {
+            config.vardiff.initial_difficulty = std::stod(argv[++i]);
         } else if (arg == "--log-level" && i + 1 < argc) {
             log_level = argv[++i];
         } else if (arg == "-h" || arg == "--help") {

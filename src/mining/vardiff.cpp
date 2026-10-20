@@ -47,7 +47,7 @@ std::array<uint8_t, 32> target_from_difficulty(double difficulty, const std::arr
         if (max_diff < 1.0 && !check_target(target, max_target)) {
             // Regtest: network target is easier than diff 1.0 -> clamp if target is easier than max_target
             target = max_target;
-        } else if (max_diff >= 1.0 && check_target(target, max_target)) {
+        } else if (max_diff > 1.001 && check_target(target, max_target)) {
             // Mainnet: network target is harder than diff 1.0 -> clamp if target is harder than a block
             target = max_target;
         }

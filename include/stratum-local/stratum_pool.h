@@ -25,6 +25,7 @@ struct PoolConfig {
     Endpoint upstream_endpoint{Endpoint::parse("tcp://127.0.0.1:3332")};
     Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3333")};
     PplnsConfig pplns;
+    VardiffConfig vardiff;
     std::string user_agent{"stratum-pool/0.1.0"};
     double vardiff_min_diff{1.0};
 };
@@ -66,9 +67,10 @@ private:
     std::atomic<uint64_t> m_rejected_upstream_jobs{0};
     std::vector<uint8_t> m_latest_broadcast_job;
 
-    // Target tracking
-    std::array<uint8_t, 32> m_network_target{};
+    // Target & Vardiff tracking
+    std::array<uint8_t, 32> m_network_target{target_from_difficulty(1.0)};
     std::mutex m_target_mutex;
+    std::shared_ptr<VardiffEngine> m_vardiff;
 
     // Downstream miner server
     std::unique_ptr<StratumTcpServer> m_downstream_server;

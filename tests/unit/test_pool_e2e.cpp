@@ -140,6 +140,8 @@ void test_pool_pplns_onchain_payouts_e2e() {
     pool_cfg.pplns.pool_fee_percent = 1.0; // 1% pool fee
     pool_cfg.pplns.pool_fee_address = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"; // Pool treasury
     pool_cfg.pplns.window_total_difficulty = 1000000.0;
+    pool_cfg.vardiff.target_share_interval_s = 0.0; // Keep difficulty constant across rapid unit-test loop for exact 1:3 ratio
+    pool_cfg.vardiff.min_shares_for_retarget = 100;
 
     auto pool = std::make_unique<stratum_local::StratumPool>(io_context, pool_cfg);
     pool->start().detach([](kj::Exception&&) {});
@@ -287,8 +289,125 @@ void test_pool_pplns_onchain_payouts_e2e() {
     std::cout << "  [PASS] Micro-pool PPLNS end-to-end test passed successfully!" << std::endl;
 }
 
+void test_pool_vardiff_e2e() {
+    std::cout << "[RUN] test_pool_vardiff_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    const uint16_t node_port = 29792;
+    const uint16_t pool_port = 29793;
+
+    stratum_local::StratumTcpServer node_server(node_port);
+    node_server.setCurrentJob(make_node_template_bytes(1, 312500000ULL));
+    auto node_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", node_port).wait(waitScope);
+    auto node_rx = node_addr->listen();
+
+    struct Loop {
+        static kj::Promise<void> loop(stratum_local::StratumTcpServer& s, kj::ConnectionReceiver& r) {
+            return r.accept().then([&s, &r](kj::Own<kj::AsyncIoStream> stream) {
+                s.acceptSession(kj::mv(stream)).detach([](kj::Exception&&) {});
+                return loop(s, r);
+            });
+        }
+    };
+    Loop::loop(node_server, *node_rx).detach([](kj::Exception&&) {});
+
+    stratum_local::PoolConfig pool_cfg;
+    pool_cfg.upstream_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(node_port));
+    pool_cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(pool_port));
+
+    auto pool = std::make_unique<stratum_local::StratumPool>(io_context, pool_cfg);
+    pool->start().detach([](kj::Exception&&) {});
+
+    io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(waitScope);
+    assert(pool->isUpstreamConnected());
+
+    auto client_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", pool_port).wait(waitScope);
+
+    std::string miner_clean;
+    std::vector<uint8_t> miner_script;
+    assert(stratum_local::PplnsLedger::parseAddress("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", miner_clean, miner_script));
+
+    auto miner = client_addr->connect().wait(waitScope);
+    {
+        ::capnp::MallocMessageBuilder reg_msg;
+        auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto req = root.initRegisterRequest();
+        req.setUserIdentity("bitaxe_worker");
+        req.setNominalHashRate(500000000000ULL); // 500 GH/s -> initial diff ~1164
+        writeFrame(*miner, reg_msg).wait(waitScope);
+    }
+
+    readFrame(*miner).wait(waitScope); // RegisterResponse
+    double initial_diff = 0.0;
+    {
+        auto words = readFrame(*miner).wait(waitScope); // Initial SetTarget
+        capnp::FlatArrayMessageReader reader(words);
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(msg.isSetTarget());
+        auto tgt = msg.getSetTarget().getTarget();
+        assert(tgt.size() == 32);
+        std::array<uint8_t, 32> target_arr{};
+        std::memcpy(target_arr.data(), tgt.begin(), 32);
+        initial_diff = stratum_local::difficulty_from_target(target_arr);
+        assert(initial_diff > 1150.0 && initial_diff < 1180.0);
+    }
+
+    uint64_t unallocated_sats = 0;
+    {
+        auto words = readFrame(*miner).wait(waitScope); // Initial MiningJob
+        capnp::FlatArrayMessageReader reader(words);
+        unallocated_sats = reader.getRoot<stratum::capnp::StratumMessage>().getMiningJob().getUnallocatedSats();
+    }
+
+    // Submit rapid shares to trigger Vardiff step-up SetTarget frame
+    uint8_t vout[64];
+    size_t vout_len = build_coinbase_output(vout, sizeof(vout), unallocated_sats, miner_script.data(), miner_script.size());
+
+    bool received_retarget = false;
+    double new_diff = 0.0;
+    for (int i = 1; i <= 4; ++i) {
+        ::capnp::MallocMessageBuilder sub_msg;
+        auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto sub = root.initSubmitShare();
+        sub.setShareId(static_cast<uint8_t>(i));
+        sub.setJobId(1);
+        sub.setMinerVoutCount(1);
+        sub.setMinerVouts(capnp::Data::Reader(vout, vout_len));
+        writeFrame(*miner, sub_msg).wait(waitScope);
+
+        auto words = readFrame(*miner).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(words);
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        if (msg.isSetTarget()) {
+            received_retarget = true;
+            auto tgt = msg.getSetTarget().getTarget();
+            std::array<uint8_t, 32> target_arr{};
+            std::memcpy(target_arr.data(), tgt.begin(), 32);
+            new_diff = stratum_local::difficulty_from_target(target_arr);
+            // Read the following ShareResponse frame
+            auto ack_words = readFrame(*miner).wait(waitScope);
+            capnp::FlatArrayMessageReader ack_reader(ack_words);
+            assert(ack_reader.getRoot<stratum::capnp::StratumMessage>().getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
+            break;
+        } else {
+            assert(msg.isShareResponse());
+            assert(msg.getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
+        }
+    }
+
+    assert(received_retarget);
+    assert(new_diff > initial_diff * 3.5);
+    std::cout << "  [PASS] Pool Vardiff verified: initial diff=" << initial_diff
+              << " stepped up to diff=" << new_diff << " on rapid shares!" << std::endl;
+
+    pool->stop();
+}
+
 int main() {
     test_pool_pplns_onchain_payouts_e2e();
+    test_pool_vardiff_e2e();
     std::cout << "\n>>> ALL STRATUM POOL TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }

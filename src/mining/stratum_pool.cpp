@@ -39,7 +39,15 @@ StratumPool::StratumPool(kj::AsyncIoContext& context, PoolConfig config)
       m_config(std::move(config)),
       m_ledger(m_config.pplns) {
 
+    VardiffConfig vcfg = m_config.vardiff;
+    if (m_config.vardiff_min_diff != 1.0) {
+        vcfg.min_difficulty = m_config.vardiff_min_diff;
+    }
+    vcfg.initial_difficulty = std::max(vcfg.min_difficulty, vcfg.initial_difficulty);
+    m_vardiff = std::make_shared<VardiffEngine>(vcfg);
+
     m_downstream_server = std::make_unique<StratumTcpServer>(m_config.listen_endpoint.port);
+    m_downstream_server->setVardiffEngine(m_vardiff);
 
     m_downstream_server->setRegisterCallback([this](std::shared_ptr<ClientSession> session, const stratum::capnp::RegisterRequest::Reader& req) {
         onClientRegister(session, req);
@@ -197,6 +205,12 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
         return;
     }
 
+    if (base_job.getNbits() != 0) {
+        std::lock_guard<std::mutex> lock(m_target_mutex);
+        m_network_target = target_from_nbits(base_job.getNbits());
+        m_downstream_server->setNetworkTarget(m_network_target);
+    }
+
     {
         std::lock_guard<std::mutex> lock(m_template_mutex);
         m_current_upstream_job_id = base_job.getJobId();
@@ -310,16 +324,36 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
     // Record share in PPLNS ledger directly from the miner's PoW-committed SubmitShare.minerVouts
     bool recorded = m_ledger.recordShareFromVouts(miner_vouts, miner_vout_count, diff);
     if (!recorded) {
+        if (m_vardiff && session) {
+            m_vardiff->recordRejectedShare(session->vardiff_state);
+        }
         StratumTcpServer::ShareResult res;
         res.status = stratum::capnp::ShareStatus::INVALID_COINBASE;
         res.reason = "missing-or-invalid-miner-vouts";
         return kj::Promise<StratumTcpServer::ShareResult>(res);
     }
 
+    std::optional<std::array<uint8_t, 32>> new_target_opt;
+    if (m_vardiff && session) {
+        std::array<uint8_t, 32> net_target;
+        {
+            std::lock_guard<std::mutex> lock(m_target_mutex);
+            net_target = m_network_target;
+        }
+        new_target_opt = m_vardiff->recordShare(session->vardiff_state, net_target);
+        if (new_target_opt.has_value()) {
+            session->target = *new_target_opt;
+            SL_LOG_DEBUG("[POOL VARDIFF] Session ID=" << session->session_id
+                         << " user=" << session->user_identity
+                         << " retargeted to diff " << format_difficulty(session->vardiff_state.current_difficulty));
+        }
+    }
+
     StratumTcpServer::ShareResult res;
     res.status = stratum::capnp::ShareStatus::ACCEPTED;
     res.reason = "pplns-share-accepted";
     res.block_found = false;
+    res.new_target = new_target_opt;
 
     return kj::Promise<StratumTcpServer::ShareResult>(res);
 }
