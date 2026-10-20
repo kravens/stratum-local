@@ -58,21 +58,27 @@ def get_stratum_locald_bin() -> str:
     return build_bin
 
 def get_stratum_ws_proxy_bin() -> str:
-    """Resolves stratum-ws-proxy binary path via CLI arg, env var, or build directory."""
+    """Resolves stratum-observer / stratum-ws-proxy binary path via CLI arg, env var, or build directory."""
     for i, arg in enumerate(sys.argv):
-        if arg == "--stratum-ws-proxy" and i + 1 < len(sys.argv):
+        if (arg == "--stratum-observer" or arg == "--stratum-ws-proxy") and i + 1 < len(sys.argv):
             return os.path.abspath(sys.argv[i + 1])
-        elif arg.startswith("--stratum-ws-proxy="):
+        elif arg.startswith("--stratum-observer=") or arg.startswith("--stratum-ws-proxy="):
             return os.path.abspath(arg.split("=", 1)[1])
 
+    if os.environ.get("STRATUM_OBSERVER_PATH"):
+        return os.path.abspath(os.environ["STRATUM_OBSERVER_PATH"])
     if os.environ.get("STRATUM_WS_PROXY_PATH"):
         return os.path.abspath(os.environ["STRATUM_WS_PROXY_PATH"])
+
+    obs_bin = os.path.join(PROJECT_DIR, "build", "stratum-observer")
+    if os.path.isfile(obs_bin) and os.access(obs_bin, os.X_OK):
+        return obs_bin
 
     build_bin = os.path.join(PROJECT_DIR, "build", "stratum-ws-proxy")
     if os.path.isfile(build_bin) and os.access(build_bin, os.X_OK):
         return build_bin
 
-    return build_bin
+    return obs_bin
 
 BITCOIND_BIN = get_bitcoind_bin()
 STRATUM_LOCALD_BIN = get_stratum_locald_bin()

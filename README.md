@@ -14,12 +14,12 @@ Building this repository (`cmake --build build`) produces the following componen
 
 | Binary | Source Location | Role | Description |
 | :--- | :--- | :--- | :--- |
-| **`stratum-locald`** | [`src/main.cpp`](src/main.cpp) | Core Daemon | Reference Bitcoin Core companion mining daemon. Interfaces node IPC (`createNewBlock` / `submitSolution`), serves Direct Framed TCP on port `3332`, performs consensus pre-validation (`checkBlock`), and broadcasts UDP Multicast templates. |
-| **`stratum-ws-proxy`** | [`src/proxies/ws/`](src/proxies/ws/README.md) | Web & Observability | WebSocket & HTTP telemetry gateway. Serves binary WebSockets (`/ws/capnp`), real-time JSON event streams (`/ws/json`), REST polling (`/job.json`), status telemetry (`/status`), and Prometheus metrics (`/metrics`). |
-| **`stratum-sv1-proxy`** | [`src/proxies/sv1/`](src/proxies/sv1/README.md) | Translation Bridge | Bidirectional Stratum V1 bridge. Translates between legacy SV1 ASIC hardware and Stratum Local daemons (Mode A: ASIC Gateway; Mode B: Upstream Pool Bridge). |
-| **`stratum-failover`** | [`src/proxies/failover/`](src/proxies/failover/README.md) | High Availability | Upstream failover arbiter and template multiplexer. Maintains persistent connections across multiple upstreams with Hot Standby, Cold Standby, Race-to-Tip, and Highest-Reward policies. |
-| **`stratum-splitter`** | [`src/proxies/splitter/`](src/proxies/splitter/README.md) | Traffic Management | Hashrate splitter and fleet router. Distributes connected miners across multiple upstream targets by proportional weight (e.g. 70/30 split) or worker identity tags. |
-| **`stratum-pool`** | [`src/mining/`](src/mining/README.md) | Micro-Pool | Accountless on-chain PPLNS pool coordinator. Reserves a $\ge 546$-sat `unallocatedSats` finder slot so miners self-declare PoW-committed `scriptPubKey`s via `SubmitShare.minerVouts` from share #1 while keeping `MiningJob` broadcasts byte-identical. |
+| **`stratum-locald`** | [`src/locald/`](src/locald/main.cpp) | Core Daemon | Reference Bitcoin Core companion mining daemon. Interfaces node IPC (`createNewBlock` / `submitSolution`), serves Direct Framed TCP on port `3332`, performs consensus pre-validation (`checkBlock`), and broadcasts UDP Multicast templates. |
+| **`stratum-observer`** | [`src/observer/`](src/observer/README.md) | Web & Observability | Telemetry, Prometheus, and WebSocket gateway (formerly `ws-proxy`). Serves binary WebSockets (`/ws/capnp`), real-time JSON event streams (`/ws/json`), REST polling (`/job.json`), status telemetry (`/status`), and Prometheus metrics (`/metrics`). |
+| **`stratum-sv1-proxy`** | [`src/sv1/`](src/sv1/README.md) | Translation Bridge | Bidirectional Stratum V1 bridge. Translates between legacy SV1 ASIC hardware and Stratum Local daemons (Mode A: ASIC Gateway; Mode B: Upstream Pool Bridge). |
+| **`stratum-failover`** | [`src/failover/`](src/failover/README.md) | High Availability | Upstream failover arbiter and template multiplexer. Maintains persistent connections across multiple upstreams with Hot Standby, Cold Standby, Race-to-Tip, and Highest-Reward policies. |
+| **`stratum-splitter`** | [`src/splitter/`](src/splitter/README.md) | Traffic Management | Hashrate splitter and fleet router. Distributes connected miners across multiple upstream targets by proportional weight (e.g. 70/30 split) or worker identity tags. |
+| **`stratum-pool`** | [`src/pool/`](src/pool/README.md) | Micro-Pool | Accountless on-chain PPLNS pool coordinator. Reserves a $\ge 546$-sat `unallocatedSats` finder slot so miners self-declare PoW-committed `scriptPubKey`s via `SubmitShare.minerVouts` from share #1 while keeping `MiningJob` broadcasts byte-identical. |
 | **`stratum-miner-sim`** | [`tools/stratum-miner-sim.cpp`](tools/stratum-miner-sim.cpp) | Test Harness | Headless simulated miner client for benchmarking, automated testing, and network verification. |
 
 ---
@@ -44,22 +44,22 @@ Building this repository (`cmake --build build`) produces the following componen
 
 ```
 stratum-local/
-├── proto/
-│   └── stratum.capnp          # Canonical wire schema conforming to BIP Stratum Local
-├── include/stratum-local/     # Public C++ headers (TCP, endpoints, vardiff, proxies)
+├── proto/                     # Canonical wire schemas (stratum.capnp, Bitcoin IPC, MP)
+├── include/stratum-local/     # Public C++ headers
 ├── src/
-│   ├── main.cpp               # Core mining daemon (stratum-locald)
-│   ├── validator.cpp          # 6-layer protocol share & job validation engine
-│   ├── net/                   # Direct Framed TCP server, endpoints, and UDP multicast
+│   ├── locald/                # stratum-locald (core companion mining daemon)
+│   ├── pool/                  # stratum-pool (accountless PPLNS micro-pool coordinator)
+│   ├── observer/              # stratum-observer (observability, Prometheus metrics, REST, WS)
+│   ├── failover/              # stratum-failover (upstream failover & template arbiter)
+│   ├── splitter/              # stratum-splitter (dynamic hashrate splitter & fleet router)
+│   ├── sv1/                   # stratum-sv1-proxy (bidirectional Stratum V1 bridge & splitter)
+│   ├── protocol/              # Wire & validation logic (validator, LEB4 slicer, vardiff, codecs)
+│   ├── net/                   # Direct Framed TCP server, endpoints, UDP multicast, HTTP/WS
 │   ├── ipc/                   # Bitcoin Core multiprocess IPC client (interfaces::Mining)
 │   ├── crypto/                # Vendored Bitcoin Core SIMD SHA-256 (AVX2, SSE4.1, SHA-NI)
-│   ├── mining/                # PPLNS micro-pool coordinator, vardiff, prefix slicer
-│   └── proxies/               # Modular companion proxies:
-│       ├── proxy_config.cpp   # Unified INI / CLI proxy configuration parser
-│       ├── ws/                # stratum-ws-proxy (WebSocket & JSON/Prometheus gateway)
-│       ├── sv1/               # stratum-sv1-proxy (Bidirectional Stratum V1 bridge & coinbase splitter)
-│       ├── failover/          # stratum-failover (Upstream failover & template arbiter)
-│       └── splitter/          # stratum-splitter (Dynamic hashrate splitter & router)
+│   ├── compat/                # Bitcoin address codecs (Base58, SegWit, script builder)
+│   ├── config.cpp             # Core server config & Bitcoin payout policy engine
+│   └── service_config.cpp     # Unified INI / CLI loader for companion daemons
 ├── tools/
 │   └── stratum-miner-sim.cpp  # Headless hardware miner simulator
 └── tests/

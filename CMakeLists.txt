@@ -227,13 +227,11 @@ endif()
 # 3. Core Domain & Infrastructure Libraries
 # ------------------------------------------------------------------------------
 
-# 3a. Core Engine (Common utils, logging, config, vardiff, prefix slicer)
+# 3a. Core Engine (Common utils, logging, config)
 add_library(stratum_core STATIC
     src/common.cpp
     src/logging.cpp
     src/config.cpp
-    src/mining/vardiff.cpp
-    src/mining/prefix_slicer.cpp
 )
 target_include_directories(stratum_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -246,11 +244,13 @@ target_link_libraries(stratum_core PUBLIC
     PkgConfig::CAPNP
 )
 
-# 3b. Protocol & Share Validation Engine
+# 3b. Protocol & Share Validation Engine (Validator, LEB4 Slicer, Vardiff, Codecs)
 add_library(stratum_protocol STATIC
-    src/validator.cpp
-    src/proto/json_codec.cpp
-    src/proto/meta_enricher.cpp
+    src/protocol/validator.cpp
+    src/protocol/prefix_slicer.cpp
+    src/protocol/vardiff.cpp
+    src/protocol/json_codec.cpp
+    src/protocol/meta_enricher.cpp
 )
 target_include_directories(stratum_protocol PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -288,37 +288,37 @@ target_link_libraries(stratum_ipc PUBLIC
     stratum_core
 )
 
-# 3e. Mining & PPLNS Micro-Pool Coordinator
-add_library(stratum_mining STATIC
-    src/mining/pplns_ledger.cpp
-    src/mining/stratum_pool.cpp
+# 3e. PPLNS Micro-Pool Coordinator
+add_library(stratum_pool_lib STATIC
+    src/pool/pplns_ledger.cpp
+    src/pool/stratum_pool.cpp
 )
-target_include_directories(stratum_mining PUBLIC
+target_include_directories(stratum_pool_lib PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_BINARY_DIR}
 )
-target_link_libraries(stratum_mining PUBLIC
+target_link_libraries(stratum_pool_lib PUBLIC
     stratum_net
     stratum_protocol
     stratum_core
 )
 
-# 3f. Companion Proxies (Failover, Splitter, SV1 Bridge, Proxy Config)
-add_library(stratum_proxies STATIC
-    src/proxies/proxy_config.cpp
-    src/proxies/failover/failover_arbiter.cpp
-    src/proxies/splitter/hashrate_splitter.cpp
-    src/proxies/sv1/sv1_protocol.cpp
-    src/proxies/sv1/sv1_downstream.cpp
-    src/proxies/sv1/sv1_upstream.cpp
-    src/proxies/sv1/coinbase_splitter.cpp
+# 3f. Routing & Translation Services (Failover, Splitter, SV1 Bridge, Service Config)
+add_library(stratum_routing STATIC
+    src/service_config.cpp
+    src/failover/failover_arbiter.cpp
+    src/splitter/hashrate_splitter.cpp
+    src/sv1/sv1_protocol.cpp
+    src/sv1/sv1_downstream.cpp
+    src/sv1/sv1_upstream.cpp
+    src/sv1/coinbase_splitter.cpp
 )
-target_include_directories(stratum_proxies PUBLIC
+target_include_directories(stratum_routing PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_BINARY_DIR}
 )
-target_link_libraries(stratum_proxies PUBLIC
-    stratum_mining
+target_link_libraries(stratum_routing PUBLIC
+    stratum_pool_lib
     stratum_net
     stratum_protocol
     stratum_core
@@ -327,8 +327,8 @@ target_link_libraries(stratum_proxies PUBLIC
 # 3g. Umbrella Interface Library (stratum_common) for unified linking
 add_library(stratum_common INTERFACE)
 target_link_libraries(stratum_common INTERFACE
-    stratum_proxies
-    stratum_mining
+    stratum_routing
+    stratum_pool_lib
     stratum_ipc
     stratum_net
     stratum_protocol
@@ -336,81 +336,74 @@ target_link_libraries(stratum_common INTERFACE
 )
 
 # ------------------------------------------------------------------------------
-# 3. Main Server Daemon (stratum-locald)
+# 3. Executable Binaries
 # ------------------------------------------------------------------------------
-add_executable(stratum-locald
-    src/main.cpp
-)
 
+# Main Server Companion Daemon (stratum-locald)
+add_executable(stratum-locald
+    src/locald/main.cpp
+)
 target_link_libraries(stratum-locald PRIVATE
     stratum_common
     stratum_proto
 )
 
+# Hardware Miner Simulator (stratum-miner-sim)
 add_executable(stratum-miner-sim
     tools/stratum-miner-sim.cpp
 )
-
 target_link_libraries(stratum-miner-sim PRIVATE
     stratum_common
     stratum_proto
 )
 
-# ------------------------------------------------------------------------------
-# 3b. WebSocket & Observability Proxy (stratum-ws-proxy)
-# ------------------------------------------------------------------------------
-add_executable(stratum-ws-proxy
-    src/proxies/ws/ws_proxy_main.cpp
+# Observability & Telemetry Gateway (stratum-observer)
+add_executable(stratum-observer
+    src/observer/observer_main.cpp
 )
-
-target_link_libraries(stratum-ws-proxy PRIVATE
+target_link_libraries(stratum-observer PRIVATE
     stratum_common
     stratum_proto
 )
 
-# ------------------------------------------------------------------------------
-# 3c. Stratum V1 Bidirectional Proxy (stratum-sv1-proxy)
-# ------------------------------------------------------------------------------
-add_executable(stratum-sv1-proxy
-    src/proxies/sv1/sv1_proxy_main.cpp
+# Backward-compatibility alias symlink for stratum-ws-proxy
+add_custom_target(stratum-ws-proxy ALL
+    COMMAND ${CMAKE_COMMAND} -E create_symlink stratum-observer stratum-ws-proxy
+    DEPENDS stratum-observer
+    COMMENT "Creating backward-compatible symlink: stratum-ws-proxy -> stratum-observer"
 )
 
+# Stratum V1 Bidirectional Bridge (stratum-sv1-proxy)
+add_executable(stratum-sv1-proxy
+    src/sv1/sv1_proxy_main.cpp
+)
 target_link_libraries(stratum-sv1-proxy PRIVATE
     stratum_common
     stratum_proto
 )
 
-# ------------------------------------------------------------------------------
-# 3d. Stratum Failover & Template Arbiter (stratum-failover)
-# ------------------------------------------------------------------------------
+# Stratum Failover & Template Arbiter (stratum-failover)
 add_executable(stratum-failover
-    src/proxies/failover/failover_main.cpp
+    src/failover/failover_main.cpp
 )
-
 target_link_libraries(stratum-failover PRIVATE
     stratum_common
     stratum_proto
 )
 
-# ------------------------------------------------------------------------------
-# 3e. Stratum Hashrate Splitter & Fleet Router (stratum-splitter)
-# ------------------------------------------------------------------------------
+# Stratum Hashrate Splitter & Fleet Router (stratum-splitter)
 add_executable(stratum-splitter
-    src/proxies/splitter/splitter_main.cpp
+    src/splitter/splitter_main.cpp
 )
-
 target_link_libraries(stratum-splitter PRIVATE
     stratum_common
     stratum_proto
 )
 
-# ------------------------------------------------------------------------------
-# 3f. Stratum PPLNS Micro-Pool Daemon (stratum-pool)
-# ------------------------------------------------------------------------------
+# Stratum PPLNS Micro-Pool Daemon (stratum-pool)
 add_executable(stratum-pool
-    src/mining/pool_main.cpp
+    src/pool/pool_main.cpp
 )
-
 target_link_libraries(stratum-pool PRIVATE
     stratum_common
     stratum_proto

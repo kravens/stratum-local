@@ -190,20 +190,20 @@ SplitterRouteConfig parse_splitter_route_spec(const std::string& spec) {
 
 } // anonymous namespace
 
-bool load_ws_proxy_config(int argc, char* argv[], WsProxyConfig& config, std::string& err_msg) {
+bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::string& err_msg) {
     bool help_requested = false;
     std::string explicit_path;
     extract_cli_conf(argc, argv, explicit_path, help_requested);
 
     if (help_requested) {
-        std::cout << "Usage: stratum-ws-proxy [options]\n\n"
-                  << "Stratum Local WebSocket & JSON Observability Gateway (stratum-ws-proxy)\n\n"
+        std::cout << "Usage: stratum-observer [options]\n\n"
+                  << "Stratum Local Observability & Telemetry Gateway (stratum-observer)\n\n"
                   << "Configuration File (Bitcoin Core INI style):\n"
                   << "  -c, -conf, --conf, --config <path>  Path to configuration file\n"
-                  << "                                      (default search: ./stratum-ws-proxy.conf,\n"
-                  << "                                       ~/.stratum-local/stratum-ws-proxy.conf,\n"
-                  << "                                       /etc/stratum-local/stratum-ws-proxy.conf,\n"
-                  << "                                       or [ws-proxy]/[ws] in stratum-local.conf)\n\n"
+                  << "                                      (default search: ./stratum-observer.conf,\n"
+                  << "                                       ~/.stratum-local/stratum-observer.conf,\n"
+                  << "                                       /etc/stratum-local/stratum-observer.conf,\n"
+                  << "                                       or [observer]/[ws-proxy] in stratum-local.conf)\n\n"
                   << "Options:\n"
                   << "  -u, --upstream <host[:port]> Host/IP and optional port of upstream stratum-locald\n"
                   << "                               (default: 127.0.0.1:3332)\n"
@@ -219,7 +219,10 @@ bool load_ws_proxy_config(int argc, char* argv[], WsProxyConfig& config, std::st
     }
 
     bool is_explicit = false;
-    std::string conf_path = find_proxy_config_path("stratum-ws-proxy.conf", explicit_path, is_explicit);
+    std::string conf_path = find_proxy_config_path("stratum-observer.conf", explicit_path, is_explicit);
+    if (conf_path.empty() && !is_explicit) {
+        conf_path = find_proxy_config_path("stratum-ws-proxy.conf", explicit_path, is_explicit);
+    }
 
     if (!conf_path.empty()) {
         std::ifstream f(conf_path);
@@ -231,7 +234,7 @@ bool load_ws_proxy_config(int argc, char* argv[], WsProxyConfig& config, std::st
         } else {
             config.config_file_path = conf_path;
             bool is_dedicated = !is_shared_config_file(conf_path);
-            std::vector<std::string> aliases = {"wsproxy", "ws", "http", "companion"};
+            std::vector<std::string> aliases = {"observer", "wsproxy", "ws", "http", "companion"};
             std::string current_section;
             bool active = is_proxy_section_active(current_section, aliases, is_dedicated);
 
@@ -355,6 +358,10 @@ bool load_ws_proxy_config(int argc, char* argv[], WsProxyConfig& config, std::st
     }
 
     return true;
+}
+
+bool load_ws_proxy_config(int argc, char* argv[], WsProxyConfig& config, std::string& err_msg) {
+    return load_observer_config(argc, argv, config, err_msg);
 }
 
 bool load_sv1_proxy_config(int argc, char* argv[], Sv1ProxyConfig& config, std::string& err_msg) {

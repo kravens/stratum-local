@@ -1,5 +1,5 @@
 #include "stratum-local/ws_server.h"
-#include "stratum-local/proxy_config.h"
+#include "stratum-local/service_config.h"
 #include "stratum-local/common.h"
 #include "stratum-local/logging.h"
 #include "proto/stratum.capnp.h"
@@ -102,9 +102,9 @@ private:
                 ::capnp::MallocMessageBuilder reg_msg;
                 auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
                 auto req = root.initRegisterRequest();
-                req.setUserIdentity("stratum-ws-proxy");
+                req.setUserIdentity("stratum-observer");
                 req.setNominalHashRate(0);
-                req.setUserAgent("stratum-ws-proxy/0.1.0");
+                req.setUserAgent("stratum-observer/0.1.0");
 
                 return writeFrame(*m_stream, reg_msg);
             })
@@ -210,9 +210,9 @@ private:
 } // anonymous namespace
 
 int main(int argc, char* argv[]) {
-    stratum_local::WsProxyConfig config;
+    stratum_local::ObserverConfig config;
     std::string err_msg;
-    if (!stratum_local::load_ws_proxy_config(argc, argv, config, err_msg)) {
+    if (!stratum_local::load_observer_config(argc, argv, config, err_msg)) {
         if (err_msg == "help") return 0;
         std::cerr << "Configuration error: " << err_msg << "\n";
         return 1;
@@ -224,7 +224,7 @@ int main(int argc, char* argv[]) {
     std::signal(SIGTERM, handle_signal);
 
     std::cout << "========================================================================\n"
-              << " Stratum Local WebSocket & JSON Observability Gateway (stratum-ws-proxy)\n"
+              << " Stratum Local Observability & Telemetry Gateway (stratum-observer)     \n"
               << "========================================================================\n"
               << "  Upstream stratum-locald : " << config.upstream_host << ":" << config.upstream_port << "\n"
               << "  HTTP / WebSockets Port  : " << config.http_port << " (" << config.bind_address << ":" << config.http_port << ")\n"
@@ -283,6 +283,6 @@ int main(int argc, char* argv[]) {
         wsServer.processPendingBroadcasts();
     }
 
-    SL_LOG_INFO("[SHUTDOWN] Exiting stratum-ws-proxy cleanly.");
+    SL_LOG_INFO("[SHUTDOWN] Exiting stratum-observer cleanly.");
     return 0;
 }

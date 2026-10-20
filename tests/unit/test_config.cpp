@@ -704,6 +704,12 @@ void test_proxy_config_loaders() {
         assert(ws_cfg.http_port == 8088);
         assert(ws_cfg.enable_json_mining == true);
 
+        stratum_local::ObserverConfig obs_cfg;
+        const char* obs_argv[] = {"stratum-observer", "-c", unified_conf.c_str()};
+        assert(stratum_local::load_observer_config(3, const_cast<char**>(obs_argv), obs_cfg, err));
+        assert(obs_cfg.http_port == 8088);
+        assert(obs_cfg.enable_json_mining == true);
+
         stratum_local::Sv1ProxyConfig sv1_cfg;
         const char* sv1_argv[] = {"stratum-sv1-proxy", "-c", unified_conf.c_str()};
         assert(stratum_local::load_sv1_proxy_config(3, const_cast<char**>(sv1_argv), sv1_cfg, err));

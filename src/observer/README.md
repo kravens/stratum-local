@@ -1,4 +1,4 @@
-# Stratum Local WebSocket & Observability Proxy (`stratum-ws-proxy`)
+# Stratum Local Observability & Telemetry Gateway (`stratum-observer`)
 
 A lightweight, asynchronous WebSocket and HTTP observability gateway bridging web browsers, monitoring dashboards, and telemetry clients to upstream `stratum-locald` instances over the **BIP Stratum Local** protocol.
 
@@ -8,13 +8,13 @@ A lightweight, asynchronous WebSocket and HTTP observability gateway bridging we
 
 ```
  ┌──────────────────────┐             ┌────────────────────┐             ┌─────────────────────┐
- │  Web Browsers /      │   HTTP/WS   │  stratum-ws-proxy  │   Cap'n     │  stratum-locald /   │
- │  Dashboards /        │ ──────────> │                    │ ──────────> │  Bitcoin Core Node  │
+ │  Web Browsers /      │   HTTP/WS   │  stratum-observer  │   Cap'n     │  stratum-locald /   │
+ │  Dashboards /        │ ──────────> │  (or ws-proxy)     │ ──────────> │  Bitcoin Core Node  │
  │  Prometheus Scrapers │ <────────── │                    │ <────────── │  (stratum-local)    │
  └──────────────────────┘             └────────────────────┘             └─────────────────────┘
 ```
 
-`stratum-ws-proxy` decouples browser WebSockets and HTTP polling from the core mining server, ensuring that high-concurrency dashboard traffic or slow web clients cannot block low-latency hardware mining loops.
+`stratum-observer` decouples browser WebSockets and HTTP polling from the core mining server, ensuring that high-concurrency dashboard traffic or slow web clients cannot block low-latency hardware mining loops.
 
 ---
 
