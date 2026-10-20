@@ -1,6 +1,6 @@
 # Stratum Local Wire Test Vectors
 
-This document provides canonical, normative wire test vectors for the **Stratum Local** protocol specification ([BIP Stratum Local](../bip-stratum-local.md)), serialized with Cap'n Proto per [`stratum.capnp`](stratum.capnp).
+This document provides canonical, normative wire test vectors, end-to-end consensus derivations, and LEB4 search-space partitioning vectors for the **Stratum Local** protocol specification ([BIP Stratum Local](../bip-stratum-local.md)), serialized with Cap'n Proto per [`stratum.capnp`](stratum.capnp).
 
 ## Transport Framing Specification
 
@@ -386,4 +386,69 @@ $$\text{scriptSig} = \text{scriptSigHead} \;||\; \text{encode\_le32}(\text{worke
 ```
 - **`SHA256d(header)` (32 bytes, internal LE byte order)**:
   `9f46036e87c7f63138cb261a051130464a6627b2c0e81a5dadf127f59751a9de`
+
+---
+
+## 9. LEB4 Search-Space Partitioning Vectors
+
+Normative test vectors for **Self-Describing 1-Based Nibble-LEB4 (`LEB4`)** search-space partitioning ([BIP Section 4.2](../bip-stratum-local.md#42-leb4-partitioning-jobprefix--multi-hop-composition)).
+
+### 9.1 Single-Hop Slot Encoding (`leb4_encode_slot`)
+
+| Slot ID (0-based) | Tier ($t$) | Nibbles ($k$) | Encoded Prefix (`Hex`) | Prefix Bits | Rollable Budget | Annotation |
+|---:|:---:|:---:|:---|---:|---:|:---|
+| 0 | 0 | 1 | `0x10000000` | 4 | 28 | Tier 0 Min (First solo slot) |
+| 1 | 0 | 1 | `0x20000000` | 4 | 28 | Tier 0 Slot 1 |
+| 6 | 0 | 1 | `0x70000000` | 4 | 28 | Tier 0 Max |
+| 7 | 1 | 2 | `0x81000000` | 8 | 24 | Tier 1 Min |
+| 13 | 1 | 2 | `0x87000000` | 8 | 24 | Tier 1 First Block Max |
+| 14 | 1 | 2 | `0x91000000` | 8 | 24 | Tier 1 Second Block Min |
+| 62 | 1 | 2 | `0xF7000000` | 8 | 24 | Tier 1 Max |
+| 63 | 2 | 3 | `0x88100000` | 12 | 20 | Tier 2 Min |
+| 510 | 2 | 3 | `0xFF700000` | 12 | 20 | Tier 2 Max |
+| 511 | 3 | 4 | `0x88810000` | 16 | 16 | Tier 3 Min |
+| 4094 | 3 | 4 | `0xFFF70000` | 16 | 16 | Tier 3 Max |
+| 4095 | 4 | 5 | `0x88881000` | 20 | 12 | Tier 4 Min |
+| 32766 | 4 | 5 | `0xFFFF7000` | 20 | 12 | Tier 4 Max |
+| 32767 | 5 | 6 | `0x88888100` | 24 | 8 | Tier 5 Min |
+| 262142 | 5 | 6 | `0xFFFFF700` | 24 | 8 | Tier 5 Max |
+| 262143 | 6 | 7 | `0x88888810` | 28 | 4 | Tier 6 Min |
+| 2097150 | 6 | 7 | `0xFFFFFF70` | 28 | 4 | Tier 6 Max |
+| 2097151 | 7 | 8 | `0x88888881` | 32 | 0 | Tier 7 Min (Full 32-bit partition) |
+| 16777214 | 7 | 8 | `0xFFFFFFF7` | 32 | 0 | Tier 7 Max (All 8 nibbles continuation/terminator) |
+
+### 9.2 Multi-Hop Associative Composition (`Combine`)
+
+| Hop | Input $P_i$ (`leb4_encode_slot`) | Slot ID | Hex Prefix | Prefix Bits | Cumulative `effectivePrefix` | Cumulative Bits | Budget |
+|:---:|:---|---:|:---|---:|:---|---:|---:|
+| Root | Base job | - | `0x00000000` | 0 | `0x00000000` | 0 | 32 |
+| 1 | $P_1 = \text{slot}(2)$ | 2 | `0x30000000` | 4 | `0x30000000` | 4 | 28 |
+| 2 | $P_2 = \text{slot}(7)$ | 7 | `0x81000000` | 8 | `0x38100000` | 12 | 20 |
+| 3 | $P_3 = \text{slot}(4)$ | 4 | `0x50000000` | 4 | `0x38150000` | 16 | 16 |
+| 4 | $P_4 = \text{slot}(1)$ | 1 | `0x20000000` | 4 | `0x38152000` | 20 | 12 |
+
+**Leaf Worker Nonce Derivation:**
+- `effectivePrefix`: `0x38152000`
+- `effectiveBudget`: `12` bits ($\text{mask} = \text{0x00000FFF}$)
+- Local Rolling Counter: `0xABC`
+- Derived `workerNonce`: `(0x38152000 & ~0x00000FFF) | (0xABC & 0x00000FFF) = 0x38152ABC`
+- Coinbase `scriptSig` wire bytes (4 bytes LE): `bc 2a 15 38`
+
+### 9.3 Validation Predicates & Edge Cases
+
+| Prefix (`Hex`) | `bits(P)` | `budget(P)` | `leb4_is_valid_path` | `leb4_is_valid_hop` | Reason / Classification |
+|:---|---:|---:|:---:|:---:|:---|
+| `0x00000000` | 0 | 32 | **True** | **False** | Valid empty job path (root); invalid as single-hop worker prefix |
+| `0x10000000` | 4 | 28 | **True** | **True** | Tier 0 single-hop (Slot 0) |
+| `0x70000000` | 4 | 28 | **True** | **True** | Tier 0 single-hop (Slot 6) |
+| `0x81000000` | 8 | 24 | **True** | **True** | Tier 1 single-hop (Slot 7) |
+| `0x88100000` | 12 | 20 | **True** | **True** | Tier 2 single-hop (Slot 63) |
+| `0x38100000` | 12 | 20 | **True** | **False** | Valid 2-hop composite path ($0x3 \parallel 0x81$); invalid single-hop (two terminators) |
+| `0x38152000` | 20 | 12 | **True** | **False** | Valid 4-hop composite path; invalid single-hop |
+| `0x80000000` | 4 | 28 | **False** | **False** | Invalid: dangling continuation without terminator |
+| `0x88000000` | 8 | 24 | **False** | **False** | Invalid: continuation followed by zero without terminator |
+| `0x10200000` | 12 | 20 | **False** | **False** | Invalid: zero gap between non-zero nibbles |
+| `0x01000000` | 8 | 24 | **False** | **False** | Invalid: leading zero nibble (prefixes must be left-aligned) |
+| `0x88888888` | 32 | 0 | **False** | **False** | Invalid: 8 continuations without terminator |
+| `0xFFFFFFFF` | 32 | 0 | **False** | **False** | Invalid: final nibble is $0xF \ge 0x8$ (continuation without terminator) |
 
