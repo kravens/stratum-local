@@ -1,6 +1,7 @@
 #include "proto/stratum.capnp.h"
 #include "stratum-local/common.h"
 #include "stratum-local/endpoint.h"
+#include "stratum-local/prefix_slicer.h"
 
 #include <kj/async-io.h>
 #include <capnp/message.h>
@@ -109,11 +110,11 @@ int main(int argc, char* argv[]) {
 
         auto resp = msg.getRegisterResponse();
         worker_prefix = resp.getWorkerPrefix();
-        nonce_budget = resp.getNonceBudget();
+        nonce_budget = stratum_local::PrefixSlicer::leb4_budget(worker_prefix);
         std::cout << "[MINER] Registered successfully:"
                   << " status=" << static_cast<int>(resp.getStatus())
                   << " workerPrefix=0x" << std::hex << worker_prefix << std::dec
-                  << " nonceBudget=" << static_cast<int>(nonce_budget) << " bits" << std::endl;
+                  << " derivedBudget=" << static_cast<int>(nonce_budget) << " bits" << std::endl;
     }
 
     // 3. Receive initial framed SetTarget
@@ -138,6 +139,7 @@ int main(int argc, char* argv[]) {
 
     // 4. Receive framed MiningJob
     uint32_t job_id = 0;
+    uint32_t job_prefix = 0;
     uint32_t version = 0;
     uint32_t ntime = 0;
     uint64_t unallocated_reward = 0;
@@ -159,12 +161,14 @@ int main(int argc, char* argv[]) {
 
         auto job = msg.getMiningJob();
         job_id = job.getJobId();
+        job_prefix = job.getJobPrefix();
         version = job.getVersion();
         ntime = job.getNtime();
         unallocated_reward = job.getUnallocatedSats();
         cb_weight_budget = job.getCoinbaseWeightBudget();
 
         std::cout << "[MINER] Received MiningJob: job_id=" << job_id
+                  << " jobPrefix=0x" << std::hex << job_prefix << std::dec
                   << " height=" << job.getHeight()
                   << " merkle_branches=" << (job.getMerklePath().size() / 32)
                   << " unallocatedSats=" << unallocated_reward << " sats"
@@ -182,10 +186,10 @@ int main(int argc, char* argv[]) {
         submit.setNtime(ntime);
         submit.setVersion(version);
 
-        // Derive workerNonce using bitwise nonceBudget (BIP Section 2.1 & 4.2)
+        // Derive workerNonce using LEB4 Combine(jobPrefix, workerPrefix) (BIP Section 2.1 & 4.2)
         uint32_t local_counter = 0x01;
-        uint32_t mask = (nonce_budget == 0) ? 0 : ((nonce_budget >= 32) ? 0xFFFFFFFFU : ((1U << nonce_budget) - 1U));
-        uint32_t worker_nonce = (worker_prefix & ~mask) | (local_counter & mask);
+        uint32_t effective_prefix = stratum_local::PrefixSlicer::leb4_combine(job_prefix, worker_prefix).value_or(worker_prefix);
+        uint32_t worker_nonce = stratum_local::PrefixSlicer::leb4_make_worker_nonce(effective_prefix, local_counter);
         submit.setWorkerNonce(worker_nonce);
         submit.setGraffiti(kj::arrayPtr(static_cast<const capnp::byte*>(nullptr), 0));
 

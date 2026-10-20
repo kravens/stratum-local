@@ -57,7 +57,7 @@ kj::Promise<kj::Array<capnp::word>> readFrame(kj::AsyncInputStream& stream) {
     });
 }
 
-std::vector<uint8_t> make_node_template_bytes(uint32_t job_id, uint64_t total_sats) {
+std::vector<uint8_t> make_node_template_bytes(uint32_t job_id, uint64_t total_sats, uint64_t upstream_fee_sats = 0) {
     ::capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
     auto job = root.initMiningJob();
@@ -75,14 +75,31 @@ std::vector<uint8_t> make_node_template_bytes(uint32_t job_id, uint64_t total_sa
     job.setCoinbaseSequence(0xfffffffe);
     job.setCoinbaseLockTime(840001);
 
+    std::vector<uint8_t> vouts_bytes;
+    uint16_t vout_count = 0;
+
+    if (upstream_fee_sats > 0) {
+        // Upstream node operator fee output (P2WPKH)
+        std::vector<uint8_t> fee_spk(22, 0x11);
+        fee_spk[0] = 0x00;
+        fee_spk[1] = 0x14;
+        uint8_t fee_buf[64];
+        size_t fee_len = build_coinbase_output(fee_buf, sizeof(fee_buf), upstream_fee_sats, fee_spk.data(), fee_spk.size());
+        vouts_bytes.insert(vouts_bytes.end(), fee_buf, fee_buf + fee_len);
+        vout_count++;
+    }
+
     // SegWit commitment output in templateVouts
     std::vector<uint8_t> segwit_script = { 0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed };
     segwit_script.resize(38, 0xaa);
     uint8_t txout_buf[128];
     size_t txout_len = build_coinbase_output(txout_buf, sizeof(txout_buf), 0, segwit_script.data(), segwit_script.size());
-    job.setTemplateVouts(capnp::Data::Reader(txout_buf, txout_len));
-    job.setTemplateVoutCount(1);
-    job.setUnallocatedSats(total_sats);
+    vouts_bytes.insert(vouts_bytes.end(), txout_buf, txout_buf + txout_len);
+    vout_count++;
+
+    job.setTemplateVouts(capnp::Data::Reader(vouts_bytes.data(), vouts_bytes.size()));
+    job.setTemplateVoutCount(vout_count);
+    job.setUnallocatedSats(total_sats > upstream_fee_sats ? (total_sats - upstream_fee_sats) : 0);
 
     auto words = capnp::messageToFlatArray(msg);
     auto bytes = words.asBytes();
@@ -132,29 +149,41 @@ void test_pool_pplns_onchain_payouts_e2e() {
 
     auto client_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", pool_port).wait(waitScope);
 
-    // 3. Connect Miner Alice (Bech32 address)
-    const std::string alice_addr = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+    // 3. Connect Miner Alice (plain worker identity "alice_rig1" — NO address in userIdentity!)
+    std::string alice_clean;
+    std::vector<uint8_t> alice_script;
+    assert(stratum_local::PplnsLedger::parseAddress("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", alice_clean, alice_script));
     auto alice_miner = client_addr->connect().wait(waitScope);
     {
         ::capnp::MallocMessageBuilder reg_msg;
         auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
         auto req = root.initRegisterRequest();
-        req.setUserIdentity(alice_addr + ".rig1");
+        req.setUserIdentity("alice_rig1");
         req.setNominalHashRate(500000000000ULL);
         writeFrame(*alice_miner, reg_msg).wait(waitScope);
     }
     readFrame(*alice_miner).wait(waitScope); // RegResp
     readFrame(*alice_miner).wait(waitScope); // SetTarget
-    readFrame(*alice_miner).wait(waitScope); // Job 1
+    uint64_t job1_unallocated_sats = 0;
+    {
+        auto words = readFrame(*alice_miner).wait(waitScope); // Job 1
+        capnp::FlatArrayMessageReader reader(words);
+        auto job1 = reader.getRoot<stratum::capnp::StratumMessage>().getMiningJob();
+        job1_unallocated_sats = job1.getUnallocatedSats();
+        // On cold start (0 shares in window), 99% of 312.5M = 309,375,000 sats is left in unallocatedSats!
+        assert(job1_unallocated_sats == 309375000ULL);
+    }
 
-    // 4. Connect Miner Bob (Base58 address)
-    const std::string bob_addr = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa";
+    // 4. Connect Miner Bob (plain worker identity "bob_rig2" — NO address in userIdentity!)
+    std::string bob_clean;
+    std::vector<uint8_t> bob_script;
+    assert(stratum_local::PplnsLedger::parseAddress("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", bob_clean, bob_script));
     auto bob_miner = client_addr->connect().wait(waitScope);
     {
         ::capnp::MallocMessageBuilder reg_msg;
         auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
         auto req = root.initRegisterRequest();
-        req.setUserIdentity(bob_addr + ".rig2");
+        req.setUserIdentity("bob_rig2");
         req.setNominalHashRate(500000000000ULL);
         writeFrame(*bob_miner, reg_msg).wait(waitScope);
     }
@@ -162,14 +191,21 @@ void test_pool_pplns_onchain_payouts_e2e() {
     readFrame(*bob_miner).wait(waitScope); // SetTarget
     readFrame(*bob_miner).wait(waitScope); // Job 1
 
-    // 5. Alice submits 1 share, Bob submits 3 shares
-    // (PPLNS score: Alice = 25%, Bob = 75%)
+    // 5. Alice submits 1 share with Alice's scriptPubKey in SubmitShare.minerVouts,
+    //    Bob submits 3 shares with Bob's scriptPubKey in SubmitShare.minerVouts
+    //    (PPLNS score: Alice = 25%, Bob = 75%)
     {
+        uint8_t alice_vout[64];
+        size_t alice_vout_len = build_coinbase_output(
+            alice_vout, sizeof(alice_vout), job1_unallocated_sats, alice_script.data(), alice_script.size());
+
         ::capnp::MallocMessageBuilder sub_msg;
         auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
         auto sub = root.initSubmitShare();
         sub.setShareId(1);
         sub.setJobId(1);
+        sub.setMinerVoutCount(1);
+        sub.setMinerVouts(capnp::Data::Reader(alice_vout, alice_vout_len));
         writeFrame(*alice_miner, sub_msg).wait(waitScope);
 
         auto words = readFrame(*alice_miner).wait(waitScope);
@@ -177,11 +213,17 @@ void test_pool_pplns_onchain_payouts_e2e() {
         assert(reader.getRoot<stratum::capnp::StratumMessage>().getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
     }
     for (int i = 0; i < 3; ++i) {
+        uint8_t bob_vout[64];
+        size_t bob_vout_len = build_coinbase_output(
+            bob_vout, sizeof(bob_vout), job1_unallocated_sats, bob_script.data(), bob_script.size());
+
         ::capnp::MallocMessageBuilder sub_msg;
         auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
         auto sub = root.initSubmitShare();
         sub.setShareId(static_cast<uint8_t>(2 + i));
         sub.setJobId(1);
+        sub.setMinerVoutCount(1);
+        sub.setMinerVouts(capnp::Data::Reader(bob_vout, bob_vout_len));
         writeFrame(*bob_miner, sub_msg).wait(waitScope);
 
         auto words = readFrame(*bob_miner).wait(waitScope);
@@ -191,35 +233,55 @@ void test_pool_pplns_onchain_payouts_e2e() {
 
     assert(pool->ledger().shareCount() == 4);
     assert(pool->ledger().activeContributorCount() == 2);
-    std::cout << "  [PASS] Shares successfully recorded in pool PPLNS ledger!" << std::endl;
+    std::cout << "  [PASS] Accountless shares recorded in pool PPLNS ledger via SubmitShare.minerVouts!" << std::endl;
 
-    // 6. Upstream Bitcoin Node delivers new block template (Job 2)
-    auto job2_bytes = make_node_template_bytes(2, 312500000ULL);
+    // 6. Upstream Bitcoin Node delivers new block template (Job 2) with a 2% upstream server fee (6,250,000 sats)
+    auto job2_bytes = make_node_template_bytes(2, 312500000ULL, 6250000ULL);
     node_server.queueBroadcast(job2_bytes);
     node_server.processPendingBroadcasts();
 
-    // 7. Verify Alice receives synthesized Job 2 with on-chain payouts
+    // 7. Verify Alice receives synthesized Job 2 with associative V_pool || T_up + finder unallocatedSats
+    std::vector<uint8_t> alice_job2_bytes;
     {
         auto words = readFrame(*alice_miner).wait(waitScope);
+        auto raw = words.asBytes();
+        alice_job2_bytes.assign(raw.begin(), raw.end());
         capnp::FlatArrayMessageReader reader(words);
         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
         assert(msg.isMiningJob());
         auto job = msg.getMiningJob();
         assert(job.getJobId() == 2);
-        assert(job.getUnallocatedSats() == 0); // Server fully manages coinbase payouts on-chain
-        assert(job.getTemplateVoutCount() >= 3); // SegWit commitment + Alice + Bob + Pool fee
+        assert(job.getJobPrefix() == 0x10000000U);
+        assert(job.getTotalSats() == 312500000ULL);
+        assert(job.getUnallocatedSats() == pool_cfg.pplns.finder_reward_sats); // 546 sats reserved for active share's minerVouts
+        // 5 outputs (V_pool || T_up): [0] Bob (75%), [1] Alice (25%), [2] Pool fee (1%), [3] Upstream fee (6.25M), [4] SegWit commitment (0)
+        assert(job.getTemplateVoutCount() == 5);
         std::cout << "  [PASS] Miner received synthesized PPLNS block template with "
-                  << job.getTemplateVoutCount() << " on-chain coinbase outputs!" << std::endl;
+                  << job.getTemplateVoutCount() << " on-chain coinbase outputs and "
+                  << job.getUnallocatedSats() << " sats finder unallocatedSats!" << std::endl;
     }
 
-    // 8. Verify Bob also receives Job 2
+    // 8. Verify Bob also receives byte-identical Job 2
     {
         auto words = readFrame(*bob_miner).wait(waitScope);
+        auto raw = words.asBytes();
+        std::vector<uint8_t> bob_job2_bytes(raw.begin(), raw.end());
+        assert(alice_job2_bytes == bob_job2_bytes);
         capnp::FlatArrayMessageReader reader(words);
         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
         assert(msg.isMiningJob());
         assert(msg.getMiningJob().getJobId() == 2);
+        assert(msg.getMiningJob().getJobPrefix() == 0x10000000U);
     }
+
+    // 9. Upstream sends Job 3 with 100% allocated upstream (unallocatedSats == 0) -> Pool MUST reject it!
+    assert(pool->rejectedUpstreamJobs() == 0);
+    auto job3_fully_allocated = make_node_template_bytes(3, 312500000ULL, 312500000ULL);
+    node_server.queueBroadcast(job3_fully_allocated);
+    node_server.processPendingBroadcasts();
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
+    assert(pool->rejectedUpstreamJobs() == 1);
+    std::cout << "  [PASS] Pool rejected upstream template with unallocatedSats == 0!" << std::endl;
 
     pool->stop();
     std::cout << "  [PASS] Micro-pool PPLNS end-to-end test passed successfully!" << std::endl;

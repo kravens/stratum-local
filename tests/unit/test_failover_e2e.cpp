@@ -192,7 +192,9 @@ void test_failover_hot_standby_e2e() {
         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
         assert(msg.isMiningJob());
         virt_job_id_1 = msg.getMiningJob().getJobId();
-        std::cout << "  [PASS] Miner received initial job with virtual id=" << virt_job_id_1 << std::endl;
+        assert(msg.getMiningJob().getJobPrefix() == 0x10000000U);
+        std::cout << "  [PASS] Miner received initial job with virtual id=" << virt_job_id_1
+                  << " jobPrefix=0x" << std::hex << msg.getMiningJob().getJobPrefix() << std::dec << std::endl;
     }
 
     // Submit share for virtual job 1 (should route to primary upstream)

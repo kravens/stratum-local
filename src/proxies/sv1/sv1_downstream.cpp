@@ -104,13 +104,12 @@ kj::Promise<void> Sv1DownstreamGateway::connectUpstream() {
                         return;
                     }
                     m_worker_prefix = resp.getWorkerPrefix();
-                    m_nonce_budget = resp.getNonceBudget();
-                    uint8_t child_budget = (m_config.extranonce2_size == 2) ? 16 : (m_nonce_budget >= 16 ? 16 : m_nonce_budget);
-                    m_slicer = std::make_unique<PrefixSlicer>(m_worker_prefix, m_nonce_budget, child_budget);
+                    m_current_job_prefix = m_worker_prefix;
+                    m_slicer = std::make_unique<PrefixSlicer>(0, 8);
 
                     SL_LOG_INFO("[GATEWAY] Registered upstream! workerPrefix=0x"
                                 << std::hex << m_worker_prefix << std::dec
-                                << " nonceBudget=" << static_cast<int>(m_nonce_budget));
+                                << " derivedBudget=" << static_cast<int>(PrefixSlicer::leb4_budget(m_worker_prefix)));
                 });
         })
         .then([this]() -> kj::Promise<void> {
@@ -158,6 +157,8 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
         auto job = msg.getMiningJob();
         MiningJobData jd;
         jd.job_id = job.getJobId();
+        jd.job_prefix = PrefixSlicer::leb4_combine(job.getJobPrefix(), m_worker_prefix).value_or(m_worker_prefix);
+        m_current_job_prefix = jd.job_prefix;
         jd.coinbase_version = job.getCoinbaseVersion();
         jd.coinbase_sequence = job.getCoinbaseSequence();
         jd.coinbase_lock_time = job.getCoinbaseLockTime();
@@ -180,7 +181,9 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
         jd.template_vouts.assign(tvouts.begin(), tvouts.end());
         jd.template_vout_count = job.getTemplateVoutCount();
 
-        uint8_t en1_len = (m_config.extranonce2_size == 2) ? 2 : 4;
+        uint8_t en1_len = (m_config.extranonce2_size < 4)
+            ? static_cast<uint8_t>(4 - m_config.extranonce2_size)
+            : 4;
         Sv1CoinbaseSplit split;
         if (!CoinbaseSplitter::split_job_to_coinb(jd, en1_len, m_config.extranonce2_size, split)) {
             SL_LOG_ERROR("[GATEWAY] Failed to split coinbase for job " << jd.job_id);
@@ -303,19 +306,22 @@ kj::Promise<void> Sv1DownstreamGateway::handleClient(kj::Own<kj::AsyncIoStream> 
         auto alloc = m_slicer->allocate();
         if (alloc.has_value()) {
             session->prefix_alloc = *alloc;
-            uint32_t pfx = alloc->worker_prefix;
-            if (session->extranonce2_size == 2) {
-                // Low 2 bytes of workerNonce
-                session->extranonce1 = {
-                    static_cast<uint8_t>(pfx & 0xff),
-                    static_cast<uint8_t>((pfx >> 8) & 0xff)
-                };
+            uint32_t eff = PrefixSlicer::leb4_combine(m_current_job_prefix, alloc->worker_prefix).value_or(alloc->worker_prefix);
+            session->effective_prefix = eff;
+            if (session->extranonce2_size < 4) {
+                // Mode B: Leading (4 - extranonce2_size) bytes of workerNonce carry the session slot_id
+                uint8_t en1_len = static_cast<uint8_t>(4 - session->extranonce2_size);
+                session->extranonce1.clear();
+                for (uint8_t b = 0; b < en1_len; ++b) {
+                    session->extranonce1.push_back(static_cast<uint8_t>((alloc->slot_id >> (8 * b)) & 0xff));
+                }
             } else {
+                // Mode A: Full 4-byte LE effectivePrefix is extranonce1; extranonce2 is carried in SubmitShare.graffiti
                 session->extranonce1 = {
-                    static_cast<uint8_t>(pfx & 0xff),
-                    static_cast<uint8_t>((pfx >> 8) & 0xff),
-                    static_cast<uint8_t>((pfx >> 16) & 0xff),
-                    static_cast<uint8_t>((pfx >> 24) & 0xff)
+                    static_cast<uint8_t>(eff & 0xff),
+                    static_cast<uint8_t>((eff >> 8) & 0xff),
+                    static_cast<uint8_t>((eff >> 16) & 0xff),
+                    static_cast<uint8_t>((eff >> 24) & 0xff)
                 };
             }
         }
@@ -418,6 +424,11 @@ kj::Promise<void> Sv1DownstreamGateway::processClientLine(std::shared_ptr<Sv1Ses
         std::string resp = Sv1Protocol::format_configure_response(msg.id_str);
         return sendToClient(*session, std::move(resp));
 
+    } else if (msg.method == Sv1Method::EXTRANONCE_SUBSCRIBE) {
+        session->extranonce_subscribed = true;
+        std::string resp = Sv1Protocol::format_authorize_response(msg.id_str, true);
+        return sendToClient(*session, std::move(resp));
+
     } else if (msg.method == Sv1Method::SUBMIT) {
         // params: [0: user, 1: job_id, 2: extranonce2, 3: ntime, 4: nonce, (optional) 5: version_bits]
         if (msg.params.size() < 5) {
@@ -442,11 +453,19 @@ kj::Promise<void> Sv1DownstreamGateway::processClientLine(std::shared_ptr<Sv1Ses
 
         uint32_t worker_nonce = 0;
         std::vector<uint8_t> graffiti;
-        if (session->extranonce2_size == 2 && en2_bytes.size() >= 2 && session->extranonce1.size() >= 2) {
-            worker_nonce = static_cast<uint32_t>(session->extranonce1[0]) |
-                           (static_cast<uint32_t>(session->extranonce1[1]) << 8) |
-                           (static_cast<uint32_t>(en2_bytes[0]) << 16) |
-                           (static_cast<uint32_t>(en2_bytes[1]) << 24);
+        if (session->extranonce2_size < 4) {
+            uint8_t wn_bytes[4] = {0, 0, 0, 0};
+            size_t en1_len = std::min<size_t>(session->extranonce1.size(), 4);
+            for (size_t i = 0; i < en1_len; ++i) {
+                wn_bytes[i] = session->extranonce1[i];
+            }
+            for (size_t i = 0; i < en2_bytes.size() && (en1_len + i) < 4; ++i) {
+                wn_bytes[en1_len + i] = en2_bytes[i];
+            }
+            worker_nonce = static_cast<uint32_t>(wn_bytes[0]) |
+                           (static_cast<uint32_t>(wn_bytes[1]) << 8) |
+                           (static_cast<uint32_t>(wn_bytes[2]) << 16) |
+                           (static_cast<uint32_t>(wn_bytes[3]) << 24);
         } else if (session->extranonce1.size() >= 4) {
             worker_nonce = static_cast<uint32_t>(session->extranonce1[0]) |
                            (static_cast<uint32_t>(session->extranonce1[1]) << 8) |
@@ -505,7 +524,23 @@ void Sv1DownstreamGateway::broadcastNotify(const Sv1NotifyParams& notify) {
     std::string msg = Sv1Protocol::format_notify(notify);
     std::lock_guard<std::mutex> lock(m_sessions_mutex);
     for (auto& [sid, session] : m_sessions) {
+        uint32_t new_eff = PrefixSlicer::leb4_combine(m_current_job_prefix, session->prefix_alloc.worker_prefix)
+                               .value_or(session->prefix_alloc.worker_prefix);
+        bool prefix_changed = (new_eff != session->effective_prefix);
+        session->effective_prefix = new_eff;
+        if (session->extranonce2_size >= 4) {
+            session->extranonce1 = {
+                static_cast<uint8_t>(new_eff & 0xff),
+                static_cast<uint8_t>((new_eff >> 8) & 0xff),
+                static_cast<uint8_t>((new_eff >> 16) & 0xff),
+                static_cast<uint8_t>((new_eff >> 24) & 0xff)
+            };
+        }
         if (session->authorized) {
+            if (prefix_changed && session->extranonce2_size >= 4) {
+                std::string en_msg = Sv1Protocol::format_set_extranonce(session->extranonce1, session->extranonce2_size);
+                sendToClient(*session, std::move(en_msg)).detach([](kj::Exception&&) {});
+            }
             sendToClient(*session, msg).detach([](kj::Exception&&) {});
         }
     }

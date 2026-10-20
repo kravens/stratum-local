@@ -56,8 +56,6 @@ private:
         uint8_t len_buf[4]{};
 
         uint32_t worker_prefix{0};
-        uint8_t nonce_budget{32};
-        std::unique_ptr<PrefixSlicer> slicer;
 
         std::vector<uint8_t> current_job;
         std::array<uint8_t, 32> target{};
@@ -68,7 +66,6 @@ private:
 
     struct SessionRoute {
         size_t upstream_idx{0};
-        std::optional<SubAllocation> slice;
         uint64_t nominal_hashrate{0};
     };
 

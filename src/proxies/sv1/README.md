@@ -31,23 +31,23 @@ A high-performance, asynchronous Stratum V1 bidirectional bridge and ASIC gatewa
 ## Operating Modes
 
 ### Mode A: Downstream SV1 ASIC Gateway
-- **Upstream:** Connects as a client to `stratum-locald` (default port `3332`) using framed Cap'n Proto messages (`RegisterRequest`, `SetTarget`, `MiningJob`, `SubmitShare`, `ShareAck`).
+- **Upstream:** Connects as a client to `stratum-locald` (default port `3332`) using framed Cap'n Proto messages (`RegisterRequest`, `SetTarget`, `MiningJob`, `SubmitShare`, `ShareResponse`).
 - **Hierarchical Nonce Partitioning:**
-  - Receives assigned `workerPrefix` and `nonceBudget` from upstream during registration.
+  - Receives assigned `workerPrefix` from upstream during registration and derives the variable nonce budget directly from the trailing bit structure of `workerPrefix`.
   - Dynamically slices the 32-bit search space among connected SV1 ASIC workers via `PrefixSlicer`.
   - Injects disjoint `extranonce1` slices to downstream miners in response to `mining.subscribe`.
 - **Coinbase Splicing (`CoinbaseSplitter`):**
-  - Converts upstream `MiningJob` block templates into SV1 `coinb1` and `coinb2` chunks.
+  - Converts upstream `MiningJob` block templates into SV1 `coinb1` and `coinb2` chunks (`scriptSigHead` + `workerNonce` + `graffiti` + `scriptSigTail`).
   - Inserts miner's `extranonce1 || extranonce2` into the coinbase transaction `scriptSig`.
 - **Share Translation:**
   - Converts incoming JSON-RPC `mining.submit` (containing miner nonce, extranonce2, ntime, version) into framed `SubmitShare` messages with assembled `workerNonce`.
-  - Translates upstream `ShareAck` status codes into SV1 JSON-RPC responses (`true` or error codes: stale=21, duplicate=22, low-diff=23).
+  - Translates upstream `ShareResponse` status codes into SV1 JSON-RPC responses (`true` or error codes: stale=21, duplicate=22, low-diff=23).
 
 ### Mode B: Upstream SV1 Pool Bridge
 - **Upstream:** Connects as an SV1 client to an external mining pool (e.g. port `3333`) via line-delimited JSON-RPC, performs `mining.subscribe` and `mining.authorize`.
 - **Coinbase Reconstruction (`CoinbaseSplitter`):**
   - Ingests `mining.notify` broadcasts containing `coinb1` and `coinb2`.
-  - Reconstructs canonical `MiningJob` structures (`scriptSigHead`, `scriptSigTail`, `coinbaseVersion`, `coinbaseSequence`, `templateVouts`).
+  - Reconstructs canonical `MiningJob` structures (`scriptSigHead`, `scriptSigTail`, `coinbaseVersion`, `coinbaseSequence`, `coinbaseLockTime`, `templateVouts`).
 - **Downstream Server:**
   - Runs an embedded `StratumTcpServer` delivering framed `MiningJob` templates and `SetTarget` to connected `stratum-local` miners.
 - **Share Translation & Submission:**

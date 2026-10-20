@@ -228,6 +228,7 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             auto root = builder.initRoot<stratum::capnp::StratumMessage>();
             auto mj = root.initMiningJob();
             mj.setJobId(job.job_id);
+            mj.setJobPrefix(0);
             mj.setCoinbaseVersion(job.coinbase_version);
             mj.setCoinbaseSequence(job.coinbase_sequence);
             mj.setCoinbaseLockTime(job.coinbase_lock_time);
@@ -241,7 +242,7 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             mj.setTemplateVouts(capnp::Data::Reader(job.template_vouts.data(), job.template_vouts.size()));
             mj.setTemplateVoutCount(job.template_vout_count);
             mj.setUnallocatedSats(0);
-            mj.setGraffitiBudget(0);
+            mj.setGraffitiBudget(job.graffiti_budget);
             mj.setCoinbaseWeightBudget(0);
 
             std::vector<uint8_t> mp_bytes;
@@ -269,13 +270,26 @@ kj::Promise<StratumTcpServer::ShareResult> Sv1UpstreamBridge::handleDownstreamSh
     std::shared_ptr<ClientSession> session) {
 
     uint32_t worker_nonce = share.getWorkerNonce();
-    uint8_t en2_bytes[4];
-    en2_bytes[0] = static_cast<uint8_t>(worker_nonce & 0xff);
-    en2_bytes[1] = static_cast<uint8_t>((worker_nonce >> 8) & 0xff);
-    en2_bytes[2] = static_cast<uint8_t>((worker_nonce >> 16) & 0xff);
-    en2_bytes[3] = static_cast<uint8_t>((worker_nonce >> 24) & 0xff);
+    std::vector<uint8_t> en2_vec;
+    en2_vec.reserve(m_extranonce2_size);
+    en2_vec.push_back(static_cast<uint8_t>(worker_nonce & 0xff));
+    en2_vec.push_back(static_cast<uint8_t>((worker_nonce >> 8) & 0xff));
+    en2_vec.push_back(static_cast<uint8_t>((worker_nonce >> 16) & 0xff));
+    en2_vec.push_back(static_cast<uint8_t>((worker_nonce >> 24) & 0xff));
 
-    std::string en2_hex = to_hex(std::span<const uint8_t>(en2_bytes, (m_extranonce2_size <= 4) ? m_extranonce2_size : 4));
+    if (m_extranonce2_size <= 4) {
+        en2_vec.resize(m_extranonce2_size);
+    } else {
+        auto graf = share.getGraffiti();
+        size_t extra_needed = m_extranonce2_size - 4;
+        size_t copy_len = std::min<size_t>(graf.size(), extra_needed);
+        en2_vec.insert(en2_vec.end(), graf.begin(), graf.begin() + copy_len);
+        if (en2_vec.size() < m_extranonce2_size) {
+            en2_vec.resize(m_extranonce2_size, 0x00);
+        }
+    }
+
+    std::string en2_hex = to_hex(en2_vec);
     std::string job_id_hex = hex32(share.getJobId());
     std::string ntime_hex = hex32(share.getNtime());
     std::string nonce_hex = hex32(share.getNonce());

@@ -84,7 +84,7 @@ To provide human-readable representations (byte-reversed block hashes, difficult
 | `MiningJob` | `totalRewardBtc` | String (Decimal) | Decimal string of total candidate block reward formatted in BTC (e.g., `"3.62500000"`). |
 | `MiningJob` | `unallocatedRewardBtc` | String (Decimal) | Decimal string of unallocated satoshis formatted in BTC (e.g., `"3.62500000"`). |
 | `MiningJob` | `poolGraffiti` | String (UTF-8) | Printable ASCII/UTF-8 string extracted from `scriptSigHead` (if present). |
-| `MiningJob` | `decodedOutputs` | List(Object) | Parsed array of `requiredOutputs`: `{ "type", "valueSats", "valueBtc", "address" (Bech32/Base58), "commitment" }`. |
+| `MiningJob` | `decodedOutputs` | List(Object) | Parsed array of `templateVouts`: `{ "type", "valueSats", "valueBtc", "address" (Bech32/Base58), "commitment" }`. |
 | `RegisterResponse` | `networkName` | String | Human-readable network name derived from `networkMagic` (e.g., `"mainnet"`, `"testnet4"`, `"signet"`, `"regtest"`). |
 | `RegisterResponse` | `networkMagicHex` | String (Hex) | Hexadecimal representation of 4-byte network magic in consensus wire order (e.g., `"0xd9b4bef9"`). |
 | `SetTarget` | `difficulty` | Float | Floating-point share difficulty relative to Diff-1 ($\text{diff} = \text{target}_1 / \text{target}$). |
@@ -113,27 +113,27 @@ Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, i
 ```json
 {
   "miningJob": {
-    "jobId": "101",
+    "jobId": 101,
     "versionRollingMask": 536862720,
-    "version": 536870912,
+    "jobPrefix": 0,
+    "coinbaseVersion": 2,
+    "scriptSigHead": "0320d10c",
     "coinbaseSequence": 4294967295,
+    "templateVouts": "0000000000000000266a24aa21a9ed0000000000000000000000000000000000000000000000000000000000000000",
     "coinbaseLockTime": 0,
+    "scriptSigTail": "",
+    "merklePath": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "version": 536870912,
     "prevHash": "ab948491071265ad552351d0ad625745668da54b017201000000000000000000",
-    "nbits": 386247319,
     "ntime": 1700000000,
+    "nbits": 386247319,
     "height": 840000,
+    "totalSats": "362500000",
+    "unallocatedSats": "362500000",
     "txCount": 3482,
-    "feesSats": "50000000",
-    "merklePath": [
-      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-    ],
-    "totalRewardSats": "362500000",
-    "unallocatedRewardSats": "362500000",
-    "scriptSigHead": "0320a107",
-    "requiredOutputs": [
-      "0000000000000000266a24aa21a9ed0000000000000000000000000000000000000000000000000000000000000000"
-    ],
+    "coinbaseWeightBudget": 3600,
+    "templateVoutCount": 1,
+    "graffitiBudget": 16,
     "_meta": {
       "blockHash": "0000000000000000000172014ba58d66455762add0512355ad651207918494ab",
       "networkDifficulty": "73.20 T",
@@ -166,8 +166,7 @@ Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, i
     "status": "accepted",
     "serverAgent": "ready",
     "networkMagic": 3652501241,
-    "scriptSigBody": "010203",
-    "maxScriptSigLen": 100,
+    "workerPrefix": 33554432,
     "rejectReason": "",
     "_meta": {
       "networkName": "mainnet",

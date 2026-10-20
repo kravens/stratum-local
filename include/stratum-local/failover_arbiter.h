@@ -57,7 +57,6 @@ private:
         uint8_t len_buf[4]{};
 
         uint32_t worker_prefix{0};
-        uint8_t nonce_budget{32};
 
         std::array<uint8_t, 32> last_prev_hash{};
         uint32_t last_height{0};
@@ -67,6 +66,7 @@ private:
         struct CachedJob {
             uint32_t job_id{0};
             uint32_t version_rolling_mask{0};
+            uint32_t job_prefix{0};
             uint32_t coinbase_version{2};
             std::vector<uint8_t> script_sig_head;
             uint32_t coinbase_sequence{0xfffffffe};

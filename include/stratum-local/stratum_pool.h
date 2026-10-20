@@ -38,6 +38,7 @@ public:
     void stop();
 
     bool isUpstreamConnected() const { return m_upstream_connected.load(); }
+    uint64_t rejectedUpstreamJobs() const { return m_rejected_upstream_jobs.load(); }
     const PplnsLedger& ledger() const { return m_ledger; }
     PplnsLedger& ledger() { return m_ledger; }
 
@@ -54,9 +55,6 @@ private:
     kj::Own<kj::AsyncIoStream> m_upstream_stream;
     uint8_t m_len_buf[4]{};
     uint32_t m_upstream_worker_prefix{0};
-    uint8_t m_upstream_nonce_budget{32};
-    std::unique_ptr<PrefixSlicer> m_slicer;
-    std::mutex m_slicer_mutex;
 
     // Upstream raw template
     std::mutex m_template_mutex;
@@ -64,6 +62,8 @@ private:
     std::vector<uint8_t> m_current_base_vouts;
     uint16_t m_current_base_vout_count{0};
     uint64_t m_current_total_sats{0};
+    uint64_t m_current_unallocated_sats{0};
+    std::atomic<uint64_t> m_rejected_upstream_jobs{0};
     std::vector<uint8_t> m_latest_broadcast_job;
 
     // Target tracking

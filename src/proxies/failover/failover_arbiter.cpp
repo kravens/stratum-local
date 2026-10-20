@@ -137,7 +137,6 @@ kj::Promise<void> FailoverArbiter::connectUpstream(size_t idx) {
                         auto resp = msg.getRegisterResponse();
                         auto& u = *m_upstreams[idx];
                         u.worker_prefix = resp.getWorkerPrefix();
-                        u.nonce_budget = resp.getNonceBudget();
                         SL_LOG_INFO("[FAILOVER] Upstream[" << idx << "] registered! workerPrefix=0x"
                                     << std::hex << u.worker_prefix << std::dec);
                     }
@@ -251,6 +250,9 @@ void FailoverArbiter::broadcastJob(size_t idx, const UpstreamState::CachedJob& j
 
     out_job.setJobId(virt_id);
     out_job.setVersionRollingMask(job.version_rolling_mask);
+    uint32_t combined_prefix = PrefixSlicer::leb4_combine(
+        job.job_prefix, m_upstreams[idx]->worker_prefix).value_or(job.job_prefix);
+    out_job.setJobPrefix(combined_prefix);
     out_job.setCoinbaseVersion(job.coinbase_version);
     out_job.setScriptSigHead(capnp::Data::Reader(job.script_sig_head.data(), job.script_sig_head.size()));
     out_job.setCoinbaseSequence(job.coinbase_sequence);
@@ -291,6 +293,7 @@ void FailoverArbiter::evaluateSwitchOnJob(
     u.has_job = true;
     u.cached_job.job_id = job.getJobId();
     u.cached_job.version_rolling_mask = job.getVersionRollingMask();
+    u.cached_job.job_prefix = job.getJobPrefix();
     u.cached_job.coinbase_version = job.getCoinbaseVersion();
     auto ssh = job.getScriptSigHead();
     u.cached_job.script_sig_head.assign(ssh.begin(), ssh.end());

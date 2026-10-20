@@ -1,55 +1,81 @@
 #include "stratum-local/prefix_slicer.h"
 #include <algorithm>
+#include <functional>
 
 namespace stratum_local {
 
-PrefixSlicer::PrefixSlicer(uint32_t base_prefix, uint8_t base_budget, uint8_t default_child_budget)
-    : m_base_prefix(base_prefix),
-      m_base_budget(base_budget > 32 ? 32 : base_budget),
-      m_default_child_budget(default_child_budget > m_base_budget ? m_base_budget : default_child_budget) {}
+PrefixSlicer::PrefixSlicer(uint32_t base_prefix, uint8_t min_child_budget)
+    : m_base_prefix(leb4_is_valid_path(base_prefix) ? base_prefix : 0),
+      m_min_child_budget(min_child_budget > 32 ? 32 : min_child_budget) {}
 
-void PrefixSlicer::set_base(uint32_t base_prefix, uint8_t base_budget) {
+void PrefixSlicer::set_base(uint32_t base_prefix, uint8_t min_child_budget) {
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_base_prefix = base_prefix;
-    m_base_budget = base_budget > 32 ? 32 : base_budget;
-    if (m_default_child_budget > m_base_budget) {
-        m_default_child_budget = m_base_budget;
-    }
+    m_base_prefix = leb4_is_valid_path(base_prefix) ? base_prefix : 0;
+    m_min_child_budget = min_child_budget > 32 ? 32 : min_child_budget;
     m_next_slot = 0;
     m_free_slots.clear();
     m_active_count = 0;
 }
 
-std::optional<SubAllocation> PrefixSlicer::allocate(std::optional<uint8_t> requested_child_budget) {
+std::optional<SubAllocation> PrefixSlicer::allocate(std::optional<uint8_t> min_child_budget_override) {
     std::lock_guard<std::mutex> lock(m_mutex);
 
-    uint8_t child_budget = requested_child_budget.value_or(m_default_child_budget);
-    if (child_budget > m_base_budget) {
-        child_budget = m_base_budget;
+    uint8_t min_budget = min_child_budget_override.value_or(m_min_child_budget);
+    uint8_t parent_budget = leb4_budget(m_base_prefix);
+    if (parent_budget < min_budget) {
+        return std::nullopt;
     }
-
-    uint8_t bits_consumed = m_base_budget - child_budget;
-    uint64_t total_possible_slots = (bits_consumed >= 32) ? 0x100000000ULL : (1ULL << bits_consumed);
 
     uint32_t slot = 0;
+    bool from_free = false;
     if (!m_free_slots.empty()) {
-        slot = m_free_slots.back();
+        // Pop the smallest available slot ID so Tier-0 slots are prioritized
+        slot = m_free_slots.front();
+        std::pop_heap(m_free_slots.begin(), m_free_slots.end(), std::greater<uint32_t>{});
         m_free_slots.pop_back();
+        from_free = true;
     } else {
-        if (static_cast<uint64_t>(m_next_slot) >= total_possible_slots) {
-            return std::nullopt; // Partition space exhausted
-        }
-        slot = m_next_slot++;
+        slot = m_next_slot;
     }
 
+    auto hop_opt = leb4_encode_slot(slot);
+    if (!hop_opt) {
+        if (from_free) {
+            m_free_slots.push_back(slot);
+            std::push_heap(m_free_slots.begin(), m_free_slots.end(), std::greater<uint32_t>{});
+        }
+        return std::nullopt;
+    }
+
+    auto combined_opt = leb4_combine(m_base_prefix, *hop_opt);
+    if (!combined_opt) {
+        if (from_free) {
+            m_free_slots.push_back(slot);
+            std::push_heap(m_free_slots.begin(), m_free_slots.end(), std::greater<uint32_t>{});
+        }
+        return std::nullopt;
+    }
+
+    uint8_t child_budget = leb4_budget(*combined_opt);
+    if (child_budget < min_budget) {
+        if (from_free) {
+            m_free_slots.push_back(slot);
+            std::push_heap(m_free_slots.begin(), m_free_slots.end(), std::greater<uint32_t>{});
+        }
+        return std::nullopt;
+    }
+
+    if (!from_free) {
+        m_next_slot++;
+    }
     m_active_count++;
-    uint32_t child_prefix = compute_child_prefix(m_base_prefix, m_base_budget, slot, child_budget);
-    return SubAllocation{child_prefix, child_budget, slot};
+    return SubAllocation{*combined_opt, child_budget, slot};
 }
 
 void PrefixSlicer::release(const SubAllocation& alloc) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_free_slots.push_back(alloc.slot_id);
+    std::push_heap(m_free_slots.begin(), m_free_slots.end(), std::greater<uint32_t>{});
     if (m_active_count > 0) {
         m_active_count--;
     }
@@ -62,7 +88,7 @@ uint32_t PrefixSlicer::base_prefix() const {
 
 uint8_t PrefixSlicer::base_budget() const {
     std::lock_guard<std::mutex> lock(m_mutex);
-    return m_base_budget;
+    return leb4_budget(m_base_prefix);
 }
 
 size_t PrefixSlicer::active_count() const {
@@ -72,9 +98,7 @@ size_t PrefixSlicer::active_count() const {
 
 size_t PrefixSlicer::max_slots() const {
     std::lock_guard<std::mutex> lock(m_mutex);
-    uint8_t bits_consumed = m_base_budget - m_default_child_budget;
-    if (bits_consumed >= 32) return 0xFFFFFFFFU;
-    return static_cast<size_t>(1ULL << bits_consumed);
+    return max_slots_for_budget(leb4_budget(m_base_prefix), m_min_child_budget);
 }
 
 } // namespace stratum_local

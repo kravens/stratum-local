@@ -116,13 +116,9 @@ kj::Promise<void> StratumPool::connectUpstream() {
                     if (msg.isRegisterResponse()) {
                         auto resp = msg.getRegisterResponse();
                         m_upstream_worker_prefix = resp.getWorkerPrefix();
-                        m_upstream_nonce_budget = resp.getNonceBudget();
-                        {
-                            std::lock_guard<std::mutex> lock(m_slicer_mutex);
-                            m_slicer = std::make_unique<PrefixSlicer>(m_upstream_worker_prefix, m_upstream_nonce_budget);
-                        }
                         SL_LOG_INFO("[POOL] Registered with upstream! workerPrefix=0x"
-                                    << std::hex << m_upstream_worker_prefix << std::dec << " budget=" << static_cast<int>(m_upstream_nonce_budget));
+                                    << std::hex << m_upstream_worker_prefix << std::dec
+                                    << " budget=" << static_cast<int>(PrefixSlicer::leb4_budget(m_upstream_worker_prefix)));
                     }
                 });
         })
@@ -191,6 +187,15 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
     std::vector<uint8_t> base_vouts;
     uint16_t base_vout_count = 0;
     uint64_t total_sats = base_job.getTotalSats();
+    uint64_t unallocated_sats = base_job.getUnallocatedSats();
+
+    if (unallocated_sats == 0 || unallocated_sats < m_ledger.config().dust_threshold_sats || unallocated_sats > total_sats) {
+        m_rejected_upstream_jobs.fetch_add(1);
+        SL_LOG_ERROR("[POOL] Rejecting upstream MiningJob ID=" << base_job.getJobId()
+                     << ": insufficient or invalid unallocatedSats=" << unallocated_sats
+                     << " (totalSats=" << total_sats << "; upstream allocated all funds)");
+        return;
+    }
 
     {
         std::lock_guard<std::mutex> lock(m_template_mutex);
@@ -199,11 +204,18 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
         base_vouts.assign(tv.begin(), tv.end());
         base_vout_count = base_job.getTemplateVoutCount();
         m_current_total_sats = total_sats;
+        m_current_unallocated_sats = unallocated_sats;
     }
 
     uint16_t synthetic_vout_count = 0;
+    uint64_t downstream_unallocated_sats = 0;
     auto synthetic_vouts = m_ledger.buildTemplateVouts(
-        total_sats, base_vouts, base_vout_count, synthetic_vout_count);
+        unallocated_sats, base_vouts, base_vout_count, synthetic_vout_count, downstream_unallocated_sats);
+
+    {
+        std::lock_guard<std::mutex> lock(m_template_mutex);
+        m_current_unallocated_sats = downstream_unallocated_sats;
+    }
 
     // Build synthesized MiningJob frame
     ::capnp::MallocMessageBuilder out_msg;
@@ -212,6 +224,9 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
 
     out_job.setJobId(base_job.getJobId());
     out_job.setVersionRollingMask(base_job.getVersionRollingMask());
+    uint32_t combined_prefix = PrefixSlicer::leb4_combine(
+        base_job.getJobPrefix(), m_upstream_worker_prefix).value_or(base_job.getJobPrefix());
+    out_job.setJobPrefix(combined_prefix);
     out_job.setCoinbaseVersion(base_job.getCoinbaseVersion());
     out_job.setScriptSigHead(base_job.getScriptSigHead());
     out_job.setCoinbaseSequence(base_job.getCoinbaseSequence());
@@ -225,7 +240,7 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
     out_job.setNbits(base_job.getNbits());
     out_job.setHeight(base_job.getHeight());
     out_job.setTotalSats(base_job.getTotalSats());
-    out_job.setUnallocatedSats(0); // Fully allocated on-chain by pool
+    out_job.setUnallocatedSats(downstream_unallocated_sats);
     out_job.setTxCount(base_job.getTxCount());
 
     // Deduct weight consumed by pool-injected outputs from coinbaseWeightBudget (BIP Section 2.6)
@@ -266,17 +281,6 @@ void StratumPool::onClientRegister(
 
     std::string identity = req.getUserIdentity().cStr();
 
-    std::lock_guard<std::mutex> lock(m_slicer_mutex);
-    if (m_slicer) {
-        auto slice = m_slicer->allocate();
-        if (slice) {
-            session->worker_prefix = slice->worker_prefix;
-            session->nonce_budget = slice->nonce_budget;
-            std::lock_guard<std::mutex> a_lock(m_alloc_mutex);
-            m_session_allocations[session->session_id] = *slice;
-        }
-    }
-
     SL_LOG_INFO("[POOL CLIENT] Registered: ID=" << session->session_id
                 << " identity=" << identity
                 << " workerPrefix=0x" << std::hex << session->worker_prefix << std::dec);
@@ -288,31 +292,27 @@ std::vector<uint8_t> StratumPool::onClientGetJob(const ClientSession&) {
 }
 
 void StratumPool::onClientDisconnect(uint32_t session_id) {
-    std::lock_guard<std::mutex> a_lock(m_alloc_mutex);
-    auto it = m_session_allocations.find(session_id);
-    if (it != m_session_allocations.end()) {
-        std::lock_guard<std::mutex> s_lock(m_slicer_mutex);
-        if (m_slicer) {
-            m_slicer->release(it->second);
-        }
-        m_session_allocations.erase(it);
-    }
+    (void)session_id;
 }
 
 kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
     const stratum::capnp::SubmitShare::Reader& share,
     std::shared_ptr<ClientSession> session) {
 
-    (void)share;
-    std::string identity = session ? session->user_identity : "";
     double diff = session ? (session->vardiff_state.current_difficulty > 0 ? session->vardiff_state.current_difficulty : 1.0) : 1.0;
 
-    // Record share in PPLNS ledger
-    bool recorded = m_ledger.recordShare(identity, diff);
+    auto vouts_reader = share.getMinerVouts();
+    std::span<const uint8_t> miner_vouts(
+        reinterpret_cast<const uint8_t*>(vouts_reader.begin()),
+        vouts_reader.size());
+    uint16_t miner_vout_count = share.getMinerVoutCount();
+
+    // Record share in PPLNS ledger directly from the miner's PoW-committed SubmitShare.minerVouts
+    bool recorded = m_ledger.recordShareFromVouts(miner_vouts, miner_vout_count, diff);
     if (!recorded) {
         StratumTcpServer::ShareResult res;
-        res.status = stratum::capnp::ShareStatus::OTHER_ERROR;
-        res.reason = "invalid-miner-address";
+        res.status = stratum::capnp::ShareStatus::INVALID_COINBASE;
+        res.reason = "missing-or-invalid-miner-vouts";
         return kj::Promise<StratumTcpServer::ShareResult>(res);
     }
 
@@ -321,8 +321,6 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
     res.reason = "pplns-share-accepted";
     res.block_found = false;
 
-    // Check if share meets the full network target (winning block!)
-    // For now, if block found, we can forward to upstream
     return kj::Promise<StratumTcpServer::ShareResult>(res);
 }
 

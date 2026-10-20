@@ -1,6 +1,7 @@
 #pragma once
 
 #include "stratum-local/common.h"
+#include "stratum-local/prefix_slicer.h"
 #include "stratum-local/vardiff.h"
 #include "proto/stratum.capnp.h"
 
@@ -34,8 +35,7 @@ struct ClientSession {
     uint64_t nominal_hash_rate{0};
     std::string user_agent;
     uint32_t worker_prefix{0};
-    uint8_t nonce_budget{32};
-    std::vector<uint8_t> script_sig_body;
+    std::optional<SubAllocation> prefix_alloc;
     std::array<uint8_t, 32> target{};
     VardiffSessionState vardiff_state;
     kj::AsyncIoStream* stream{nullptr};
@@ -129,6 +129,7 @@ private:
     inline static std::atomic<uint64_t> s_next_client_id{1};
 
     mutable std::mutex m_mutex;
+    PrefixSlicer m_slicer{0, 8};
     std::unordered_map<uint32_t, std::shared_ptr<ClientSession>> m_sessions;
     std::vector<uint8_t> m_current_job;
     std::vector<std::vector<uint8_t>> m_pending_broadcasts;

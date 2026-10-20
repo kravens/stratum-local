@@ -48,8 +48,10 @@ private:
         uint64_t session_id{0};
         kj::AsyncIoStream* stream{nullptr};
         bool authorized{false};
+        bool extranonce_subscribed{false};
         std::string worker_name;
         SubAllocation prefix_alloc;
+        uint32_t effective_prefix{0};
         std::vector<uint8_t> extranonce1;
         uint8_t extranonce2_size{2};
         double difficulty{1.0};
@@ -69,7 +71,7 @@ private:
     kj::Own<kj::AsyncIoStream> m_upstream_stream;
     uint8_t m_len_buf[4];
     uint32_t m_worker_prefix{0};
-    uint8_t m_nonce_budget{32};
+    uint32_t m_current_job_prefix{0};
     std::unique_ptr<PrefixSlicer> m_slicer;
 
     // Current cached job

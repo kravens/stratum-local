@@ -314,13 +314,13 @@ kj::Promise<void> StratumWsServer::acceptSession(kj::Own<kj::WebSocket> ws, Sess
     uint64_t client_num = m_next_client_id.fetch_add(1);
     auto session = std::make_shared<WsClientSession>();
     session->session_id = static_cast<uint32_t>(client_num);
-    session->worker_prefix = static_cast<uint32_t>(client_num);
-    session->nonce_budget = 32;
+    if (auto alloc = m_slicer.allocate()) {
+        session->prefix_alloc = *alloc;
+        session->worker_prefix = alloc->worker_prefix;
+    } else {
+        session->worker_prefix = 0;
+    }
     session->type = type;
-
-    uint8_t prefix_buf[16] = {0};
-    size_t prefix_len = encode_varint7(client_num, prefix_buf);
-    session->script_sig_body.assign(prefix_buf, prefix_buf + prefix_len);
 
     std::fill(session->target.begin(), session->target.end(), 0x00);
     session->target[30] = 0x01; // Initial share target
@@ -384,10 +384,18 @@ kj::Promise<void> StratumWsServer::handleConnection(kj::Own<kj::WebSocket> ws, u
     auto promise = state->loop();
     return promise.then([this, session, session_id]() {
         session->ws = nullptr;
+        if (session->prefix_alloc) {
+            m_slicer.release(*session->prefix_alloc);
+            session->prefix_alloc.reset();
+        }
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(session_id);
     }).catch_([this, session, session_id](kj::Exception&&) {
         session->ws = nullptr;
+        if (session->prefix_alloc) {
+            m_slicer.release(*session->prefix_alloc);
+            session->prefix_alloc.reset();
+        }
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(session_id);
     }).attach(kj::mv(state));
@@ -465,7 +473,6 @@ kj::Promise<void> StratumWsServer::handleRegister(
     resp.setServerAgent("stratum-locald/0.1.0");
     resp.setNetworkMagic(m_network_magic);
     resp.setWorkerPrefix(session->worker_prefix);
-    resp.setNonceBudget(session->nonce_budget);
     resp.setRejectReason("");
 
     capnp::MallocMessageBuilder target_msg;
@@ -513,7 +520,6 @@ kj::Promise<void> StratumWsServer::handleRegisterJson(
     resp.setServerAgent("stratum-locald/0.1.0");
     resp.setNetworkMagic(m_network_magic);
     resp.setWorkerPrefix(session->worker_prefix);
-    resp.setNonceBudget(session->nonce_budget);
     resp.setRejectReason("");
 
     kj::String base_json = m_json_transcoder.encodeMessage(root.asReader());

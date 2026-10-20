@@ -64,11 +64,11 @@ def run_test():
 
         # Step 4: Verify Non-blocking Instant Client ACK on Winning Share
         log_step(4, "Testing Immediate Non-blocking Client ACK on Winning Solution")
-        payout_outputs = [build_p2wpkh_payout(job["unallocatedRewardSats"])]
+        payout_outputs = [build_p2wpkh_payout(job["unallocatedSats"])]
 
         nonce, blk_hash, _ = miner.solve_job(
             job,
-            extranonce=b"\x11\x22\x33\x44",
+            local_counter=1,
             payout_outputs=payout_outputs,
             use_network_target=True
         )
@@ -80,7 +80,7 @@ def run_test():
             nonce=nonce,
             ntime=job["minNtime"],
             version=job["version"],
-            extranonce=b"\x11\x22\x33\x44",
+            local_counter=1,
             payout_outputs=payout_outputs
         )
         latency_ms = (time.perf_counter() - t_start) * 1000.0
@@ -105,16 +105,16 @@ def run_test():
 
         # Step 6: Verify Definitive Error Caching and Immediate Rejection
         log_step(6, "Testing Definitive Consensus Error Caching")
-        # Submit share with reward overclaim (> unallocatedRewardSats)
+        # Submit share with reward overclaim (> unallocatedSats)
         job2 = miner.recv_job()
-        bad_payouts = [build_p2wpkh_payout(job2["unallocatedRewardSats"] + 100000)]
+        bad_payouts = [build_p2wpkh_payout(job2["unallocatedSats"] + 100000)]
         bad_ack = miner.submit_share(
             share_id=2,
             job_id=job2["jobId"],
             nonce=0x1234,
             ntime=job2["minNtime"],
             version=job2["version"],
-            extranonce=b"\x11\x22\x33\x44",
+            local_counter=1,
             payout_outputs=bad_payouts
         )
         assert bad_ack["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE (4), got {bad_ack['status']}"
@@ -122,10 +122,10 @@ def run_test():
 
         # Step 7: Subsequent Valid Share for same Job Accepted (No Cache Poisoning)
         log_step(7, "Testing Subsequent Valid Share Acceptance (No Cache Poisoning)")
-        valid_payouts = [build_p2wpkh_payout(job2["unallocatedRewardSats"])]
+        valid_payouts = [build_p2wpkh_payout(job2["unallocatedSats"])]
         valid_nonce, _, _ = miner.solve_job(
             job2,
-            extranonce=b"\x55\x66\x77\x88",
+            local_counter=2,
             payout_outputs=valid_payouts,
             use_network_target=True
         )
@@ -135,7 +135,7 @@ def run_test():
             nonce=valid_nonce,
             ntime=job2["minNtime"],
             version=job2["version"],
-            extranonce=b"\x55\x66\x77\x88",
+            local_counter=2,
             payout_outputs=valid_payouts
         )
         assert valid_ack["status"] == SHARE_STATUS_ACCEPTED, f"Expected ACCEPTED (0), got {valid_ack['status']} ({valid_ack['reason']})"
@@ -144,10 +144,10 @@ def run_test():
         # Step 8: Test Solution Retry on Temporary Node Disconnect (Acceptance Criterion 4)
         log_step(8, "Testing Solution Retry on Node Disconnect & Reconnect")
         job3 = miner.recv_job()
-        contention_payouts = [build_p2wpkh_payout(job3["unallocatedRewardSats"])]
+        contention_payouts = [build_p2wpkh_payout(job3["unallocatedSats"])]
         contention_nonce, _, _ = miner.solve_job(
             job3,
-            extranonce=b"\x99\x88\x77\x66",
+            local_counter=3,
             payout_outputs=contention_payouts,
             use_network_target=True
         )
@@ -165,7 +165,7 @@ def run_test():
             nonce=contention_nonce,
             ntime=job3["minNtime"],
             version=job3["version"],
-            extranonce=b"\x99\x88\x77\x66",
+            local_counter=3,
             payout_outputs=contention_payouts
         )
         latency_retry_ms = (time.perf_counter() - t_sub) * 1000.0

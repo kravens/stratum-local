@@ -36,9 +36,8 @@ struct RegisterResponse {
     status            @0 :RegisterStatus;
     serverAgent       @1 :Text;     # Server software/version banner (BIP 14 format recommended, e.g. "stratum-locald/0.1.0")
     networkMagic      @2 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
-    workerPrefix      @3 :UInt32;   # Fixed partition prefix assigned to worker inside 32-bit workerNonce (LE)
-    nonceBudget       @4 :UInt8;    # Number of rollable least-significant bits in workerNonce (0..32)
-    rejectReason      @5 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
+    workerPrefix      @3 :UInt32;   # Self-describing 1-based Nibble-LEB4 session prefix in 32-bit workerNonce (LE)
+    rejectReason      @4 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
 }
 
 enum RegisterStatus {
@@ -55,38 +54,39 @@ struct MiningJob {
     # --- 1. Job Control & Dispatch ---
     jobId                 @0 :UInt32;      # Monotonic job sequence ID
     versionRollingMask    @1 :UInt32;      # Allowed rollable version bits (BIP 320 Overt AsicBoost + voting)
+    jobPrefix             @2 :UInt32;      # Self-describing 1-based Nibble-LEB4 upstream path prefix (0 = root)
 
     # --- 2. Candidate Coinbase Assembly Envelope (Leaf 0) ---
-    coinbaseVersion       @2 :UInt32;      # Coinbase transaction nVersion in consensus wire order (LE; e.g. 2, or 1 for legacy SV1 bridges)
-    scriptSigHead         @3 :Data;        # Mandatory BIP 34 block height push + optional server/fleet graffiti
-    coinbaseSequence      @4 :UInt32;      # Coinbase input nSequence in consensus wire order (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
-    templateVouts         @5 :Data;        # Mandatory consensus outputs serialized verbatim as contiguous TxOuts
+    coinbaseVersion       @3 :UInt32;      # Coinbase transaction nVersion in consensus wire order (LE; e.g. 2, or 1 for legacy SV1 bridges)
+    scriptSigHead         @4 :Data;        # Mandatory BIP 34 block height push + optional server/fleet graffiti
+    coinbaseSequence      @5 :UInt32;      # Coinbase input nSequence in consensus wire order (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
+    templateVouts         @6 :Data;        # Mandatory consensus outputs serialized verbatim as contiguous TxOuts
                                            # (Contains SegWit commitment: OP_RETURN 0xaa21a9ed..., pool fees, server payouts)
-    coinbaseLockTime      @6 :UInt32;      # Coinbase transaction nLockTime in consensus wire order (LE; e.g. 0, or height - 1 for BIP 54)
-    scriptSigTail         @7 :Data;        # Optional trailing scriptSig bytes
+    coinbaseLockTime      @7 :UInt32;      # Coinbase transaction nLockTime in consensus wire order (LE; e.g. 0, or height - 1 for BIP 54)
+    scriptSigTail         @8 :Data;        # Optional trailing scriptSig bytes
 
     # --- 3. Merkle Root Construction ---
-    merklePath            @8 :Data;        # Contiguous concatenation of 32-byte intermediate transaction hashes in internal SHA256d order
+    merklePath            @9 :Data;        # Contiguous concatenation of 32-byte intermediate transaction hashes in internal SHA256d order
                                            # (Ordered from deepest leaf to Merkle root; branch count is len(merklePath) / 32)
 
     # --- 4. Block Header Consensus Fields (80-Byte Block Header) ---
-    version               @9 :UInt32;      # Base block version (little-endian)
-    prevHash              @10 :Data;       # 32-byte previous block hash in consensus wire order (LE)
-    ntime                 @11 :UInt32;     # Base block header timestamp in consensus wire order (LE)
-    nbits                 @12 :UInt32;     # Network difficulty target in compact format (LE)
+    version               @10 :UInt32;     # Base block version (little-endian)
+    prevHash              @11 :Data;       # 32-byte previous block hash in consensus wire order (LE)
+    ntime                 @12 :UInt32;     # Base block header timestamp in consensus wire order (LE)
+    nbits                 @13 :UInt32;     # Network difficulty target in compact format (LE)
 
     # --- 5. Block Template Telemetry & Resource Budgets ---
-    height                @13 :UInt32;     # Block height being mined
-    totalSats             @14 :UInt64;     # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
-    unallocatedSats       @15 :UInt64;     # Remaining satoshis available for miner's minerVouts
+    height                @14 :UInt32;     # Block height being mined
+    totalSats             @15 :UInt64;     # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
+    unallocatedSats       @16 :UInt64;     # Remaining satoshis available for miner's minerVouts
                                            # (Invariant: unallocatedSats = totalSats - sum(templateVouts[i].nValue))
                                            # If 0: server manages payouts; miner submits empty minerVouts
                                            # If > 0: miner specifies minerVouts up to this budget
-    txCount               @16 :UInt16;     # Total transactions included in candidate block
-    coinbaseWeightBudget  @17 :UInt32;     # Remaining BIP 141 Weight Units (WU) available for miner additions
+    txCount               @17 :UInt16;     # Total transactions included in candidate block
+    coinbaseWeightBudget  @18 :UInt32;     # Remaining BIP 141 Weight Units (WU) available for miner additions
                                            # (Invariant: (4 + len(graffiti) + len(minerVouts)) * 4 <= coinbaseWeightBudget)
-    templateVoutCount     @18 :UInt16;     # Number of serialized TxOuts in templateVouts
-    graffitiBudget        @19 :UInt8;      # Byte headroom available for SubmitShare.graffiti (0 = disabled)
+    templateVoutCount     @19 :UInt16;     # Number of serialized TxOuts in templateVouts
+    graffitiBudget        @20 :UInt8;      # Byte headroom available for SubmitShare.graffiti (0 = disabled)
 }
 
 # ==============================================================================

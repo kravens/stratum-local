@@ -157,10 +157,9 @@ kj::Promise<void> HashrateSplitter::connectUpstream(size_t idx) {
                         auto resp = msg.getRegisterResponse();
                         auto& u = *m_upstreams[idx];
                         u.worker_prefix = resp.getWorkerPrefix();
-                        u.nonce_budget = resp.getNonceBudget();
-                        u.slicer = std::make_unique<PrefixSlicer>(u.worker_prefix, u.nonce_budget);
                         SL_LOG_INFO("[SPLITTER] Upstream[" << idx << "] registered! workerPrefix=0x"
-                                    << std::hex << u.worker_prefix << std::dec << " budget=" << static_cast<int>(u.nonce_budget));
+                                    << std::hex << u.worker_prefix << std::dec
+                                    << " budget=" << static_cast<int>(PrefixSlicer::leb4_budget(u.worker_prefix)));
                     }
                 });
         })
@@ -220,8 +219,17 @@ void HashrateSplitter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessage
             return;
         }
         auto& u = *m_upstreams[idx];
-        // Cache serialized job bytes directly from incoming frame
-        u.current_job.assign(raw_bytes.begin(), raw_bytes.end());
+        auto in_job = msg.getMiningJob();
+        uint32_t combined_prefix = PrefixSlicer::leb4_combine(
+            in_job.getJobPrefix(), u.worker_prefix).value_or(in_job.getJobPrefix());
+
+        ::capnp::MallocMessageBuilder out_msg;
+        auto out_root = out_msg.initRoot<stratum::capnp::StratumMessage>();
+        out_root.setMiningJob(in_job);
+        out_root.getMiningJob().setJobPrefix(combined_prefix);
+        auto out_words = capnp::messageToFlatArray(out_msg);
+        auto out_bytes = out_words.asBytes();
+        u.current_job.assign(out_bytes.begin(), out_bytes.end());
 
         // Broadcast specifically to sessions mapped to this upstream
         m_downstream_server->broadcastToFilter(u.current_job, [this, idx](const ClientSession& s) {
@@ -343,18 +351,6 @@ void HashrateSplitter::onClientRegister(
     size_t u_idx = selectUpstream(identity, nominal);
     auto& u = *m_upstreams[u_idx];
 
-    std::optional<SubAllocation> slice;
-    if (u.slicer) {
-        slice = u.slicer->allocate();
-        if (slice) {
-            session->worker_prefix = slice->worker_prefix;
-            session->nonce_budget = slice->nonce_budget;
-        }
-    } else {
-        session->worker_prefix = static_cast<uint32_t>(session->session_id);
-        session->nonce_budget = 32;
-    }
-
     if (u.target != std::array<uint8_t, 32>{}) {
         session->target = u.target;
     }
@@ -362,7 +358,7 @@ void HashrateSplitter::onClientRegister(
     u.allocated_hashrate += nominal;
     u.worker_count++;
 
-    m_session_routes[session->session_id] = SessionRoute{u_idx, slice, nominal};
+    m_session_routes[session->session_id] = SessionRoute{u_idx, nominal};
 
     SL_LOG_INFO("[SPLITTER ROUTE] Client ID=" << session->session_id
                 << " user=" << identity
@@ -390,9 +386,6 @@ void HashrateSplitter::onClientDisconnect(uint32_t session_id) {
         size_t u_idx = it->second.upstream_idx;
         if (u_idx < m_upstreams.size()) {
             auto& u = *m_upstreams[u_idx];
-            if (u.slicer && it->second.slice) {
-                u.slicer->release(*it->second.slice);
-            }
             if (u.allocated_hashrate >= it->second.nominal_hashrate) {
                 u.allocated_hashrate -= it->second.nominal_hashrate;
             } else {

@@ -19,7 +19,7 @@ Building this repository (`cmake --build build`) produces the following componen
 | **`stratum-sv1-proxy`** | [`src/proxies/sv1/`](src/proxies/sv1/README.md) | Translation Bridge | Bidirectional Stratum V1 bridge. Translates between legacy SV1 ASIC hardware and Stratum Local daemons (Mode A: ASIC Gateway; Mode B: Upstream Pool Bridge). |
 | **`stratum-failover`** | [`src/proxies/failover/`](src/proxies/failover/README.md) | High Availability | Upstream failover arbiter and template multiplexer. Maintains persistent connections across multiple upstreams with Hot Standby, Cold Standby, Race-to-Tip, and Highest-Reward policies. |
 | **`stratum-splitter`** | [`src/proxies/splitter/`](src/proxies/splitter/README.md) | Traffic Management | Hashrate splitter and fleet router. Distributes connected miners across multiple upstream targets by proportional weight (e.g. 70/30 split) or worker identity tags. |
-| **`stratum-pool`** | [`src/mining/`](src/mining/pool_main.cpp) | Micro-Pool | Standalone local PPLNS pool coordinator. Provides local vardiff difficulty management, PPLNS share accounting, and candidate coinbase splitting with fee injection. |
+| **`stratum-pool`** | [`src/mining/`](src/mining/README.md) | Micro-Pool | Accountless on-chain PPLNS pool coordinator. Reserves a $\ge 546$-sat `unallocatedSats` finder slot so miners self-declare PoW-committed `scriptPubKey`s via `SubmitShare.minerVouts` from share #1 while keeping `MiningJob` broadcasts byte-identical. |
 | **`stratum-miner-sim`** | [`tools/stratum-miner-sim.cpp`](tools/stratum-miner-sim.cpp) | Test Harness | Headless simulated miner client for benchmarking, automated testing, and network verification. |
 
 ---
@@ -32,9 +32,10 @@ Building this repository (`cmake --build build`) produces the following componen
 * **Vendored Bitcoin Core SHA-256 & Zero Crypto Dependencies:** Incorporates Bitcoin Core's hardware-accelerated `CSHA256` (AVX2, SSE4.1, x86 SHA-NI, ARMv8 Crypto), eliminating external `libssl`/`libcrypto` runtime dependencies.
 * **Cap'n Proto Zero-Copy Serialization:** Embedded-friendly binary schema eliminating JSON heap fragmentation, ASCII string parsing, and hexadecimal decoding on microcontrollers.
 * **Autonomous & Delegated Templates:** Autonomous miners can specify custom payout addresses and soft-fork versionbits, while fleet managers can configure centralized cold-storage payouts with `unallocatedSats = 0`.
+* **Accountless On-Chain PPLNS Pooling (`stratum-pool`):** Leaves a $\ge 546$-sat `unallocatedSats` finder reservation on synthesized jobs so miners automatically include PoW-committed payout `scriptPubKey`s in `SubmitShare.minerVouts` on every share without misusing `RegisterRequest.userIdentity`, while preserving byte-identical `MiningJob` broadcasts and associative coinbase output composition ($V_{\text{miner}} \;\|\; V_{\text{pool}} \;\|\; T_{\text{up}}$).
 * **Consensus Pre-Validation:** Leverages Bitcoin Core's `Mining.checkBlock(checkPow = false)` IPC interface to validate custom coinbase constructions, BIP 34 height commitments, and BIP 141 SegWit commitments on lower-difficulty shares before a block is solved.
 * **Non-Custodial Fee & Output Injection:** Intermediary proxies and pools can inject mandatory fee payouts with $\mathcal{O}(1)$ computational complexity (0 SHA-256 hashes, 0 Merkle recalculations).
-* **Stateless Rolling Counter (LEB128):** Disjoint extranonce search spaces across all fleet devices without static wire range reservation.
+* **Self-Describing Multi-Hop Nonce Partitioning (`LEB4` + `jobPrefix`):** 1-based Nibble-LEB4 encoding with associative `Combine(jobPrefix, workerPrefix)` guarantees disjoint extranonce search spaces across multi-hop proxy trees, failovers, and splitters while keeping `MiningJob` messages 100% broadcast-identical.
 * **Single MTU Efficiency:** All candidate mining jobs fit within ~800–850 bytes ($\le 58\%$ of standard 1,448-byte TCP MSS), preventing network fragmentation and Wi-Fi packet assembly jitter.
 
 ---
@@ -96,6 +97,7 @@ python3 tests/regtest/01_solo_mining_regtest.py
 * **WebSocket Proxy:** [src/proxies/ws/README.md](src/proxies/ws/README.md)
 * **Failover Arbiter:** [src/proxies/failover/README.md](src/proxies/failover/README.md)
 * **Hashrate Splitter:** [src/proxies/splitter/README.md](src/proxies/splitter/README.md)
+* **PPLNS Micro-Pool (`stratum-pool`):** [src/mining/README.md](src/mining/README.md)
 * **Upstream Bitcoin Core IPC:** [interfaces::Mining](https://github.com/bitcoin/bitcoin/blob/master/src/ipc/capnp/mining.capnp)
 
 ---

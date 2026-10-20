@@ -153,7 +153,7 @@ bool CoinbaseSplitter::parse_coinb_to_job(
                                  (static_cast<uint32_t>(coinb2[c2_ofs + 3]) << 24);
 
     out_job.unallocated_sats = 0;
-    out_job.graffiti_budget = 0;
+    out_job.graffiti_budget = (extranonce2_size > 4) ? static_cast<uint8_t>(extranonce2_size - 4) : 0;
     out_job.coinbase_weight_budget = 0;
 
     return true;

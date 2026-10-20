@@ -59,7 +59,7 @@ def run_test():
             vendor="Bitaxe Ultra BM1366"
         )
 
-        log_info(f"Assigned ScriptSig Body: {reg_info['scriptSigBody'].hex()}")
+        log_info(f"Assigned Worker Prefix: 0x{reg_info['workerPrefix']:08x}")
         target_int = miner_nominal.target_int
         # Target for ~1164 difficulty should be significantly harder than diff 1
         # Diff 1 target = 0x00000000ffff0000000000000000000000000000000000000000000000000000
@@ -100,14 +100,14 @@ def run_test():
         log_info("Submitting rapid shares at low difficulty to trigger Vardiff step-up...")
         active_job = job_default
         for i in range(1, 6):
-            nonce, h, _ = miner_default.solve_job(active_job, extranonce=b"\x00" * 4 + bytes([i]))
+            nonce, h, _ = miner_default.solve_job(active_job, local_counter=i)
             ack = miner_default.submit_share(
                 share_id=i,
                 job_id=active_job["jobId"],
                 nonce=nonce,
                 ntime=active_job["minNtime"],
                 version=active_job["version"],
-                extranonce=b"\x00" * 4 + bytes([i])
+                local_counter=i
             )
             assert ack["status"] == 0, f"Share #{i} rejected: {ack['reason']}"
             if ack.get("setTarget") is not None:
@@ -133,7 +133,7 @@ def run_test():
         # The daemon must accept this share under the 30-second grace window!
         nonce_grace, h_grace, _ = miner_default.solve_job(
             active_job,
-            extranonce=b"\x00" * 4 + b"\x99",
+            local_counter=0x99,
             use_network_target=True
         )
         ack_grace = miner_default.submit_share(
@@ -142,7 +142,7 @@ def run_test():
             nonce=nonce_grace,
             ntime=active_job["minNtime"],
             version=active_job["version"],
-            extranonce=b"\x00" * 4 + b"\x99"
+            local_counter=0x99
         )
         assert ack_grace["status"] == 0, f"Grace period share rejected: {ack_grace['reason']}"
         log_pass("Verified: Share submitted under previous target accepted during 30s grace window!")
@@ -155,7 +155,7 @@ def run_test():
         # Worker solves block for network target
         nonce_win, h_win, _ = miner_default.solve_job(
             active_job,
-            extranonce=b"\x00" * 4 + b"\xaa",
+            local_counter=0xaa,
             use_network_target=True
         )
         ack_win = miner_default.submit_share(
@@ -164,7 +164,7 @@ def run_test():
             nonce=nonce_win,
             ntime=active_job["minNtime"],
             version=active_job["version"],
-            extranonce=b"\x00" * 4 + b"\xaa"
+            local_counter=0xaa
         )
         assert ack_win["status"] == 0, f"Winning share rejected: {ack_win['reason']}"
         assert ack_win["blockFound"] is True, "Expected blockFound=True for network solution"

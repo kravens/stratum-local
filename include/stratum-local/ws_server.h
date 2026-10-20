@@ -1,6 +1,7 @@
 #pragma once
 
 #include "stratum-local/common.h"
+#include "stratum-local/prefix_slicer.h"
 #include "stratum-local/proto/json_codec.h"
 #include "stratum-local/proto/meta_enricher.h"
 #include "proto/stratum.capnp.h"
@@ -32,8 +33,7 @@ struct WsClientSession {
     uint64_t nominal_hash_rate{0};
     std::string user_agent;
     uint32_t worker_prefix{0};
-    uint8_t nonce_budget{32};
-    std::vector<uint8_t> script_sig_body;
+    std::optional<SubAllocation> prefix_alloc;
     std::array<uint8_t, 32> target{};
 
     kj::WebSocket* ws{nullptr};
@@ -147,6 +147,7 @@ private:
     kj::Own<const kj::HttpHeaderTable> m_header_table;
 
     mutable std::mutex m_mutex;
+    PrefixSlicer m_slicer{0, 8};
     std::unordered_map<uint32_t, std::shared_ptr<WsClientSession>> m_sessions;
     std::vector<uint8_t> m_current_job;
     std::string m_current_job_json;

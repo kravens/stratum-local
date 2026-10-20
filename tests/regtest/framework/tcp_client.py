@@ -41,14 +41,52 @@ def write_compact_size(val: int) -> bytes:
     else:
         return b'\xff' + struct.pack("<Q", val)
 
+def leb4_bits(p: int) -> int:
+    """Returns consumed bit length (0..32, multiple of 4) of a 32-bit LEB4 prefix."""
+    p &= 0xFFFFFFFF
+    if p == 0:
+        return 0
+    tz = (p & -p).bit_length() - 1
+    return 32 - (tz // 4) * 4
+
+def leb4_budget(p: int) -> int:
+    """Returns rollable nonce budget bits (32 - leb4_bits(p))."""
+    return 32 - leb4_bits(p)
+
+def leb4_combine(a: int, b: int) -> int:
+    """Associative LEB4 prefix composition: A | (B >> bits(A))."""
+    a &= 0xFFFFFFFF
+    b &= 0xFFFFFFFF
+    if a == 0:
+        return b
+    if b == 0:
+        return a
+    shift = leb4_bits(a)
+    if shift + leb4_bits(b) > 32:
+        raise ValueError("LEB4 prefix overflow (> 32 bits)")
+    return (a | (b >> shift)) & 0xFFFFFFFF
+
+def leb4_make_worker_nonce(effective_prefix: int, local_counter: int) -> int:
+    """Constructs 32-bit workerNonce from effectivePrefix and local rolling counter."""
+    effective_prefix &= 0xFFFFFFFF
+    budget = leb4_budget(effective_prefix)
+    if budget >= 32:
+        return local_counter & 0xFFFFFFFF
+    if budget == 0:
+        return effective_prefix
+    mask = (1 << budget) - 1
+    return ((effective_prefix & ~mask) | (local_counter & mask)) & 0xFFFFFFFF
+
 def assemble_legacy_coinbase(
     script_sig_head: bytes,
-    script_sig_body: bytes,
+    worker_nonce: int,
+    graffiti: bytes,
     script_sig_tail: bytes,
     miner_vouts: Union[bytes, List[bytes]],
     template_vouts: Union[bytes, List[bytes]],
     miner_vout_count: Optional[int] = None,
     template_vout_count: Optional[int] = None,
+    coinbase_version: int = 2,
     coinbase_sequence: int = 0xffffffff,
     coinbase_lock_time: int = 0
 ) -> bytes:
@@ -67,21 +105,21 @@ def assemble_legacy_coinbase(
         template_bytes = template_vouts
         template_count = template_vout_count if template_vout_count is not None else (1 if len(template_bytes) > 0 else 0)
 
-    script_sig = script_sig_head + script_sig_body + script_sig_tail
+    script_sig = script_sig_head + struct.pack("<I", worker_nonce & 0xFFFFFFFF) + graffiti + script_sig_tail
     tx = bytearray()
-    tx += struct.pack("<I", 2)  # Version = 2
-    tx += write_compact_size(1) # Vin count = 1
-    tx += b'\x00' * 32          # Prevout hash
-    tx += struct.pack("<I", 0xffffffff) # Prevout index
+    tx += struct.pack("<I", coinbase_version)   # Version (LE)
+    tx += write_compact_size(1)                 # Vin count = 1
+    tx += b'\x00' * 32                          # Prevout hash
+    tx += struct.pack("<I", 0xffffffff)         # Prevout index
     tx += write_compact_size(len(script_sig))
     tx += script_sig
-    tx += struct.pack("<I", coinbase_sequence) # Sequence
+    tx += struct.pack("<I", coinbase_sequence)  # Sequence
 
     tx += write_compact_size(miner_count + template_count)
     tx += miner_bytes
     tx += template_bytes
 
-    tx += struct.pack("<I", coinbase_lock_time)  # Locktime
+    tx += struct.pack("<I", coinbase_lock_time) # Locktime
     return bytes(tx)
 
 def build_p2wpkh_payout(value_sats: int, pkh: bytes = None) -> bytes:
@@ -98,11 +136,12 @@ class StratumLocalTcpClient:
         self.use_tls = use_tls
         self.sock: Optional[socket.socket] = None
         self.session_id: int = 0
-        self.script_sig_body: bytes = b""
-        self.extranonce_prefix: bytes = b""
+        self.worker_prefix: int = 0
+        self.nonce_budget: int = 32
         self.target: bytes = b""
         self.target_int: int = 0
-        self.last_unallocated_reward: int = 0
+        self.last_unallocated_sats: int = 0
+        self.last_job_prefix: int = 0
 
     def connect(self):
         raw_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -163,10 +202,9 @@ class StratumLocalTcpClient:
             server_agent = str(resp.serverAgent)
             reject_reason = str(resp.rejectReason)
             net_magic = resp.networkMagic
-            max_ss_len = resp.maxScriptSigLen
+            self.worker_prefix = resp.workerPrefix
+            self.nonce_budget = leb4_budget(self.worker_prefix)
             self.session_id = 0
-            self.script_sig_body = bytes(resp.scriptSigBody)
-            self.extranonce_prefix = self.script_sig_body
 
         if status == 0:
             with self.recv_frame() as target_msg:
@@ -185,10 +223,9 @@ class StratumLocalTcpClient:
             "reason": reject_reason,
             "rejectReason": reject_reason,
             "networkMagic": net_magic,
-            "scriptSigBody": self.script_sig_body,
-            "extranoncePrefix": self.script_sig_body,
+            "workerPrefix": self.worker_prefix,
+            "nonceBudget": self.nonce_budget,
             "initialTarget": self.target,
-            "maxScriptSigLen": max_ss_len,
         }
 
     def recv_job(self) -> Dict[str, Any]:
@@ -197,32 +234,41 @@ class StratumLocalTcpClient:
             if which != "miningJob":
                 raise ValueError(f"Expected miningJob, got {which}")
             job = job_msg.miningJob
-            self.last_unallocated_reward = job.unallocatedRewardSats
+            self.last_unallocated_sats = job.unallocatedSats
+            self.last_job_prefix = job.jobPrefix
             head = bytes(job.scriptSigHead)
+            tail = bytes(job.scriptSigTail)
             ntime_val = job.ntime
             return {
                 "jobId": job.jobId,
                 "versionRollingMask": job.versionRollingMask,
+                "jobPrefix": job.jobPrefix,
+                "coinbaseVersion": job.coinbaseVersion,
+                "scriptSigHead": head,
+                "coinbaseSequence": job.coinbaseSequence,
+                "templateVouts": bytes(job.templateVouts),
+                "coinbaseLockTime": job.coinbaseLockTime,
+                "scriptSigTail": tail,
+                "merklePath": [bytes(job.merklePath)[i:i+32] for i in range(0, len(bytes(job.merklePath)), 32)],
                 "version": job.version,
                 "prevHash": bytes(job.prevHash),
                 "prevHashHex": bytes(job.prevHash)[::-1].hex(),
-                "nbits": job.nbits,
                 "ntime": ntime_val,
                 "minNtime": ntime_val,
+                "nbits": job.nbits,
                 "height": job.height,
+                "totalSats": job.totalSats,
+                "unallocatedSats": job.unallocatedSats,
                 "txCount": job.txCount,
-                "feesSats": job.feesSats,
-                "merklePath": [bytes(job.merklePath)[i:i+32] for i in range(0, len(bytes(job.merklePath)), 32)],
-                "totalRewardSats": job.totalRewardSats,
-                "unallocatedRewardSats": job.unallocatedRewardSats,
-                "scriptSigHead": head,
-                "scriptSigPrefix": head,
-                "templateVouts": bytes(job.templateVouts),
+                "coinbaseWeightBudget": job.coinbaseWeightBudget,
                 "templateVoutCount": job.templateVoutCount,
-                "requiredOutputs": bytes(job.templateVouts),
-                "coinbaseSequence": job.coinbaseSequence,
-                "coinbaseLockTime": job.coinbaseLockTime,
+                "graffitiBudget": job.graffitiBudget,
             }
+
+    def compute_worker_nonce(self, local_counter: int = 1, job_prefix: Optional[int] = None) -> int:
+        jp = self.last_job_prefix if job_prefix is None else job_prefix
+        eff = leb4_combine(jp, self.worker_prefix)
+        return leb4_make_worker_nonce(eff, local_counter)
 
     def submit_share(
         self,
@@ -231,18 +277,19 @@ class StratumLocalTcpClient:
         nonce: int,
         ntime: int,
         version: int,
-        script_sig_tail: bytes = b"\x00\x00\x00\x00",
+        worker_nonce: Optional[int] = None,
+        local_counter: int = 1,
+        graffiti: bytes = b"",
         payout_outputs: Optional[List[bytes]] = None,
         miner_vouts: Optional[bytes] = None,
         miner_vout_count: Optional[int] = None,
-        extranonce: Optional[bytes] = None
     ) -> Dict[str, Any]:
         if miner_vouts is None:
             if payout_outputs is not None:
                 miner_vouts = b"".join(payout_outputs)
                 miner_vout_count = len(payout_outputs)
-            elif getattr(self, "last_unallocated_reward", 0) > 0:
-                miner_vouts = build_p2wpkh_payout(self.last_unallocated_reward)
+            elif getattr(self, "last_unallocated_sats", 0) > 0:
+                miner_vouts = build_p2wpkh_payout(self.last_unallocated_sats)
                 miner_vout_count = 1
             else:
                 miner_vouts = b""
@@ -250,7 +297,8 @@ class StratumLocalTcpClient:
         elif miner_vout_count is None:
             miner_vout_count = 1 if len(miner_vouts) > 0 else 0
 
-        tail = extranonce if extranonce is not None else script_sig_tail
+        if worker_nonce is None:
+            worker_nonce = self.compute_worker_nonce(local_counter)
 
         msg = stratum_capnp.StratumMessage.new_message()
         sub = msg.init("submitShare")
@@ -260,7 +308,9 @@ class StratumLocalTcpClient:
         sub.ntime = ntime
         sub.version = version
         sub.minerVoutCount = miner_vout_count
-        sub.scriptSigTail = tail
+        sub.workerNonce = worker_nonce
+        if len(graffiti) > 0:
+            sub.graffiti = graffiti
         if len(miner_vouts) > 0:
             sub.minerVouts = miner_vouts
 
@@ -278,25 +328,31 @@ class StratumLocalTcpClient:
                     continue
                 elif which == "miningJob":
                     job = resp_msg.miningJob
-                    head = bytes(job.scriptSigHead)
+                    self.last_unallocated_sats = job.unallocatedSats
+                    self.last_job_prefix = job.jobPrefix
                     new_job_received = {
                         "jobId": job.jobId,
+                        "versionRollingMask": job.versionRollingMask,
+                        "jobPrefix": job.jobPrefix,
+                        "coinbaseVersion": job.coinbaseVersion,
+                        "scriptSigHead": bytes(job.scriptSigHead),
+                        "coinbaseSequence": job.coinbaseSequence,
+                        "templateVouts": bytes(job.templateVouts),
+                        "coinbaseLockTime": job.coinbaseLockTime,
+                        "scriptSigTail": bytes(job.scriptSigTail),
+                        "merklePath": [bytes(job.merklePath)[i:i+32] for i in range(0, len(bytes(job.merklePath)), 32)],
                         "version": job.version,
                         "prevHash": bytes(job.prevHash),
-                        "nbits": job.nbits,
                         "ntime": job.ntime,
                         "minNtime": job.ntime,
+                        "nbits": job.nbits,
                         "height": job.height,
-                        "merklePath": [bytes(job.merklePath)[i:i+32] for i in range(0, len(bytes(job.merklePath)), 32)],
-                        "totalRewardSats": job.totalRewardSats,
-                        "unallocatedRewardSats": job.unallocatedRewardSats,
-                        "scriptSigHead": head,
-                        "scriptSigPrefix": head,
-                        "templateVouts": bytes(job.templateVouts),
+                        "totalSats": job.totalSats,
+                        "unallocatedSats": job.unallocatedSats,
+                        "txCount": job.txCount,
+                        "coinbaseWeightBudget": job.coinbaseWeightBudget,
                         "templateVoutCount": job.templateVoutCount,
-                        "requiredOutputs": bytes(job.templateVouts),
-                        "coinbaseSequence": job.coinbaseSequence,
-                        "coinbaseLockTime": job.coinbaseLockTime,
+                        "graffitiBudget": job.graffitiBudget,
                     }
                     continue
                 elif which == "shareResponse":
@@ -316,21 +372,22 @@ class StratumLocalTcpClient:
     def solve_job(
         self,
         job: Dict[str, Any],
-        script_sig_tail: Optional[bytes] = None,
+        worker_nonce: Optional[int] = None,
+        local_counter: int = 1,
+        graffiti: bytes = b"",
         payout_outputs: Optional[List[bytes]] = None,
         miner_vouts: Optional[bytes] = None,
         miner_vout_count: Optional[int] = None,
         version: Optional[int] = None,
         use_network_target: bool = False,
-        extranonce: Optional[bytes] = None
     ) -> Tuple[int, bytes, bytes]:
         """Finds a nonce meeting the target. Returns (nonce, header_hash, legacy_cb)."""
         if miner_vouts is None:
             if payout_outputs is not None:
                 miner_vouts = b"".join(payout_outputs)
                 miner_vout_count = len(payout_outputs)
-            elif job.get("unallocatedRewardSats", 0) > 0:
-                miner_vouts = build_p2wpkh_payout(job["unallocatedRewardSats"])
+            elif job.get("unallocatedSats", 0) > 0:
+                miner_vouts = build_p2wpkh_payout(job["unallocatedSats"])
                 miner_vout_count = 1
             else:
                 miner_vouts = b""
@@ -338,40 +395,45 @@ class StratumLocalTcpClient:
         elif miner_vout_count is None:
             miner_vout_count = 1 if len(miner_vouts) > 0 else 0
 
-        tail = extranonce if extranonce is not None else (script_sig_tail if script_sig_tail is not None else b"\x00\x00\x00\x00")
-        head = job.get("scriptSigHead", job.get("scriptSigPrefix"))
+        if worker_nonce is None:
+            worker_nonce = self.compute_worker_nonce(local_counter, job.get("jobPrefix", 0))
+
+        head = job["scriptSigHead"]
+        tail = job.get("scriptSigTail", b"")
         hdr_version = version if version is not None else job["version"]
         target = target_from_nbits(job["nbits"]) if use_network_target else self.target_int
 
-        template_vouts = job.get("templateVouts", job.get("requiredOutputs", b""))
+        template_vouts = job["templateVouts"]
         template_vout_count = job.get("templateVoutCount", 1 if len(template_vouts) > 0 else 0)
 
         legacy_cb = assemble_legacy_coinbase(
             head,
-            self.script_sig_body,
+            worker_nonce,
+            graffiti,
             tail,
             miner_vouts,
             template_vouts,
             miner_vout_count=miner_vout_count,
             template_vout_count=template_vout_count,
+            coinbase_version=job.get("coinbaseVersion", 2),
             coinbase_sequence=job.get("coinbaseSequence", 0xffffffff),
             coinbase_lock_time=job.get("coinbaseLockTime", 0)
         )
         cb_txid = dsha256(legacy_cb)
         merkle_root = fold_merkle_root(cb_txid, job["merklePath"])
 
-        for nonce in range(1000000):
-            header = (
-                struct.pack("<I", hdr_version) +
-                job["prevHash"] +
-                merkle_root +
-                struct.pack("<I", job["minNtime"]) +
-                struct.pack("<I", job["nbits"]) +
-                struct.pack("<I", nonce)
-            )
-            h = dsha256(header)
-            h_int = int.from_bytes(h, "little")
-            if h_int <= target:
-                return nonce, h, legacy_cb
+        hdr_prefix = (
+            struct.pack("<I", hdr_version) +
+            job["prevHash"] +
+            merkle_root +
+            struct.pack("<I", job["ntime"]) +
+            struct.pack("<I", job["nbits"])
+        )
 
-        raise RuntimeError("Failed to solve regtest block within 1,000,000 nonces")
+        nonce = 0
+        while True:
+            hdr = hdr_prefix + struct.pack("<I", nonce)
+            h = dsha256(hdr)
+            if int.from_bytes(h, "little") <= target:
+                return nonce, h, legacy_cb
+            nonce += 1

@@ -1,4 +1,5 @@
 # Test CMakeLists.txt
+add_compile_options(-UNDEBUG)
 
 # 1. Varint Unit Tests
 add_executable(test_varint unit/test_varint.cpp)

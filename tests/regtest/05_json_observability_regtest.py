@@ -113,7 +113,7 @@ def run_test():
             assert len(meta["blockHash"]) == 64, f"Invalid blockHash length: {len(meta['blockHash'])}"
             assert "networkDifficulty" in meta
             assert "versionHex" in meta
-            assert "totalRewardSats" in mjob
+            assert "totalSats" in mjob
             assert "totalRewardBtc" in meta
             assert "unallocatedRewardBtc" in meta
             assert "decodedOutputs" in meta
@@ -167,7 +167,7 @@ def run_test():
         assert "registerResponse" in reg_resp_json, f"Expected registerResponse, got: {reg_resp_raw}"
         r_resp = reg_resp_json["registerResponse"]
         assert r_resp.get("status") == "accepted"
-        assert r_resp.get("scriptSigBody") is not None
+        assert r_resp.get("workerPrefix") is not None
         log_pass(f"JSON WebSocket: registerResponse received (serverAgent={r_resp.get('serverAgent')})")
 
         # 5.2b Receive initial setTarget JSON
@@ -182,7 +182,7 @@ def run_test():
         assert "miningJob" in job_json, f"Expected miningJob, got: {job_raw}"
         streamed_job = job_json["miningJob"]
         assert streamed_job["height"] == 102
-        assert "totalRewardSats" in streamed_job
+        assert "totalSats" in streamed_job
         assert "_meta" in streamed_job
         assert "totalRewardBtc" in streamed_job["_meta"]
         log_pass(f"JSON WebSocket: instant template streamed (height={streamed_job['height']}, diff={streamed_job['_meta']['networkDifficulty']})")

@@ -82,6 +82,7 @@ private:
     kj::AsyncIoStream* m_stream{nullptr};
     kj::Own<kj::AsyncIoStream> m_stream_holder;
     uint8_t m_len_buf[4];
+    uint32_t m_upstream_worker_prefix{0};
 
     kj::Promise<void> connectAndRun() {
         if (!g_running.load()) return kj::READY_NOW;
@@ -133,9 +134,10 @@ private:
                             return;
                         }
                         uint32_t magic = resp.getNetworkMagic();
+                        m_upstream_worker_prefix = resp.getWorkerPrefix();
                         m_ws_server.setNetworkMagic(magic);
                         SL_LOG_INFO("[UPSTREAM] Registered successfully! NetworkMagic=0x"
-                                    << std::hex << magic << std::dec);
+                                    << std::hex << magic << " workerPrefix=0x" << m_upstream_worker_prefix << std::dec);
                     });
             })
             .then([this]() -> kj::Promise<void> {
@@ -175,9 +177,22 @@ private:
                     if (msg.isMiningJob()) {
                         auto job = msg.getMiningJob();
                         g_tip_height.store(job.getHeight());
+                        uint32_t combined_prefix = stratum_local::PrefixSlicer::leb4_combine(
+                            job.getJobPrefix(), m_upstream_worker_prefix).value_or(job.getJobPrefix());
                         SL_LOG_INFO("[UPSTREAM] Received MiningJob: height=" << job.getHeight()
                                     << " id=" << job.getJobId()
+                                    << " jobPrefix=0x" << std::hex << combined_prefix << std::dec
                                     << " reward=" << job.getTotalSats() << " sats");
+
+                        if (combined_prefix != job.getJobPrefix()) {
+                            ::capnp::MallocMessageBuilder out_msg;
+                            auto out_root = out_msg.initRoot<stratum::capnp::StratumMessage>();
+                            out_root.setMiningJob(job);
+                            out_root.getMiningJob().setJobPrefix(combined_prefix);
+                            auto flat = capnp::messageToFlatArray(out_msg);
+                            auto flat_bytes = flat.asBytes();
+                            frame_bytes.assign(flat_bytes.begin(), flat_bytes.end());
+                        }
 
                         m_ws_server.setCurrentJob(frame_bytes);
                         m_ws_server.queueBroadcast(std::move(frame_bytes));

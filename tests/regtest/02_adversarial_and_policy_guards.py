@@ -66,39 +66,39 @@ def run_test():
         log_pass(f"stratum-locald listening on Direct Framed TCP port {TCP_PORT}")
 
         # Step 2: Concurrent Miners & Prefix Allocation
-        log_step(3, "Registering Concurrent Miners (Prefix Allocation)")
+        log_step(3, "Registering Concurrent Miners (LEB4 Prefix Allocation)")
         miner_a = StratumLocalTcpClient(port=TCP_PORT)
         miner_a.connect()
         ack_a = miner_a.register(user_identity="worker_A", vendor="Bitaxe Ultra")
         assert ack_a["status"] == 0
-        assert len(ack_a["extranoncePrefix"]) > 0
+        assert ack_a["workerPrefix"] != 0
 
         miner_b = StratumLocalTcpClient(port=TCP_PORT)
         miner_b.connect()
         ack_b = miner_b.register(user_identity="worker_B", vendor="Bitaxe Supra")
         assert ack_b["status"] == 0
-        assert len(ack_b["extranoncePrefix"]) > 0
+        assert ack_b["workerPrefix"] != 0
 
-        assert ack_a["extranoncePrefix"] != ack_b["extranoncePrefix"], "Extranonce prefixes must not collide!"
-        log_pass(f"Assigned non-overlapping prefixes: Worker A={ack_a['extranoncePrefix'].hex()}, Worker B={ack_b['extranoncePrefix'].hex()}")
+        assert ack_a["workerPrefix"] != ack_b["workerPrefix"], "LEB4 workerPrefixes must not collide!"
+        log_pass(f"Assigned non-overlapping LEB4 prefixes: Worker A=0x{ack_a['workerPrefix']:08x}, Worker B=0x{ack_b['workerPrefix']:08x}")
 
         job1 = miner_a.recv_job()
         miner_b.recv_job() # drain initial job on miner B
         log_pass(f"Received initial candidate template: jobId={job1['jobId']}, height={job1['height']}")
 
-        # Step 3: Adversarial Test 1 - ScriptSig Length Ceiling (> 100 bytes)
-        log_step(4, "Adversarial Test 1: ScriptSig Length Ceiling (> 100 bytes)")
-        oversized_extranonce = b"\xaa" * 105
+        # Step 3: Adversarial Test 1 - Graffiti / ScriptSig Length Ceiling (> graffitiBudget / 100 bytes)
+        log_step(4, "Adversarial Test 1: ScriptSig / Graffiti Budget Ceiling (> 100 bytes)")
+        oversized_graffiti = b"\xaa" * 105
         ack_ss = miner_a.submit_share(
             share_id=1,
             job_id=job1["jobId"],
             nonce=0x1234,
             ntime=job1["minNtime"],
             version=job1["version"],
-            extranonce=oversized_extranonce
+            graffiti=oversized_graffiti
         )
         assert ack_ss["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE (4), got {ack_ss['status']}"
-        log_pass("Verified policy guard: Oversized scriptSig rejected with INVALID_COINBASE!")
+        log_pass("Verified policy guard: Oversized graffiti/scriptSig rejected with INVALID_COINBASE!")
 
         # Step 4: Adversarial Test 2 - BIP 320 Version Mask Violation
         log_step(5, "Adversarial Test 2: BIP 320 Version Mask Violation Guard")
@@ -109,7 +109,6 @@ def run_test():
             nonce=0x1234,
             ntime=job1["minNtime"],
             version=illegal_version,
-            extranonce=b"\x01\x02\x03\x04"
         )
         assert ack_ver["status"] == SHARE_STATUS_INVALID_VERSION, f"Expected INVALID_VERSION (5), got {ack_ver['status']}"
         log_pass("Verified policy guard: Version roll exceeding mask rejected with INVALID_VERSION!")
@@ -123,7 +122,6 @@ def run_test():
             nonce=0x1234,
             ntime=old_time,
             version=job1["version"],
-            extranonce=b"\x01\x02\x03\x04"
         )
         assert ack_old["status"] == SHARE_STATUS_INVALID_TIME, f"Expected INVALID_TIME (6), got {ack_old['status']}"
         log_pass("Verified policy guard: Timestamp older than minNtime rejected with INVALID_TIME!")
@@ -135,7 +133,6 @@ def run_test():
             nonce=0x1234,
             ntime=future_time,
             version=job1["version"],
-            extranonce=b"\x01\x02\x03\x04"
         )
         assert ack_future["status"] == SHARE_STATUS_INVALID_TIME, f"Expected INVALID_TIME (6), got {ack_future['status']}"
         log_pass("Verified policy guard: Timestamp exceeding 7200s future skew rejected with INVALID_TIME!")
@@ -151,7 +148,6 @@ def run_test():
             nonce=0x1234,
             ntime=job1["minNtime"],
             version=job1["version"],
-            extranonce=b"\x01\x02\x03\x04",
             payout_outputs=[bytes(empty_spk_out)]
         )
         assert ack_s0["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE (4), got {ack_s0['status']}"
@@ -159,7 +155,7 @@ def run_test():
 
         # Step 7: Adversarial Test 5 - Reward Overclaim Guard
         log_step(8, "Adversarial Test 5: Reward Overclaim Guard")
-        overclaim_val = job1["unallocatedRewardSats"] + 5000000000 # claiming extra 50 BTC!
+        overclaim_val = job1["unallocatedSats"] + 5000000000 # claiming extra 50 BTC!
         overclaim_spk = b"\x00\x14" + (b"\x11" * 20)
         overclaim_out = bytearray()
         overclaim_out += struct.pack("<Q", overclaim_val)
@@ -171,22 +167,20 @@ def run_test():
             nonce=0x1234,
             ntime=job1["minNtime"],
             version=job1["version"],
-            extranonce=b"\x01\x02\x03\x04",
             payout_outputs=[bytes(overclaim_out)]
         )
         assert ack_over["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE (4), got {ack_over['status']}"
-        log_pass("Verified policy guard: Payout exceeding unallocatedRewardSats rejected with INVALID_COINBASE!")
+        log_pass("Verified policy guard: Payout exceeding unallocatedSats rejected with INVALID_COINBASE!")
 
         # Step 7b: Adversarial Test 5b - Default Unallocated Funds Guard (underclaim prohibited by default)
         log_step(8, "Adversarial Test 5b: Default Unallocated Funds Guard")
-        # 1. Test empty payout outputs when unallocatedRewardSats > 0
+        # 1. Test empty payout outputs when unallocatedSats > 0
         ack_unalloc = miner_a.submit_share(
             share_id=60,
             job_id=job1["jobId"],
             nonce=0x1234,
             ntime=job1["minNtime"],
             version=job1["version"],
-            extranonce=b"\x01\x02\x03\x04",
             payout_outputs=[] # 0 sats claimed out of 50 BTC!
         )
         assert ack_unalloc["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE (4), got {ack_unalloc['status']}"
@@ -194,7 +188,7 @@ def run_test():
         log_pass("Verified default guard: Share leaving unallocated funds rejected with unallocated-funds-prohibited!")
 
         # 2. Test partial underclaim (claiming less than available)
-        underclaim_val = job1["unallocatedRewardSats"] - 1000
+        underclaim_val = job1["unallocatedSats"] - 1000
         underclaim_spk = b"\x00\x14" + (b"\x11" * 20)
         underclaim_out = bytearray()
         underclaim_out += struct.pack("<Q", underclaim_val)
@@ -206,7 +200,6 @@ def run_test():
             nonce=0x1234,
             ntime=job1["minNtime"],
             version=job1["version"],
-            extranonce=b"\x01\x02\x03\x04",
             payout_outputs=[bytes(underclaim_out)]
         )
         assert ack_under["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE (4), got {ack_under['status']}"
@@ -217,11 +210,13 @@ def run_test():
         log_step(9, "Adversarial Test 6: Baseline Low Difficulty Guard")
         net_target_int = target_from_nbits(job1["nbits"])
         legacy_cb_test = assemble_legacy_coinbase(
-            job1["scriptSigPrefix"],
-            miner_a.extranonce_prefix,
-            b"\x01\x02\x03\x04",
-            [build_p2wpkh_payout(job1["unallocatedRewardSats"])],
-            job1["requiredOutputs"],
+            job1["scriptSigHead"],
+            miner_a.compute_worker_nonce(1, job1["jobPrefix"]),
+            b"",
+            job1["scriptSigTail"],
+            [build_p2wpkh_payout(job1["unallocatedSats"])],
+            job1["templateVouts"],
+            coinbase_version=job1.get("coinbaseVersion", 2),
             coinbase_sequence=job1.get("coinbaseSequence", 0xffffffff),
             coinbase_lock_time=job1.get("coinbaseLockTime", 0)
         )
@@ -247,7 +242,7 @@ def run_test():
             nonce=bad_nonce,
             ntime=job1["minNtime"],
             version=job1["version"],
-            extranonce=b"\x01\x02\x03\x04"
+            local_counter=1
         )
         assert ack_diff["status"] == SHARE_STATUS_LOW_DIFFICULTY, f"Expected LOW_DIFFICULTY (3), got {ack_diff['status']}"
         log_pass("Verified policy guard: Sub-target share rejected with LOW_DIFFICULTY!")
@@ -260,7 +255,6 @@ def run_test():
             nonce=0x1234,
             ntime=job1["minNtime"],
             version=job1["version"],
-            extranonce=b"\x01\x02\x03\x04"
         )
         assert ack_stale["status"] == SHARE_STATUS_STALE_SHARE, f"Expected STALE_SHARE (1), got {ack_stale['status']}"
         log_pass("Verified policy guard: Submission against expired/unknown job rejected with STALE_SHARE!")
@@ -273,7 +267,7 @@ def run_test():
         log_info("Solving candidate block with rolled version bits for global network target...")
         nonce, h_hash, _ = miner_a.solve_job(
             job1,
-            extranonce=b"\xaa\xbb\xcc\xdd",
+            local_counter=2,
             version=legal_roll_version,
             use_network_target=True
         )
@@ -285,7 +279,7 @@ def run_test():
             nonce=nonce,
             ntime=job1["minNtime"],
             version=legal_roll_version,
-            extranonce=b"\xaa\xbb\xcc\xdd"
+            local_counter=2
         )
         assert ack_win["status"] == SHARE_STATUS_ACCEPTED, f"Expected ACCEPTED (0), got {ack_win['status']}"
         assert ack_win["blockFound"] is True, f"Expected blockFound=True, got {ack_win['blockFound']}"
@@ -314,15 +308,15 @@ def run_test():
         p2wpkh_spk = b"\x00\x14" + witness_prog
 
         custom_payout = bytearray()
-        custom_payout += struct.pack("<Q", job2["unallocatedRewardSats"])
+        custom_payout += struct.pack("<Q", job2["unallocatedSats"])
         custom_payout += write_compact_size(len(p2wpkh_spk))
         custom_payout += p2wpkh_spk
         payout_outputs = [bytes(custom_payout)]
 
-        log_info(f"Solving candidate block with custom payout to {miner_addr} ({job2['unallocatedRewardSats']} sats)...")
+        log_info(f"Solving candidate block with custom payout to {miner_addr} ({job2['unallocatedSats']} sats)...")
         auto_nonce, auto_hash, _ = miner_a.solve_job(
             job2,
-            extranonce=b"\x01\x02\x03\x04",
+            local_counter=3,
             payout_outputs=payout_outputs,
             use_network_target=True
         )
@@ -334,7 +328,7 @@ def run_test():
             nonce=auto_nonce,
             ntime=job2["minNtime"],
             version=job2["version"],
-            extranonce=b"\x01\x02\x03\x04",
+            local_counter=3,
             payout_outputs=payout_outputs
         )
         assert ack_auto["status"] == SHARE_STATUS_ACCEPTED, f"Expected ACCEPTED (0), got {ack_auto['status']}"
@@ -352,10 +346,10 @@ def run_test():
         for vout in coinbase_tx["vout"]:
             if vout.get("scriptPubKey", {}).get("address") == miner_addr:
                 received_reward = True
-                assert int(vout["value"] * 100000000) == job2["unallocatedRewardSats"]
+                assert int(vout["value"] * 100000000) == job2["unallocatedSats"]
                 break
         assert received_reward is True, f"Miner address {miner_addr} not found in coinbase outputs!"
-        log_pass(f"Verified on-chain: Miner address {miner_addr} received full block reward ({job2['unallocatedRewardSats']} sats)!")
+        log_pass(f"Verified on-chain: Miner address {miner_addr} received full block reward ({job2['unallocatedSats']} sats)!")
 
         # Step 12: Positive Test 3 - Flag Override (--allow-unallocated-funds) Permits Incomplete Payout
         log_step(13, "Positive Test 3: Flag Override (--allow-unallocated-funds)")
@@ -369,7 +363,7 @@ def run_test():
             job_opt = miner_opt.recv_job()
             nonce_opt, _, _ = miner_opt.solve_job(
                 job_opt,
-                extranonce=b"\x01\x02\x03\x04",
+                local_counter=1,
                 payout_outputs=[],
                 use_network_target=True
             )
@@ -379,7 +373,7 @@ def run_test():
                 nonce=nonce_opt,
                 ntime=job_opt["minNtime"],
                 version=job_opt["version"],
-                extranonce=b"\x01\x02\x03\x04",
+                local_counter=1,
                 payout_outputs=[]
             )
             assert ack_opt["status"] == SHARE_STATUS_ACCEPTED, f"Expected ACCEPTED (0) with --allow-unallocated-funds, got {ack_opt['status']} ({ack_opt['reason']})"
@@ -401,44 +395,37 @@ def run_test():
         try:
             miner_graf = StratumLocalTcpClient(port=TCP_PORT + 2)
             miner_graf.connect()
-            reg_graf = miner_graf.register(user_identity="graf_worker")
-            max_len = reg_graf["maxScriptSigLen"]
-            assert max_len == 100, f"Expected maxScriptSigLen=100, got {max_len}"
+            miner_graf.register(user_identity="graf_worker")
 
             job_graf = miner_graf.recv_job()
             head = job_graf["scriptSigHead"]
-            body = reg_graf["extranoncePrefix"]
+            tail = job_graf["scriptSigTail"]
+            budget = job_graf["graffitiBudget"]
             assert head.endswith(graffiti_bytes), f"scriptSigHead {head} does not end with graffiti {graffiti_bytes}"
-            log_pass(f"Verified server appended graffiti ({len(graffiti_bytes)} bytes) into scriptSigHead: {head.hex()}")
+            log_pass(f"Verified server appended graffiti ({len(graffiti_bytes)} bytes) into scriptSigHead: {head.hex()} (graffitiBudget={budget})")
 
-            # Compute exact remaining budget for scriptSigTail:
-            # maxScriptSigLen (100) = len(head) + len(body) + budget
-            budget = max_len - len(head) - len(body)
-            log_info(f"Calculated scriptSig budget: max={max_len} - head={len(head)} - body={len(body)} = {budget} bytes")
-
-            # 14a. Adversarial: exceed the graffiti-reduced budget by 1 byte -> INVALID_COINBASE
-            over_tail = b"\xee" * (budget + 1)
-            assert len(head) + len(body) + len(over_tail) == 101
+            # 14a. Adversarial: exceed graffitiBudget by 1 byte -> INVALID_COINBASE
+            over_graffiti = b"\xee" * (budget + 1)
             ack_over = miner_graf.submit_share(
                 share_id=1,
                 job_id=job_graf["jobId"],
                 nonce=0x1234,
                 ntime=job_graf["minNtime"],
                 version=job_graf["version"],
-                extranonce=over_tail,
-                payout_outputs=[build_p2wpkh_payout(job_graf["unallocatedRewardSats"])]
+                graffiti=over_graffiti,
+                payout_outputs=[build_p2wpkh_payout(job_graf["unallocatedSats"])]
             )
             assert ack_over["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE for budget+1, got {ack_over}"
-            assert ack_over["reason"] == "scriptsig-too-long", f"Expected scriptsig-too-long, got {ack_over['reason']}"
-            log_pass(f"Verified guard: Submitting {len(over_tail)} bytes (budget + 1 = 101 bytes total) rejected with INVALID_COINBASE!")
+            log_pass(f"Verified guard: Submitting {len(over_graffiti)} bytes (graffitiBudget + 1) rejected with INVALID_COINBASE!")
 
-            # 14b. Exact boundary: exactly budget bytes -> ACCEPTED (total scriptSig = 100 bytes)
-            exact_tail = b"\xdd" * budget
-            assert len(head) + len(body) + len(exact_tail) == 100
+            # 14b. Exact boundary: exactly budget bytes -> ACCEPTED (total scriptSig <= 100 bytes)
+            exact_graffiti = b"\xdd" * budget
+            assert len(head) + 4 + len(exact_graffiti) + len(tail) <= 100
             nonce_exact, _, _ = miner_graf.solve_job(
                 job_graf,
-                extranonce=exact_tail,
-                payout_outputs=[build_p2wpkh_payout(job_graf["unallocatedRewardSats"])],
+                local_counter=1,
+                graffiti=exact_graffiti,
+                payout_outputs=[build_p2wpkh_payout(job_graf["unallocatedSats"])],
                 use_network_target=True
             )
             ack_exact = miner_graf.submit_share(
@@ -447,12 +434,13 @@ def run_test():
                 nonce=nonce_exact,
                 ntime=job_graf["minNtime"],
                 version=job_graf["version"],
-                extranonce=exact_tail,
-                payout_outputs=[build_p2wpkh_payout(job_graf["unallocatedRewardSats"])]
+                local_counter=1,
+                graffiti=exact_graffiti,
+                payout_outputs=[build_p2wpkh_payout(job_graf["unallocatedSats"])]
             )
-            assert ack_exact["status"] == SHARE_STATUS_ACCEPTED, f"Expected ACCEPTED at exact boundary (100 bytes), got {ack_exact}"
+            assert ack_exact["status"] == SHARE_STATUS_ACCEPTED, f"Expected ACCEPTED at exact boundary, got {ack_exact}"
             assert ack_exact["blockFound"] is True
-            log_pass(f"Verified boundary: Submitting {len(exact_tail)} bytes (exact 100 bytes total) ACCEPTED!")
+            log_pass(f"Verified boundary: Submitting {len(exact_graffiti)} bytes (exact graffitiBudget) ACCEPTED!")
 
             # Verify mined block on Bitcoin Core contains server graffiti on-chain!
             time.sleep(0.5)

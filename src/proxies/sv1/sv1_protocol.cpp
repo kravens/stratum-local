@@ -130,8 +130,10 @@ bool Sv1Protocol::parse_line(std::string_view line, Sv1Message& out_msg) {
         else if (method_val == "mining.suggest_difficulty") out_msg.method = Sv1Method::SUGGEST_DIFFICULTY;
         else if (method_val == "mining.suggest_target") out_msg.method = Sv1Method::SUGGEST_TARGET;
         else if (method_val == "mining.configure") out_msg.method = Sv1Method::CONFIGURE;
+        else if (method_val == "mining.extranonce.subscribe") out_msg.method = Sv1Method::EXTRANONCE_SUBSCRIBE;
         else if (method_val == "mining.notify") out_msg.method = Sv1Method::NOTIFY;
         else if (method_val == "mining.set_difficulty") out_msg.method = Sv1Method::SET_DIFFICULTY;
+        else if (method_val == "mining.set_extranonce") out_msg.method = Sv1Method::SET_EXTRANONCE;
         else out_msg.method = Sv1Method::UNKNOWN;
 
         if (out_msg.id_str == "null" || !out_msg.has_id) {
@@ -273,6 +275,19 @@ std::string Sv1Protocol::format_set_difficulty(
     std::ostringstream ss;
     ss << "{\"id\":null,\"method\":\"mining.set_difficulty\",\"params\":["
        << std::setprecision(8) << difficulty << "]}\n";
+    return ss.str();
+}
+
+std::string Sv1Protocol::format_set_extranonce(
+    std::span<const uint8_t> extranonce1,
+    uint8_t extranonce2_size) {
+
+    std::string en1_hex = to_hex(extranonce1);
+    if (en1_hex.empty()) en1_hex = "00000000";
+
+    std::ostringstream ss;
+    ss << "{\"id\":null,\"method\":\"mining.set_extranonce\",\"params\":[\""
+       << en1_hex << "\"," << static_cast<unsigned int>(extranonce2_size) << "]}\n";
     return ss.str();
 }
 

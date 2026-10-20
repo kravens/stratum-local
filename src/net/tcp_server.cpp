@@ -106,12 +106,12 @@ kj::Promise<void> StratumTcpServer::acceptSession(kj::Own<kj::AsyncIoStream> str
     uint64_t client_num = s_next_client_id.fetch_add(1);
     auto session = std::make_shared<ClientSession>();
     session->session_id = static_cast<uint32_t>(client_num);
-    session->worker_prefix = static_cast<uint32_t>(client_num);
-    session->nonce_budget = 32;
-
-    uint8_t prefix_buf[16] = {0};
-    size_t prefix_len = encode_varint7(client_num, prefix_buf);
-    session->script_sig_body.assign(prefix_buf, prefix_buf + prefix_len);
+    if (auto alloc = m_slicer.allocate()) {
+        session->prefix_alloc = *alloc;
+        session->worker_prefix = alloc->worker_prefix;
+    } else {
+        session->worker_prefix = 0;
+    }
 
     std::array<uint8_t, 32> net_target;
     std::shared_ptr<VardiffEngine> vardiff;
@@ -188,6 +188,10 @@ kj::Promise<void> StratumTcpServer::handleConnection(kj::Own<kj::AsyncIoStream> 
     return promise.then([this, session, session_id]() {
         SL_LOG_INFO("[CLIENT DISCONNECT] Session ID=" << session_id);
         session->stream = nullptr;
+        if (session->prefix_alloc) {
+            m_slicer.release(*session->prefix_alloc);
+            session->prefix_alloc.reset();
+        }
         if (m_disconnect_callback) {
             m_disconnect_callback(session_id);
         }
@@ -196,6 +200,10 @@ kj::Promise<void> StratumTcpServer::handleConnection(kj::Own<kj::AsyncIoStream> 
     }).catch_([this, session, session_id](kj::Exception&& e) {
         SL_LOG_INFO("[CLIENT DISCONNECT] Session ID=" << session_id << " (" << e.getDescription().cStr() << ")");
         session->stream = nullptr;
+        if (session->prefix_alloc) {
+            m_slicer.release(*session->prefix_alloc);
+            session->prefix_alloc.reset();
+        }
         if (m_disconnect_callback) {
             m_disconnect_callback(session_id);
         }
@@ -296,7 +304,6 @@ kj::Promise<void> StratumTcpServer::handleRegister(
     resp.setServerAgent("stratum-locald/0.1.0");
     resp.setNetworkMagic(m_network_magic);
     resp.setWorkerPrefix(session->worker_prefix);
-    resp.setNonceBudget(session->nonce_budget);
     resp.setRejectReason("");
 
     // 2. Construct initial SetTarget frame

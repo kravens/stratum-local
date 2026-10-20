@@ -16,6 +16,7 @@ void test_mining_job_wire_size_and_mtu() {
 
     job.setJobId(1042);
     job.setVersionRollingMask(0x1fffe000); // BIP 320 standard
+    job.setJobPrefix(0x38100000);          // LEB4 upstream path prefix
     job.setVersion(0x20000000);
     job.setCoinbaseVersion(2);
     job.setCoinbaseSequence(0xFFFFFFFF);
@@ -71,6 +72,7 @@ void test_mining_job_wire_size_and_mtu() {
     assert(read_root.isMiningJob());
     auto read_job = read_root.getMiningJob();
     assert(read_job.getJobId() == 1042);
+    assert(read_job.getJobPrefix() == 0x38100000);
     assert(read_job.getCoinbaseSequence() == 0xFFFFFFFF);
     assert(read_job.getCoinbaseLockTime() == 0);
     assert(read_job.getNtime() == 1700000000);
@@ -119,8 +121,7 @@ void test_register_and_share_cycle() {
         resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
         resp.setServerAgent("stratum-locald/0.1.0");
         resp.setNetworkMagic(0xD9B4BEF9);
-        resp.setWorkerPrefix(0x01);
-        resp.setNonceBudget(32);
+        resp.setWorkerPrefix(0x10000000);
         resp.setRejectReason("");
 
         auto words = capnp::messageToFlatArray(msg);
@@ -130,8 +131,7 @@ void test_register_and_share_cycle() {
         auto r = read_root.getRegisterResponse();
         assert(r.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
         assert(r.getServerAgent() == "stratum-locald/0.1.0");
-        assert(r.getWorkerPrefix() == 0x01);
-        assert(r.getNonceBudget() == 32);
+        assert(r.getWorkerPrefix() == 0x10000000);
         assert(r.getNetworkMagic() == 0xD9B4BEF9);
     }
 

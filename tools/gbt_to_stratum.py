@@ -90,23 +90,27 @@ def main():
     version_mask = 0x1FFFE000  # BIP 320 Overt AsicBoost
 
     job_body = {
-        "jobId": "1",
+        "jobId": 1,
         "versionRollingMask": version_mask,
-        "version": version,
-        "coinbaseSequence": 4294967295,
-        "coinbaseLockTime": 0,
-        "prevHash": prev_hash_wire,
-        "nbits": nbits,
-        "ntime": gbt.get("curtime", gbt["mintime"]),
-        "height": gbt["height"],
-        "txCount": 1 + len(gbt.get("transactions", [])),
-        "feesSats": str(sum(tx.get("fee", 0) for tx in gbt.get("transactions", []))),
-        "merklePath": merkle_path,
-        "totalRewardSats": str(gbt["coinbasevalue"]),
-        "unallocatedRewardSats": str(gbt["coinbasevalue"]),
+        "jobPrefix": 0,
+        "coinbaseVersion": 2,
         "scriptSigHead": bip34_height_script(gbt["height"]),
+        "coinbaseSequence": 4294967295,
         "templateVouts": template_vouts_hex,
-        "templateVoutCount": template_vout_count
+        "coinbaseLockTime": 0,
+        "scriptSigTail": "",
+        "merklePath": "".join(merkle_path),
+        "version": version,
+        "prevHash": prev_hash_wire,
+        "ntime": gbt.get("curtime", gbt["mintime"]),
+        "nbits": nbits,
+        "height": gbt["height"],
+        "totalSats": str(gbt["coinbasevalue"]),
+        "unallocatedSats": str(gbt["coinbasevalue"]),
+        "txCount": 1 + len(gbt.get("transactions", [])),
+        "coinbaseWeightBudget": 3600,
+        "templateVoutCount": template_vout_count,
+        "graffitiBudget": 16
     }
 
     # 4. Optional _meta helper annotations (Appendix C)

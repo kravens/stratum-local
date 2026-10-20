@@ -176,7 +176,8 @@ void test_splitter_tag_routing_e2e() {
         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
         assert(msg.isMiningJob());
         assert(msg.getMiningJob().getJobId() == 100);
-        std::cout << "  [PASS] Solo miner received solo template (job 100)" << std::endl;
+        assert(msg.getMiningJob().getJobPrefix() == 0x10000000U);
+        std::cout << "  [PASS] Solo miner received solo template (job 100, jobPrefix=0x10000000)" << std::endl;
     }
 
     // Connect Ocean Miner

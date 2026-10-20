@@ -63,6 +63,7 @@ std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
     // --- 1. Job Control & Dispatch ---
     mjob.setJobId(job.job_id);
     mjob.setVersionRollingMask(0x1fffe000);
+    mjob.setJobPrefix(job.job_prefix);
 
     // --- 2. Candidate Coinbase Assembly Envelope (Leaf 0) ---
     mjob.setCoinbaseVersion(job.coinbase_version);
@@ -275,7 +276,6 @@ int main(int argc, char* argv[]) {
         uint32_t session_id,
         const std::string& user_identity,
         uint32_t worker_prefix,
-        uint8_t nonce_budget,
         std::array<uint8_t, 32>& session_target,
         stratum_local::VardiffSessionState* vardiff_state,
         double* out_share_diff = nullptr,
@@ -334,10 +334,10 @@ int main(int argc, char* argv[]) {
             job = it->second;
         }
 
-        // 1. Worker Nonce & Prefix Verification (BIP Section 2.3 & 4.2)
+        // 1. Worker Nonce & LEB4 Prefix Verification (BIP Section 2.3 & 4.2)
         uint32_t worker_nonce = share.getWorkerNonce();
-        uint32_t mask = (nonce_budget >= 32) ? 0xFFFFFFFFU : ((1U << nonce_budget) - 1U);
-        if ((worker_nonce & ~mask) != (worker_prefix & ~mask)) {
+        auto effective_prefix_opt = stratum_local::PrefixSlicer::leb4_combine(job.job_prefix, worker_prefix);
+        if (!effective_prefix_opt || !stratum_local::PrefixSlicer::is_valid_worker_nonce(worker_nonce, *effective_prefix_opt)) {
             return reject_share(stratum::capnp::ShareStatus::INVALID_COINBASE, "invalid-worker-prefix",
                                 "workerNonce=" + std::to_string(worker_nonce) + " prefix=" + std::to_string(worker_prefix));
         }
@@ -653,7 +653,7 @@ int main(int argc, char* argv[]) {
                 SL_LOG_WARN("[SHARE REJECT] #" << static_cast<unsigned int>(share.getShareId()) << " invalid session");
                 return {stratum::capnp::ShareStatus::OTHER_ERROR, "invalid-session", false};
             }
-            return process_share(share, session->session_id, session->user_identity, session->worker_prefix, session->nonce_budget, session->target, &session->vardiff_state);
+            return process_share(share, session->session_id, session->user_identity, session->worker_prefix, session->target, &session->vardiff_state);
         });
 
         worker->thread = std::thread([&, w_ptr = worker.get(), idx = i]() {

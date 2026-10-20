@@ -399,9 +399,224 @@ void test_sv1_upstream_bridge_e2e() {
     std::cout << "  [PASS] Mode B Upstream Bridge test completed successfully!" << std::endl;
 }
 
+// =============================================================================
+// Test 3: Chained Mode B -> Mode A (Upstream SV1 Pool -> Sv1UpstreamBridge ->
+//         Sv1DownstreamGateway -> Multiple Downstream SV1 Miners)
+// =============================================================================
+void test_sv1_chained_bridge_and_gateway_e2e() {
+    std::cout << "[RUN] test_sv1_chained_bridge_and_gateway_e2e (SV1 Pool -> Bridge -> Gateway -> SV1 Miners)..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    const uint16_t pool_port = 29554;
+    const uint16_t local_bridge_port = 29555;
+    const uint16_t sv1_gateway_port = 29556;
+
+    // 1. Setup mock upstream SV1 pool listener
+    auto pool_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", pool_port).wait(waitScope);
+    auto pool_receiver = pool_addr->listen();
+
+    // 2. Start Mode B Upstream Bridge (connects to pool_port, listens on local_bridge_port)
+    stratum_local::Sv1UpstreamConfig bridge_cfg;
+    bridge_cfg.pool_host = "127.0.0.1";
+    bridge_cfg.pool_port = pool_port;
+    bridge_cfg.user = "pool_acct";
+    bridge_cfg.pass = "x";
+    bridge_cfg.listen_host = "127.0.0.1";
+    bridge_cfg.listen_port = local_bridge_port;
+
+    auto bridge = std::make_unique<stratum_local::Sv1UpstreamBridge>(io_context, bridge_cfg);
+    bridge->start().detach([](kj::Exception&&) {});
+
+    auto pool_stream = pool_receiver->accept().wait(waitScope);
+    std::string pool_buf;
+
+    // Pool handshake with bridge (4B extranonce1="01020304", extranonce2_size=4)
+    std::string sub_line = readLine(*pool_stream, pool_buf).wait(waitScope);
+    assert(sub_line.find("mining.subscribe") != std::string::npos);
+    writeLine(*pool_stream, R"({"id": 1, "result": [[["mining.set_difficulty", "1"], ["mining.notify", "2"]], "01020304", 4], "error": null})").wait(waitScope);
+
+    std::string auth_line = readLine(*pool_stream, pool_buf).wait(waitScope);
+    assert(auth_line.find("mining.authorize") != std::string::npos);
+    writeLine(*pool_stream, R"({"id": 2, "result": true, "error": null})").wait(waitScope);
+
+    // Pool broadcasts notify
+    std::string notify_msg = R"({"id": null, "method": "mining.notify", "params": ["65", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff2002522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1c2ac4af", "4f4e70e6", true]})";
+    writeLine(*pool_stream, notify_msg).wait(waitScope);
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
+
+    // 3. Start Mode A Downstream Gateway (connects to local_bridge_port, listens on sv1_gateway_port)
+    stratum_local::Sv1DownstreamConfig gw_cfg;
+    gw_cfg.upstream_host = "127.0.0.1";
+    gw_cfg.upstream_port = local_bridge_port;
+    gw_cfg.listen_host = "127.0.0.1";
+    gw_cfg.listen_port = sv1_gateway_port;
+    gw_cfg.extranonce2_size = 2; // 2B extranonce1 + 2B extranonce2 = 4B pool extranonce2
+    gw_cfg.initial_difficulty = 1.0;
+
+    auto gateway = std::make_unique<stratum_local::Sv1DownstreamGateway>(io_context, gw_cfg);
+    gateway->start().detach([](kj::Exception&&) {});
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
+
+    // 4. Connect 2 downstream SV1 miners to Gateway and verify distinct extranonce1 assignments
+    auto gw_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", sv1_gateway_port).wait(waitScope);
+    auto miner1 = gw_addr->connect().wait(waitScope);
+    auto miner2 = gw_addr->connect().wait(waitScope);
+    std::string buf1, buf2;
+
+    writeLine(*miner1, R"({"id": 1, "method": "mining.subscribe", "params": ["bm1370/1.0"]})").wait(waitScope);
+    std::string sub1_line = readLine(*miner1, buf1).wait(waitScope);
+    stratum_local::Sv1Message sub1_msg;
+    bool ok1 = stratum_local::Sv1Protocol::parse_line(sub1_line, sub1_msg);
+    assert(ok1); (void)ok1;
+    stratum_local::Sv1SubscribeResult sub1_res;
+    bool ok1_sub = stratum_local::Sv1Protocol::parse_subscribe_response(sub1_msg, sub1_res);
+    assert(ok1_sub); (void)ok1_sub;
+    if (stratum_local::to_hex(sub1_res.extranonce1) != "0000" || sub1_res.extranonce2_size != 2) std::abort();
+
+    writeLine(*miner2, R"({"id": 1, "method": "mining.subscribe", "params": ["bm1370/1.0"]})").wait(waitScope);
+    std::string sub2_line = readLine(*miner2, buf2).wait(waitScope);
+    stratum_local::Sv1Message sub2_msg;
+    bool ok2 = stratum_local::Sv1Protocol::parse_line(sub2_line, sub2_msg);
+    assert(ok2); (void)ok2;
+    stratum_local::Sv1SubscribeResult sub2_res;
+    bool ok2_sub = stratum_local::Sv1Protocol::parse_subscribe_response(sub2_msg, sub2_res);
+    assert(ok2_sub); (void)ok2_sub;
+    if (stratum_local::to_hex(sub2_res.extranonce1) != "0100" || sub2_res.extranonce2_size != 2) std::abort();
+
+    // Miner 2 submits a share with extranonce2="abcd" -> upstream pool must receive "0100abcd"
+    writeLine(*miner2, R"({"id": 4, "method": "mining.submit", "params": ["worker2", "00000065", "abcd", "4f4e70e6", "00000002"]})").wait(waitScope);
+
+    std::string pool_sub_line = readLine(*pool_stream, pool_buf).wait(waitScope);
+    stratum_local::Sv1Message pool_sub_msg;
+    bool ok_pool = stratum_local::Sv1Protocol::parse_line(pool_sub_line, pool_sub_msg);
+    assert(ok_pool); (void)ok_pool;
+    if (pool_sub_msg.params.size() < 5 || pool_sub_msg.params[2] != "0100abcd") std::abort();
+    std::cout << "  [PASS] Chained SV1->SL->SV1 forwarded composite extranonce2=" << pool_sub_msg.params[2] << " to upstream pool!" << std::endl;
+
+    std::string pool_resp = R"({"id": )" + pool_sub_msg.id_str + R"(, "result": true, "error": null})";
+    writeLine(*pool_stream, pool_resp).wait(waitScope);
+
+    std::string m2_ack = readLine(*miner2, buf2).wait(waitScope);
+    assert(m2_ack.find("\"result\":true") != std::string::npos || m2_ack.find("\"result\": true") != std::string::npos);
+
+    gateway->stop();
+    bridge->stop();
+    std::cout << "  [PASS] Chained Mode B -> Mode A test completed successfully!" << std::endl;
+}
+
+// =============================================================================
+// Test 4: Industrial SV1 Mode A (8B Upstream Pool -> Sv1UpstreamBridge ->
+//         Sv1DownstreamGateway -> Multiple SV1 Miners with extranonce2_size=4
+//         and 4B LE LEB4 effectivePrefix as extranonce1)
+// =============================================================================
+void test_sv1_chained_8byte_leb4_mode_a_e2e() {
+    std::cout << "[RUN] test_sv1_chained_8byte_leb4_mode_a_e2e (8B SV1 Pool -> Bridge -> Gateway Mode A -> SV1 Miners)..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    const uint16_t pool_port = 29557;
+    const uint16_t local_bridge_port = 29558;
+    const uint16_t sv1_gateway_port = 29559;
+
+    auto pool_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", pool_port).wait(waitScope);
+    auto pool_receiver = pool_addr->listen();
+
+    stratum_local::Sv1UpstreamConfig bridge_cfg;
+    bridge_cfg.pool_host = "127.0.0.1";
+    bridge_cfg.pool_port = pool_port;
+    bridge_cfg.user = "pool_acct_8b";
+    bridge_cfg.pass = "x";
+    bridge_cfg.listen_host = "127.0.0.1";
+    bridge_cfg.listen_port = local_bridge_port;
+
+    auto bridge = std::make_unique<stratum_local::Sv1UpstreamBridge>(io_context, bridge_cfg);
+    bridge->start().detach([](kj::Exception&&) {});
+
+    auto pool_stream = pool_receiver->accept().wait(waitScope);
+    std::string pool_buf;
+
+    // Pool handshake with bridge: 4B extranonce1="01020304", extranonce2_size=8 (4B workerNonce + 4B graffitiBudget)
+    std::string sub_line = readLine(*pool_stream, pool_buf).wait(waitScope);
+    assert(sub_line.find("mining.subscribe") != std::string::npos);
+    writeLine(*pool_stream, R"({"id": 1, "result": [[["mining.set_difficulty", "1"], ["mining.notify", "2"]], "01020304", 8], "error": null})").wait(waitScope);
+
+    std::string auth_line = readLine(*pool_stream, pool_buf).wait(waitScope);
+    assert(auth_line.find("mining.authorize") != std::string::npos);
+    writeLine(*pool_stream, R"({"id": 2, "result": true, "error": null})").wait(waitScope);
+
+    std::string notify_msg = R"({"id": null, "method": "mining.notify", "params": ["65", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff2402522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1c2ac4af", "4f4e70e6", true]})";
+    writeLine(*pool_stream, notify_msg).wait(waitScope);
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
+
+    // Start Mode A Downstream Gateway with extranonce2_size = 4
+    stratum_local::Sv1DownstreamConfig gw_cfg;
+    gw_cfg.upstream_host = "127.0.0.1";
+    gw_cfg.upstream_port = local_bridge_port;
+    gw_cfg.listen_host = "127.0.0.1";
+    gw_cfg.listen_port = sv1_gateway_port;
+    gw_cfg.extranonce2_size = 4;
+    gw_cfg.initial_difficulty = 1.0;
+
+    auto gateway = std::make_unique<stratum_local::Sv1DownstreamGateway>(io_context, gw_cfg);
+    gateway->start().detach([](kj::Exception&&) {});
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
+
+    auto gw_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", sv1_gateway_port).wait(waitScope);
+    auto miner1 = gw_addr->connect().wait(waitScope);
+    auto miner2 = gw_addr->connect().wait(waitScope);
+    std::string buf1, buf2;
+
+    // Gateway received workerPrefix = 0x10000000 from bridge.
+    // Miner 1 gets slot 0 (0x10000000) -> effectivePrefix = Combine(0x10000000, 0x10000000) = 0x11000000 (LE: "00000011")
+    // Miner 2 gets slot 1 (0x20000000) -> effectivePrefix = Combine(0x10000000, 0x20000000) = 0x12000000 (LE: "00000012")
+    writeLine(*miner1, R"({"id": 1, "method": "mining.subscribe", "params": ["bm1370/1.0"]})").wait(waitScope);
+    std::string sub1_line = readLine(*miner1, buf1).wait(waitScope);
+    stratum_local::Sv1Message sub1_msg;
+    assert(stratum_local::Sv1Protocol::parse_line(sub1_line, sub1_msg));
+    stratum_local::Sv1SubscribeResult sub1_res;
+    assert(stratum_local::Sv1Protocol::parse_subscribe_response(sub1_msg, sub1_res));
+    assert(stratum_local::to_hex(sub1_res.extranonce1) == "00000011");
+    assert(sub1_res.extranonce2_size == 4);
+
+    writeLine(*miner2, R"({"id": 1, "method": "mining.subscribe", "params": ["bm1370/1.0"]})").wait(waitScope);
+    std::string sub2_line = readLine(*miner2, buf2).wait(waitScope);
+    stratum_local::Sv1Message sub2_msg;
+    assert(stratum_local::Sv1Protocol::parse_line(sub2_line, sub2_msg));
+    stratum_local::Sv1SubscribeResult sub2_res;
+    assert(stratum_local::Sv1Protocol::parse_subscribe_response(sub2_msg, sub2_res));
+    assert(stratum_local::to_hex(sub2_res.extranonce1) == "00000012");
+    assert(sub2_res.extranonce2_size == 4);
+
+    // Miner 2 submits a share with 4-byte extranonce2="cafebabe"
+    // Upstream pool must receive 8-byte extranonce2 = "00000012cafebabe"
+    writeLine(*miner2, R"({"id": 4, "method": "mining.submit", "params": ["worker2", "00000065", "cafebabe", "4f4e70e6", "00000002"]})").wait(waitScope);
+
+    std::string pool_sub_line = readLine(*pool_stream, pool_buf).wait(waitScope);
+    stratum_local::Sv1Message pool_sub_msg;
+    assert(stratum_local::Sv1Protocol::parse_line(pool_sub_line, pool_sub_msg));
+    assert(pool_sub_msg.params.size() >= 5);
+    assert(pool_sub_msg.params[2] == "00000012cafebabe");
+    std::cout << "  [PASS] Chained 8B SV1 Mode A forwarded LEB4+graffiti extranonce2=" << pool_sub_msg.params[2] << "!" << std::endl;
+
+    std::string pool_resp = R"({"id": )" + pool_sub_msg.id_str + R"(, "result": true, "error": null})";
+    writeLine(*pool_stream, pool_resp).wait(waitScope);
+
+    std::string m2_ack = readLine(*miner2, buf2).wait(waitScope);
+    assert(m2_ack.find("\"result\":true") != std::string::npos || m2_ack.find("\"result\": true") != std::string::npos);
+
+    gateway->stop();
+    bridge->stop();
+    std::cout << "  [PASS] Industrial 8B SV1 Mode A test completed successfully!" << std::endl;
+}
+
 int main() {
     test_sv1_downstream_gateway_e2e();
     test_sv1_upstream_bridge_e2e();
+    test_sv1_chained_bridge_and_gateway_e2e();
+    test_sv1_chained_8byte_leb4_mode_a_e2e();
     std::cout << "\n>>> ALL SV1 PROXY END-TO-END TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }
