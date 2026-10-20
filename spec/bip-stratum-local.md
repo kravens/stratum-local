@@ -18,11 +18,11 @@ This BIP is dual-licensed under the Open Source Initiative BSD 2-Clause License 
 
 ## Abstract
 
-This specification defines **Stratum Local**, a transport-agnostic binary mining protocol for local network miners, microcontrollers, and mining daemons interfacing with Bitcoin Core's Mining IPC.
+This specification defines **Stratum Local**, a binary local mining protocol for embedded microcontrollers, farm infrastructure, and mining daemons interfacing with Bitcoin Core's Mining IPC.
 
-Stratum Local separates message serialization from transport framing:
-* **Message Layer:** All messages use unpacked Cap'n Proto binary serialization (`stratum.capnp`), decoupled from Bitcoin Core's internal node IPC.
-* **Transport Bindings:** Direct Framed TCP (`stratum-local://`, `stratum-local+tls://`) on ports `3332` / `4332` is the normative default, with optional farm multicast (`stratum-local+mcast://`), local IPC (`stratum-local+unix://`), and WebSocket (`stratum-local+ws://`, `stratum-local+wss://`) bindings specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
+Stratum Local defines:
+* **Message Layer:** Unpacked Cap'n Proto binary serialization (`stratum.capnp`), enabling in-place direct memory access from network receive buffers without decoding passes or dynamic memory allocation.
+* **Transport Framing:** Direct Framed TCP (`stratum-local://` on port `3332`, or `stratum-local+tls://` on port `4332`) as the normative wire transport. Optional transport bindings (such as UDP multicast and local IPC) are specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
 
 Stratum Local specifies:
 1. **Autonomous and Delegated Modes:** Work distribution supports custom miner payouts, scriptSig tagging, and soft-fork version signaling, alongside delegated operation where devices require no local payout configuration.
