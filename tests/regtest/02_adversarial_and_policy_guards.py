@@ -36,7 +36,7 @@ from framework.tcp_client import (
     build_p2wpkh_payout
 )
 
-# Stratum Local ShareStatus Enums (bip-stratum-local/stratum.capnp)
+# Stratum Local ShareStatus Enums (proto/stratum.capnp)
 SHARE_STATUS_ACCEPTED = 0
 SHARE_STATUS_STALE_SHARE = 1
 SHARE_STATUS_DUPLICATE_SHARE = 2

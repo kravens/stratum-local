@@ -77,7 +77,7 @@ Protocol-specific nouns are introduced at first use in the [Specification](#spec
 
 All Stratum Local messages are serialized using the Cap'n Proto binary encoding specification. Messages MUST be serialized as single-segment, unpacked Cap'n Proto streams (`stratum.capnp`). Cap'n Proto XORs scalar fields with their schema defaults on the wire ($\text{stored} = \text{value} \oplus \text{schemaDefault}$). The schema therefore uses only zero defaults so field bytes match logical consensus values verbatim without decoding, which allows fixed-offset reads on constrained clients (see [Appendix B.3](#b3-capn-proto-micro-reader-outline-informative)).
 
-The canonical schema is defined in [`bip-stratum-local/stratum.capnp`](bip-stratum-local/stratum.capnp):
+The canonical schema is specified below and provided in [`proto/stratum.capnp`](../proto/stratum.capnp):
 
 ```capnp
 # Copyright (c) 2026 The Stratum Local Authors
@@ -617,8 +617,8 @@ Reference mining daemon (`stratum-locald`) interfacing Bitcoin Core with local m
 
 ### Auxiliary Files
 
-The following auxiliary files accompany this specification in the [`bip-stratum-local/`](bip-stratum-local/) directory:
-* **Canonical Wire Schema:** [`bip-stratum-local/stratum.capnp`](bip-stratum-local/stratum.capnp).
+The following auxiliary files accompany this specification:
+* **Canonical Wire Schema:** [`proto/stratum.capnp`](../proto/stratum.capnp).
 * **Protocol Test Vectors:** [`bip-stratum-local/test-vectors.md`](bip-stratum-local/test-vectors.md).
 
 ---

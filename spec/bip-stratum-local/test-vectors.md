@@ -1,6 +1,6 @@
 # Stratum Local Wire Test Vectors
 
-This document provides canonical, normative wire test vectors, end-to-end consensus derivations, and LEB4 search-space partitioning vectors for the **Stratum Local** protocol specification ([BIP Stratum Local](../bip-stratum-local.md)), serialized with Cap'n Proto per [`stratum.capnp`](stratum.capnp).
+This document provides canonical, normative wire test vectors, end-to-end consensus derivations, and LEB4 search-space partitioning vectors for the **Stratum Local** protocol specification ([BIP Stratum Local](../bip-stratum-local.md)), serialized with Cap'n Proto per [`stratum.capnp`](../../proto/stratum.capnp).
 
 ## Transport Framing Specification
 
