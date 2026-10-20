@@ -77,6 +77,7 @@ private:
     // Current cached job
     std::mutex m_job_mutex;
     Sv1NotifyParams m_current_notify;
+    uint32_t m_last_seen_job_prefix{0};
     bool m_has_job{false};
     double m_current_diff{1.0};
 

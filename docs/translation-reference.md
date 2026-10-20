@@ -52,11 +52,12 @@ This document provides a translation reference for developers implementing proxy
 
 ### 3.2 Work Distribution (`MiningJob`)
 
-Work invalidation is governed strictly by Bitcoin consensus (`prevHash`):
+Work invalidation is governed by Bitcoin consensus (`prevHash`) and upstream routing (`jobPrefix`):
 * **New Tip (`prevHash` changes):** When a new block is mined on the network, the companion daemon receives a new template with a different `prevHash`. The miner MUST drop its ASIC pipeline and switch immediately; older jobs referencing the prior tip are consensus-invalid and rejected with `ShareStatus.staleShare` (`"stale-prevhash"`).
-* **Template Refresh (same `prevHash`):** When mempool transactions or fee distributions change within the same block height, the daemon broadcasts a refreshed template sharing the active `prevHash`. Existing jobs remain consensus-valid; miners may finish rolling nonces or transition smoothly without discarding valid work.
+* **Upstream Route / Partition Change (`jobPrefix` changes):** When an upstream failover, reconnect, or splitter target switch occurs, `jobPrefix` changes (even if `prevHash` is identical). The miner MUST drop its ASIC pipeline and abandon in-flight work immediately; older jobs carry an obsolete `effectivePrefix` and will be rejected or misrouted upstream.
+* **Template Refresh (same `prevHash` and `jobPrefix`):** When mempool transactions or fee distributions change within the same upstream session, the daemon broadcasts a refreshed template sharing the active `prevHash` and `jobPrefix`. Existing jobs remain valid; miners may finish rolling nonces or transition smoothly without discarding valid work.
 
-The legacy `cleanJobs` / `flushWork` flag has been removed.
+Translators between Stratum Local and Stratum V1 map these rules directly to the legacy `clean_jobs` flag: `clean_jobs = true` whenever either `prevHash` or `jobPrefix` changes, and `false` during in-tip template refreshes.
 
 | Stratum Local Field | Type | Stratum V1 Equivalent | Stratum V2 Equivalent | Conversion / Semantic Notes |
 | :--- | :--- | :--- | :--- | :--- |

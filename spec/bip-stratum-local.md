@@ -287,11 +287,12 @@ Clients MUST recompute `effectivePrefix`, `effectiveBudget`, and `mask` on every
 
 The server transmits the current cached `MiningJob` ([Section 1](#1-message-encoding-wire-schema)) to each client immediately upon successful registration, and broadcasts updated `MiningJob` messages whenever the chain tip advances, mempool transaction fees increase, or the active template is refreshed.
 
-##### Work Invalidation & Tip Change Detection
-Work invalidation and job switching are governed by two normative rules:
+##### Work Invalidation & Job Switching Policy
+Work invalidation and job switching are governed by three normative rules:
 
-* **New Chain Tip (`prevHash` Differs):** Clients MUST abandon active work when `MiningJob.prevHash` differs from the job currently being hashed. A new `prevHash` signals a new block on the network, rendering all prior work consensus-invalid. Servers MUST reject any subsequent shares referencing jobs built upon superseded `prevHash` values with `ShareStatus.staleShare`.
-* **In-Tip Template Refresh (`prevHash` Unchanged, `jobId` Increases):** When `prevHash` is unchanged but `jobId` increases, clients SHOULD switch to the new job promptly; they MAY finish the current nonce range if the hardware cannot preempt cleanly. Prior jobs referencing the current `prevHash` remain consensus-valid, and servers MUST continue to accept and validate shares built on recent, unexpired jobs referencing the active chain tip.
+* **New Chain Tip (`prevHash` Differs):** Clients MUST abandon active work immediately when `MiningJob.prevHash` differs from the job currently being hashed. A new `prevHash` signals a new block on the network, rendering all prior work consensus-invalid. Servers MUST reject any subsequent shares referencing jobs built upon superseded `prevHash` values with `ShareStatus.staleShare`.
+* **Upstream Route / Partition Change (`jobPrefix` Differs):** Clients MUST abandon active work immediately when `MiningJob.jobPrefix` differs from the job currently being hashed, even if `prevHash` is unchanged. A changed `jobPrefix` signals an upstream failover, session reconnect, or splitter target rotation; shares generated under the superseded `jobPrefix` carry an obsolete `effectivePrefix` and will be rejected upstream.
+* **In-Tip Template Refresh (`prevHash` and `jobPrefix` Unchanged, `jobId` Increases):** When `prevHash` and `jobPrefix` are unchanged but `jobId` increases, clients SHOULD switch to the new job promptly; they MAY finish the current nonce range if the hardware cannot preempt cleanly. Prior jobs referencing the active session remain consensus-valid, and servers MUST continue to accept and validate shares built on recent, unexpired jobs referencing the active chain tip.
 
 ##### Timestamp Policy (ntime)
 Block header timestamps are governed by the following normative rules:

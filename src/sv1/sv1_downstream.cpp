@@ -209,8 +209,10 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
 
         {
             std::lock_guard<std::mutex> lock(m_job_mutex);
-            notify.clean_jobs = (notify.prevhash_hex != m_current_notify.prevhash_hex);
+            notify.clean_jobs = (notify.prevhash_hex != m_current_notify.prevhash_hex ||
+                                 (m_has_job && job.getJobPrefix() != m_last_seen_job_prefix));
             m_current_notify = notify;
+            m_last_seen_job_prefix = job.getJobPrefix();
             m_has_job = true;
         }
 
