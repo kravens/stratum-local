@@ -211,26 +211,36 @@ To prevent inter-platform inconsistencies and byte-swapping errors, all numerica
 
 #### 1.2 Wire Precision and Field Invariants
 
-* **Reward Balance Invariant:** The server MUST ensure that:
-  `unallocatedSats = totalSats - ∑ templateVouts[i].nValue`
-  Downstream miners MAY verify that `totalSats ≥ unallocatedSats`. When `unallocatedSats = 0` (server-allocated payouts, such as pooled mining), the server allocates the entire candidate reward across template outputs. Intermediary proxies and pools MAY prepend coordination fee or payout `TxOut`s to `templateVouts` (incrementing `templateVoutCount` and reducing `unallocatedSats` by the added output values; see [Section 2.5](#25-composable-server-chaining--multi-tier-roles)) without recomputing `merklePath` or the BIP 141 witness commitment.
-* **Coinbase Weight Budget Invariant:** The server calculates and transmits `MiningJob.coinbaseWeightBudget`: the remaining BIP 141 Weight Units (WU) available for miner-supplied coinbase additions (the 4-byte `workerNonce`, `graffiti`, and optional `minerVouts`), computed as the node template's remaining reserved weight minus the base coinbase weight already consumed by the server:
-  `coinbaseWeightBudget = blockReservedWeight - Weight(BaseCoinbaseTx)`
-  where `blockReservedWeight` is the total weight allocated for the coinbase transaction in the node's block template.
+##### Reward Balance Invariant
+The server MUST ensure that:
+`unallocatedSats = totalSats - ∑ templateVouts[i].nValue`
+Downstream miners MAY verify that `totalSats ≥ unallocatedSats`. When `unallocatedSats = 0` (server-allocated payouts, such as pooled mining), the server allocates the entire candidate reward across template outputs. Intermediary proxies and pools MAY prepend coordination fee or payout `TxOut`s to `templateVouts` (incrementing `templateVoutCount` and reducing `unallocatedSats` by the added output values; see [Section 2.5](#25-composable-server-chaining--multi-tier-roles)) without recomputing `merklePath` or the BIP 141 witness commitment.
 
-  For any candidate coinbase transaction constructed by the downstream miner, additions MUST satisfy:
-  `(4 + len(graffiti) + len(minerVouts)) × 4 ≤ coinbaseWeightBudget`
-  This is the budgeted allowance for those specific miner blobs given a fixed base coinbase, not a full BIP 141 weight recompute on device. Clients MUST verify this invariant before hashing. If candidate additions exceed `coinbaseWeightBudget`, the client MUST reject the job rather than altering or dropping payout outputs or graffiti. If a submitted share exceeds `coinbaseWeightBudget`, the server MUST reject the share with `ShareStatus.rejected` (`reason = "coinbase-weight-exceeded"`).
-* **Vout Serialization and Ordering (`minerVouts`, `templateVouts`):** `MiningJob.templateVouts` (mandatory server-provided outputs such as the BIP 141 SegWit commitment, pool fees, and server payouts) and `SubmitShare.minerVouts` (miner-constructed outputs paying custom payout addresses from `unallocatedSats`) are serialized as contiguous byte buffers of standard Bitcoin `TxOut` structures concatenated back-to-back without witness data:
-  `TxOut = [8 bytes: nValue (UInt64 LE)] || [CompactSize: scriptPubKey length] || [scriptPubKey bytes]`
-  The number of serialized outputs is given by `MiningJob.templateVoutCount` and `SubmitShare.minerVoutCount`. When assembling the coinbase transaction ([Section 3.1](#31-candidate-legacy-coinbase-miner-hashing-merkle-root-derivation)), `minerVouts` MUST precede `templateVouts` (`totalVoutCount = minerVoutCount + templateVoutCount`).
-* **Mandatory Field Invariants:** Mandatory consensus fields (`scriptSigHead`, `templateVouts`, `prevHash`, `target`) MUST NOT be null or empty. `merklePath` MAY be null or empty only for coinbase-only blocks where `txCount == 1`. (Fixed-width requirements for `prevHash` and `target` are defined in [Section 1.1](#11-normative-byte-order-and-cryptographic-encodings)).
-* **Search-Space Partitioning (LEB4 Overview):** Stratum Local partitions the 32-bit `workerNonce` search space across workers using **Self-Describing 1-Based Nibble-LEB4 (`LEB4`)** prefixes (detailed in [Section 4.2](#42-leb4-partitioning-jobprefix--multi-hop-composition)). Rather than mutating coinbase outputs or recomputing Merkle roots per worker, disjoint search spaces are assigned via nibble (4-bit) prefixes allocated in the most-significant bits of the 4-byte `workerNonce`:
-  - **Single-Hop Prefix (`workerPrefix`):** Upon registration, the server assigns each connected worker a single-hop LEB4 prefix in `RegisterResponse.workerPrefix` (occupying 4 to 16 bits). Senders MUST ensure and receivers MUST verify that this prefix is a valid single-hop encoding using the `leb4_is_valid_hop` predicate ([Section 4.2](#42-leb4-partitioning-jobprefix--multi-hop-composition)).
-  - **Nonce Budget:** The remaining least-significant bits form the worker's local rollable nonce space: `nonceBudget = 32 - bits(workerPrefix)`.
-  - **Multi-Hop Composition (`jobPrefix`):** Intermediate proxies and splitters concatenate upstream paths with downstream worker prefixes via `Combine(jobPrefix, workerPrefix)` without mutating candidate template bodies.
-  When `RegisterResponse.status != accepted`, clients MUST NOT read or assume validity of session partition fields.
-* **Maximum Message and Frame Size Bound:** Every serialized `StratumMessage` envelope and transport frame MUST NOT exceed **16 KiB** (16,384 bytes; `MAX_FRAME_SIZE`). Implementations reading length-prefixed streams (Direct Framed TCP and Unix IPC) MUST reject frames and close the connection if the 4-byte length prefix `L` exceeds 16 KiB, preventing buffer allocation exhaustion before deserialization. This single bound ensures constrained microcontrollers can statically allocate receive buffers with an absolute worst-case ceiling (see [Appendix B.1](#b1-static-buffer-sizing-guidelines)).
+##### Coinbase Weight Budget Invariant
+The server calculates and transmits `MiningJob.coinbaseWeightBudget`: the remaining BIP 141 Weight Units (WU) available for miner-supplied coinbase additions (the 4-byte `workerNonce`, `graffiti`, and optional `minerVouts`), computed as the node template's remaining reserved weight minus the base coinbase weight already consumed by the server:
+`coinbaseWeightBudget = blockReservedWeight - Weight(BaseCoinbaseTx)`
+where `blockReservedWeight` is the total weight allocated for the coinbase transaction in the node's block template.
+
+For any candidate coinbase transaction constructed by the downstream miner, additions MUST satisfy:
+`(4 + len(graffiti) + len(minerVouts)) × 4 ≤ coinbaseWeightBudget`
+This is the budgeted allowance for those specific miner blobs given a fixed base coinbase, not a full BIP 141 weight recompute on device. Clients MUST verify this invariant before hashing. If candidate additions exceed `coinbaseWeightBudget`, the client MUST reject the job rather than altering or dropping payout outputs or graffiti. If a submitted share exceeds `coinbaseWeightBudget`, the server MUST reject the share with `ShareStatus.rejected` (`reason = "coinbase-weight-exceeded"`).
+
+##### Vout Serialization and Ordering (`minerVouts`, `templateVouts`)
+`MiningJob.templateVouts` (mandatory server-provided outputs such as the BIP 141 SegWit commitment, pool fees, and server payouts) and `SubmitShare.minerVouts` (miner-constructed outputs paying custom payout addresses from `unallocatedSats`) are serialized as contiguous byte buffers of standard Bitcoin `TxOut` structures concatenated back-to-back without witness data:
+`TxOut = [8 bytes: nValue (UInt64 LE)] || [CompactSize: scriptPubKey length] || [scriptPubKey bytes]`
+The number of serialized outputs is given by `MiningJob.templateVoutCount` and `SubmitShare.minerVoutCount`. When assembling the coinbase transaction ([Section 3.1](#31-candidate-legacy-coinbase-miner-hashing-merkle-root-derivation)), `minerVouts` MUST precede `templateVouts` (`totalVoutCount = minerVoutCount + templateVoutCount`).
+
+##### Mandatory Field Invariants
+Mandatory consensus fields (`scriptSigHead`, `templateVouts`, `prevHash`, `target`) MUST NOT be null or empty. `merklePath` MAY be null or empty only for coinbase-only blocks where `txCount == 1`. (Fixed-width requirements for `prevHash` and `target` are defined in [Section 1.1](#11-normative-byte-order-and-cryptographic-encodings)).
+
+##### Search-Space Partitioning (LEB4 Overview)
+Stratum Local partitions the 32-bit `workerNonce` search space across workers using **Self-Describing 1-Based Nibble-LEB4 (`LEB4`)** prefixes (detailed in [Section 4.2](#42-leb4-partitioning-jobprefix--multi-hop-composition)). Rather than mutating coinbase outputs or recomputing Merkle roots per worker, disjoint search spaces are assigned via nibble (4-bit) prefixes allocated in the most-significant bits of the 4-byte `workerNonce`:
+* **Single-Hop Prefix (`workerPrefix`):** Upon registration, the server assigns each connected worker a single-hop LEB4 prefix in `RegisterResponse.workerPrefix` (occupying 4 to 16 bits). Senders MUST ensure and receivers MUST verify that this prefix is a valid single-hop encoding using the `leb4_is_valid_hop` predicate ([Section 4.2](#42-leb4-partitioning-jobprefix--multi-hop-composition)).
+* **Nonce Budget:** The remaining least-significant bits form the worker's local rollable nonce space: `nonceBudget = 32 - bits(workerPrefix)`.
+* **Multi-Hop Composition (`jobPrefix`):** Intermediate proxies and splitters concatenate upstream paths with downstream worker prefixes via `Combine(jobPrefix, workerPrefix)` without mutating candidate template bodies.
+
+##### Maximum Message and Frame Size Bound
+Every serialized `StratumMessage` envelope and transport frame MUST NOT exceed **16 KiB** (16,384 bytes; `MAX_FRAME_SIZE`). Implementations reading length-prefixed streams (Direct Framed TCP and Unix IPC) MUST reject frames and close the connection if the 4-byte length prefix `L` exceeds 16 KiB, preventing buffer allocation exhaustion before deserialization. This single bound ensures constrained microcontrollers can statically allocate receive buffers with an absolute worst-case ceiling (see [Appendix B.1](#b1-static-buffer-sizing-guidelines)).
 
 ---
 
@@ -262,19 +272,23 @@ Miner (Client)                Mining Daemon (Server)           Bitcoin Core (Nod
 ```
 
 #### 2.1 Registration Handshake
-1. Upon connecting, the client MUST transmit `RegisterRequest` with device metadata (`userIdentity`, `userAgent`, `nominalHashRate`). Physical mining devices SHOULD transmit their hardware `nominalHashRate > 0` (in Hashes/sec, H/s) as an initial difficulty hint; proxies and aggregators with dynamic downstream fleets SHOULD set `nominalHashRate = 0`.
-2. The server responds with `RegisterResponse`:
+1. **Client Registration Request:** Upon connecting, the client MUST transmit `RegisterRequest` with device metadata (`userIdentity`, `userAgent`, `nominalHashRate`). Physical mining devices SHOULD transmit their hardware `nominalHashRate > 0` (in Hashes/sec, H/s) as an initial difficulty hint; proxies and aggregators with dynamic downstream fleets SHOULD set `nominalHashRate = 0`.
+2. **Server Registration Response:** The server responds with `RegisterResponse`:
    * `status`: `RegisterStatus` code:
      - `accepted`: Handshake accepted; session active and partition assigned.
      - `unauthorized`: Authentication failed; the miner SHOULD NOT retry with the same credentials.
      - `rejected`: Generic or policy rejection; the miner inspects `rejectReason` and MUST disconnect or back off before reconnecting.
    * `serverAgent`: Server software/version banner (e.g. `"stratum-locald/0.1.0"`).
    * `rejectReason`: Diagnostic explanation if `status != accepted` (empty on `accepted`).
-   * `workerPrefix`: When `status == accepted`, establishes the worker's session-local LEB4 single-hop partition prefix ([Section 4.2](#42-leb4-partitioning-jobprefix--multi-hop-composition)). Rollable budget is derived: `nonceBudget = 32 - bits(workerPrefix)`. Clients MUST reject the session if `workerPrefix` fails `leb4_is_valid_hop`.
+   * `workerPrefix`: When `status == accepted`, establishes the worker's session-local LEB4 single-hop partition prefix ([Section 4.2](#42-leb4-partitioning-jobprefix--multi-hop-composition)). Rollable budget is derived: `nonceBudget = 32 - bits(workerPrefix)`. Clients MUST reject the session if `workerPrefix` fails `leb4_is_valid_hop`. When `status != accepted`, clients MUST NOT read or assume validity of `workerPrefix`.
    * `networkMagic`: 4-byte Bitcoin P2P message start in consensus wire order (e.g., `0xD9B4BEF9` for mainnet, `0x283F161C` for testnet4, `0x40CF030A` for signet, `0xDAB5BFFA` for regtest). Clients MUST verify that `networkMagic` matches their configured chain.
 3. **Initial Target & Job Dispatch:** Immediately following an `accepted` `RegisterResponse`, the server MUST transmit an initial `SetTarget` message (derived from `nominalHashRate` to target standard 10–20 second share intervals when `nominalHashRate > 0`, or set to the server's configured starting target, defaulting to standard Difficulty 1.0 / `diff1`, clamped to the active network target if network difficulty < 1.0 when `nominalHashRate == 0`), followed by the active cached `MiningJob` (if available) as separate length-prefixed frames so the client can begin hashing immediately without waiting for the next node template update. Clients MUST wait until both `SetTarget` and `MiningJob` have been received before beginning hashing.
-4. **Registration Lifecycle:** The client MUST transmit `RegisterRequest` exactly once per transport connection immediately after establishing the link. Clients MUST NOT transmit `RegisterRequest` mid-session. If registration fails or the client needs to re-negotiate worker identity, credentials, or target capabilities, it MUST disconnect and establish a new session. (See [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for the canonical data packing of `status`, `workerPrefix`, and `networkMagic`).
-5. **Agent Formatting (BIP 14):** In line with Bitcoin P2P's `subver` convention ([BIP 14](https://github.com/bitcoin/bips/blob/master/bip-0014.mediawiki)), implementations SHOULD format `userAgent` and `serverAgent` strings using standard slash-delimited naming (`Name/Version (Comments)`), e.g., `"ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)"` or `"stratum-locald/0.1.0"`. Receivers MUST NOT reject connections solely due to unstructured or non-conforming agent strings.
+
+##### Registration Lifecycle
+The client MUST transmit `RegisterRequest` exactly once per transport connection immediately after establishing the link. Clients MUST NOT transmit `RegisterRequest` mid-session. If registration fails or the client needs to re-negotiate worker identity, credentials, or target capabilities, it MUST disconnect and establish a new session. (See [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for the canonical data packing of `status`, `workerPrefix`, and `networkMagic`).
+
+##### Agent Formatting (BIP 14)
+In line with Bitcoin P2P's `subver` convention ([BIP 14](https://github.com/bitcoin/bips/blob/master/bip-0014.mediawiki)), implementations SHOULD format `userAgent` and `serverAgent` strings using standard slash-delimited naming (`Name/Version (Comments)`), e.g., `"ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)"` or `"stratum-locald/0.1.0"`. Receivers MUST NOT reject connections solely due to unstructured or non-conforming agent strings.
 
 #### 2.2 Job Distribution
 Servers MUST construct `MiningJob` messages that do not embed per-client state. **Broadcast invariant:** All workers intended to share one multicast/unicast job fan-out MUST receive byte-identical `MiningJob` messages. Path differentiation MUST use `jobPrefix` (and session `workerPrefix`), not per-client job bodies. A proportional splitter (e.g. 60/40 across two upstream pools) emits two job streams (or time-slices jobs across the two upstreams), each carrying its respective upstream's `jobPrefix`.
@@ -308,6 +322,7 @@ Prior to loading work into the hashing engine, the miner establishes its candida
 * **Coinbase Weight Ceiling:** Miner additions MUST satisfy `(4 + len(graffiti) + len(minerVouts)) × 4 ≤ coinbaseWeightBudget`.
 The miner serializes the candidate legacy coinbase transaction, computes its txid, folds it with `merklePath` to derive the Merkle root, and loads the 80-byte block header into the hashing engine.
 
+<a id="23-share-submission"></a>
 #### 2.3 Share Submission & Server Validation
 When the ASIC discovers a header meeting the session difficulty target (`SHA256d(header) ≤ target`):
 1. **Share Submission:** The miner submits `SubmitShare` containing the winning header fields (`nonce`, `ntime`, `version`, `minerVoutCount`) alongside the candidate coinbase components (`workerNonce`, `graffiti`, `minerVouts`) committed in the Merkle root.
@@ -321,10 +336,16 @@ When the ASIC discovers a header meeting the session difficulty target (`SHA256d
    * `status`: `accepted` if valid, `stale` if superseded by chain tip or job expiration, or `rejected` if invalid.
    * `blockFound`: Set to `true` when the share meets the network target (`nbits`) and is submitted to the node (Step 4).
    * `reason`: Diagnostic explanation if `status != accepted`. When `status == accepted`, `reason` MUST be empty (`""`).
-4. **Solution Submission:** When a valid share satisfies the global network target (`SHA256d(header) ≤ nbits`), the server MUST reconstruct the candidate block with the extended witness coinbase ([Section 3.2](#32-extended-witness-coinbase-assembly-server-solution-relay)), submit the solution to the node (e.g., via `submitSolution()`), and return `ShareResponse` with `blockFound = true`.
-5. **Consensus Pre-Validation:** Servers SHOULD validate candidate coinbases against consensus (e.g., via Bitcoin Core `checkBlock(checkPow = false)`) before accepting shares that introduce a new coinbase shape, and MAY cache results so repeated shares with the same coinbase key do not re-enter the node. Wire behavior remains a single `ShareResponse` per `shareId`.
-6. **Pipelining and Shares in Flight:** Clients MAY pipeline share submissions asynchronously without waiting for sequential `ShareResponse` acknowledgments. Servers MUST support at least 16 concurrent unacknowledged shares in flight per session. Clients SHOULD limit unacknowledged shares to 16 to avoid client-side correlation overflow. Servers MUST emit exactly one `ShareResponse` per `SubmitShare` and MUST NOT send multiple acknowledgments for the same `shareId`. Aggregating proxies multiplexing multiple downstream workers over a single upstream connection MUST assign and correlate their own upstream `shareId` (`UInt8`) sequence numbers within this in-flight window rather than forwarding downstream `shareId` values verbatim.
-7. **Unknown or Superseded Jobs:** If a client submits a share referencing an unknown `jobId`, the server MUST reject the share with `ShareStatus.stale` (`reason = "stale-job"`), alongside jobs superseded by a new chain tip `prevHash` (`reason = "stale-prevhash"`).
+4. **Solution Relay:** When a valid share satisfies the global network target (`SHA256d(header) ≤ nbits`), the server MUST reconstruct the candidate block with the extended witness coinbase ([Section 3.2](#32-extended-witness-coinbase-assembly-server-solution-relay)), submit the solution to the node (e.g., via `submitSolution()`), and return `ShareResponse` with `blockFound = true`.
+
+##### Consensus Pre-Validation
+Servers SHOULD validate candidate coinbases against consensus (e.g., via Bitcoin Core `checkBlock(checkPow = false)`) before accepting shares that introduce a new coinbase shape, and MAY cache results so repeated shares with the same coinbase key do not re-enter the node. Wire behavior remains a single `ShareResponse` per `shareId`.
+
+##### Pipelining and In-Flight Shares
+Clients MAY pipeline share submissions asynchronously without waiting for sequential `ShareResponse` acknowledgments. Servers MUST support at least 16 concurrent unacknowledged shares in flight per session. Clients SHOULD limit unacknowledged shares to 16 to avoid client-side correlation overflow. Servers MUST emit exactly one `ShareResponse` per `SubmitShare` and MUST NOT send multiple acknowledgments for the same `shareId`. Aggregating proxies multiplexing multiple downstream workers over a single upstream connection MUST assign and correlate their own upstream `shareId` (`UInt8`) sequence numbers within this in-flight window rather than forwarding downstream `shareId` values verbatim.
+
+##### Unknown or Superseded Jobs
+If a client submits a share referencing an unknown `jobId`, the server MUST reject the share with `ShareStatus.stale` (`reason = "stale-job"`), alongside jobs superseded by a new chain tip `prevHash` (`reason = "stale-prevhash"`).
 
 ##### Normative Reason Strings
 When `status == accepted`, `reason` MUST be empty (`""`). When `status == stale` or `status == rejected`, `reason` conveys a machine-parseable ASCII diagnostic code. Implementations SHOULD adhere to the standard reason strings defined in [Appendix D: Standard Reason Strings](#appendix-d-standard-reason-strings).
