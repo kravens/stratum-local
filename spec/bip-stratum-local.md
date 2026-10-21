@@ -788,27 +788,27 @@ When `status == accepted`, `reason` MUST be empty (`""`). When `status == stale`
 
 | Status | `reason` String | Category | Description |
 | :--- | :--- | :--- | :--- |
-| `stale` | `"stale-prevhash"` | Network Latency | Job was built upon a previous block hash (`prevHash`) superseded by a newer chain tip. |
-| `stale` | `"stale-job"` | Network Latency | Job ID is unknown, evicted, or expired on the server. |
-| `rejected` | `"low-difficulty"` | PoW Verification | Candidate header hash does not satisfy session target (`SHA256d(header) > target`). |
-| `rejected` | `"pow-failure"` | PoW Verification | Candidate header hash fails minimum sanity cutoff difficulty. |
-| `rejected` | `"duplicate"` | Duplicate Detection | Winning header hash has already been submitted and accepted on the active tip. |
-| `rejected` | `"invalid-worker-prefix"` | Search Space | `workerNonce` violates assigned LEB4 prefix (`(workerNonce & ~mask) != effectivePrefix`). |
-| `rejected` | `"graffiti-budget-exceeded"` | Budget Guard | `len(graffiti)` exceeds `MiningJob.graffitiBudget`. |
-| `rejected` | `"scriptsig-too-long"` | Consensus Guard | Candidate coinbase `scriptSig` exceeds maximum consensus length (100 bytes). |
-| `rejected` | `"invalid-version-mask"` | Version Rolling | Version bits modified outside allowed `MiningJob.versionRollingMask`. |
-| `rejected` | `"time-too-old"` | Timestamp Policy | `SubmitShare.ntime < MiningJob.ntime`. |
-| `rejected` | `"time-too-new"` | Timestamp Policy | `SubmitShare.ntime > adjustedTime + 7200` (exceeds 2-hour consensus clock drift limit). |
-| `rejected` | `"unexpected-miner-vouts"` | Vout Structure | `minerVoutCount == 0` but `minerVouts` buffer is non-empty. |
-| `rejected` | `"malformed-payout-output"` | Vout Structure | Serialized `minerVouts` buffer truncated or contains invalid `TxOut` length. |
-| `rejected` | `"malformed-payout-script"` | Vout Structure | CompactSize or `scriptPubKey` encoding in `minerVouts` is invalid. |
-| `rejected` | `"script0-prohibited"` | Consensus Policy | Output `scriptPubKey` has zero length (unspendable/burn). |
-| `rejected` | `"payout-output-size-mismatch"` | Vout Structure | Serialized `minerVouts` byte length does not match parsed `minerVoutCount` outputs. |
-| `rejected` | `"reward-overclaim"` | Reward Guard | Sum of miner output values exceeds `MiningJob.unallocatedSats`. |
-| `rejected` | `"unallocated-funds-prohibited"` | Reward Guard | Miner claimed less than `unallocatedSats` on a server enforcing full payout allocation. |
-| `rejected` | `"coinbase-weight-exceeded"` | Weight Guard | Miner additions exceed `coinbaseWeightBudget` or total coinbase exceeds block reservation. |
-| `rejected` | `"consensus-invalid"` | Node Validation | Candidate block fails consensus pre-validation (`checkBlock(checkPow = false)`). |
-| `rejected` | `"hashrate-exceeds-pool-cap"` | Rate Limiting | Worker hashrate abnormally exceeds configured account ceiling. |
-| `rejected` | `"invalid-session"` | Session Guard | Share received on an unauthenticated or invalid session. |
-| `rejected` | `"upstream-disconnected"` | Proxy Transport | Upstream pool connection lost while forwarding share. |
-| `rejected` | `"upstream-write-failed"` | Proxy Transport | Socket write failure while forwarding share upstream. |
+| `stale` | `"stale-prevhash"` | Job Freshness | Job was built upon a previous block hash (`prevHash`) superseded by a newer chain tip. |
+| `stale` | `"stale-job"` | Job Freshness | Job ID is unknown, evicted, or expired on the server. |
+| `rejected` | `"hashrate-exceeds-pool-cap"` | Session & Search Space | Worker hashrate abnormally exceeds configured account ceiling. |
+| `rejected` | `"invalid-session"` | Session & Search Space | Share received on an unauthenticated or invalid session. |
+| `rejected` | `"invalid-worker-prefix"` | Session & Search Space | `workerNonce` violates assigned LEB4 prefix (`(workerNonce & ~mask) != effectivePrefix`). |
+| `rejected` | `"duplicate"` | Proof-of-Work | Winning header hash has already been submitted and accepted on the active tip. |
+| `rejected` | `"low-difficulty"` | Proof-of-Work | Candidate header hash does not satisfy session target (`SHA256d(header) > target`). |
+| `rejected` | `"pow-failure"` | Proof-of-Work | Candidate header hash fails minimum sanity cutoff difficulty. |
+| `rejected` | `"invalid-version-mask"` | Header Policy | Version bits modified outside allowed `MiningJob.versionRollingMask`. |
+| `rejected` | `"time-too-new"` | Header Policy | `SubmitShare.ntime > adjustedTime + 7200` (exceeds 2-hour consensus clock drift limit). |
+| `rejected` | `"time-too-old"` | Header Policy | `SubmitShare.ntime < MiningJob.ntime`. |
+| `rejected` | `"coinbase-weight-exceeded"` | Coinbase & Budgets | Miner additions exceed `coinbaseWeightBudget` or total coinbase exceeds block reservation. |
+| `rejected` | `"graffiti-budget-exceeded"` | Coinbase & Budgets | `len(graffiti)` exceeds `MiningJob.graffitiBudget`. |
+| `rejected` | `"malformed-payout-output"` | Coinbase & Budgets | Serialized `minerVouts` buffer truncated or contains invalid `TxOut` length. |
+| `rejected` | `"malformed-payout-script"` | Coinbase & Budgets | CompactSize or `scriptPubKey` encoding in `minerVouts` is invalid. |
+| `rejected` | `"payout-output-size-mismatch"` | Coinbase & Budgets | Serialized `minerVouts` byte length does not match parsed `minerVoutCount` outputs. |
+| `rejected` | `"reward-overclaim"` | Coinbase & Budgets | Sum of miner output values exceeds `MiningJob.unallocatedSats`. |
+| `rejected` | `"script0-prohibited"` | Coinbase & Budgets | Output `scriptPubKey` has zero length (unspendable/burn). |
+| `rejected` | `"scriptsig-too-long"` | Coinbase & Budgets | Candidate coinbase `scriptSig` exceeds maximum consensus length (100 bytes). |
+| `rejected` | `"unallocated-funds-prohibited"` | Coinbase & Budgets | Miner claimed less than `unallocatedSats` on a server enforcing full payout allocation. |
+| `rejected` | `"unexpected-miner-vouts"` | Coinbase & Budgets | `minerVoutCount == 0` but `minerVouts` buffer is non-empty. |
+| `rejected` | `"consensus-invalid"` | Consensus & Upstream Relay | Candidate block fails consensus pre-validation (`checkBlock(checkPow = false)`). |
+| `rejected` | `"upstream-disconnected"` | Consensus & Upstream Relay | Upstream pool connection lost while forwarding share. |
+| `rejected` | `"upstream-write-failed"` | Consensus & Upstream Relay | Socket write failure while forwarding share upstream. |
