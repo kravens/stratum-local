@@ -172,7 +172,7 @@ void test_register_and_share_cycle() {
         resp.setJobId(1042);
         resp.setStatus(stratum::capnp::ShareStatus::ACCEPTED);
         resp.setBlockFound(true);
-        resp.setReason("valid");
+        resp.setReason("");
 
         auto words = capnp::messageToFlatArray(msg);
         ::capnp::FlatArrayMessageReader reader(words);
@@ -183,7 +183,7 @@ void test_register_and_share_cycle() {
         assert(sr.getJobId() == 1042);
         assert(sr.getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
         assert(sr.getBlockFound() == true);
-        assert(sr.getReason() == "valid");
+        assert(sr.getReason() == "");
     }
 
     std::cout << "  -> Registration and Share cycle roundtrip serialization passed!" << std::endl;

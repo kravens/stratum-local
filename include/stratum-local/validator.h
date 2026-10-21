@@ -19,7 +19,7 @@ namespace stratum_local {
 
 struct ValidatedShare {
     stratum::capnp::ShareStatus status{stratum::capnp::ShareStatus::ACCEPTED};
-    std::string reason{"valid"};
+    std::string reason{""};
     std::string detail;
     MiningJobData job;
     std::array<uint8_t, 80> header{};

@@ -448,13 +448,13 @@ kj::Promise<void> StratumServer::handleSubmitShare(
         vardiff = m_vardiff;
     }
 
-    ShareResult result{stratum::capnp::ShareStatus::ACCEPTED, "valid", false, std::nullopt};
+    ShareResult result{stratum::capnp::ShareStatus::ACCEPTED, "", false, std::nullopt};
     std::optional<std::array<uint8_t, 32>> validated_net_target;
 
     if (validator && validator->isEnabled()) {
         if (!session) {
             SL_LOG_WARN("[SHARE REJECT] #" << static_cast<unsigned int>(share.getShareId()) << " invalid session");
-            result = {stratum::capnp::ShareStatus::OTHER_ERROR, "invalid-session", false, std::nullopt};
+            result = {stratum::capnp::ShareStatus::REJECTED, "invalid-session", false, std::nullopt};
             validator->recordRejectedShare();
         } else {
             auto val = validator->validateShare(
@@ -528,7 +528,7 @@ kj::Promise<void> StratumServer::handleSubmitShare(
 }
 
 void StratumServer::setCurrentJob(std::vector<uint8_t> job_bytes) {
-    if (job_bytes.size() > MAX_MINING_JOB_SIZE) {
+    if (job_bytes.size() > MAX_FRAME_SIZE) {
         SL_LOG_ERROR("Refusing to set MiningJob: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
         return;
     }
@@ -542,7 +542,7 @@ std::vector<uint8_t> StratumServer::getCurrentJob() const {
 }
 
 void StratumServer::queueBroadcast(std::vector<uint8_t> job_bytes) {
-    if (job_bytes.size() > MAX_MINING_JOB_SIZE) {
+    if (job_bytes.size() > MAX_FRAME_SIZE) {
         SL_LOG_ERROR("Refusing to broadcast MiningJob: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
         return;
     }

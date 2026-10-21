@@ -214,7 +214,7 @@ void HashrateSplitter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessage
     auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
 
     if (msg.isMiningJob()) {
-        if (raw_bytes.size() > MAX_MINING_JOB_SIZE) {
+        if (raw_bytes.size() > MAX_FRAME_SIZE) {
             SL_LOG_ERROR("[SPLITTER] Refusing to forward MiningJob: payload exceeds 16 KiB ceiling (" << raw_bytes.size() << " bytes)");
             return;
         }
@@ -414,7 +414,7 @@ kj::Promise<StratumTcpServer::ShareResult> HashrateSplitter::handleDownstreamSha
             u_idx = it->second.upstream_idx;
         } else {
             StratumTcpServer::ShareResult res;
-            res.status = stratum::capnp::ShareStatus::STALE_SHARE;
+            res.status = stratum::capnp::ShareStatus::STALE;
             res.reason = "unknown-session-route";
             return kj::Promise<StratumTcpServer::ShareResult>(res);
         }
@@ -422,7 +422,7 @@ kj::Promise<StratumTcpServer::ShareResult> HashrateSplitter::handleDownstreamSha
 
     if (u_idx >= m_upstreams.size() || !m_upstreams[u_idx]->connected || m_upstreams[u_idx]->stream.get() == nullptr) {
         StratumTcpServer::ShareResult res;
-        res.status = stratum::capnp::ShareStatus::STALE_SHARE;
+        res.status = stratum::capnp::ShareStatus::STALE;
         res.reason = "upstream-disconnected";
         return kj::Promise<StratumTcpServer::ShareResult>(res);
     }
@@ -465,7 +465,7 @@ kj::Promise<StratumTcpServer::ShareResult> HashrateSplitter::handleDownstreamSha
         if (it != m_pending_shares.end()) {
             if (it->second.fulfiller.get() != nullptr) {
                 StratumTcpServer::ShareResult res;
-                res.status = stratum::capnp::ShareStatus::OTHER_ERROR;
+                res.status = stratum::capnp::ShareStatus::REJECTED;
                 res.reason = "upstream-write-failed";
                 it->second.fulfiller->fulfill(std::move(res));
             }

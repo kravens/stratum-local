@@ -294,7 +294,7 @@ int main(int argc, char* argv[]) {
                 if (!cached_entry.valid || cached_entry.status == stratum_local::ScriptValidationStatus::INVALID) {
                     stratum_local::StratumValidator::logShareReject(
                         share.getShareId(), user_identity, "consensus-invalid", cached_entry.reason);
-                    return {stratum::capnp::ShareStatus::INVALID_COINBASE, "consensus-invalid", false, std::nullopt};
+                    return {stratum::capnp::ShareStatus::REJECTED, "consensus-invalid", false, std::nullopt};
                 }
             } else if (in_flight_keys.find(val_key_hex) == in_flight_keys.end()) {
                 constexpr size_t MAX_PENDING_VALIDATIONS = 64;
@@ -359,7 +359,7 @@ int main(int argc, char* argv[]) {
                         << " share_diff=" << stratum_local::format_difficulty(val.share_diff)
                         << stats_str
                         << " [MEETS NETWORK TARGET: QUEUED FOR RELAY]");
-            return {stratum::capnp::ShareStatus::ACCEPTED, "block-accepted", true, new_target_opt};
+            return {stratum::capnp::ShareStatus::ACCEPTED, "", true, new_target_opt};
         }
 
         SL_LOG_DEBUG("[SHARE ACCEPTED] #" << static_cast<unsigned int>(share.getShareId())
@@ -370,7 +370,7 @@ int main(int argc, char* argv[]) {
                      << " share_diff=" << stratum_local::format_difficulty(val.share_diff)
                      << stats_str);
 
-        return {stratum::capnp::ShareStatus::ACCEPTED, "valid", false, new_target_opt};
+        return {stratum::capnp::ShareStatus::ACCEPTED, "", false, new_target_opt};
     };
 
     uint32_t num_workers = config.workers;
@@ -598,7 +598,7 @@ int main(int argc, char* argv[]) {
         };
 
         auto broadcast_job = [&](const std::vector<uint8_t>& job_bytes) {
-            if (job_bytes.size() > 16384) {
+            if (job_bytes.size() > stratum_local::MAX_FRAME_SIZE) {
                 SL_LOG_ERROR("[BROADCAST ERROR] Refusing to broadcast MiningJob: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
                 return;
             }

@@ -112,7 +112,7 @@ void test_splitter_tag_routing_e2e() {
         assert(share.getJobId() == 100);
         stratum_local::StratumTcpServer::ShareResult res;
         res.status = stratum::capnp::ShareStatus::ACCEPTED;
-        res.reason = "solo-share-accepted";
+        res.reason = "";
         return kj::Promise<stratum_local::StratumTcpServer::ShareResult>(res);
     });
     auto solo_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", solo_port).wait(waitScope);
@@ -130,7 +130,7 @@ void test_splitter_tag_routing_e2e() {
         assert(share.getJobId() == 200);
         stratum_local::StratumTcpServer::ShareResult res;
         res.status = stratum::capnp::ShareStatus::ACCEPTED;
-        res.reason = "ocean-share-accepted";
+        res.reason = "";
         return kj::Promise<stratum_local::StratumTcpServer::ShareResult>(res);
     });
     auto ocean_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", ocean_port).wait(waitScope);

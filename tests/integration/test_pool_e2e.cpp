@@ -140,7 +140,7 @@ void test_pool_pplns_onchain_payouts_e2e() {
             upstream_received_vout_count = up_share.getMinerVoutCount();
             upstream_received_worker_nonce = up_share.getWorkerNonce();
         }
-        return {stratum::capnp::ShareStatus::ACCEPTED, "valid", true, std::nullopt};
+        return {stratum::capnp::ShareStatus::ACCEPTED, "", true, std::nullopt};
     });
     auto node_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", node_port).wait(waitScope);
     auto node_rx = node_addr->listen();

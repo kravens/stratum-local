@@ -274,7 +274,7 @@ void FailoverArbiter::broadcastJob(size_t idx, const UpstreamState::CachedJob& j
 
     auto words = capnp::messageToFlatArray(out_msg);
     auto bytes = words.asBytes();
-    if (bytes.size() > MAX_MINING_JOB_SIZE) {
+    if (bytes.size() > MAX_FRAME_SIZE) {
         SL_LOG_ERROR("[FAILOVER] Refusing to broadcast MiningJob: payload exceeds 16 KiB ceiling (" << bytes.size() << " bytes)");
         return;
     }
@@ -443,7 +443,7 @@ kj::Promise<StratumTcpServer::ShareResult> FailoverArbiter::handleDownstreamShar
 
     if (!found) {
         StratumTcpServer::ShareResult res;
-        res.status = stratum::capnp::ShareStatus::STALE_SHARE;
+        res.status = stratum::capnp::ShareStatus::STALE;
         res.reason = "unknown-virtual-job-id";
         return kj::Promise<StratumTcpServer::ShareResult>(res);
     }
@@ -451,7 +451,7 @@ kj::Promise<StratumTcpServer::ShareResult> FailoverArbiter::handleDownstreamShar
     size_t u_idx = map.upstream_idx;
     if (u_idx >= m_upstreams.size() || !m_upstreams[u_idx]->connected || m_upstreams[u_idx]->stream.get() == nullptr) {
         StratumTcpServer::ShareResult res;
-        res.status = stratum::capnp::ShareStatus::STALE_SHARE;
+        res.status = stratum::capnp::ShareStatus::STALE;
         res.reason = "upstream-disconnected";
         return kj::Promise<StratumTcpServer::ShareResult>(res);
     }
@@ -496,7 +496,7 @@ kj::Promise<StratumTcpServer::ShareResult> FailoverArbiter::handleDownstreamShar
         if (it != m_pending_shares.end()) {
             if (it->second.fulfiller.get() != nullptr) {
                 StratumTcpServer::ShareResult res;
-                res.status = stratum::capnp::ShareStatus::OTHER_ERROR;
+                res.status = stratum::capnp::ShareStatus::REJECTED;
                 res.reason = "upstream-write-failed";
                 it->second.fulfiller->fulfill(std::move(res));
             }

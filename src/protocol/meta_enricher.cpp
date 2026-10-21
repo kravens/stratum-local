@@ -317,26 +317,11 @@ std::string MetaEnricher::enrichShareResponseJson(const stratum::capnp::ShareRes
         case stratum::capnp::ShareStatus::ACCEPTED:
             desc = "Share accepted";
             break;
-        case stratum::capnp::ShareStatus::LOW_DIFFICULTY:
-            desc = "Low difficulty";
-            break;
-        case stratum::capnp::ShareStatus::DUPLICATE_SHARE:
-            desc = "Duplicate share";
-            break;
-        case stratum::capnp::ShareStatus::STALE_SHARE:
+        case stratum::capnp::ShareStatus::STALE:
             desc = "Stale share";
             break;
-        case stratum::capnp::ShareStatus::INVALID_COINBASE:
-            desc = "Invalid coinbase transaction";
-            break;
-        case stratum::capnp::ShareStatus::INVALID_VERSION:
-            desc = "Invalid version roll";
-            break;
-        case stratum::capnp::ShareStatus::INVALID_TIME:
-            desc = "Invalid timestamp";
-            break;
-        case stratum::capnp::ShareStatus::OTHER_ERROR:
-            desc = "Other error";
+        case stratum::capnp::ShareStatus::REJECTED:
+            desc = "Share rejected";
             break;
     }
 

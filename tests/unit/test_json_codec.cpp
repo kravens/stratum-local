@@ -57,7 +57,7 @@ void test_share_response_json_roundtrip() {
     resp.setShareId(84);
     resp.setJobId(101);
     resp.setStatus(stratum::capnp::ShareStatus::ACCEPTED);
-    resp.setReason("valid");
+    resp.setReason("");
     resp.setBlockFound(false);
 
     kj::String json = transcoder.encodeMessage(root.asReader());
@@ -65,7 +65,7 @@ void test_share_response_json_roundtrip() {
     assert(s.find("\"shareId\":84") != std::string::npos);
     assert(s.find("\"jobId\":101") != std::string::npos);
     assert(s.find("\"status\":\"accepted\"") != std::string::npos);
-    assert(s.find("\"reason\":\"valid\"") != std::string::npos);
+    assert(s.find("\"reason\":\"\"") != std::string::npos);
     assert(s.find("\"blockFound\":false") != std::string::npos);
 
     capnp::MallocMessageBuilder decoded_builder;
@@ -77,6 +77,7 @@ void test_share_response_json_roundtrip() {
     assert(decoded_root.getShareResponse().getJobId() == 101);
     assert(decoded_root.getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
     assert(decoded_root.getShareResponse().getBlockFound() == false);
+    assert(decoded_root.getShareResponse().getReason() == "");
 
     std::cout << "[PASS] test_share_response_json_roundtrip" << std::endl;
 }

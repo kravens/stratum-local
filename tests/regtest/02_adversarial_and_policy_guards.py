@@ -4,13 +4,13 @@ Test 02: Adversarial Security & Policy Guards (Stratum Local)
 ============================================================
 Tests protocol defenses, consensus pre-validation, and policy boundaries:
   1. Concurrent Miners & Non-Overlapping Extranonce Prefix Allocation.
-  2. ScriptSig Length Ceiling Guard (> 100 bytes -> INVALID_COINBASE).
-  3. BIP 320 Version Mask Violation Guard (Disallowed bits -> INVALID_VERSION).
-  4. nTime Rollback & Future Drift Guards (INVALID_TIME).
-  5. Script {0} Prohibition Guard (Empty scriptPubKey -> INVALID_COINBASE).
-  6. Reward Overclaim Guard (payoutOutputs > unallocatedRewardSats -> INVALID_COINBASE).
-  7. Baseline PoW Difficulty Guard (hash > target -> LOW_DIFFICULTY).
-  8. Stale Job Invalidation (Expired/unknown jobId -> STALE_SHARE).
+  2. ScriptSig Length Ceiling Guard (> 100 bytes -> REJECTED / scriptsig-too-long).
+  3. BIP 320 Version Mask Violation Guard (Disallowed bits -> REJECTED / invalid-version-mask).
+  4. nTime Rollback & Future Drift Guards (REJECTED / time-too-old, time-too-new).
+  5. Script {0} Prohibition Guard (Empty scriptPubKey -> REJECTED / script0-prohibited).
+  6. Reward Overclaim Guard (payoutOutputs > unallocatedRewardSats -> REJECTED / reward-overclaim).
+  7. Baseline PoW Difficulty Guard (hash > target -> REJECTED / low-difficulty).
+  8. Stale Job Invalidation (Expired/unknown jobId -> STALE / stale-job).
   9. BIP 320 Overt AsicBoost Valid Solution Relay (On-chain block verification).
  10. Autonomous Miner Custom Payout Output Verification (Subsidy mined on-chain).
 """
@@ -38,13 +38,8 @@ from framework.tcp_client import (
 
 # Stratum Local ShareStatus Enums (proto/stratum.capnp)
 SHARE_STATUS_ACCEPTED = 0
-SHARE_STATUS_STALE_SHARE = 1
-SHARE_STATUS_DUPLICATE_SHARE = 2
-SHARE_STATUS_LOW_DIFFICULTY = 3
-SHARE_STATUS_INVALID_COINBASE = 4
-SHARE_STATUS_INVALID_VERSION = 5
-SHARE_STATUS_INVALID_TIME = 6
-SHARE_STATUS_OTHER_ERROR = 7
+SHARE_STATUS_STALE = 1
+SHARE_STATUS_REJECTED = 2
 
 def run_test():
     node = RegtestNode()
@@ -97,8 +92,9 @@ def run_test():
             version=job1["version"],
             graffiti=oversized_graffiti
         )
-        assert ack_ss["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE (4), got {ack_ss['status']}"
-        log_pass("Verified policy guard: Oversized graffiti/scriptSig rejected with INVALID_COINBASE!")
+        assert ack_ss["status"] == SHARE_STATUS_REJECTED, f"Expected REJECTED (2), got {ack_ss['status']}"
+        assert ack_ss["reason"] == "scriptsig-too-long"
+        log_pass("Verified policy guard: Oversized graffiti/scriptSig rejected with REJECTED (scriptsig-too-long)!")
 
         # Step 4: Adversarial Test 2 - BIP 320 Version Mask Violation
         log_step(5, "Adversarial Test 2: BIP 320 Version Mask Violation Guard")
@@ -110,8 +106,9 @@ def run_test():
             ntime=job1["minNtime"],
             version=illegal_version,
         )
-        assert ack_ver["status"] == SHARE_STATUS_INVALID_VERSION, f"Expected INVALID_VERSION (5), got {ack_ver['status']}"
-        log_pass("Verified policy guard: Version roll exceeding mask rejected with INVALID_VERSION!")
+        assert ack_ver["status"] == SHARE_STATUS_REJECTED, f"Expected REJECTED (2), got {ack_ver['status']}"
+        assert ack_ver["reason"] == "invalid-version-mask"
+        log_pass("Verified policy guard: Version roll exceeding mask rejected with REJECTED (invalid-version-mask)!")
 
         # Step 5: Adversarial Test 3 - nTime Bounds Guards (Past & Future)
         log_step(6, "Adversarial Test 3: nTime Bounds Guards (Past & Future Drift)")
@@ -123,8 +120,9 @@ def run_test():
             ntime=old_time,
             version=job1["version"],
         )
-        assert ack_old["status"] == SHARE_STATUS_INVALID_TIME, f"Expected INVALID_TIME (6), got {ack_old['status']}"
-        log_pass("Verified policy guard: Timestamp older than minNtime rejected with INVALID_TIME!")
+        assert ack_old["status"] == SHARE_STATUS_REJECTED, f"Expected REJECTED (2), got {ack_old['status']}"
+        assert ack_old["reason"] == "time-too-old"
+        log_pass("Verified policy guard: Timestamp older than minNtime rejected with REJECTED (time-too-old)!")
 
         future_time = int(time.time()) + 8000  # > 7200s forward drift
         ack_future = miner_a.submit_share(
@@ -134,8 +132,9 @@ def run_test():
             ntime=future_time,
             version=job1["version"],
         )
-        assert ack_future["status"] == SHARE_STATUS_INVALID_TIME, f"Expected INVALID_TIME (6), got {ack_future['status']}"
-        log_pass("Verified policy guard: Timestamp exceeding 7200s future skew rejected with INVALID_TIME!")
+        assert ack_future["status"] == SHARE_STATUS_REJECTED, f"Expected REJECTED (2), got {ack_future['status']}"
+        assert ack_future["reason"] == "time-too-new"
+        log_pass("Verified policy guard: Timestamp exceeding 7200s future skew rejected with REJECTED (time-too-new)!")
 
         # Step 6: Adversarial Test 4 - Script {0} Prohibition Guard
         log_step(7, "Adversarial Test 4: Script {0} Prohibition Guard (Empty scriptPubKey)")
@@ -150,8 +149,9 @@ def run_test():
             version=job1["version"],
             payout_outputs=[bytes(empty_spk_out)]
         )
-        assert ack_s0["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE (4), got {ack_s0['status']}"
-        log_pass("Verified policy guard: Empty scriptPubKey rejected with INVALID_COINBASE!")
+        assert ack_s0["status"] == SHARE_STATUS_REJECTED, f"Expected REJECTED (2), got {ack_s0['status']}"
+        assert ack_s0["reason"] == "script0-prohibited"
+        log_pass("Verified policy guard: Empty scriptPubKey rejected with REJECTED (script0-prohibited)!")
 
         # Step 7: Adversarial Test 5 - Reward Overclaim Guard
         log_step(8, "Adversarial Test 5: Reward Overclaim Guard")
@@ -169,8 +169,9 @@ def run_test():
             version=job1["version"],
             payout_outputs=[bytes(overclaim_out)]
         )
-        assert ack_over["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE (4), got {ack_over['status']}"
-        log_pass("Verified policy guard: Payout exceeding unallocatedSats rejected with INVALID_COINBASE!")
+        assert ack_over["status"] == SHARE_STATUS_REJECTED, f"Expected REJECTED (2), got {ack_over['status']}"
+        assert ack_over["reason"] == "reward-overclaim"
+        log_pass("Verified policy guard: Payout exceeding unallocatedSats rejected with REJECTED (reward-overclaim)!")
 
         # Step 7b: Adversarial Test 5b - Default Unallocated Funds Guard (underclaim prohibited by default)
         log_step(8, "Adversarial Test 5b: Default Unallocated Funds Guard")
@@ -183,7 +184,7 @@ def run_test():
             version=job1["version"],
             payout_outputs=[] # 0 sats claimed out of 50 BTC!
         )
-        assert ack_unalloc["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE (4), got {ack_unalloc['status']}"
+        assert ack_unalloc["status"] == SHARE_STATUS_REJECTED, f"Expected REJECTED (2), got {ack_unalloc['status']}"
         assert "unallocated-funds-prohibited" in ack_unalloc["reason"], f"Expected unallocated-funds-prohibited, got: {ack_unalloc['reason']}"
         log_pass("Verified default guard: Share leaving unallocated funds rejected with unallocated-funds-prohibited!")
 
@@ -202,7 +203,7 @@ def run_test():
             version=job1["version"],
             payout_outputs=[bytes(underclaim_out)]
         )
-        assert ack_under["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE (4), got {ack_under['status']}"
+        assert ack_under["status"] == SHARE_STATUS_REJECTED, f"Expected REJECTED (2), got {ack_under['status']}"
         assert "unallocated-funds-prohibited" in ack_under["reason"], f"Expected unallocated-funds-prohibited, got: {ack_under['reason']}"
         log_pass("Verified default guard: Partial reward underclaim rejected with unallocated-funds-prohibited!")
 
@@ -244,8 +245,9 @@ def run_test():
             version=job1["version"],
             local_counter=1
         )
-        assert ack_diff["status"] == SHARE_STATUS_LOW_DIFFICULTY, f"Expected LOW_DIFFICULTY (3), got {ack_diff['status']}"
-        log_pass("Verified policy guard: Sub-target share rejected with LOW_DIFFICULTY!")
+        assert ack_diff["status"] == SHARE_STATUS_REJECTED, f"Expected REJECTED (2), got {ack_diff['status']}"
+        assert ack_diff["reason"] in ("low-difficulty", "pow-failure")
+        log_pass("Verified policy guard: Sub-target share rejected with REJECTED (low-difficulty)!")
 
         # Step 9: Adversarial Test 7 - Stale Job Invalidation
         log_step(10, "Adversarial Test 7: Stale Job Invalidation Guard")
@@ -256,8 +258,9 @@ def run_test():
             ntime=job1["minNtime"],
             version=job1["version"],
         )
-        assert ack_stale["status"] == SHARE_STATUS_STALE_SHARE, f"Expected STALE_SHARE (1), got {ack_stale['status']}"
-        log_pass("Verified policy guard: Submission against expired/unknown job rejected with STALE_SHARE!")
+        assert ack_stale["status"] == SHARE_STATUS_STALE, f"Expected STALE (1), got {ack_stale['status']}"
+        assert ack_stale["reason"] in ("stale-job", "stale-prevhash")
+        log_pass("Verified policy guard: Submission against expired/unknown job rejected with STALE!")
 
         # Step 10: Positive Test - Legitimate BIP 320 Version Roll & Mining Block On-Chain
         log_step(11, "Positive Test 1: BIP 320 Overt AsicBoost Version Roll Accepted On-Chain")
@@ -282,6 +285,7 @@ def run_test():
             local_counter=2
         )
         assert ack_win["status"] == SHARE_STATUS_ACCEPTED, f"Expected ACCEPTED (0), got {ack_win['status']}"
+        assert ack_win["reason"] == "", f"Expected empty reason string on accepted, got {ack_win['reason']}"
         assert ack_win["blockFound"] is True, f"Expected blockFound=True, got {ack_win['blockFound']}"
         log_pass("Companion daemon accepted winning share and relayed solution to Bitcoin Core!")
 
@@ -332,6 +336,7 @@ def run_test():
             payout_outputs=payout_outputs
         )
         assert ack_auto["status"] == SHARE_STATUS_ACCEPTED, f"Expected ACCEPTED (0), got {ack_auto['status']}"
+        assert ack_auto["reason"] == "", f"Expected empty reason string on accepted, got {ack_auto['reason']}"
         assert ack_auto["blockFound"] is True, f"Expected blockFound=True, got {ack_auto['blockFound']}"
         log_pass("Companion daemon pre-validated custom coinbase via checkBlock and relayed winning solution!")
 
@@ -377,6 +382,7 @@ def run_test():
                 payout_outputs=[]
             )
             assert ack_opt["status"] == SHARE_STATUS_ACCEPTED, f"Expected ACCEPTED (0) with --allow-unallocated-funds, got {ack_opt['status']} ({ack_opt['reason']})"
+            assert ack_opt["reason"] == "", f"Expected empty reason string on accepted, got {ack_opt['reason']}"
             log_pass("Verified flag override: --allow-unallocated-funds permits shares with unallocated funds!")
         finally:
             daemon_opt.stop()
@@ -404,7 +410,7 @@ def run_test():
             assert head.endswith(graffiti_bytes), f"scriptSigHead {head} does not end with graffiti {graffiti_bytes}"
             log_pass(f"Verified server appended graffiti ({len(graffiti_bytes)} bytes) into scriptSigHead: {head.hex()} (graffitiBudget={budget})")
 
-            # 14a. Adversarial: exceed graffitiBudget by 1 byte -> INVALID_COINBASE
+            # 14a. Adversarial: exceed graffitiBudget by 1 byte -> REJECTED (graffiti-budget-exceeded)
             over_graffiti = b"\xee" * (budget + 1)
             ack_over = miner_graf.submit_share(
                 share_id=1,
@@ -415,8 +421,9 @@ def run_test():
                 graffiti=over_graffiti,
                 payout_outputs=[build_p2wpkh_payout(job_graf["unallocatedSats"])]
             )
-            assert ack_over["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE for budget+1, got {ack_over}"
-            log_pass(f"Verified guard: Submitting {len(over_graffiti)} bytes (graffitiBudget + 1) rejected with INVALID_COINBASE!")
+            assert ack_over["status"] == SHARE_STATUS_REJECTED, f"Expected REJECTED for budget+1, got {ack_over}"
+            assert ack_over["reason"] == "graffiti-budget-exceeded"
+            log_pass(f"Verified guard: Submitting {len(over_graffiti)} bytes (graffitiBudget + 1) rejected with REJECTED (graffiti-budget-exceeded)!")
 
             # 14b. Exact boundary: exactly budget bytes -> ACCEPTED (total scriptSig <= 100 bytes)
             exact_graffiti = b"\xdd" * budget
@@ -439,6 +446,7 @@ def run_test():
                 payout_outputs=[build_p2wpkh_payout(job_graf["unallocatedSats"])]
             )
             assert ack_exact["status"] == SHARE_STATUS_ACCEPTED, f"Expected ACCEPTED at exact boundary, got {ack_exact}"
+            assert ack_exact["reason"] == "", f"Expected empty reason string on accepted, got {ack_exact['reason']}"
             assert ack_exact["blockFound"] is True
             log_pass(f"Verified boundary: Submitting {len(exact_graffiti)} bytes (exact graffitiBudget) ACCEPTED!")
 

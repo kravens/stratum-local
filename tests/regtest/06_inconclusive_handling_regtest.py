@@ -8,7 +8,7 @@ Verifies Bitcoin Core IPC consensus handling & non-blocking ACK behavior:
   2. Solution Relay & Tip Advancement: Solutions in the active solution queue
      are relayed to Bitcoin Core and mined on-chain.
   3. Definitive Consensus Error Caching: Deterministic invalid coinbases (e.g. overclaim)
-     are cached as INVALID and immediately rejected with INVALID_COINBASE.
+     are cached as INVALID and immediately rejected with status = rejected ("reward-overclaim").
   4. Subsequent shares for valid templates are accepted without cache poisoning.
 """
 
@@ -29,7 +29,7 @@ from framework.tcp_client import (
 )
 
 SHARE_STATUS_ACCEPTED = 0
-SHARE_STATUS_INVALID_COINBASE = 4
+SHARE_STATUS_REJECTED = 2
 
 def run_test():
     ipc_sock = os.path.join(REGTEST_DIR, "data", "mining.sock")
@@ -117,8 +117,9 @@ def run_test():
             local_counter=1,
             payout_outputs=bad_payouts
         )
-        assert bad_ack["status"] == SHARE_STATUS_INVALID_COINBASE, f"Expected INVALID_COINBASE (4), got {bad_ack['status']}"
-        log_pass("Definitive overclaim was immediately rejected with INVALID_COINBASE!")
+        assert bad_ack["status"] == SHARE_STATUS_REJECTED, f"Expected REJECTED (2), got {bad_ack['status']}"
+        assert bad_ack["reason"] == "reward-overclaim"
+        log_pass("Definitive overclaim was immediately rejected with REJECTED (reward-overclaim)!")
 
         # Step 7: Subsequent Valid Share for same Job Accepted (No Cache Poisoning)
         log_step(7, "Testing Subsequent Valid Share Acceptance (No Cache Poisoning)")
@@ -139,6 +140,7 @@ def run_test():
             payout_outputs=valid_payouts
         )
         assert valid_ack["status"] == SHARE_STATUS_ACCEPTED, f"Expected ACCEPTED (0), got {valid_ack['status']} ({valid_ack['reason']})"
+        assert valid_ack["reason"] == ""
         log_pass("Subsequent valid share accepted successfully without cache poisoning!")
 
         # Step 8: Test Solution Retry on Temporary Node Disconnect (Acceptance Criterion 4)
@@ -172,6 +174,7 @@ def run_test():
 
         # Verify client still receives immediate non-blocking ACK
         assert contention_ack["status"] == SHARE_STATUS_ACCEPTED, f"Expected ACCEPTED, got {contention_ack}"
+        assert contention_ack["reason"] == ""
         assert contention_ack["blockFound"] is True, f"Expected blockFound=True, got {contention_ack}"
         log_pass(f"Miner immediately received ACK (blockFound=True) in {latency_retry_ms:.2f} ms while Bitcoin Core was offline!")
 

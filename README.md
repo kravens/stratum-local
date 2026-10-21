@@ -41,6 +41,21 @@ Building this repository (`cmake --build build`) produces the following componen
 
 ---
 
+## Protocol Comparison
+
+| Metric / Feature | Stratum V1 | Stratum V2 (SV2) | Stratum Local |
+| :--- | :--- | :--- | :--- |
+| **Transport Protocol** | Raw TCP Stream | TCP with Noise encryption | Framed TCP (Default), UDP Multicast, Local IPC, or WebSocket ([BIP Appendix A](spec/bip-stratum-local.md#appendix-a-transport-bindings-network-framing)) |
+| **Ports for Open Templates** | N/A (Closed) | 3 ports (Mining, JDP, TDP) | 1 single port (TCP default; optional multicast on LAN) |
+| **Serialization** | ASCII JSON-RPC | Binary frames | Cap'n Proto (Unpacked) |
+| **Transaction List Overhead** | None (Closed) | Full `wtxid` list (~96 KB) | Merkle Path only (~384 bytes) |
+| **Coinbase Output Autonomy** | Closed | Closed (Standard/Extended); Open (JDP) | Configurable via `unallocatedSats` |
+| **Consensus Pre-Validation** | No | No | Yes (`Mining.checkBlock`) |
+| **Non-Custodial Fee Injection** | No | Custom proxy logic | Native via `templateVouts` |
+| **Embedded Client Footprint** | Dynamic JSON parsing | Complex multi-role state machine | Zero-allocation pointer offsets |
+
+---
+
 ## Repository Structure
 
 ```

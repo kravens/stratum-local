@@ -164,9 +164,13 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                 StratumTcpServer::ShareResult sr;
                 if (msg.result_bool) {
                     sr.status = stratum::capnp::ShareStatus::ACCEPTED;
-                    sr.reason = "accepted-by-pool";
+                    sr.reason = "";
                 } else {
-                    sr.status = stratum::capnp::ShareStatus::OTHER_ERROR;
+                    if (msg.has_error && (msg.error_code == 21 || msg.error_msg.find("stale") != std::string::npos)) {
+                        sr.status = stratum::capnp::ShareStatus::STALE;
+                    } else {
+                        sr.status = stratum::capnp::ShareStatus::REJECTED;
+                    }
                     sr.reason = msg.has_error ? msg.error_msg : "pool-rejected";
                 }
                 ps.fulfiller->fulfill(std::move(sr));

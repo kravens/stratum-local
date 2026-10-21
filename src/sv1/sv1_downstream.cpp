@@ -261,11 +261,19 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
                 bool accepted = (sr.getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
                 int err_code = 0;
                 if (!accepted) {
-                    switch (sr.getStatus()) {
-                        case stratum::capnp::ShareStatus::STALE_SHARE: err_code = 21; break;
-                        case stratum::capnp::ShareStatus::DUPLICATE_SHARE: err_code = 22; break;
-                        case stratum::capnp::ShareStatus::LOW_DIFFICULTY: err_code = 23; break;
-                        default: err_code = 20; break;
+                    if (sr.getStatus() == stratum::capnp::ShareStatus::STALE) {
+                        err_code = 21;
+                    } else {
+                        kj::StringPtr reason = sr.getReason();
+                        if (reason.startsWith("stale")) {
+                            err_code = 21;
+                        } else if (reason.startsWith("duplicate")) {
+                            err_code = 22;
+                        } else if (reason.startsWith("low-difficulty") || reason.startsWith("pow-failure")) {
+                            err_code = 23;
+                        } else {
+                            err_code = 20;
+                        }
                     }
                 }
                 std::string resp_line = Sv1Protocol::format_submit_response(

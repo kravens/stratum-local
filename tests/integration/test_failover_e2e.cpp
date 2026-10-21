@@ -103,7 +103,7 @@ void test_failover_hot_standby_e2e() {
         assert(share.getJobId() == 101);
         stratum_local::StratumTcpServer::ShareResult res;
         res.status = stratum::capnp::ShareStatus::ACCEPTED;
-        res.reason = "primary-accepted";
+        res.reason = "";
         return kj::Promise<stratum_local::StratumTcpServer::ShareResult>(res);
     });
 
@@ -131,7 +131,7 @@ void test_failover_hot_standby_e2e() {
         assert(share.getJobId() == 202 || share.getJobId() == 203);
         stratum_local::StratumTcpServer::ShareResult res;
         res.status = stratum::capnp::ShareStatus::ACCEPTED;
-        res.reason = "backup-accepted";
+        res.reason = "";
         return kj::Promise<stratum_local::StratumTcpServer::ShareResult>(res);
     });
 
@@ -330,7 +330,7 @@ void test_failover_highest_reward_policy() {
         assert(share.getJobId() == 20);
         stratum_local::StratumTcpServer::ShareResult res;
         res.status = stratum::capnp::ShareStatus::ACCEPTED;
-        res.reason = "optimal-reward-accepted";
+        res.reason = "";
         return kj::Promise<stratum_local::StratumTcpServer::ShareResult>(res);
     });
     auto u2_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", u2_port).wait(waitScope);

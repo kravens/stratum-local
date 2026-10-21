@@ -30,30 +30,42 @@ A high-performance, asynchronous Stratum V1 bidirectional bridge and ASIC gatewa
 
 ## Operating Modes
 
-### Mode A: Downstream SV1 ASIC Gateway
-- **Upstream:** Connects as a client to `stratum-locald` (default port `3332`) using framed Cap'n Proto messages (`RegisterRequest`, `SetTarget`, `MiningJob`, `SubmitShare`, `ShareResponse`).
-- **Hierarchical Nonce Partitioning:**
-  - Receives assigned `workerPrefix` from upstream during registration and derives the variable nonce budget directly from the trailing bit structure of `workerPrefix`.
-  - Dynamically slices the 32-bit search space among connected SV1 ASIC workers via `PrefixSlicer`.
-  - Injects disjoint `extranonce1` slices to downstream miners in response to `mining.subscribe`.
-- **Coinbase Splicing (`CoinbaseSplitter`):**
-  - Converts upstream `MiningJob` block templates into SV1 `coinb1` and `coinb2` chunks (`scriptSigHead` + `workerNonce` + `graffiti` + `scriptSigTail`).
-  - Inserts miner's `extranonce1 || extranonce2` into the coinbase transaction `scriptSig`.
-- **Share Translation:**
-  - Converts incoming JSON-RPC `mining.submit` (containing miner nonce, extranonce2, ntime, version) into framed `SubmitShare` messages with assembled `workerNonce`.
-  - Translates upstream `ShareResponse` status codes into SV1 JSON-RPC responses (`true` or error codes: stale=21, duplicate=22, low-diff=23).
+### Mode A: Downstream SV1 ASIC Gateway (`Sv1DownstreamGateway`)
+Bridges upstream `stratum-local` (Cap'n Proto framed TCP) to downstream legacy SV1 ASIC hardware (Antminer, Whatsminer, Avalon, Bitaxe, ESP32) using line-delimited JSON-RPC.
 
-### Mode B: Upstream SV1 Pool Bridge
-- **Upstream:** Connects as an SV1 client to an external mining pool (e.g. port `3333`) via line-delimited JSON-RPC, performs `mining.subscribe` and `mining.authorize`.
+- **Upstream Connection:** Connects as a client to `stratum-locald` (default port `3332`) using framed Cap'n Proto messages (`RegisterRequest`, `SetTarget`, `MiningJob`, `SubmitShare`, `ShareResponse`).
+- **Hierarchical Nonce Partitioning & LEB4 Mapping:**
+  - Allocates each connected downstream SV1 miner a local LEB4 `workerPrefix` and computes per-job `effectivePrefix = Combine(job.jobPrefix, session.workerPrefix)`.
+- **Downstream Translation Modes:**
+  - **Mode A (`graffitiBudget >= 4`, required for industrial ASICs):**
+    - `extranonce1` is the 4-octet **little-endian** encoding of `effectivePrefix` (matching `workerNonce` wire order).
+    - `extranonce2_size = min(graffitiBudget, 8)` (typically 4).
+    - The gateway MUST support `mining.extranonce.subscribe` and MUST emit `mining.set_extranonce` **before** the `mining.notify` that introduces a new `effectivePrefix` or size (failover, reconnect, splitter rotation).
+    - On downstream `mining.submit`, the gateway maps the share to upstream `SubmitShare` with `workerNonce = effectivePrefix` (held constant by the ASIC) and `graffiti = extranonce2` (the rolling slot searched by the ASIC).
+  - **Mode B (`graffitiBudget == 0`):**
+    - Fallback only for flexible firmware: splits the 4-byte `workerNonce` on whole-byte boundaries between `extranonce1` and `extranonce2`. Not suitable for industrial controllers that require `extranonce2_size >= 4` with a non-empty `extranonce1`.
+- **Coinbase Splicing (`CoinbaseSplitter`):**
+  - Converts upstream `MiningJob` block templates into SV1 `coinb1` and `coinb2` chunks (`scriptSigHead || workerNonce || graffiti || scriptSigTail`).
+- **Share Translation & Status Codes:**
+  - Converts incoming JSON-RPC `mining.submit` (containing miner nonce, extranonce2, ntime, version) into framed `SubmitShare` messages with assembled `workerNonce`.
+  - Translates upstream `ShareResponse` status codes into SV1 JSON-RPC responses (`true` on accept, or error codes: stale = 21, duplicate = 22, low-difficulty = 23, other = 20).
+
+### Mode B: Upstream SV1 Pool Bridge (`Sv1UpstreamBridge`)
+Bridges upstream legacy Stratum V1 pools (e.g. Braiins Pool, Antpool, F2Pool, public-pool) to downstream native `stratum-local` miners or micro-miners.
+
+- **Upstream Connection:** Connects as an SV1 client to an external mining pool (e.g. port `3333`) via line-delimited JSON-RPC, performs `mining.subscribe` and `mining.authorize`.
 - **Coinbase Reconstruction (`CoinbaseSplitter`):**
   - Ingests `mining.notify` broadcasts containing `coinb1` and `coinb2`.
-  - Reconstructs canonical `MiningJob` structures (`scriptSigHead`, `scriptSigTail`, `coinbaseVersion`, `coinbaseSequence`, `coinbaseLockTime`, `templateVouts`).
+  - Extracts `coinbaseVersion`, `scriptSigHead` (including upstream `extranonce1`), `scriptSigTail`, `coinbaseSequence`, `templateVouts`, and `coinbaseLockTime` from `coinb1`/`coinb2`. Sets `jobPrefix = 0`.
+  - Reconstructs canonical `MiningJob` structures and broadcasts them downstream.
+- **Nonce & Budget Allocation:**
+  - When upstream `extranonce2_size >= 4`, the first 4 bytes of upstream `extranonce2` map to the 32-bit `workerNonce` path and the remaining `extranonce2_size - 4` bytes set `graffitiBudget`.
+  - On `SubmitShare`, the bridge reconstructs upstream `extranonce2` as little-endian `workerNonce` concatenated with `graffiti`.
+  - **Dual-SV1 Industrial Topologies:** For setups where downstream ASICs require `extranonce2_size >= 4` and a non-empty `extranonce1`, the upstream pool MUST provide `extranonce2_size >= 8` so `graffitiBudget >= 4`. Upstream pools offering only `extranonce2_size = 4` remain usable for native Stratum Local clients.
 - **Downstream Server:**
   - Runs an embedded `StratumTcpServer` delivering framed `MiningJob` templates and `SetTarget` to connected `stratum-local` miners.
 - **Share Translation & Submission:**
-  - Receives downstream framed `SubmitShare` messages.
-  - Slices `workerNonce` into pool `extranonce2` values.
-  - Forwards `mining.submit` to the upstream pool and maps pool acknowledgements back to downstream miners.
+  - Receives downstream framed `SubmitShare` messages, reconstructs `mining.submit`, forwards it upstream, and maps pool acknowledgements back to downstream miners.
 
 ---
 

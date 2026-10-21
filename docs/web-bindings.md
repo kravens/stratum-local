@@ -98,7 +98,7 @@ To provide human-readable representations (byte-reversed block hashes, difficult
 Because WebSockets bypass browser Same-Origin Policy, daemons implementing `/ws/json` MUST inspect the HTTP `Origin` header during handshake:
 * Missing `Origin` headers (CLI tools, `curl`, native scripts) and requests from `localhost`, `127.0.0.1`, `[::1]`, or whitelisted local domains (e.g., `*.local`, `umbrel.local`) MUST be permitted.
 * Unrecognized third-party web domains (e.g., `https://malicious-site.example`) MUST be rejected immediately with HTTP `403 Forbidden`.
-* Daemons SHOULD enforce a maximum frame size of 64 KiB and rate-limit connection handshakes on JSON routes.
+* Daemons SHOULD enforce a maximum frame size of 16 KiB and rate-limit connection handshakes on JSON routes.
 
 ---
 
@@ -198,7 +198,7 @@ Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, i
     "jobId": "101",
     "status": "accepted",
     "blockFound": false,
-    "reason": "valid",
+    "reason": "",
     "_meta": {
       "statusDescription": "Share accepted"
     }

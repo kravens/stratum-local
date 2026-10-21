@@ -47,13 +47,13 @@ tests/regtest/
 * **Focus:** Security enforcement, subsidy theft protection, protocol fuzzing, and reorg resilience.
 * **Verifications:**
   1. **Concurrent Miners & Prefix Allocation:** Validates unique non-overlapping extranonce prefix allocation.
-  2. **ScriptSig Length Ceiling Guard:** Rejects scriptSig > 100 bytes with `INVALID_COINBASE`.
-  3. **BIP 320 Version Mask Guard:** Rejects unauthorized version bits outside the rolling mask (`INVALID_VERSION`).
-  4. **nTime Rollback & Drift Guard:** Rejects timestamps older than median time past or drifted > 7200s into the future (`INVALID_TIME`).
-  5. **Script {0} Prohibition:** Rejects empty output scriptPubKey (`INVALID_COINBASE`).
-  6. **Reward Overclaim Guard:** Rejects payouts exceeding unallocated sats (`INVALID_COINBASE`).
-  7. **Baseline PoW Guard:** Rejects nonces not meeting minimum difficulty (`LOW_DIFFICULTY`).
-  8. **Stale Job Rejection:** Submissions against expired template IDs after a tip change are rejected with `STALE_SHARE`.
+  2. **ScriptSig Length Ceiling Guard:** Rejects scriptSig > 100 bytes with `REJECTED` (`scriptsig-too-long`).
+  3. **BIP 320 Version Mask Guard:** Rejects unauthorized version bits outside the rolling mask (`REJECTED` / `invalid-version-mask`).
+  4. **nTime Rollback & Drift Guard:** Rejects timestamps older than template nTime or drifted > 7200s into the future (`REJECTED` / `time-too-old`, `time-too-new`).
+  5. **Script {0} Prohibition:** Rejects empty output scriptPubKey (`REJECTED` / `script0-prohibited`).
+  6. **Reward Overclaim Guard:** Rejects payouts exceeding unallocated sats (`REJECTED` / `reward-overclaim`).
+  7. **Baseline PoW Guard:** Rejects nonces not meeting minimum difficulty (`REJECTED` / `low-difficulty`).
+  8. **Stale Job Rejection:** Submissions against expired template IDs after a tip change are rejected with `STALE` (`stale-job` / `stale-prevhash`).
   9. **Positive BIP 320 Overt AsicBoost Verification:** Solves block with legitimate rolled version bits within `versionRollingMask`, verifies acceptance, and confirms block accepted on-chain.
   10. **Autonomous Miner Custom Payout:** Validates autonomous miner custom coinbase construction with payout address override.
 

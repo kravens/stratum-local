@@ -560,11 +560,14 @@ kj::Promise<void> StratumWsServer::handleSubmitShare(
     std::shared_ptr<WsClientSession> session,
     const stratum::capnp::SubmitShare::Reader& share) {
 
-    bool accepted = true;
+    stratum::capnp::ShareStatus status = stratum::capnp::ShareStatus::ACCEPTED;
+    std::string reason = "";
     bool block_found = false;
+
     if (m_share_callback) {
         auto res = m_share_callback(share, session);
-        accepted = (res.status == stratum::capnp::ShareStatus::ACCEPTED);
+        status = res.status;
+        reason = res.reason;
         block_found = res.block_found;
     }
 
@@ -574,9 +577,9 @@ kj::Promise<void> StratumWsServer::handleSubmitShare(
 
     resp.setShareId(share.getShareId());
     resp.setJobId(share.getJobId());
-    resp.setStatus(accepted ? stratum::capnp::ShareStatus::ACCEPTED : stratum::capnp::ShareStatus::LOW_DIFFICULTY);
+    resp.setStatus(status);
     resp.setBlockFound(block_found);
-    resp.setReason(accepted ? "valid" : "low-difficulty");
+    resp.setReason(reason);
 
     auto flat = capnp::messageToFlatArray(msg);
     return ws.send(flat.asBytes()).attach(kj::mv(flat));
@@ -587,13 +590,15 @@ kj::Promise<void> StratumWsServer::handleSubmitShareJson(
     std::shared_ptr<WsClientSession> session,
     const stratum::capnp::SubmitShare::Reader& share) {
 
-    bool accepted = true;
+    stratum::capnp::ShareStatus status = stratum::capnp::ShareStatus::ACCEPTED;
+    std::string reason = "";
     bool block_found = false;
     std::string share_hash_rpc;
 
     if (m_share_callback) {
         auto res = m_share_callback(share, session);
-        accepted = (res.status == stratum::capnp::ShareStatus::ACCEPTED);
+        status = res.status;
+        reason = res.reason;
         block_found = res.block_found;
         share_hash_rpc = res.share_hash_rpc;
     }
@@ -604,9 +609,9 @@ kj::Promise<void> StratumWsServer::handleSubmitShareJson(
 
     resp.setShareId(share.getShareId());
     resp.setJobId(share.getJobId());
-    resp.setStatus(accepted ? stratum::capnp::ShareStatus::ACCEPTED : stratum::capnp::ShareStatus::LOW_DIFFICULTY);
+    resp.setStatus(status);
     resp.setBlockFound(block_found);
-    resp.setReason(accepted ? "valid" : "low-difficulty");
+    resp.setReason(reason);
 
     kj::String base_json = m_json_transcoder.encodeMessage(root.asReader());
     std::string enriched_json = m_meta_enricher.enrichShareResponseJson(
@@ -620,7 +625,7 @@ kj::Promise<void> StratumWsServer::handleSubmitShareJson(
 }
 
 void StratumWsServer::setCurrentJob(std::vector<uint8_t> job_bytes) {
-    if (job_bytes.size() > 16384) {
+    if (job_bytes.size() > MAX_FRAME_SIZE) {
         SL_LOG_ERROR("Refusing to set MiningJob over WebSocket: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
         return;
     }
@@ -662,7 +667,7 @@ std::string StratumWsServer::getCurrentJobJson() const {
 }
 
 void StratumWsServer::queueBroadcast(std::vector<uint8_t> job_bytes) {
-    if (job_bytes.size() > 16384) {
+    if (job_bytes.size() > MAX_FRAME_SIZE) {
         SL_LOG_ERROR("Refusing to broadcast MiningJob over WebSocket: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
         return;
     }

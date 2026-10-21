@@ -217,29 +217,28 @@ bbbbbbbbab948491071265ad552351d0ad625745668da54b0172010000000000
 ---
 ## 6. ShareResponse
 
-- **Payload Size**: 56 bytes (7 words)
-- **4-Byte BE Length Prefix**: `0x00000038` (`00000038`)
-- **Total Framed Wire Size**: 60 bytes
+- **Payload Size**: 48 bytes (6 words)
+- **4-Byte BE Length Prefix**: `0x00000030` (`00000030`)
+- **Total Framed Wire Size**: 52 bytes
 
 ### Full Framed Wire Hex
 
 ```hex
-0000003800000000060000000000000001000100040000000000000000000000
-010001005400000065000000010000003200000076616c6964000000
+0000003000000000050000000000000001000100040000000000000000000000
+0100010054000000650000000000000000000000
 ```
 
 ### Deconstructed Word-by-Word Breakdown
 
 | Word | Bytes | 64-bit Hex (LE) | Byte Sequence | Annotation |
 |:---:|:---:|:---|:---|:---|
-| Prefix | -4..-1 | `0x00000038` | `00 00 00 38` | **Transport Frame Length Prefix** (Big-Endian `56` bytes) |
-| Word  0 |   0..  7 | `0x0000000600000000` | `00 00 00 00 06 00 00 00` | **Stream Header**: Single segment, `seg0_words = 6` (0x06) |
+| Prefix | -4..-1 | `0x00000030` | `00 00 00 30` | **Transport Frame Length Prefix** (Big-Endian `48` bytes) |
+| Word  0 |   0..  7 | `0x0000000500000000` | `00 00 00 00 05 00 00 00` | **Stream Header**: Single segment, `seg0_words = 5` (0x05) |
 | Word  1 |   8.. 15 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **Root Struct Pointer**: points to `StratumMessage` (data=1, ptr=1, offset=0) |
 | Word  2 |  16.. 23 | `0x0000000000000004` | `04 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `4` (`shareResponse`) |
 | Word  3 |  24.. 31 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **StratumMessage Struct Pointer**: points to `ShareResponse` struct (data=1, ptr=1, offset=0) |
 | Word  4 |  32.. 39 | `0x0000006500000054` | `54 00 00 00 65 00 00 00` | **ShareResponse Data Word 0**: `shareId = 84` (byte 0), `blockFound = 0` (byte 1, bit 0), `status = 0` (accepted, bytes 2..3), `jobId = 101` (bytes 4..7) |
-| Word  5 |  40.. 47 | `0x0000003200000001` | `01 00 00 00 32 00 00 00` | **reason Pointer**: List(1-byte, Text), offset=0 (Word 6), len=6 bytes (`"valid\0"`) |
-| Word  6 |  48.. 55 | `0x00000064696c6176` | `76 61 6c 69 64 00 00 00` | **reason String**: `"valid\0"` padded to 8 bytes |
+| Word  5 |  40.. 47 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **reason Pointer**: Null pointer (empty string on `status == accepted`) |
 
 ---
 ## 7. SetTarget
@@ -429,7 +428,7 @@ Normative test vectors for **Self-Describing 1-Based Nibble-LEB4 (`LEB4`)** sear
 
 **Leaf Worker Nonce Derivation:**
 - `effectivePrefix`: `0x38152000`
-- `effectiveBudget`: `12` bits ($\text{mask} = \text{0x00000FFF}$)
+- Rollable Budget: `12` bits ($\text{mask} = \text{0x00000FFF}$)
 - Local Rolling Counter: `0xABC`
 - Derived `workerNonce`: `(0x38152000 & ~0x00000FFF) | (0xABC & 0x00000FFF) = 0x38152ABC`
 - Coinbase `scriptSig` wire bytes (4 bytes LE): `bc 2a 15 38`

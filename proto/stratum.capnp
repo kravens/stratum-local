@@ -57,7 +57,7 @@ struct MiningJob {
     jobPrefix             @2 :UInt32;      # Self-describing 1-based Nibble-LEB4 upstream path prefix (0 = root)
 
     # --- 2. Candidate Coinbase Assembly Envelope (Leaf 0) ---
-    coinbaseVersion       @3 :UInt32;      # Coinbase transaction nVersion in consensus wire order (LE; e.g. 2, or 1 for legacy SV1 bridges)
+    coinbaseVersion       @3 :UInt32;      # Coinbase transaction nVersion in consensus wire order (LE; e.g. 2)
     scriptSigHead         @4 :Data;        # Mandatory BIP 34 block height push + optional server/fleet graffiti
     coinbaseSequence      @5 :UInt32;      # Coinbase input nSequence in consensus wire order (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
     templateVouts         @6 :Data;        # Mandatory consensus outputs serialized verbatim as contiguous TxOuts
@@ -72,7 +72,7 @@ struct MiningJob {
     # --- 4. Block Header Consensus Fields (80-Byte Block Header) ---
     version               @10 :UInt32;     # Base block version (little-endian)
     prevHash              @11 :Data;       # 32-byte previous block hash in consensus wire order (LE)
-    ntime                 @12 :UInt32;     # Base block header timestamp in consensus wire order (LE)
+    ntime                 @12 :UInt32;     # Base block header timestamp in seconds since Unix epoch (LE)
     nbits                 @13 :UInt32;     # Network difficulty target in compact format (LE)
 
     # --- 5. Block Template Telemetry & Resource Budgets ---
@@ -99,7 +99,7 @@ struct SubmitShare {
     
     # --- Solved Block Header Fields ---
     nonce             @2 :UInt32;      # Winning 32-bit nonce discovered by ASIC (LE)
-    ntime             @3 :UInt32;      # Block timestamp used (>= job.ntime, LE)
+    ntime             @3 :UInt32;      # Block timestamp in Unix epoch seconds (>= job.ntime, LE)
     version           @4 :UInt32;      # Full 32-bit candidate header version (LE) conforming to versionRollingMask
     minerVoutCount    @5 :UInt16;      # Number of serialized TxOuts in minerVouts (0 if minerVouts is empty)
 
@@ -119,18 +119,13 @@ struct ShareResponse {
     jobId             @1 :UInt32;      # Echoes SubmitShare.jobId
     status            @2 :ShareStatus;
     blockFound        @3 :Bool;        # True if share met network nBits and was relayed as a block!
-    reason            @4 :Text;        # Human-readable diagnostic description (e.g. "stale-prevhash")
+    reason            @4 :Text;        # Diagnostic explanation if status != accepted (empty on accept)
 }
 
 enum ShareStatus {
-    accepted          @0;              # Valid share accepted for accounting
-    staleShare        @1;              # Job references prevHash superseded by newer chain tip
-    duplicateShare    @2;              # Nonce already submitted
-    lowDifficulty     @3;              # Share does not meet worker share target
-    invalidCoinbase   @4;              # Coinbase violates reward, scriptSig, or consensus rules
-    invalidVersion    @5;              # Version roll exceeds versionRollingMask
-    invalidTime       @6;              # Header ntime violates job.ntime or exceeds forward clock skew
-    otherError        @7;
+    accepted          @0;              # Valid share accepted for accounting (reason is empty)
+    stale             @1;              # Share references superseded chain tip or unknown/expired job (network latency)
+    rejected          @2;              # Share rejected (diagnostic details provided in reason string)
 }
 
 # ==============================================================================

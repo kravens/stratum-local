@@ -53,7 +53,7 @@ This document provides a translation reference for developers implementing proxy
 ### 3.2 Work Distribution (`MiningJob`)
 
 Work invalidation is governed by Bitcoin consensus (`prevHash`) and upstream routing (`jobPrefix`):
-* **New Tip (`prevHash` changes):** When a new block is mined on the network, the companion daemon receives a new template with a different `prevHash`. The miner MUST drop its ASIC pipeline and switch immediately; older jobs referencing the prior tip are consensus-invalid and rejected with `ShareStatus.staleShare` (`"stale-prevhash"`).
+* **New Tip (`prevHash` changes):** When a new block is mined on the network, the companion daemon receives a new template with a different `prevHash`. The miner MUST drop its ASIC pipeline and switch immediately; older jobs referencing the prior tip are consensus-invalid and rejected with `ShareStatus.stale` (`"stale-prevhash"`).
 * **Upstream Route / Partition Change (`jobPrefix` changes):** When an upstream failover, reconnect, or splitter target switch occurs, `jobPrefix` changes (even if `prevHash` is identical). The miner MUST drop its ASIC pipeline and abandon in-flight work immediately; older jobs carry an obsolete `effectivePrefix` and will be rejected or misrouted upstream.
 * **Template Refresh (same `prevHash` and `jobPrefix`):** When mempool transactions or fee distributions change within the same upstream session, the daemon broadcasts a refreshed template sharing the active `prevHash` and `jobPrefix`. Existing jobs remain valid; miners may finish rolling nonces or transition smoothly without discarding valid work.
 
@@ -107,9 +107,9 @@ Translators between Stratum Local and Stratum V1 map these rules directly to the
 | :--- | :--- | :--- | :--- | :--- |
 | `shareId` | `UInt8` | JSON-RPC `id` | `sequence_number` | Echoes `SubmitShare.shareId`. |
 | `jobId` | `UInt32` | *Implicit* | `job_id` | Echoes `SubmitShare.jobId`. |
-| `status` | `ShareStatus` | `result: true` or error code | `SubmitSharesSuccess` / `Error` | Status enum (`accepted`, `staleShare`, etc.; see [Section 4.4](#44-share-status-mapping)). |
+| `status` | `ShareStatus` | `result: true` or error code | `SubmitSharesSuccess` / `Error` | Status enum (`accepted`, `stale`, `rejected`; see [Section 4.4](#44-share-status-mapping)). |
 | `blockFound` | `Bool` | *None* (inferred if share meets net target) | *None* | `true` if share met network `nBits` and was relayed as a valid block. |
-| `reason` | `Text` | JSON-RPC error `message` | `error_code` string | Diagnostic string on rejection (empty on accept). |
+| `reason` | `Text` | JSON-RPC error `message` | `error_code` string | Diagnostic string on `status != accepted` (empty on accept). |
 
 ---
 
@@ -192,11 +192,17 @@ When an intermediary bridge consumes an SV1 pool job and serves Stratum Local mi
 
 | Stratum Local `ShareStatus` | Stratum V1 JSON-RPC | Stratum V2 Wire Code | Meaning |
 | :--- | :--- | :--- | :--- |
-| `accepted` (`0`) | `result: true` | `SubmitSharesSuccess` | Share satisfies worker difficulty; accepted for accounting. |
-| `staleShare` (`1`) | Error `21` (`"Job not found / Stale"`) | `"stale-share"` | Candidate block header `prevHash` is superseded by a newer block tip (`"stale-prevhash"`) or expired job. |
-| `duplicateShare` (`2`) | Error `22` (`"Duplicate share"`) | `"duplicate-share"` | Exact nonce and rolled slice already recorded. |
-| `lowDifficulty` (`3`) | Error `23` (`"Low difficulty share"`) | `"difficulty-too-low"` | Share PoW does not satisfy worker's target. |
-| `invalidCoinbase` (`4`) | Error `20` (`"Other/Unknown"`) | `"invalid-coinbase"` | Coinbase exceeds reward, fails BIP 34, or breaks consensus. |
-| `invalidVersion` (`5`) | Rejection (`"Invalid version bits"`) | `"invalid-version"` | Version roll modifies bits outside `versionRollingMask`. |
-| `invalidTime` (`6`) | Error `20` / Rejection | `"invalid-time"` | Header timestamp is older than template `ntime` or exceeds maximum forward skew. |
-| `otherError` (`7`) | Error `20` (`"Other/Unknown"`) | Generic error string | Unspecified daemon or upstream validation failure. |
+| `accepted` (`0`) | `result: true` | `SubmitSharesSuccess` | Share satisfies worker difficulty; accepted for accounting. `reason` MUST be empty. |
+| `stale` (`1`) | Error `21` (`"Job not found / Stale"`) | `"stale-share"` | Candidate block header `prevHash` is superseded by a newer block tip (`"stale-prevhash"`) or expired job (`"stale-job"`). |
+| `rejected` (`2`) | Error code mapped from `reason` | Error code mapped from `reason` | Share rejected due to policy, consensus, or target violation (see mapping below). |
+
+#### Rejection Reason Mapping to Legacy Protocols
+
+| `reason` String | Stratum V1 JSON-RPC Error | Stratum V2 Error Code | Description |
+| :--- | :--- | :--- | :--- |
+| `"low-difficulty"` / `"pow-failure"` | Error `23` (`"Low difficulty share"`) | `"difficulty-too-low"` | Share PoW does not satisfy worker's target. |
+| `"duplicate"` | Error `22` (`"Duplicate share"`) | `"duplicate-share"` | Exact nonce and rolled slice already recorded. |
+| `"invalid-worker-prefix"` | Error `20` (`"Other/Unknown"`) | `"invalid-coinbase"` | Nonce prefix violates assigned LEB4 partition. |
+| `"invalid-version-mask"` | Rejection (`"Invalid version bits"`) | `"invalid-version"` | Version roll modifies bits outside `versionRollingMask`. |
+| `"time-too-old"` / `"time-too-new"` | Error `20` / Rejection | `"invalid-time"` | Header timestamp is older than template `ntime` or exceeds forward clock skew. |
+| Other `reason` codes | Error `20` (`"Other/Unknown"`) | Generic error string | Unspecified daemon or upstream validation failure. |

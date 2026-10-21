@@ -94,7 +94,7 @@ public:
     // Share submission callback
     struct ShareResult {
         stratum::capnp::ShareStatus status{stratum::capnp::ShareStatus::ACCEPTED};
-        std::string reason{"valid"};
+        std::string reason{""};
         bool block_found{false};
         std::optional<std::array<uint8_t, 32>> new_target{std::nullopt};
     };

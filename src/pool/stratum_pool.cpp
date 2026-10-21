@@ -291,7 +291,7 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
     out_job.setUnallocatedSats(downstream_unallocated_sats);
     out_job.setTxCount(base_job.getTxCount());
 
-    // Deduct weight consumed by pool-injected outputs from coinbaseWeightBudget (BIP Section 2.6)
+    // Deduct weight consumed by pool-injected outputs from coinbaseWeightBudget (BIP Section 2.5)
     size_t added_bytes = synthetic_vouts.size() > base_vouts.size() ? (synthetic_vouts.size() - base_vouts.size()) : 0;
     uint32_t consumed_wu = static_cast<uint32_t>(added_bytes * 4);
     uint32_t base_budget = base_job.getCoinbaseWeightBudget();
@@ -304,7 +304,7 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
     auto words = capnp::messageToFlatArray(out_msg);
     auto bytes = words.asBytes();
 
-    if (bytes.size() > MAX_MINING_JOB_SIZE) {
+    if (bytes.size() > MAX_FRAME_SIZE) {
         SL_LOG_ERROR("[POOL] Refusing to broadcast PPLNS job: payload exceeds 16 KiB ceiling (" << bytes.size() << " bytes)");
         return;
     }
@@ -359,7 +359,7 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
     bool recorded = m_ledger.recordShareFromVouts(miner_vouts, miner_vout_count, diff);
     if (!recorded) {
         StratumTcpServer::ShareResult res;
-        res.status = stratum::capnp::ShareStatus::INVALID_COINBASE;
+        res.status = stratum::capnp::ShareStatus::REJECTED;
         res.reason = "missing-or-invalid-miner-vouts";
         return kj::Promise<StratumTcpServer::ShareResult>(res);
     }
@@ -442,7 +442,7 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
 
                 StratumTcpServer::ShareResult res;
                 res.status = stratum::capnp::ShareStatus::ACCEPTED;
-                res.reason = "pplns-share-accepted";
+                res.reason = "";
                 res.block_found = block_found;
 
                 return writeFrame(*m_upstream_stream, up_msg).then([res]() {
@@ -454,7 +454,7 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
 
     StratumTcpServer::ShareResult res;
     res.status = stratum::capnp::ShareStatus::ACCEPTED;
-    res.reason = "pplns-share-accepted";
+    res.reason = "";
     res.block_found = block_found;
 
     return kj::Promise<StratumTcpServer::ShareResult>(res);

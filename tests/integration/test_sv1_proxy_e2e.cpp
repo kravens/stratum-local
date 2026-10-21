@@ -160,7 +160,7 @@ void test_sv1_downstream_gateway_e2e() {
 
         stratum_local::StratumTcpServer::ShareResult res;
         res.status = stratum::capnp::ShareStatus::ACCEPTED;
-        res.reason = "valid-share";
+        res.reason = "";
         return kj::Promise<stratum_local::StratumTcpServer::ShareResult>(res);
     });
 

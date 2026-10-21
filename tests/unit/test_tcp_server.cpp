@@ -153,6 +153,7 @@ void test_tcp_server_lifecycle() {
         auto sresp = sresp_msg.getShareResponse();
         assert(sresp.getShareId() == 42);
         assert(sresp.getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
+        assert(sresp.getReason().size() == 0);
         std::cout << "  [PASS] Received framed ShareResponse: status=ACCEPTED" << std::endl;
     }
 
@@ -272,7 +273,7 @@ void test_stratum_server_6_layer_validation() {
         auto res = validator->validateShare(
             msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
             worker_prefix, easy_target, nullptr, nullptr);
-        assert(res.status == stratum::capnp::ShareStatus::STALE_SHARE);
+        assert(res.status == stratum::capnp::ShareStatus::STALE);
         assert(res.reason == "stale-job");
     }
 
@@ -282,7 +283,7 @@ void test_stratum_server_6_layer_validation() {
         auto res = validator->validateShare(
             msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
             worker_prefix, easy_target, nullptr, nullptr);
-        assert(res.status == stratum::capnp::ShareStatus::INVALID_COINBASE);
+        assert(res.status == stratum::capnp::ShareStatus::REJECTED);
         assert(res.reason == "invalid-worker-prefix");
     }
 
@@ -292,7 +293,7 @@ void test_stratum_server_6_layer_validation() {
         auto res = validator->validateShare(
             msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
             worker_prefix, easy_target, nullptr, nullptr);
-        assert(res.status == stratum::capnp::ShareStatus::INVALID_VERSION);
+        assert(res.status == stratum::capnp::ShareStatus::REJECTED);
         assert(res.reason == "invalid-version-mask");
     }
 
@@ -302,7 +303,7 @@ void test_stratum_server_6_layer_validation() {
         auto res = validator->validateShare(
             msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
             worker_prefix, easy_target, nullptr, nullptr);
-        assert(res.status == stratum::capnp::ShareStatus::INVALID_TIME);
+        assert(res.status == stratum::capnp::ShareStatus::REJECTED);
         assert(res.reason == "time-too-old");
     }
 
@@ -313,15 +314,16 @@ void test_stratum_server_6_layer_validation() {
             msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
             worker_prefix, easy_target, nullptr, nullptr);
         assert(res.status == stratum::capnp::ShareStatus::ACCEPTED);
+        assert(res.reason.empty());
     }
 
-    // Layer 6: Duplicate share on the same tip rejected with DUPLICATE_SHARE
+    // Layer 6: Duplicate share on the same tip rejected with REJECTED
     {
         auto msg = make_share(500, valid_worker_nonce, job.version, job.ntime, 0x42424242U);
         auto res = validator->validateShare(
             msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
             worker_prefix, easy_target, nullptr, nullptr);
-        assert(res.status == stratum::capnp::ShareStatus::DUPLICATE_SHARE);
+        assert(res.status == stratum::capnp::ShareStatus::REJECTED);
         assert(res.reason == "duplicate");
     }
 

@@ -93,7 +93,7 @@ void test_json_websocket_and_mining_policy() {
         server.setShareCallback([](const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<stratum_local::WsClientSession>) -> stratum_local::WsShareResult {
             assert(share.getShareId() == 202);
             assert(share.getJobId() == 7);
-            return {stratum::capnp::ShareStatus::ACCEPTED, "valid-share", false, std::nullopt, 4.0, "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"};
+            return {stratum::capnp::ShareStatus::ACCEPTED, "", false, std::nullopt, 4.0, "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"};
         });
 
         auto pipe = kj::newWebSocketPipe();
