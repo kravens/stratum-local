@@ -299,7 +299,7 @@ This section provides end-to-end cryptographic test vectors combining the sessio
 When `graffiti` is omitted, `minerVouts` is empty (`minerVoutCount = 0`, `voutCount = 0 + 1 = 1`), and `nonce = 0x12345678` (`78563412` LE):
 
 Assembled `scriptSig` (8 bytes, `0x08`):
-$$\text{scriptSig} = \text{scriptSigHead} \;||\; \text{encode\_le32}(\text{workerNonce}) \;||\; \text{graffiti} \;||\; \text{scriptSigTail} = \text{0320a10701020304}$$
+`scriptSig = scriptSigHead || encode_le32(workerNonce) || graffiti || scriptSigTail = 0320a10701020304`
 
 #### 1. Candidate Legacy Coinbase Transaction (106 bytes)
 ```hex
@@ -316,7 +316,7 @@ $$\text{scriptSig} = \text{scriptSigHead} \;||\; \text{encode\_le32}(\text{worke
 | `5..36` | 32 | `00...00` | Coinbase `prevout.hash` (32 zero bytes) |
 | `37..40` | 4 | `ffffffff` | Coinbase `prevout.n = 0xFFFFFFFF` |
 | `41` | 1 | `08` | `scriptSig` CompactSize length (`8` bytes) |
-| `42..49` | 8 | `0320a10701020304` | `scriptSigHead` (`0320a107`) $\parallel$ `encode_le32(workerNonce)` (`01020304`) |
+| `42..49` | 8 | `0320a10701020304` | `scriptSigHead` (`0320a107`) || `encode_le32(workerNonce)` (`01020304`) |
 | `50..53` | 4 | `ffffffff` | `coinbaseSequence = 0xFFFFFFFF` (LE) |
 | `54` | 1 | `01` | `voutCount = 1` (`minerVoutCount (0) + templateVoutCount (1)`) |
 | `55..101` | 47 | `0000000000000000266a24aa21a9ed00...00` | `templateVouts` (SegWit commitment `TxOut`) |
@@ -346,7 +346,7 @@ e400f1d10af15365978a051778563412
 When `graffiti` is populated (`"axe01"` = `0x6178653031`, 5 bytes), `minerVouts` is populated (`minerVoutCount = 1`, `voutCount = 1 + 1 = 2`, claiming `362,500,000 sats` to P2PKH `76a91411...1188ac`), and `nonce = 0x12345679` (`79563412` LE):
 
 Assembled `scriptSig` (13 bytes, `0x0d`):
-$$\text{scriptSig} = \text{scriptSigHead} \;||\; \text{encode\_le32}(\text{workerNonce}) \;||\; \text{graffiti} \;||\; \text{scriptSigTail} = \text{0320a107010203046178653031}$$
+`scriptSig = scriptSigHead || encode_le32(workerNonce) || graffiti || scriptSigTail = 0320a107010203046178653031`
 
 #### 1. Candidate Legacy Coinbase Transaction (145 bytes)
 ```hex
@@ -362,7 +362,7 @@ $$\text{scriptSig} = \text{scriptSigHead} \;||\; \text{encode\_le32}(\text{worke
 | `0..36` | 37 | `02000000...00` | Identical version, vin, and `prevout` as Section 8.1 |
 | `37..40` | 4 | `ffffffff` | Coinbase `prevout.n = 0xFFFFFFFF` |
 | `41` | 1 | `0d` | `scriptSig` CompactSize length (`13` bytes) |
-| `42..54` | 13 | `0320a107010203046178653031` | `scriptSigHead` $\parallel$ `encode_le32(workerNonce)` $\parallel$ `graffiti` |
+| `42..54` | 13 | `0320a107010203046178653031` | `scriptSigHead` || `encode_le32(workerNonce)` || `graffiti` |
 | `55..58` | 4 | `ffffffff` | `coinbaseSequence = 0xFFFFFFFF` (LE) |
 | `59` | 1 | `02` | `voutCount = 2` (`minerVoutCount (1) + templateVoutCount (1)`) |
 | `60..93` | 34 | `a04f9b15000000001976a91411...1188ac` | `minerVouts` (362,500,000 sats to P2PKH script, placed before `templateVouts`) |
@@ -394,7 +394,7 @@ Normative test vectors for **Self-Describing 1-Based Nibble-LEB4 (`LEB4`)** sear
 
 ### 9.1 Single-Hop Slot Encoding (`leb4_encode_slot`)
 
-| Slot ID (0-based) | Tier ($t$) | Nibbles ($k$) | Encoded Prefix (`Hex`) | Prefix Bits | Rollable Budget | Annotation |
+| Slot ID (0-based) | Tier (`t`) | Nibbles (`k`) | Encoded Prefix (`Hex`) | Prefix Bits | Rollable Budget | Annotation |
 |---:|:---:|:---:|:---|---:|---:|:---|
 | 0 | 0 | 1 | `0x10000000` | 4 | 28 | Tier 0 Min (First solo slot) |
 | 1 | 0 | 1 | `0x20000000` | 4 | 28 | Tier 0 Slot 1 |
@@ -418,17 +418,17 @@ Normative test vectors for **Self-Describing 1-Based Nibble-LEB4 (`LEB4`)** sear
 
 ### 9.2 Multi-Hop Associative Composition (`Combine`)
 
-| Hop | Input $P_i$ (`leb4_encode_slot`) | Slot ID | Hex Prefix | Prefix Bits | Cumulative `effectivePrefix` | Cumulative Bits | Budget |
+| Hop | Input `P_i` (`leb4_encode_slot`) | Slot ID | Hex Prefix | Prefix Bits | Cumulative `effectivePrefix` | Cumulative Bits | Budget |
 |:---:|:---|---:|:---|---:|:---|---:|---:|
 | Root | Base job | - | `0x00000000` | 0 | `0x00000000` | 0 | 32 |
-| 1 | $P_1 = \text{slot}(2)$ | 2 | `0x30000000` | 4 | `0x30000000` | 4 | 28 |
-| 2 | $P_2 = \text{slot}(7)$ | 7 | `0x81000000` | 8 | `0x38100000` | 12 | 20 |
-| 3 | $P_3 = \text{slot}(4)$ | 4 | `0x50000000` | 4 | `0x38150000` | 16 | 16 |
-| 4 | $P_4 = \text{slot}(1)$ | 1 | `0x20000000` | 4 | `0x38152000` | 20 | 12 |
+| 1 | `P_1 = slot(2)` | 2 | `0x30000000` | 4 | `0x30000000` | 4 | 28 |
+| 2 | `P_2 = slot(7)` | 7 | `0x81000000` | 8 | `0x38100000` | 12 | 20 |
+| 3 | `P_3 = slot(4)` | 4 | `0x50000000` | 4 | `0x38150000` | 16 | 16 |
+| 4 | `P_4 = slot(1)` | 1 | `0x20000000` | 4 | `0x38152000` | 20 | 12 |
 
 **Leaf Worker Nonce Derivation:**
 - `effectivePrefix`: `0x38152000`
-- Rollable Budget: `12` bits ($\text{mask} = \text{0x00000FFF}$)
+- Rollable Budget: `12` bits (`mask = 0x00000FFF`)
 - Local Rolling Counter: `0xABC`
 - Derived `workerNonce`: `(0x38152000 & ~0x00000FFF) | (0xABC & 0x00000FFF) = 0x38152ABC`
 - Coinbase `scriptSig` wire bytes (4 bytes LE): `bc 2a 15 38`
@@ -442,12 +442,12 @@ Normative test vectors for **Self-Describing 1-Based Nibble-LEB4 (`LEB4`)** sear
 | `0x70000000` | 4 | 28 | **True** | **True** | Tier 0 single-hop (Slot 6) |
 | `0x81000000` | 8 | 24 | **True** | **True** | Tier 1 single-hop (Slot 7) |
 | `0x88100000` | 12 | 20 | **True** | **True** | Tier 2 single-hop (Slot 63) |
-| `0x38100000` | 12 | 20 | **True** | **False** | Valid 2-hop composite path ($0x3 \parallel 0x81$); invalid single-hop (two terminators) |
+| `0x38100000` | 12 | 20 | **True** | **False** | Valid 2-hop composite path (`0x3 || 0x81`); invalid single-hop (two terminators) |
 | `0x38152000` | 20 | 12 | **True** | **False** | Valid 4-hop composite path; invalid single-hop |
 | `0x80000000` | 4 | 28 | **False** | **False** | Invalid: dangling continuation without terminator |
 | `0x88000000` | 8 | 24 | **False** | **False** | Invalid: continuation followed by zero without terminator |
 | `0x10200000` | 12 | 20 | **False** | **False** | Invalid: zero gap between non-zero nibbles |
 | `0x01000000` | 8 | 24 | **False** | **False** | Invalid: leading zero nibble (prefixes must be left-aligned) |
 | `0x88888888` | 32 | 0 | **False** | **False** | Invalid: 8 continuations without terminator |
-| `0xFFFFFFFF` | 32 | 0 | **False** | **False** | Invalid: final nibble is $0xF \ge 0x8$ (continuation without terminator) |
+| `0xFFFFFFFF` | 32 | 0 | **False** | **False** | Invalid: final nibble is `0xF ≥ 0x8` (continuation without terminator) |
 
