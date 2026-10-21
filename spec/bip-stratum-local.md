@@ -762,23 +762,27 @@ An embedded decoder traverses unpacked structs using standard Cap'n Proto pointe
 <a id="appendix-c"></a>
 ## Appendix C: Glossary
 
-* **`templateVouts`:** A contiguous byte buffer of serialized Bitcoin `TxOut`s provided by the server in `MiningJob` representing mandatory candidate block outputs (such as the BIP 141 SegWit commitment, pool fees, and server payouts).
-* **`minerVouts`:** A contiguous byte buffer of serialized Bitcoin `TxOut`s constructed by the miner in `SubmitShare` paying custom miner payout addresses from the `unallocatedSats` allocation.
-* **`unallocatedSats`:** The remaining satoshis allocated by the server in `MiningJob` available for custom miner payout outputs in `SubmitShare.minerVouts`.
-* **`totalSats`:** Total candidate block reward in satoshis (subsidy + transaction fees = `coinbasevalue`).
+* **Autonomous Mining:** Operation where `unallocatedSats > 0`, allowing the miner to construct custom coinbase payout outputs in `SubmitShare.minerVouts`.
 * **`coinbaseWeightBudget`:** The remaining BIP 141 Weight Units (WU) allocated by the server for miner-supplied coinbase additions (the 4-byte `workerNonce`, `graffiti`, and optional `minerVouts`), computed as the node template's remaining reserved weight minus the base coinbase weight consumed by the server.
+* **`Combine`:** The associative LEB4 prefix composition operator: `Combine(A, B) = A | (B >> bits(A))`.
+* **Consensus Pre-Validation:** Validating candidate block consensus integrity (via Bitcoin Core's `checkBlock(checkPow = false)` interface) on the first share introducing a new coinbase shape before a block is solved.
+* **Delegated Mining:** Operation where `unallocatedSats == 0`, meaning the server pre-allocates all candidate block outputs in `MiningJob.templateVouts` and the miner submits empty `minerVouts`.
+* **`effectivePrefix`:** Combined multi-hop LEB4 partition prefix (`Combine(job.jobPrefix, session.workerPrefix)`) assigned to the worker for a given job.
+* **`graffiti`:** Optional miner-supplied vanity or identification byte slice submitted in `SubmitShare.graffiti`, inserted between `workerNonce` and `scriptSigTail` in the candidate coinbase `scriptSig`.
+* **`graffitiBudget`:** Byte headroom allocated by the server in `MiningJob` available for optional miner vanity text in `SubmitShare.graffiti`.
+* **`jobPrefix`:** Multi-hop LEB4 path prefix in `MiningJob` (0 at root producers); rewritten by proxies via `Combine` without per-client job bodies.
+* **LEB4:** Self-describing 1-based nibble prefix code for hierarchical partition of the 32-bit `workerNonce` space.
+* **`merklePath`:** Contiguous byte buffer of 32-byte intermediate SHA256d branch hashes in `MiningJob`, folded with candidate coinbase hash `hash_0` to derive the block header's `merkleRoot`.
+* **`minerVouts`:** Contiguous byte buffer of serialized Bitcoin `TxOut`s constructed by the miner in `SubmitShare` paying custom miner payout addresses from the `unallocatedSats` allocation.
 * **`scriptSig`:** The candidate coinbase transaction input script, assembled strictly by deterministic concatenation: `scriptSigHead || encode_le32(workerNonce) || graffiti || scriptSigTail`. Total length MUST NOT exceed 100 bytes (BIP 34).
 * **`scriptSigHead`:** Server-controlled leading bytes of the candidate coinbase input `scriptSig`, containing the mandatory BIP 34 block height push and optional server/fleet banner.
 * **`scriptSigTail`:** Optional trailing bytes of the candidate coinbase input `scriptSig` following `workerNonce` and `graffiti` (empty when omitted).
-* **`workerPrefix`:** Session-local LEB4 single-hop partition assigned in `RegisterResponse`, establishing disjoint search space within the 4-byte `workerNonce`.
-* **`jobPrefix`:** Multi-hop LEB4 path prefix on `MiningJob` (0 at root producers); rewritten by proxies via `Combine` without per-client job bodies.
-* **`effectivePrefix`:** `Combine(job.jobPrefix, session.workerPrefix)` used to build `workerNonce` for a given job.
+* **`templateVouts`:** Contiguous byte buffer of serialized Bitcoin `TxOut`s provided by the server in `MiningJob` representing mandatory candidate block outputs (such as the BIP 141 SegWit commitment, pool fees, and server payouts).
+* **`totalSats`:** Total candidate block reward in satoshis (subsidy + transaction fees = `coinbasevalue`).
+* **`unallocatedSats`:** The remaining satoshis allocated by the server in `MiningJob` available for custom miner payout outputs in `SubmitShare.minerVouts`.
+* **`versionRollingMask`:** 32-bit mask in `MiningJob` designating which block header version bits the miner is permitted to roll in `SubmitShare.version` (BIP 320 Overt AsicBoost and optional soft-fork voting).
 * **`workerNonce`:** Fixed 4-byte little-endian worker rolling slot: `(effectivePrefix & ~mask) | (counter & mask)` submitted in `SubmitShare`.
-* **`graffitiBudget`:** Byte headroom allocated by the server in `MiningJob` available for optional miner vanity text in `SubmitShare.graffiti`.
-* **LEB4:** Self-describing 1-based nibble prefix code for hierarchical partition of the 32-bit `workerNonce` space.
-* **Consensus Pre-Validation:** The process of validating a candidate block constructed from a lower-difficulty share via Bitcoin Core's validation interface (`checkBlock(checkPow = false)`) before a block is solved.
-* **Median Time Past (MTP):** The median timestamp of the preceding 11 blocks, defining the consensus minimum timestamp (`MTP + 1 s`) for the next block header per BIP 113.
-* **Network-Adjusted Time:** The node's internal consensus clock, calculated from local system time adjusted by peer time offsets.
+* **`workerPrefix`:** Session-local LEB4 single-hop partition assigned in `RegisterResponse`, establishing disjoint search space within the 4-byte `workerNonce`.
 
 ---
 
