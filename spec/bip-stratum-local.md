@@ -18,14 +18,9 @@ This BIP is dual-licensed under the Open Source Initiative BSD 2-Clause License 
 
 ## Abstract
 
-This specification defines **Stratum Local**, a binary local mining protocol for embedded microcontrollers, farm infrastructure, and mining daemons interfacing with Bitcoin Core's Mining IPC.
+This specification defines **Stratum Local**, a binary local mining protocol designed for embedded microcontrollers, farm infrastructure, and mining daemons interfacing with Bitcoin Core's multiprocess Mining IPC (`interfaces::Mining`). Stratum Local establishes a high-performance, zero-copy mining protocol, enabling constrained hardware to directly map block header, Merkle, and coinbase fields from network receive buffers without dynamic memory allocation or decoding passes.
 
-Stratum Local specifies:
-1. **Normative Default Transport:** Direct Framed TCP (`stratum-local://` on port `3332`) for mining hardware and core daemons, with specialized transport bindings specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
-2. **Zero-Copy Message Layer:** Unpacked Cap'n Proto binary serialization (`stratum.capnp`), enabling in-place direct memory access from network receive buffers without decoding passes or dynamic heap allocation ([Appendix B](#appendix-b-minimal-embedded-profile-buffer-sizing)).
-3. **Uniform Job Distribution:** Candidate `MiningJob` messages are broadcast-identical for all workers on a template stream; search-space partitioning (`workerPrefix`) is assigned once at registration, eliminating per-client job serialization and multi-worker search collisions.
-4. **Granular Template Customization:** A unified work distribution model where candidate block payouts (`minerVouts`), scriptSig tagging (`graffiti`), and version rolling (`versionRollingMask`) are independently parameterized by the server, supporting everything from zero-overhead pooled fleets to custom miner payouts over a single connection and port without separate protocols or modal switches.
-5. **Composable Pipeline:** Associative prefix routing and associative coinbase output concatenation, allowing independent stages - such as farm aggregators, splitters, fee injectors, and pool coordinators - to be chained or nested without per-stage job reconstruction.
+The protocol decouples search-space partitioning from candidate template generation using self-describing nibble prefixes (LEB4), producing broadcast-identical jobs that can be fanned out across local networks via unicast or single-datagram UDP multicast. Over a single framed connection, Stratum Local unifies pooled and solo mining through parameter-budgeted template customization—allowing miners to independently construct custom payout outputs, scriptSig tags, and version-rolling masks without secondary subprotocols or modal negotiation.
 
 ---
 
@@ -44,11 +39,11 @@ Stratum Local is designed primarily for local area networks and mining daemons, 
 
 ### Goals
 
-1. **Direct Memory Access:** Provide in-place access to all block header, Merkle, and coinbase fields directly from receive buffers without decoding passes or dynamic memory allocation.
-2. **Granular Template Customization:** Unify pooled and solo mining across a single protocol without secondary subprotocols, granting miners independent, server-budgeted control over payout outputs, scriptSig vanity tagging, and soft-fork version voting.
-3. **Mining IPC Integration:** Connect mining hardware to Bitcoin Core's multiprocess Mining IPC (`interfaces::Mining`) through a dedicated daemon, insulating hardware from internal node IPC revisions.
-4. **Broadcast-Identical Jobs & Low-Latency Distribution:** Eliminate per-client job generation by decoupling search-space partitioning (`workerPrefix` and `jobPrefix`) from template bodies. The resulting identical `MiningJob` can be fanned out instantaneously across local subnets via unicast copy or single-datagram UDP multicast, minimizing template propagation delay.
-5. **Composable Mining Pipeline:** Treat Stratum Local as a modular message bus rather than a monolithic pool server. Through associative prefix path composition and associative coinbase output concatenation, independent stages - such as farm aggregators, upstream splitters, fee injectors, and accountless pool coordinators - can be nested or chained arbitrarily without specialized miner firmware or per-stage job reconstruction.
+1. **Direct Memory Access & Zero Allocation:** Enable constrained microcontrollers to parse and validate mining messages directly within fixed receive buffers using unpacked binary serialization (Cap'n Proto), eliminating runtime memory allocation, string conversions, and deserialization overhead.
+2. **Broadcast-Identical Jobs & Low-Latency Distribution:** Decouple search-space allocation (`workerPrefix`) from template generation so that `MiningJob` payloads are identical across all clients. This enables single-datagram UDP multicast or parallel unicast distribution, eliminating per-worker Merkle recomputations and slashing template propagation latency during chain tip transitions.
+3. **Granular Template Customization:** Support custom miner payouts, vanity scriptSig tagging, and soft-fork version voting alongside zero-configuration pooled fleets over a single connection and port, governed entirely by explicit server budgets rather than secondary negotiation subprotocols.
+4. **Mining IPC Integration:** Interface mining hardware directly with Bitcoin Core's multiprocess Mining IPC (`interfaces::Mining`) through a modular daemon, insulating mining firmware from internal node revisions while eliminating the bandwidth of raw mempool transaction vectors.
+5. **Composable Pipeline Architecture:** Provide a modular message bus where intermediate proxy stages (such as farm aggregators, splitters, fee injectors, and pool coordinators) can be nested or chained arbitrarily using associative prefix routing and deterministic coinbase output concatenation without per-stage job reconstruction.
 
 ### Non-Goals
 
