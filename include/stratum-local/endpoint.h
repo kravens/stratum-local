@@ -17,6 +17,8 @@ struct Endpoint {
     uint16_t port{3332};
     std::string user;
     std::string path;
+    bool is_tls{false};
+    std::string ca_file;
 
     /**
      * Parses URI strings into an Endpoint conforming to BIP Stratum Local (Appendix A.0).

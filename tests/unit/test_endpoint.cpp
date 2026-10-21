@@ -80,12 +80,22 @@ void test_endpoint_parsing() {
         assert(ep_tls.type == EndpointType::TCP);
         assert(ep_tls.host_or_path == "pool.example.com");
         assert(ep_tls.port == 4332);
+        assert(ep_tls.is_tls);
+        assert(ep_tls.to_string() == "stratum-local+tls://pool.example.com:4332");
+
+        // stratum-local+tcps:// alias with custom port
+        auto ep_tcps = Endpoint::parse("stratum-local+tcps://pool.example.com:8443");
+        assert(ep_tcps.type == EndpointType::TCP);
+        assert(ep_tcps.host_or_path == "pool.example.com");
+        assert(ep_tcps.port == 8443);
+        assert(ep_tcps.is_tls);
 
         // stratum-local+mcast:// default port 3332
         auto ep_mcast = Endpoint::parse("stratum-local+mcast://239.255.33.32");
         assert(ep_mcast.type == EndpointType::TCP);
         assert(ep_mcast.host_or_path == "239.255.33.32");
         assert(ep_mcast.port == 3332);
+        assert(!ep_mcast.is_tls);
 
         // stratum-local+ws:// default port 80 and path
         auto ep_ws = Endpoint::parse("stratum-local+ws://127.0.0.1:8080/ws");
@@ -93,6 +103,7 @@ void test_endpoint_parsing() {
         assert(ep_ws.host_or_path == "127.0.0.1");
         assert(ep_ws.port == 8080);
         assert(ep_ws.path == "/ws");
+        assert(!ep_ws.is_tls);
 
         // stratum-local+wss:// default port 443 and path
         auto ep_wss = Endpoint::parse("stratum-local+wss://farm.internal/ws/capnp");
@@ -100,18 +111,36 @@ void test_endpoint_parsing() {
         assert(ep_wss.host_or_path == "farm.internal");
         assert(ep_wss.port == 443);
         assert(ep_wss.path == "/ws/capnp");
+        assert(ep_wss.is_tls);
+
+        // tls:// and ssl:// aliases
+        auto ep_tls_alias = Endpoint::parse("tls://node.pool.org:4332");
+        assert(ep_tls_alias.is_tls);
+        assert(ep_tls_alias.port == 4332);
+
+        auto ep_ssl_alias = Endpoint::parse("ssl://node.pool.org:4332");
+        assert(ep_ssl_alias.is_tls);
+
+        // URI with custom CA parameter (?ca=...)
+        auto ep_ca = Endpoint::parse("stratum-local+tls://pool.example.com:4332?ca=/etc/ssl/pool-ca.crt");
+        assert(ep_ca.is_tls);
+        assert(ep_ca.host_or_path == "pool.example.com");
+        assert(ep_ca.port == 4332);
+        assert(ep_ca.ca_file == "/etc/ssl/pool-ca.crt");
 
         // stratum-local+unix:// filesystem socket path
         auto ep_unix = Endpoint::parse("stratum-local+unix:///run/stratum.sock");
         assert(ep_unix.type == EndpointType::UNIX_SOCKET);
         assert(ep_unix.host_or_path == "/run/stratum.sock");
         assert(ep_unix.port == 0);
+        assert(!ep_unix.is_tls);
 
         // stratum-local+unix:// abstract namespace socket
         auto ep_abs = Endpoint::parse("stratum-local+unix://@stratum-locald");
         assert(ep_abs.type == EndpointType::UNIX_SOCKET);
         assert(ep_abs.host_or_path == "@stratum-locald");
         assert(ep_abs.port == 0);
+        assert(!ep_abs.is_tls);
 
         // stratum-local:// with user identifier
         auto ep_user = Endpoint::parse("stratum-local://miner01@10.0.0.5:3332");
@@ -119,6 +148,7 @@ void test_endpoint_parsing() {
         assert(ep_user.user == "miner01");
         assert(ep_user.host_or_path == "10.0.0.5");
         assert(ep_user.port == 3332);
+        assert(!ep_user.is_tls);
         assert(ep_user.to_string() == "tcp://miner01@10.0.0.5:3332");
     }
 
@@ -179,10 +209,116 @@ void test_endpoint_unix_socket_roundtrip() {
     std::cout << "  [PASS] Endpoint UNIX domain socket roundtrip passed!" << std::endl;
 }
 
+#ifdef STRATUM_LOCAL_ENABLE_TLS
+#include <kj/compat/tls.h>
+
+static const char TEST_TLS_KEY[] =
+"-----BEGIN PRIVATE KEY-----\n"
+"MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQCygXJ874SqFeqa\n"
+"X3/cDO121eIoPDOnIzfqKnVddbbNU5gg5zgXqrEy6ll55oZd35Lg3+GCgKwBSMHn\n"
+"ku6eKzJIXfwzQaUWjYmvI6UKOzHL9prlQfInCrvGDoL27RfssTOSiTb3b1bN/nac\n"
+"/5SGfCs455PPCh9OWQ0X0XjBdeY/zg1qgAVq862r4fqwVow4dabnz9UklZv5nHo0\n"
+"Ngg0ht4yLLB2b9JgQDR8nJO6S954wEw+Mb8W61JUDyiMlsbqe44nqsA+T0xaLBYD\n"
+"WJHiWEx6oRFYLdR4PTbDQZ/TlJVgstiX0b9GbsHIS2rhQz/vQIZ12Jw4jOGbZuiY\n"
+"JKJCirrbAgMBAAECggEAOJCzlmqSCBHU22Fa04DXOPqS5XwaRCLxY4db1KdqK4uL\n"
+"YBXVHQ7OgxtnCi1mM9YWpaLcQ64Bk5CaPYc+jSmUEAGUWyu4pDpqwHCTqnfSklcN\n"
+"g4uPsBaDJUJQ9u1v0OXgOVW48NS71aAGtz54MtujGK+tk4SaIgovD3amBOwW7+2U\n"
+"DG22sc8zBuBGSn+MVhUkxU/R33WS8lnLi8UkwbbEXvA5rqRg22lwRnRE3bIv52xe\n"
+"IIsquwpdtcnzmPSpZbABOE1ZO3ragQdG9KOZ7aRXPF9A67EwtSKGt2nG4pmDZrMK\n"
+"9RKrXhknowomgiK/EaJ4RiB9mON7L52ERgAYtNGdcQKBgQDrmPAuSHxYNS/XsjP8\n"
+"WpT+B0lHpchzzlQHAu1HP7a13cfFAlu3dLEjxtwNEHyXxvoc03PunPNQYTzkx/pc\n"
+"dx036lwm9lKNiC9TAZZ7ZEsaFqhlUAVh8//lr0fTfzW5XDD5rkHSVHS84JfrOI1h\n"
+"/ng+RCm+1SOX8ZiS7X9UVaenawKBgQDB9tEdwWYb48LRtJaV1mbKgv5koMZvCA/a\n"
+"Hyxupqdd2cuaDdT12XP8n+CYyMyJ0DZUPRjoO+0QeVMs3AkBeecqzTrCEr1tni+f\n"
+"ebeaW2KE9C2pdl2iGcsb/JElEqT8yteu0s+uadf5so5eigTysDNyj4TL2s8mjhFe\n"
+"tuArUYbGUQKBgCLsmfYScrRUthHgbcpj1yBNDjTbw3o/RL+BVJEyRbBx/vIaZmQs\n"
+"nTGzgd1B62ZIbb0mL1JY28y3jWJQrrFUSvWF/UEdVKF8ZZ+FZbxG4scsQqw6D4I0\n"
+"vGNc92XHvrwKiYwJo+I8+M0i8gJBcNvs8AAy9IlAaTVV8Asfv7dNtzufAoGAA6Mq\n"
+"RsGStaEuzRny3Pp5UQDl3mM5dWmUSoXdInITn2nvLINn4/hg+XLSFmtlkowKCMhg\n"
+"iDJffriXu7agoJt1n1Lb8DnDvaOCxx3UOJvQHCgsFwp2NQ0AxxSUcDqKR4dSRiAD\n"
+"7wRjHXagvtsdvqNZQ6O3XM9MpS9y2fDaAVX1DhECgYBC2myfBZKs4NxGB+1+u7VP\n"
+"0/QCn2NBqDOJtEY7pXHfnPBoRA8vrbzgUmLiorQJqTGw5YjwzSpPmHuNfVaOgT6j\n"
+"E+gKcLTziMR1Sp8XHQjEYqi8KM92QzVdI6FOdMnYeIBELfcIEUwAAjngVxVUgKZA\n"
+"ZfFvfqhNOP3viGLQLtt11w==\n"
+"-----END PRIVATE KEY-----\n";
+
+static const char TEST_TLS_CERT[] =
+"-----BEGIN CERTIFICATE-----\n"
+"MIIDJTCCAg2gAwIBAgIUKXBtY0oNb1+oAK6t7uUMn6dLKMQwDQYJKoZIhvcNAQEL\n"
+"BQAwFDESMBAGA1UEAwwJMTI3LjAuMC4xMB4XDTI2MTAyMTA4NDMyMFoXDTM2MTAx\n"
+"ODA4NDMyMFowFDESMBAGA1UEAwwJMTI3LjAuMC4xMIIBIjANBgkqhkiG9w0BAQEF\n"
+"AAOCAQ8AMIIBCgKCAQEAsoFyfO+EqhXqml9/3AztdtXiKDwzpyM36ip1XXW2zVOY\n"
+"IOc4F6qxMupZeeaGXd+S4N/hgoCsAUjB55LunisySF38M0GlFo2JryOlCjsxy/aa\n"
+"5UHyJwq7xg6C9u0X7LEzkok2929Wzf52nP+UhnwrOOeTzwofTlkNF9F4wXXmP84N\n"
+"aoAFavOtq+H6sFaMOHWm58/VJJWb+Zx6NDYINIbeMiywdm/SYEA0fJyTukveeMBM\n"
+"PjG/FutSVA8ojJbG6nuOJ6rAPk9MWiwWA1iR4lhMeqERWC3UeD02w0Gf05SVYLLY\n"
+"l9G/Rm7ByEtq4UM/70CGddicOIzhm2bomCSiQoq62wIDAQABo28wbTAdBgNVHQ4E\n"
+"FgQUxRTIYma8ErQhPUOWBFNQaWwQlMAwHwYDVR0jBBgwFoAUxRTIYma8ErQhPUOW\n"
+"BFNQaWwQlMAwDwYDVR0TAQH/BAUwAwEB/zAaBgNVHREEEzARhwR/AAABgglsb2Nh\n"
+"bGhvc3QwDQYJKoZIhvcNAQELBQADggEBAA4tqMlAXu2NJTw+MU8eyCNk9WEkB2WV\n"
+"+Dn4rRpuU4reX9zzLcxoS0O4sql4cY3I5/5tlGLYSHBLutyik8M8iQoCeQCHQCyQ\n"
+"R2RZgmWmF+/3Z3yuBx81knLzI0Z4cCZMJNgoCQ1Xm2xYpYiFuOyWcSCqbJkaGH5j\n"
+"OO0TWBTOim4jaiLlZOF+Djzrn1anPkp+mZ7/6aVHRDO0beNuW8mLktyguMu7EM+3\n"
+"EU7odsrIBoBbgj98fz0d4C6kTqV7wca0rl9rQakgrE0aGPTSdSvzVkjRX1Szjnqk\n"
+"+N69Di84KQHgPWCmSBzZB6KVCXoFfRi8rL/gBUFa+4ZnRy3pMXIT6e0=\n"
+"-----END CERTIFICATE-----\n";
+
+void test_endpoint_tls_roundtrip() {
+    std::cout << "[RUN] test_endpoint_tls_roundtrip..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    // 1. Setup mock TLS server
+    kj::TlsPrivateKey priv_key(TEST_TLS_KEY);
+    kj::TlsCertificate cert(TEST_TLS_CERT);
+    kj::TlsKeypair keypair{kj::mv(priv_key), kj::mv(cert)};
+
+    kj::TlsContext::Options server_opts;
+    server_opts.defaultKeypair = keypair;
+    kj::TlsContext server_ctx(kj::mv(server_opts));
+
+    auto server_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", 29665).wait(waitScope);
+    auto raw_receiver = server_addr->listen();
+
+    // 2. Client endpoint configured with custom trusted CA
+    auto client_ep = Endpoint::parse("stratum-local+tls://127.0.0.1:29665");
+    assert(client_ep.is_tls);
+    client_ep.ca_file = TEST_TLS_CERT;
+
+    auto client_promise = client_ep.connect(io_context);
+
+    // Accept and upgrade server connection to TLS
+    auto raw_server_stream = raw_receiver->accept().wait(waitScope);
+    auto server_stream = server_ctx.wrapServer(kj::mv(raw_server_stream)).wait(waitScope);
+    auto client_stream = client_promise.wait(waitScope);
+
+    // 3. Bidirectional data transfer over TLS
+    const char ping[] = "ping_tls_endpoint";
+    client_stream->write(ping, sizeof(ping)).wait(waitScope);
+
+    char buf[32]{};
+    server_stream->read(buf, 1, sizeof(ping)).wait(waitScope);
+    assert(std::strcmp(buf, ping) == 0);
+
+    const char pong[] = "pong_tls_endpoint";
+    server_stream->write(pong, sizeof(pong)).wait(waitScope);
+
+    char resp[32]{};
+    client_stream->read(resp, 1, sizeof(pong)).wait(waitScope);
+    assert(std::strcmp(resp, pong) == 0);
+
+    std::cout << "  [PASS] Endpoint TLS roundtrip passed!" << std::endl;
+}
+#endif
+
 int main() {
     test_endpoint_parsing();
     test_endpoint_tcp_roundtrip();
     test_endpoint_unix_socket_roundtrip();
+#ifdef STRATUM_LOCAL_ENABLE_TLS
+    test_endpoint_tls_roundtrip();
+#endif
     std::cout << "\n>>> ALL ENDPOINT TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }

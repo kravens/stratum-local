@@ -26,6 +26,18 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(CAPNP REQUIRED IMPORTED_TARGET capnp capnp-rpc capnp-json kj kj-async kj-http)
 find_package(Threads REQUIRED)
 
+# Optional TLS client support via kj-tls
+option(ENABLE_TLS "Enable native TLS client support via kj-tls" ON)
+if(ENABLE_TLS)
+    pkg_check_modules(KJ_TLS IMPORTED_TARGET kj-tls)
+    if(KJ_TLS_FOUND)
+        message(STATUS "Native TLS client support enabled (kj-tls)")
+        add_compile_definitions(STRATUM_LOCAL_ENABLE_TLS=1)
+    else()
+        message(WARNING "ENABLE_TLS is ON but kj-tls was not found. Native TLS client support will be disabled.")
+    endif()
+endif()
+
 # Include directories
 include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -275,6 +287,9 @@ target_link_libraries(stratum_net PUBLIC
     stratum_protocol
     stratum_core
 )
+if(ENABLE_TLS AND KJ_TLS_FOUND)
+    target_link_libraries(stratum_net PUBLIC PkgConfig::KJ_TLS)
+endif()
 
 # 3d. Bitcoin Node Multiprocess IPC Client
 add_library(stratum_ipc STATIC

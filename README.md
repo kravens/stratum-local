@@ -26,10 +26,11 @@ Building this repository (`cmake --build build`) produces the following componen
 
 ## Key Features
 
-* **Default Transport: Direct Framed TCP (`stratum-local://`):** Uses standard port `3332` with a 4-byte big-endian length prefix and unpacked Cap'n Proto serialization. Cleanly decoupled from TLS; wide-area public deployments encapsulate port `4332` (`stratum-local+tls://`) via standard reverse proxies (HAProxy, stunnel, Caddy).
+* **Default Transport: Direct Framed TCP (`stratum-local://`):** Uses standard port `3332` with a 4-byte big-endian length prefix and unpacked Cap'n Proto serialization. Inbound server endpoints are cleanly decoupled from TLS, allowing edge termination on port `4332` (`stratum-local+tls://`) via standard reverse proxies (HAProxy, Caddy, nginx).
+* **Native Outbound TLS Client Support (`kj-tls`):** Outbound client and proxy connections (`stratum-failover`, `stratum-splitter`, `stratum-pool`, `stratum-sv1-proxy`) support native embedded TLS encryption (`stratum-local+tls://` on port `4332`, `stratum-local+wss://` on port `443`) via Cap'n Proto's async stream wrapper (`kj-tls`). Connects directly to TLS upstreams and pools with system CA trust store verification and custom CA pinning (`?ca=/path/to/ca.crt`), eliminating the need for external port-forwarding utilities like `stunnel` or `socat`.
 * **Optional Multicast Job Distribution (`stratum-local+mcast://`):** UDP multicast job distribution fits an entire candidate block template into a single ~800–850 byte datagram for O(1) distribution across dense local mining farms.
 * **Modular Companion Proxies:** A composable suite of companion proxies (`ws`, `sv1`, `failover`, `splitter`) decouples transcoding, fleet routing, and dashboard traffic from the core mining loop.
-* **Vendored Bitcoin Core SHA-256 & Zero Crypto Dependencies:** Incorporates Bitcoin Core's hardware-accelerated `CSHA256` (AVX2, SSE4.1, x86 SHA-NI, ARMv8 Crypto), eliminating external `libssl`/`libcrypto` runtime dependencies.
+* **Vendored Bitcoin Core SHA-256 & Zero Crypto Dependencies:** Incorporates Bitcoin Core's hardware-accelerated `CSHA256` (AVX2, SSE4.1, x86 SHA-NI, ARMv8 Crypto), eliminating external `libssl`/`libcrypto` runtime dependencies for PoW validation and mining routines.
 * **Cap'n Proto Zero-Copy Serialization:** Embedded-friendly binary schema eliminating JSON heap fragmentation, ASCII string parsing, and hexadecimal decoding on microcontrollers.
 * **Autonomous & Delegated Templates:** Autonomous miners can specify custom payout addresses and soft-fork versionbits, while fleet managers can configure centralized cold-storage payouts with `unallocatedSats = 0`.
 * **Accountless On-Chain PPLNS Pooling (`stratum-pool`):** Leaves a ≥ 546-sat `unallocatedSats` finder reservation on synthesized jobs so miners automatically include PoW-committed payout `scriptPubKey`s in `SubmitShare.minerVouts` on every share without misusing `RegisterRequest.userIdentity`, while preserving byte-identical `MiningJob` broadcasts and associative coinbase output composition (`V_miner || V_pool || T_up`).
@@ -75,7 +76,7 @@ stratum-local/
 ### Prerequisites
 * CMake 3.20+
 * Clang 14+ or GCC 11+ (C++20 support)
-* Cap'n Proto compiler and C++ runtime (`capnproto`, `libcapnp-dev`)
+* Cap'n Proto compiler, C++ runtime, and async TLS (`capnproto`, `libcapnp-dev`, `kj-tls`)
 
 ### Compiling & Testing
 ```bash
@@ -84,6 +85,12 @@ cmake .. -DCMAKE_BUILD_TYPE=Release
 cmake --build . -j$(nproc)
 ctest --output-on-failure
 ```
+
+### Build Configuration Options
+| CMake Option | Default | Description |
+| :--- | :--- | :--- |
+| `-DENABLE_TLS=ON` | `ON` | Enables native outbound TLS client support via `kj-tls`. Automatically detects system `kj-tls` and OpenSSL. |
+| `-DENABLE_TLS=OFF` | - | Disables TLS client support for minimal, zero-dependency embedded environments without OpenSSL. |
 
 ### Running Regtest Integration Test
 ```bash

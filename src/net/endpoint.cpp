@@ -1,9 +1,65 @@
 #include "stratum-local/endpoint.h"
 #include "stratum-local/logging.h"
 
+#include <kj/debug.h>
 #include <unistd.h>
 #include <algorithm>
 #include <cctype>
+
+#ifdef STRATUM_LOCAL_ENABLE_TLS
+#include <kj/compat/tls.h>
+#include <fstream>
+#include <sstream>
+#include <map>
+#include <memory>
+#include <mutex>
+
+namespace {
+kj::TlsContext& get_default_tls_context() {
+    static kj::TlsContext context;
+    return context;
+}
+
+struct CustomTlsContextEntry {
+    std::unique_ptr<kj::TlsCertificate> cert;
+    std::unique_ptr<kj::TlsContext> context;
+};
+
+kj::TlsContext& get_custom_tls_context(const std::string& ca) {
+    static std::mutex s_mutex;
+    static std::map<std::string, CustomTlsContextEntry> s_custom_contexts;
+
+    std::lock_guard<std::mutex> lock(s_mutex);
+    auto it = s_custom_contexts.find(ca);
+    if (it != s_custom_contexts.end()) {
+        return *(it->second.context);
+    }
+
+    std::string pem_content;
+    if (ca.find("-----BEGIN CERTIFICATE-----") != std::string::npos) {
+        pem_content = ca;
+    } else {
+        std::ifstream f(ca);
+        if (f.is_open()) {
+            std::stringstream ss;
+            ss << f.rdbuf();
+            pem_content = ss.str();
+        } else {
+            SL_LOG_WARN("Could not open custom CA file: " << ca << ", falling back to system trust store");
+            return get_default_tls_context();
+        }
+    }
+
+    auto& entry = s_custom_contexts[ca];
+    entry.cert = std::make_unique<kj::TlsCertificate>(kj::StringPtr(pem_content.c_str()));
+    kj::TlsContext::Options opts;
+    opts.useSystemTrustStore = false;
+    opts.trustedCertificates = kj::arrayPtr(entry.cert.get(), 1);
+    entry.context = std::make_unique<kj::TlsContext>(kj::mv(opts));
+    return *(entry.context);
+}
+} // namespace
+#endif
 
 namespace stratum_local {
 
@@ -53,34 +109,82 @@ Endpoint Endpoint::parse(
     std::string s = uri;
     uint16_t effective_default_port = default_port;
 
+    auto extract_query = [&ep](std::string& str) {
+        auto qpos = str.find('?');
+        if (qpos != std::string::npos) {
+            std::string query = str.substr(qpos + 1);
+            str = str.substr(0, qpos);
+            auto ca_pos = query.find("ca=");
+            if (ca_pos != std::string::npos) {
+                auto ca_val = query.substr(ca_pos + 3);
+                auto amp_pos = ca_val.find('&');
+                if (amp_pos != std::string::npos) {
+                    ca_val = ca_val.substr(0, amp_pos);
+                }
+                ep.ca_file = ca_val;
+            }
+        }
+    };
+
     if (s.rfind("stratum-local+tls://", 0) == 0) {
         effective_default_port = 4332;
+        ep.is_tls = true;
         s = s.substr(20);
     } else if (s.rfind("stratum-local+tcps://", 0) == 0) {
         effective_default_port = 4332;
+        ep.is_tls = true;
         s = s.substr(21);
     } else if (s.rfind("stratum-local+wss://", 0) == 0) {
         effective_default_port = 443;
+        ep.is_tls = true;
         s = s.substr(20);
     } else if (s.rfind("stratum-local+ws://", 0) == 0) {
         effective_default_port = 80;
+        ep.is_tls = false;
         s = s.substr(19);
     } else if (s.rfind("stratum-local+mcast://", 0) == 0) {
         effective_default_port = 3332;
+        ep.is_tls = false;
         s = s.substr(22);
     } else if (s.rfind("stratum-local+tcp://", 0) == 0) {
         effective_default_port = 3332;
+        ep.is_tls = false;
         s = s.substr(20);
     } else if (s.rfind("stratum-local://", 0) == 0) {
         effective_default_port = 3332;
+        ep.is_tls = false;
         s = s.substr(16);
+    } else if (s.rfind("tls://", 0) == 0) {
+        effective_default_port = 4332;
+        ep.is_tls = true;
+        s = s.substr(6);
+    } else if (s.rfind("ssl://", 0) == 0) {
+        effective_default_port = 4332;
+        ep.is_tls = true;
+        s = s.substr(6);
+    } else if (s.rfind("tcps://", 0) == 0) {
+        effective_default_port = 4332;
+        ep.is_tls = true;
+        s = s.substr(7);
+    } else if (s.rfind("wss://", 0) == 0) {
+        effective_default_port = 443;
+        ep.is_tls = true;
+        s = s.substr(6);
+    } else if (s.rfind("ws://", 0) == 0) {
+        effective_default_port = 80;
+        ep.is_tls = false;
+        s = s.substr(5);
     } else if (s.rfind("tcp://", 0) == 0) {
+        ep.is_tls = false;
         s = s.substr(6);
     }
 
     ep.type = EndpointType::TCP;
 
-    // 3. Extract optional path (e.g. in WebSocket URLs /path)
+    // 3. Extract optional query parameters (?ca=...) first before path splitting
+    extract_query(s);
+
+    // 4. Extract optional path (e.g. in WebSocket URLs /path)
     auto slash = s.find('/');
     if (slash != std::string::npos) {
         ep.path = s.substr(slash);
@@ -145,7 +249,7 @@ std::string Endpoint::to_string() const {
     if (type == EndpointType::UNIX_SOCKET) {
         return "unix://" + host_or_path;
     }
-    std::string res = "tcp://";
+    std::string res = is_tls ? "stratum-local+tls://" : "tcp://";
     if (!user.empty()) {
         res += user + "@";
     }
@@ -166,6 +270,29 @@ kj::Promise<kj::Own<kj::NetworkAddress>> Endpoint::resolve(kj::AsyncIoContext& c
 }
 
 kj::Promise<kj::Own<kj::AsyncIoStream>> Endpoint::connect(kj::AsyncIoContext& context) const {
+    if (is_tls) {
+#ifdef STRATUM_LOCAL_ENABLE_TLS
+        std::string host = host_or_path;
+        if (!ca_file.empty()) {
+            return resolve(context).then([host, ca = ca_file](kj::Own<kj::NetworkAddress> addr) {
+                auto& ctx = get_custom_tls_context(ca);
+                auto tls_addr = ctx.wrapAddress(kj::mv(addr), host);
+                return tls_addr->connect();
+            });
+        }
+
+        return resolve(context).then([host](kj::Own<kj::NetworkAddress> addr) {
+            auto tls_addr = get_default_tls_context().wrapAddress(kj::mv(addr), host);
+            return tls_addr->connect();
+        });
+#else
+        return kj::Promise<kj::Own<kj::AsyncIoStream>>(
+            KJ_EXCEPTION(UNIMPLEMENTED,
+                "Native TLS client support is disabled in this build. "
+                "Rebuild with -DENABLE_TLS=ON or connect via plaintext."));
+#endif
+    }
+
     return resolve(context).then([](kj::Own<kj::NetworkAddress> addr) {
         return addr->connect();
     });
