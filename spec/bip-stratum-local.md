@@ -18,9 +18,7 @@ This BIP is dual-licensed under the Open Source Initiative BSD 2-Clause License 
 
 ## Abstract
 
-This specification defines **Stratum Local**, a binary mining protocol designed for embedded microcontrollers, farm infrastructure, and mining daemons interfacing with Bitcoin Core's multiprocess Mining IPC (`interfaces::Mining`). Stratum Local is a high-performance, zero-copy mining protocol, enabling constrained hardware to directly map block header, Merkle, and coinbase fields from network receive buffers without dynamic memory allocation or decoding passes.
-
-The protocol decouples search-space partitioning from job distribution by negotiating hierarchical nibble prefixes (LEB4) during registration, producing broadcast-identical jobs that can be fanned out across local networks via unicast or single-datagram UDP multicast. Over a single framed connection, Stratum Local unifies pooled and solo mining through parameter-budgeted template customization—allowing miners to independently construct custom payout outputs, scriptSig tags, and roll header version bits within explicit server budgets, without secondary subprotocols or modal negotiation.
+This specification defines **Stratum Local**, a binary mining protocol designed for embedded microcontrollers, farm infrastructure, and mining daemons interfacing with Bitcoin Core's multiprocess Mining IPC (`interfaces::Mining`). Stratum Local provides a zero-copy wire format enabling constrained hardware to process jobs directly from receive buffers without dynamic memory allocation, and decouples search-space partitioning from job distribution to deliver broadcast-identical work with granular, parameter-budgeted template customization over a single connection.
 
 ---
 
@@ -49,7 +47,7 @@ Stratum Local is designed primarily for local area networks and mining daemons, 
 
 The following domains are explicitly out of scope for Stratum Local:
 1. **Pool Accounting and Financial Settlement:** While Stratum Local defines wire primitives for coinbase output composition (`templateVouts` and `minerVouts`), the protocol does not specify internal pool accounting algorithms (e.g., PPLNS, FPPS), credit ledgers, or custodial payment settlement between pools and workers. Reward calculation and settlement remain strictly the domain of external pool daemons.
-2. **Multi-Role Encrypted Overlay Routing:** Stratum Local is optimized for local networks, on-premise farms, and mining daemons over a single unified port. Complex multi-hop routing topologies with separate negotiating roles (such as SV2's multi-port Mining, JDP, and TDP architecture) are addressed by protocols such as Stratum V2.
+2. **Multi-Protocol Role Negotiation & WAN Overlays:** Stratum Local is intentionally not a multi-protocol suite. While Stratum V2 defines distinct subprotocols and encrypted roles across multiple ports (Mining Protocol, Job Declaration Protocol, and Template Distribution Protocol), Stratum Local unifies all mining and template customization operations over a single port and message framing. WAN overlay routing and end-to-end transport encryption are left to standard network tools (TLS/VPN) rather than the mining protocol itself.
 3. **In-Tree Bitcoin Core Integration:** In accordance with Bitcoin Core's modular architecture, Stratum Local does not propose embedding network mining servers directly into `bitcoind`; network mining protocols are served exclusively by external daemons interfacing over Mining IPC.
 4. **Consensus Rule Changes:** Stratum Local introduces no soft forks, hard forks, or consensus rule changes.
 
@@ -68,13 +66,9 @@ Protocol-specific nouns are introduced at first use in the [Specification](#spec
 <a id="1-message-encoding-wire-schema"></a>
 ### 1. Transport Framing & Wire Schema
 
-Direct Framed TCP (`stratum-local://` on port `3332`) is the normative default transport for mining hardware and core daemons, framing unpacked Cap'n Proto messages with a 4-byte big-endian length prefix ([Appendix A.1](#a1-direct-framed-tcp)). Specialized transport bindings (WebSockets, local IPC, UDP multicast) are specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
+Direct Framed TCP (`stratum-local://` on port `3332`) is the normative default transport for mining hardware and core daemons, framing each message with a 4-byte big-endian length prefix ([Appendix A.1](#a1-direct-framed-tcp)). Specialized transport bindings (UDP multicast, IPC, WebSockets) are specified in [Appendix A](#appendix-a-transport-bindings-network-framing).
 
-All Stratum Local messages are serialized using the Cap'n Proto binary encoding specification. Messages MUST be serialized as single-segment, unpacked Cap'n Proto streams (`stratum.capnp`). Cap'n Proto XORs scalar fields with their schema defaults on the wire (`stored = value ⊕ schemaDefault`). The schema therefore uses only zero defaults so field bytes match logical consensus values verbatim without decoding, which allows fixed-offset reads on constrained clients (see [Appendix B.3](#b3-capn-proto-micro-reader-outline-informative)).
-
-Similarly, unassigned pointer fields default to a 64-bit zero NULL pointer (`0x0000000000000000`). Senders serialize omitted or empty optional fields (`scriptSigTail`, `graffiti`, `minerVouts`, `rejectReason`) as NULL pointers, avoiding superfluous allocation words in the wire payload. Receivers MUST treat NULL pointers and explicit zero-length `Data`/`Text` buffers identically: as an empty byte slice (`[]`, length 0).
-
-The canonical schema is specified below and provided in [`proto/stratum.capnp`](../proto/stratum.capnp):
+Across all transports, messages MUST be serialized as single-segment, unpacked Cap'n Proto binary streams. The canonical schema is specified below and provided in [`proto/stratum.capnp`](../proto/stratum.capnp):
 
 ```capnp
 # Copyright (c) 2026 The Stratum Local Authors
@@ -109,7 +103,7 @@ struct RegisterResponse {
     status            @0 :RegisterStatus;
     serverAgent       @1 :Text;     # Server software/version banner (BIP 14 format recommended, e.g. "stratum-locald/0.1.0")
     networkMagic      @2 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
-    workerPrefix      @3 :UInt32;   # Session-local LEB4 single-hop partition prefix (see §4.2); budget is derived
+    workerPrefix      @3 :UInt32;   # Session-local LEB4 single-hop partition prefix (see §4.2)
     rejectReason      @4 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
 }
 
@@ -130,32 +124,32 @@ struct MiningJob {
     coinbaseVersion       @3 :UInt32;      # Coinbase transaction nVersion in consensus wire order (LE; e.g. 2)
     scriptSigHead         @4 :Data;        # Mandatory BIP 34 block height push + optional server/fleet graffiti
     coinbaseSequence      @5 :UInt32;      # Coinbase input nSequence in consensus wire order (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
-    templateVouts         @6 :Data;        # Mandatory consensus outputs serialized verbatim as contiguous TxOuts
+    templateVoutCount     @6 :UInt16;      # Number of serialized TxOuts in templateVouts
+    templateVouts         @7 :Data;        # Mandatory consensus outputs serialized verbatim as contiguous TxOuts
                                            # (Contains SegWit commitment: OP_RETURN 0xaa21a9ed..., pool fees, server payouts)
-    coinbaseLockTime      @7 :UInt32;      # Coinbase transaction nLockTime in consensus wire order (LE; e.g. 0, or height - 1 for BIP 54)
-    scriptSigTail         @8 :Data;        # Optional trailing scriptSig bytes
+    coinbaseLockTime      @8 :UInt32;      # Coinbase transaction nLockTime in consensus wire order (LE; e.g. 0, or height - 1 for BIP 54)
+    scriptSigTail         @9 :Data;        # Optional trailing scriptSig bytes
 
     # --- 3. Merkle Root Construction ---
-    merklePath            @9 :Data;        # Contiguous concatenation of 32-byte intermediate transaction hashes in internal SHA256d order
+    merklePath            @10 :Data;       # Contiguous concatenation of 32-byte intermediate transaction hashes in internal SHA256d order
                                            # (Ordered from deepest leaf to Merkle root; branch count is len(merklePath) / 32)
 
     # --- 4. Block Header Consensus Fields (80-Byte Block Header) ---
-    version               @10 :UInt32;     # Base block version (little-endian)
-    prevHash              @11 :Data;       # 32-byte previous block hash in consensus wire order (LE)
-    ntime                 @12 :UInt32;     # Base block header timestamp in seconds since Unix epoch (LE)
-    nbits                 @13 :UInt32;     # Network difficulty target in compact format (LE)
+    version               @11 :UInt32;     # Base block version (little-endian)
+    prevHash              @12 :Data;       # 32-byte previous block hash in consensus wire order (LE)
+    ntime                 @13 :UInt32;     # Base block header timestamp in seconds since Unix epoch (LE)
+    nbits                 @14 :UInt32;     # Network difficulty target in compact format (LE)
 
     # --- 5. Block Template Telemetry & Resource Budgets ---
-    height                @14 :UInt32;     # Block height being mined
-    totalSats             @15 :UInt64;     # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
-    unallocatedSats       @16 :UInt64;     # Remaining satoshis available for miner's minerVouts
+    height                @15 :UInt32;     # Block height being mined
+    totalSats             @16 :UInt64;     # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
+    unallocatedSats       @17 :UInt64;     # Remaining satoshis available for miner's minerVouts
                                            # (Invariant: unallocatedSats = totalSats - sum(templateVouts[i].nValue))
                                            # If 0: server manages payouts; miner submits empty minerVouts
                                            # If > 0: miner specifies minerVouts up to this budget
-    txCount               @17 :UInt16;     # Total transactions included in candidate block
-    coinbaseWeightBudget  @18 :UInt32;     # Remaining BIP 141 Weight Units (WU) available for miner additions
+    txCount               @18 :UInt16;     # Total transactions included in candidate block
+    coinbaseWeightBudget  @19 :UInt32;     # Remaining BIP 141 Weight Units (WU) available for miner additions
                                            # (Invariant: (4 + len(graffiti) + len(minerVouts)) * 4 <= coinbaseWeightBudget)
-    templateVoutCount     @19 :UInt16;     # Number of serialized TxOuts in templateVouts
     graffitiBudget        @20 :UInt8;      # Byte headroom available for SubmitShare.graffiti (0 = disabled)
 }
 
@@ -168,11 +162,11 @@ struct SubmitShare {
     nonce             @2 :UInt32;   # Solved 32-bit nonce (LE)
     ntime             @3 :UInt32;   # Block timestamp in Unix epoch seconds (>= job.ntime, LE)
     version           @4 :UInt32;   # Full 32-bit candidate header version (conforming to versionRollingMask, LE)
-    minerVoutCount    @5 :UInt16;   # Number of serialized TxOuts in minerVouts (0 if minerVouts is empty)
 
     # Miner Coinbase Solution
-    workerNonce       @6 :UInt32;   # Fixed 4-byte LE worker rolling slot: (effectivePrefix & ~mask) | (counter & mask)
-    graffiti          @7 :Data;     # Miner's optional vanity text (empty if graffitiBudget == 0)
+    workerNonce       @5 :UInt32;   # Fixed 4-byte LE worker rolling slot: (effectivePrefix & ~mask) | (counter & mask)
+    graffiti          @6 :Data;     # Miner's optional vanity text (empty if graffitiBudget == 0)
+    minerVoutCount    @7 :UInt16;   # Number of serialized TxOuts in minerVouts (0 if minerVouts is empty)
     minerVouts        @8 :Data;     # Serialized Bitcoin TxOuts paying the miner
                                     # (Sum of values must be <= unallocatedSats; empty if unallocatedSats == 0)
 }
@@ -199,6 +193,10 @@ struct SetTarget {
 ```
 
 #### 1.1 Normative Byte Order and Cryptographic Encodings
+
+Because Cap'n Proto XORs scalar fields with their schema defaults on the wire (`stored = value ⊕ schemaDefault`), the schema defines only zero defaults so field bytes match logical consensus values verbatim, enabling zero-copy, fixed-offset reads on constrained microcontrollers ([Appendix B.3](#b3-capn-proto-micro-reader-outline-informative)).
+
+Similarly, unassigned pointer fields default to a 64-bit zero NULL pointer (`0x0000000000000000`). Senders serialize omitted or empty optional fields (`scriptSigTail`, `graffiti`, `minerVouts`, `rejectReason`) as NULL pointers, avoiding superfluous allocation words in the wire payload. Receivers MUST treat NULL pointers and explicit zero-length `Data`/`Text` buffers identically: as an empty byte slice (`[]`, length 0).
 
 To prevent inter-platform inconsistencies and byte-swapping errors, all numerical values, cryptographic hashes, and difficulty targets adhere to the following byte-order specifications:
 
@@ -274,7 +272,7 @@ Miner (Client)                Mining Daemon (Server)           Bitcoin Core (Nod
    * `rejectReason`: Diagnostic explanation if `status != accepted` (empty on `accepted`).
    * `workerPrefix`: When `status == accepted`, establishes the worker's session-local LEB4 single-hop partition prefix ([Section 4.2](#42-leb4-partitioning-jobprefix--multi-hop-composition)). Rollable budget is derived: `nonceBudget = 32 - bits(workerPrefix)`. Clients MUST reject the session if `workerPrefix` fails `leb4_is_valid_hop`.
    * `networkMagic`: 4-byte Bitcoin P2P message start in consensus wire order (e.g., `0xD9B4BEF9` for mainnet, `0x283F161C` for testnet4, `0x40CF030A` for signet, `0xDAB5BFFA` for regtest). Clients MUST verify that `networkMagic` matches their configured chain.
-3. **Initial Target & Job Dispatch:** Immediately following an `accepted` `RegisterResponse`, the server MUST transmit an initial `SetTarget` message (derived from `nominalHashRate` to target standard 10–20 second share intervals when `nominalHashRate > 0`, or set to the server's configured starting target—defaulting to standard Difficulty 1.0 / `diff1`, clamped to the active network target if network difficulty < 1.0—when `nominalHashRate == 0`), followed by the active cached `MiningJob` (if available) as separate length-prefixed frames so the client can begin hashing immediately without waiting for the next node template update. Clients MUST wait until both `SetTarget` and `MiningJob` have been received before beginning hashing.
+3. **Initial Target & Job Dispatch:** Immediately following an `accepted` `RegisterResponse`, the server MUST transmit an initial `SetTarget` message (derived from `nominalHashRate` to target standard 10–20 second share intervals when `nominalHashRate > 0`, or set to the server's configured starting target, defaulting to standard Difficulty 1.0 / `diff1`, clamped to the active network target if network difficulty < 1.0 when `nominalHashRate == 0`), followed by the active cached `MiningJob` (if available) as separate length-prefixed frames so the client can begin hashing immediately without waiting for the next node template update. Clients MUST wait until both `SetTarget` and `MiningJob` have been received before beginning hashing.
 4. **Registration Lifecycle:** The client MUST transmit `RegisterRequest` exactly once per transport connection immediately after establishing the link. Clients MUST NOT transmit `RegisterRequest` mid-session. If registration fails or the client needs to re-negotiate worker identity, credentials, or target capabilities, it MUST disconnect and establish a new session. (See [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for the canonical data packing of `status`, `workerPrefix`, and `networkMagic`).
 5. **Agent Formatting (BIP 14):** In line with Bitcoin P2P's `subver` convention ([BIP 14](https://github.com/bitcoin/bips/blob/master/bip-0014.mediawiki)), implementations SHOULD format `userAgent` and `serverAgent` strings using standard slash-delimited naming (`Name/Version (Comments)`), e.g., `"ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)"` or `"stratum-locald/0.1.0"`. Receivers MUST NOT reject connections solely due to unstructured or non-conforming agent strings.
 
@@ -556,7 +554,7 @@ Stratum Local defines its own schema (`stratum.capnp`) rather than exposing Bitc
 Partitioning worker search spaces at registration via `RegisterResponse.workerPrefix` keeps `MiningJob` messages free of per-worker state. Transmitting template updates sequentially over large numbers of unicast TCP connections introduces propagation delay during chain tip updates; multicasting the shared `MiningJob` datagram delivers templates to farm subnets simultaneously, minimizing stale work.
 
 ### 4. Public Network Operation
-While optimized for local networks and mining daemons, Stratum Local MAY be used across public networks by encapsulating connections in TLS (`stratum-local+tls://`) on port `4332`, providing confidentiality and authentication without protocol-level changes. Because Stratum Local cleanly decouples message framing from transport encryption, implementations do not need to embed TLS libraries (such as OpenSSL or mbedTLS) directly; WAN deployments can terminate TLS via standard external reverse proxies (e.g., HAProxy, stunnel, Caddy, or VPN tunnels) forwarding to the plaintext daemon. To avoid reliance on centralized Certificate Authorities or heavyweight X.509 parsing on embedded hardware, future revisions may define native, CA-free authenticated transport bindings—such as a single-connection BIP-324 (secp256k1 ElligatorSwift) stream wrapper—as optional wire schemes.
+While optimized for local networks and mining daemons, Stratum Local MAY be used across public networks by encapsulating connections in TLS (`stratum-local+tls://`) on port `4332`, providing confidentiality and authentication without protocol-level changes. Because Stratum Local cleanly decouples message framing from transport encryption, implementations do not need to embed TLS libraries (such as OpenSSL or mbedTLS) directly; WAN deployments can terminate TLS via standard external reverse proxies (e.g., HAProxy, stunnel, Caddy, or VPN tunnels) forwarding to the plaintext daemon. To avoid reliance on centralized Certificate Authorities or heavyweight X.509 parsing on embedded hardware, future revisions may define native, CA-free authenticated transport bindings, for example a single-connection BIP-324 (secp256k1 ElligatorSwift) stream wrapper as optional wire schemes.
 
 ### 5. Consensus Pre-Validation and Caching
 When miner customization is permitted (`unallocatedSats > 0` or `graffitiBudget > 0`), a misconfigured client could construct malformed `minerVouts` or violate coinbase weight or scriptSig rules. By invoking Bitcoin Core's non-PoW validation interface (`checkBlock(checkPow = false)`) on the first share introducing a new coinbase shape and caching the result (e.g., keyed by `(jobId, workerNonce, minerVouts)` or simply `jobId` when `unallocatedSats == 0` and `len(graffiti) == 0`), a mining daemon can reject consensus-invalid coinbases immediately while avoiding repeated node IPC calls on subsequent shares. Detailed server pipeline, caching, and IPC resilience patterns are documented in the reference implementation (`server-implementation.md`).

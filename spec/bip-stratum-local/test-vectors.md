@@ -95,7 +95,7 @@ Each message on the wire is transmitted as:
 ```hex
 0000012000000000230000000000000001000100020000000000000000000000
 080005006500000000e0ff1f02000000ffffffff000000000000002000f15365
-978a051740d10c009a0d0100a04f9b1500000000a04f9b1500000000401f0000
+978a051740d10c0001009a0da04f9b1500000000a04f9b1500000000401f0000
 200000001100000022000000110000007a010000000000000000000021000000
 020200003d000000020100000320a107000000000000000000000000266a24aa
 21a9ed0000000000000000000000000000000000000000000000000000000000
@@ -118,7 +118,7 @@ bbbbbbbbab948491071265ad552351d0ad625745668da54b0172010000000000
 | Word  5 |  40.. 47 | `0xffffffff00000002` | `02 00 00 00 ff ff ff ff` | **MiningJob Data Word 1**: `coinbaseVersion = 2` (bytes 0..3), `coinbaseSequence = 0xFFFFFFFF` (bytes 4..7) |
 | Word  6 |  48.. 55 | `0x2000000000000000` | `00 00 00 00 00 00 00 20` | **MiningJob Data Word 2**: `coinbaseLockTime = 0` (bytes 0..3), `version = 0x20000000` (bytes 4..7) |
 | Word  7 |  56.. 63 | `0x17058a976553f100` | `00 f1 53 65 97 8a 05 17` | **MiningJob Data Word 3**: `ntime = 1700000000` (bytes 0..3), `nbits = 0x17058a97` (bytes 4..7) |
-| Word  8 |  64.. 71 | `0x00010d9a000cd140` | `40 d1 0c 00 9a 0d 01 00` | **MiningJob Data Word 4**: `height = 840000` (bytes 0..3), `txCount = 3482` (bytes 4..5), `templateVoutCount = 1` (bytes 6..7) |
+| Word  8 |  64.. 71 | `0x0d9a0001000cd140` | `40 d1 0c 00 01 00 9a 0d` | **MiningJob Data Word 4**: `height = 840000` (bytes 0..3), `templateVoutCount = 1` (bytes 4..5), `txCount = 3482` (bytes 6..7) |
 | Word  9 |  72.. 79 | `0x00000000159b4fa0` | `a0 4f 9b 15 00 00 00 00` | **MiningJob Data Word 5**: `totalSats = 362500000` (uint64, 3.625 BTC = 3.125 BTC subsidy + 0.5 BTC fees) |
 | Word 10 |  80.. 87 | `0x00000000159b4fa0` | `a0 4f 9b 15 00 00 00 00` | **MiningJob Data Word 6**: `unallocatedSats = 362500000` (uint64, 3.625 BTC) |
 | Word 11 |  88.. 95 | `0x0000002000001f40` | `40 1f 00 00 20 00 00 00` | **MiningJob Data Word 7**: `coinbaseWeightBudget = 8000` (bytes 0..3), `graffitiBudget = 32` (byte 4), padding (bytes 5..7) |

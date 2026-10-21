@@ -60,32 +60,32 @@ struct MiningJob {
     coinbaseVersion       @3 :UInt32;      # Coinbase transaction nVersion in consensus wire order (LE; e.g. 2)
     scriptSigHead         @4 :Data;        # Mandatory BIP 34 block height push + optional server/fleet graffiti
     coinbaseSequence      @5 :UInt32;      # Coinbase input nSequence in consensus wire order (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
-    templateVouts         @6 :Data;        # Mandatory consensus outputs serialized verbatim as contiguous TxOuts
+    templateVoutCount     @6 :UInt16;      # Number of serialized TxOuts in templateVouts
+    templateVouts         @7 :Data;        # Mandatory consensus outputs serialized verbatim as contiguous TxOuts
                                            # (Contains SegWit commitment: OP_RETURN 0xaa21a9ed..., pool fees, server payouts)
-    coinbaseLockTime      @7 :UInt32;      # Coinbase transaction nLockTime in consensus wire order (LE; e.g. 0, or height - 1 for BIP 54)
-    scriptSigTail         @8 :Data;        # Optional trailing scriptSig bytes
+    coinbaseLockTime      @8 :UInt32;      # Coinbase transaction nLockTime in consensus wire order (LE; e.g. 0, or height - 1 for BIP 54)
+    scriptSigTail         @9 :Data;        # Optional trailing scriptSig bytes
 
     # --- 3. Merkle Root Construction ---
-    merklePath            @9 :Data;        # Contiguous concatenation of 32-byte intermediate transaction hashes in internal SHA256d order
+    merklePath            @10 :Data;       # Contiguous concatenation of 32-byte intermediate transaction hashes in internal SHA256d order
                                            # (Ordered from deepest leaf to Merkle root; branch count is len(merklePath) / 32)
 
     # --- 4. Block Header Consensus Fields (80-Byte Block Header) ---
-    version               @10 :UInt32;     # Base block version (little-endian)
-    prevHash              @11 :Data;       # 32-byte previous block hash in consensus wire order (LE)
-    ntime                 @12 :UInt32;     # Base block header timestamp in seconds since Unix epoch (LE)
-    nbits                 @13 :UInt32;     # Network difficulty target in compact format (LE)
+    version               @11 :UInt32;     # Base block version (little-endian)
+    prevHash              @12 :Data;       # 32-byte previous block hash in consensus wire order (LE)
+    ntime                 @13 :UInt32;     # Base block header timestamp in seconds since Unix epoch (LE)
+    nbits                 @14 :UInt32;     # Network difficulty target in compact format (LE)
 
     # --- 5. Block Template Telemetry & Resource Budgets ---
-    height                @14 :UInt32;     # Block height being mined
-    totalSats             @15 :UInt64;     # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
-    unallocatedSats       @16 :UInt64;     # Remaining satoshis available for miner's minerVouts
+    height                @15 :UInt32;     # Block height being mined
+    totalSats             @16 :UInt64;     # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
+    unallocatedSats       @17 :UInt64;     # Remaining satoshis available for miner's minerVouts
                                            # (Invariant: unallocatedSats = totalSats - sum(templateVouts[i].nValue))
                                            # If 0: server manages payouts; miner submits empty minerVouts
                                            # If > 0: miner specifies minerVouts up to this budget
-    txCount               @17 :UInt16;     # Total transactions included in candidate block
-    coinbaseWeightBudget  @18 :UInt32;     # Remaining BIP 141 Weight Units (WU) available for miner additions
+    txCount               @18 :UInt16;     # Total transactions included in candidate block
+    coinbaseWeightBudget  @19 :UInt32;     # Remaining BIP 141 Weight Units (WU) available for miner additions
                                            # (Invariant: (4 + len(graffiti) + len(minerVouts)) * 4 <= coinbaseWeightBudget)
-    templateVoutCount     @19 :UInt16;     # Number of serialized TxOuts in templateVouts
     graffitiBudget        @20 :UInt8;      # Byte headroom available for SubmitShare.graffiti (0 = disabled)
 }
 
@@ -101,11 +101,11 @@ struct SubmitShare {
     nonce             @2 :UInt32;      # Winning 32-bit nonce discovered by ASIC (LE)
     ntime             @3 :UInt32;      # Block timestamp in Unix epoch seconds (>= job.ntime, LE)
     version           @4 :UInt32;      # Full 32-bit candidate header version (LE) conforming to versionRollingMask
-    minerVoutCount    @5 :UInt16;      # Number of serialized TxOuts in minerVouts (0 if minerVouts is empty)
 
     # --- Miner's Coinbase Solution ---
-    workerNonce       @6 :UInt32;      # Fixed 4-byte LE worker rolling slot (workerPrefix | (counter & mask))
-    graffiti          @7 :Data;        # Miner's optional vanity text (empty if graffitiBudget == 0)
+    workerNonce       @5 :UInt32;      # Fixed 4-byte LE worker rolling slot (workerPrefix | (counter & mask))
+    graffiti          @6 :Data;        # Miner's optional vanity text (empty if graffitiBudget == 0)
+    minerVoutCount    @7 :UInt16;      # Number of serialized TxOuts in minerVouts (0 if minerVouts is empty)
     minerVouts        @8 :Data;        # Serialized Bitcoin TxOuts paying the miner
                                        # (Sum of values must be <= unallocatedSats; empty if unallocatedSats == 0)
 }
