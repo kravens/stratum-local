@@ -612,6 +612,11 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                     if (val >= 10 && val <= 3600) {
                         config.template_expiry_seconds = val;
                     }
+                } else if (norm == "feethreshold" || norm == "fee_threshold") {
+                    try {
+                        int64_t ft = std::stoll(raw_val);
+                        config.fee_threshold = (ft <= 0) ? std::numeric_limits<int64_t>::max() : ft;
+                    } catch (...) {}
                 } else if (norm == "workers" || norm == "workerthreads" || norm == "threads") {
                     std::string v = trim(raw_val);
                     if (v == "auto" || v == "0") {
@@ -800,6 +805,17 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                 uint32_t v = static_cast<uint32_t>(std::stoul(val));
                 if (v >= 10 && v <= 3600) {
                     config.template_expiry_seconds = v;
+                }
+            }
+        } else if (norm == "feethreshold" || norm == "fee_threshold") {
+            std::string val;
+            if (get_val(val)) {
+                try {
+                    int64_t ft = std::stoll(val);
+                    config.fee_threshold = (ft <= 0) ? std::numeric_limits<int64_t>::max() : ft;
+                } catch (...) {
+                    err_msg = "invalid fee-threshold: " + val;
+                    return false;
                 }
             }
         } else if (norm == "workers" || norm == "workerthreads" || norm == "threads") {

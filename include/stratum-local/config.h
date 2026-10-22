@@ -40,6 +40,7 @@ struct ServerConfig {
     std::string config_file_path; // path if loaded from file
     LogLevel log_level = LogLevel::INFO;
     uint32_t template_expiry_seconds = 60; // Max age in seconds to retain same-tip templates (default 60s)
+    int64_t fee_threshold = 50000; // Minimum mempool fee increase in sats to trigger new block template (default: 50000)
     uint32_t workers = 1; // Number of SO_REUSEPORT worker reactor threads (default: 1)
     uint32_t block_reserved_weight = 8000; // Coinbase weight reservation in Weight Units (default: 8000, min: 2000, max: 4000000)
 

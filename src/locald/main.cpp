@@ -141,6 +141,7 @@ int main(int argc, char* argv[]) {
                       << "  -q, --quiet                  Quiet logging (alias for -log-level warn)\n"
                       << "  -workers <n>                 Number of SO_REUSEPORT worker reactor threads (default: 1, 0 for auto)\n"
                       << "  -block-reserved-weight <wu>  Coinbase weight reservation in WU (default: 8000, min: 2000)\n"
+                      << "  -fee-threshold <sats>        Mempool fee increase in sats to trigger template update (default: 50000, 0 to disable)\n"
                       << "  -min-diff <d>                Minimum allowed difficulty & valid PoW cutoff (default: 1.0)\n"
                       << "  -initial-diff <d>            Initial difficulty for miners without declared nominal hashrate (default: 1.0)\n"
                       << "  -max-hashrate <rate>         Maximum allowed worker hashrate cap (e.g. 5TH, 500GH, default: 0=unlimited)\n"
@@ -182,6 +183,11 @@ int main(int argc, char* argv[]) {
         }
         std::cout << "  Bitcoin Core IPC          : " << config.socket_path << std::endl;
         std::cout << "  Template Expiry Window    : " << config.template_expiry_seconds << "s (same-tip lifetime)" << std::endl;
+        if (config.fee_threshold == std::numeric_limits<int64_t>::max()) {
+            std::cout << "  Fee Threshold             : DISABLED (tip changes only)" << std::endl;
+        } else {
+            std::cout << "  Fee Threshold             : " << config.fee_threshold << " sats" << std::endl;
+        }
         std::cout << "  Validation Cache Capacity : " << config.val_cache_size << " scripts (LRU)" << std::endl;
         std::cout << "  Unallocated Funds         : " << (config.disallow_unallocated_funds ? "DISALLOWED (shares leaving unallocated funds rejected)" : "ALLOWED (unallocated funds permitted)") << std::endl;
         std::cout << "  SHA-256 Acceleration      : " << sha_impl << std::endl;
@@ -815,11 +821,11 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            // Stream new templates as blockchain tip advances or fees increase by >= 50k sats
-            // With active pending solutions, waitNext timeout is shortened to 50ms (0.05s) to drive 150ms retry ticks
-            double wait_timeout = active_solution_queue.empty() ? 0.2 : 0.05;
-            auto next_job = templateClient.waitNext(wait_timeout, 50000);
+            // Stream new templates as blockchain tip advances or fees increase by >= fee_threshold sats
+            double wait_timeout = active_solution_queue.empty() ? 25.0 : 0.05;
+            auto next_job = templateClient.waitNext(wait_timeout, config.fee_threshold);
             if (next_job) {
+                last_watchdog = std::chrono::steady_clock::now();
                 handle_new_template(*next_job, "fee-increase");
             } else if (templateClient.isConnected()) {
                 // If 25s elapsed without tip change or fee increase >= 50k sats:
