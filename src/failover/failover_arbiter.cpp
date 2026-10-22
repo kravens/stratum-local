@@ -46,6 +46,7 @@ FailoverArbiter::FailoverArbiter(kj::AsyncIoContext& context, FailoverConfig con
     }
 
     m_downstream_server = std::make_unique<StratumTcpServer>(m_config.listen_endpoint.port);
+    m_downstream_server->setTimer(&m_context.provider->getTimer());
     m_downstream_server->setAsyncShareCallback([this](
         const stratum::capnp::SubmitShare::Reader& share,
         std::shared_ptr<ClientSession> session) -> kj::Promise<StratumTcpServer::ShareResult> {
@@ -145,8 +146,17 @@ kj::Promise<void> FailoverArbiter::connectUpstream(size_t idx) {
         .then([this, idx]() -> kj::Promise<void> {
             // Spawn continuous read loop for this upstream
             upstreamReadLoop(idx).detach([this, idx](kj::Exception&& e) {
-                SL_LOG_WARN("[FAILOVER] Upstream[" << idx << "] read loop terminated: " << e.getDescription().cStr());
+                SL_LOG_WARN("[FAILOVER] Upstream[" << idx << "] read loop terminated: "
+                            << e.getDescription().cStr() << ". Reconnecting in 2s...");
+                auto& u = *m_upstreams[idx];
+                u.connected = false;
+                u.stream = nullptr;
                 evaluateFailoverOnDisconnect(idx);
+
+                if (!m_running.load()) return;
+                m_context.provider->getTimer().afterDelay(2 * kj::SECONDS).then([this, idx]() {
+                    return connectUpstream(idx);
+                }).detach([](kj::Exception&&) {});
             });
             return kj::READY_NOW;
         })

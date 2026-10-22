@@ -44,15 +44,17 @@ int main(int argc, char* argv[]) {
 
     auto io_context = kj::setupAsyncIo();
     auto& waitScope = io_context.waitScope;
+    auto& timer = io_context.provider->getTimer();
 
     FailoverArbiter arbiter(io_context, std::move(config));
     auto promise = arbiter.start();
 
     while (g_running.load()) {
-        waitScope.poll();
+        timer.afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
     }
 
     arbiter.stop();
+    waitScope.poll();
     std::cout << "stratum-failover terminated cleanly.\n";
     return 0;
 }
