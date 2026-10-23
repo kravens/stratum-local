@@ -24,16 +24,20 @@ std::array<uint8_t, 32> target_from_difficulty(double difficulty, const std::arr
         val *= 256.0;
         exp -= 1;
     }
-    while (val >= 0x80000000 && exp < 28) {
+    while (val >= 0x80000000 && exp < 31) {
         val /= 256.0;
         exp += 1;
     }
 
-    auto uval = static_cast<uint64_t>(std::round(val));
     std::array<uint8_t, 32> target{};
-    for (size_t i = 0; i < 8; ++i) {
-        if (exp + static_cast<int>(i) < 32) {
-            target[static_cast<size_t>(exp + static_cast<int>(i))] = static_cast<uint8_t>((uval >> (8 * i)) & 0xff);
+    if (exp >= 31 && val > 255.0) {
+        target.fill(0xff);
+    } else {
+        auto uval = static_cast<uint64_t>(std::round(val));
+        for (size_t i = 0; i < 8; ++i) {
+            if (exp + static_cast<int>(i) < 32) {
+                target[static_cast<size_t>(exp + static_cast<int>(i))] = static_cast<uint8_t>((uval >> (8 * i)) & 0xff);
+            }
         }
     }
 
@@ -114,7 +118,7 @@ VardiffSessionState VardiffEngine::initSession(
     state.last_retarget_time = std::chrono::steady_clock::time_point{};
 
     double net_diff = difficulty_from_target(max_target);
-    if (nominal_hashrate > 0) {
+    if (nominal_hashrate > 0 && m_config.target_share_interval_s > 0.0) {
         double nominal_h_s = static_cast<double>(nominal_hashrate);
         state.current_difficulty = difficulty_for_hashrate(nominal_h_s, m_config.target_share_interval_s);
     } else {
@@ -134,7 +138,7 @@ VardiffSessionState VardiffEngine::initSession(
         state.current_difficulty = m_config.max_difficulty;
     }
 
-    if (nominal_hashrate == 0 && net_diff < 1.0 && net_diff > 0.0 && state.current_difficulty <= net_diff * 1.001) {
+    if (net_diff < 1.0 && net_diff > 0.0 && state.current_difficulty <= net_diff * 1.001) {
         state.current_target = max_target;
     } else {
         state.current_target = target_from_difficulty(state.current_difficulty, max_target);
