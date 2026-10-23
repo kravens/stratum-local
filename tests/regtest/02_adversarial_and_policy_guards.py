@@ -356,10 +356,10 @@ def run_test():
         assert received_reward is True, f"Miner address {miner_addr} not found in coinbase outputs!"
         log_pass(f"Verified on-chain: Miner address {miner_addr} received full block reward ({job2['unallocatedSats']} sats)!")
 
-        # Step 12: Positive Test 3 - Flag Override (--allow-unallocated-funds) Permits Incomplete Payout
-        log_step(13, "Positive Test 3: Flag Override (--allow-unallocated-funds)")
-        log_info("Launching second daemon with --allow-unallocated-funds override flag...")
-        daemon_opt = StratumLocaldProcess(ipc_sock=ipc_sock, tcp_port=TCP_PORT + 1, extra_args=["--allow-unallocated-funds"])
+        # Step 12: Positive Test 3 - Flag Override (--allow-unallocated) Permits Incomplete Payout
+        log_step(13, "Positive Test 3: Flag Override (--allow-unallocated)")
+        log_info("Launching second daemon with --allow-unallocated override flag...")
+        daemon_opt = StratumLocaldProcess(ipc_sock=ipc_sock, tcp_port=TCP_PORT + 1, extra_args=["--allow-unallocated"])
         daemon_opt.start()
         try:
             miner_opt = StratumLocalTcpClient(port=TCP_PORT + 1)
@@ -381,9 +381,9 @@ def run_test():
                 local_counter=1,
                 payout_outputs=[]
             )
-            assert ack_opt["status"] == SHARE_STATUS_ACCEPTED, f"Expected ACCEPTED (0) with --allow-unallocated-funds, got {ack_opt['status']} ({ack_opt['reason']})"
+            assert ack_opt["status"] == SHARE_STATUS_ACCEPTED, f"Expected ACCEPTED (0) with --allow-unallocated, got {ack_opt['status']} ({ack_opt['reason']})"
             assert ack_opt["reason"] == "", f"Expected empty reason string on accepted, got {ack_opt['reason']}"
-            log_pass("Verified flag override: --allow-unallocated-funds permits shares with unallocated funds!")
+            log_pass("Verified flag override: --allow-unallocated permits shares with unallocated funds!")
         finally:
             daemon_opt.stop()
 

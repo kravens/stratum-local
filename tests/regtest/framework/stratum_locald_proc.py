@@ -19,7 +19,7 @@ class StratumLocaldProcess:
     def start(self, extra_args: list = None):
         cmd = [
             self.bin_path,
-            f"--ipc-sock={self.ipc_sock}",
+            f"--ipcsocket={self.ipc_sock}",
             f"--port={self.tcp_port}"
         ]
         args_to_add = list(extra_args if extra_args is not None else (self.extra_args or []))

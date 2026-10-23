@@ -50,7 +50,7 @@ stratum-observer [options]
 - `-p, --upstream-port <port>`: Port of upstream `stratum-locald` (default: `3332`).
 - `-port, --port <port>`: HTTP / WebSocket listening port (default: `8080`).
 - `-bind, --bind <ip>`: Bind address for HTTP / WebSocket server (default: `0.0.0.0`).
-- `-enable-json-mining, --enable-json-mining`: Allow clients to submit mining shares over JSON WebSocket (default: disabled, broadcast-only).
+- `-accept-shares, --accept-shares`: Accept mining share submissions over WebSocket (default: false, broadcast-only).
 - `-allowed-origins, --allowed-origins <origins>`: Comma-separated list of allowed HTTP origins for WebSocket connections.
 - `--log-level <level>`: Logging verbosity (`debug`, `info`, `warn`, `error`, default: `info`).
 - `-h, --help`: Display help and options.

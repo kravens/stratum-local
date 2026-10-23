@@ -1,5 +1,5 @@
 #include "stratum-local/failover_arbiter.h"
-#include "stratum-local/service_config.h"
+#include "stratum-local/config.h"
 #include "stratum-local/logging.h"
 #include <iostream>
 #include <vector>

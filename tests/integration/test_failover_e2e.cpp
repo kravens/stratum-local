@@ -412,9 +412,70 @@ void test_failover_highest_reward_policy() {
     std::cout << "  [PASS] Highest reward policy test completed successfully!" << std::endl;
 }
 
+void test_failover_network_magic_mismatch_rejection() {
+    std::cout << "[TEST] Running test_failover_network_magic_mismatch_rejection..." << std::endl;
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    const uint16_t primary_port = 29790;
+    const uint16_t backup_port = 29791;
+    const uint16_t downstream_port = 29792;
+
+    // 1. Primary server on Mainnet (0xD9B4BEF9)
+    stratum_local::StratumTcpServer primary_server(primary_port);
+    primary_server.setNetworkMagic(0xD9B4BEF9);
+    primary_server.setCurrentJob(make_job_bytes(101, 312500000ULL));
+
+    auto primary_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", primary_port).wait(waitScope);
+    auto primary_receiver = primary_addr->listen();
+
+    struct UpstreamLoop {
+        static kj::Promise<void> loop(stratum_local::StratumTcpServer& s, kj::ConnectionReceiver& r) {
+            return r.accept().then([&s, &r](kj::Own<kj::AsyncIoStream> stream) {
+                s.acceptSession(kj::mv(stream)).detach([](kj::Exception&&) {});
+                return loop(s, r);
+            });
+        }
+    };
+    UpstreamLoop::loop(primary_server, *primary_receiver).detach([](kj::Exception&&) {});
+
+    // 2. Backup server on mismatched network (0x11223344)
+    stratum_local::StratumTcpServer backup_server(backup_port);
+    backup_server.setNetworkMagic(0x11223344);
+    backup_server.setCurrentJob(make_job_bytes(202, 312500000ULL));
+
+    auto backup_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", backup_port).wait(waitScope);
+    auto backup_receiver = backup_addr->listen();
+    UpstreamLoop::loop(backup_server, *backup_receiver).detach([](kj::Exception&&) {});
+
+    // 3. Start Failover Arbiter
+    stratum_local::FailoverConfig arbiter_cfg;
+    arbiter_cfg.upstreams = {
+        stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(primary_port)),
+        stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(backup_port))
+    };
+    arbiter_cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(downstream_port));
+    arbiter_cfg.policy = stratum_local::FailoverPolicy::HOT_STANDBY;
+
+    auto arbiter = std::make_unique<stratum_local::FailoverArbiter>(io_context, arbiter_cfg);
+    arbiter->start().detach([](kj::Exception&&) {});
+
+    // Allow connections to establish and handshakes to finish
+    io_context.provider->getTimer().afterDelay(150 * kj::MILLISECONDS).wait(waitScope);
+
+    // Upstream 0 (matching/first) is connected
+    assert(arbiter->isUpstreamConnected(0));
+    // Upstream 1 (mismatched magic 0x11223344 != 0xD9B4BEF9) is REJECTED
+    assert(!arbiter->isUpstreamConnected(1));
+
+    arbiter->stop();
+    std::cout << "  [PASS] Network magic mismatch across upstreams correctly rejected!" << std::endl;
+}
+
 int main() {
     test_failover_hot_standby_e2e();
     test_failover_highest_reward_policy();
+    test_failover_network_magic_mismatch_rejection();
     std::cout << "\n>>> ALL FAILOVER TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }

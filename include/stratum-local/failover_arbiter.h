@@ -20,26 +20,9 @@
 #include <atomic>
 #include <chrono>
 
+#include "stratum-local/config.h"
+
 namespace stratum_local {
-
-enum class FailoverPolicy {
-    HOT_STANDBY,     // Active priority index; switches on disconnect
-    COLD_STANDBY,    // Connects to backup only if primary fails
-    RACE_TO_TIP,     // First upstream to deliver a new prevHash wins
-    HIGHEST_REWARD,  // Highest fee reward on matching tip wins
-};
-
-struct FailoverConfig {
-    std::vector<Endpoint> upstreams;
-    Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3332")};
-    FailoverPolicy policy{FailoverPolicy::HOT_STANDBY};
-    std::string user_agent{"stratum-failover/0.1.0"};
-    VardiffConfig vardiff;
-    uint32_t inactivity_timeout_seconds{180};
-    uint64_t nominal_hashrate{0};
-    std::string config_file_path;
-    LogLevel log_level{LogLevel::INFO};
-};
 
 class FailoverArbiter : public kj::AsyncObject {
 public:

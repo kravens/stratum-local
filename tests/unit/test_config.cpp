@@ -1,5 +1,5 @@
 #include "stratum-local/config.h"
-#include "stratum-local/service_config.h"
+#include "stratum-local/config_parser.h"
 #include "stratum-local/common.h"
 #include "stratum-local/job.h"
 #include <cassert>
@@ -155,11 +155,9 @@ void test_config_file_loader() {
           << "[server]\n"
           << "port = 8338\n"
           << "graffiti = /TestFarm/\n"
-          << "[ipc]\n"
-          << "socket_path = /tmp/test_mining.sock\n"
-          << "[mining]\n"
+          << "ipcsocket = /tmp/test_mining.sock\n"
           << "val_cache_size = 2500\n"
-          << "disallow_unallocated_funds = false\n"
+          << "allowunallocated = true\n"
           << "payout = bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq:5000bps\n"
           << "payout = bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0:5000bps\n";
     }
@@ -173,7 +171,7 @@ void test_config_file_loader() {
     assert(config.graffiti == "/TestFarm/");
     assert(config.socket_path == "/tmp/test_mining.sock");
     assert(config.val_cache_size == 2500);
-    assert(config.disallow_unallocated_funds == false);
+    assert(config.allow_unallocated == true);
     assert(config.payouts.size() == 2);
     assert(config.payouts[0].value == 5000);
     assert(config.payouts[1].value == 5000);
@@ -211,7 +209,7 @@ void test_sectioned_config_file_loader() {
           << "graffiti = /ServerFarm/\n"
           << "[http]\n"
           << "port = 18338\n"
-          << "enable_json_mining = true\n"
+          << "acceptshares = true\n"
           << "allowed_origins = umbrel.lan, start9.local\n"
           << "[multicast]\n"
           << "port = 18339\n"
@@ -231,7 +229,7 @@ void test_sectioned_config_file_loader() {
     assert(config.tcp_port == 3332);
     assert(config.graffiti == "/ServerFarm/");
     assert(config.http_port == 18338);
-    assert(config.enable_json_mining == true);
+    assert(config.accept_shares == true);
     assert(config.allowed_origins.size() == 2);
     assert(config.allowed_origins[0] == "umbrel.lan");
     assert(config.allowed_origins[1] == "start9.local");
@@ -272,7 +270,7 @@ void test_bitcoin_core_style_config() {
           << "ipcsocket=/var/run/default/mining.sock\n"
           << "magic=0xDAB5BFFA\n"
           << "httpport=8080\n"
-          << "disallowunallocated=1\n"
+          << "allowunallocated=1\n"
           << "valcachesize=2500\n"
           << "payout=bcrt1qcqlva59wdfrywdr7t6n636uvt7cyxcl6sr9k4n:100%\n";
     }
@@ -288,7 +286,7 @@ void test_bitcoin_core_style_config() {
         assert(config.tcp_port == 3332);
         assert(config.socket_path == "/var/run/default/mining.sock");
         assert(config.http_port == 8080);
-        assert(config.disallow_unallocated_funds == true);
+        assert(config.allow_unallocated == true);
         assert(config.val_cache_size == 2500);
         assert(config.payouts.size() == 1);
         assert(config.payouts[0].address == "bcrt1qcqlva59wdfrywdr7t6n636uvt7cyxcl6sr9k4n");
@@ -303,12 +301,12 @@ void test_bitcoin_core_style_config() {
         assert(config.magic == 0x283F161C);
     }
 
-    // 3. Test bare boolean flags and negation (nomcast, disallowunallocated)
+    // 3. Test bare boolean flags and negation (nomcast, allowunallocated)
     std::string test_flags_conf = "test_flags.conf";
     {
         std::ofstream f(test_flags_conf);
         f << "nomcast\n"
-          << "disallowunallocated=0\n";
+          << "allowunallocated=0\n";
     }
     {
         stratum_local::ServerConfig config;
@@ -316,7 +314,7 @@ void test_bitcoin_core_style_config() {
         const char* argv[] = {"stratum-locald", "-conf", test_flags_conf.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
         assert(config.enable_multicast == false);
-        assert(config.disallow_unallocated_funds == false);
+        assert(config.allow_unallocated == false);
     }
 
     std::filesystem::remove(test_conf);
@@ -415,7 +413,7 @@ void test_hashrate_and_difficulty_config() {
         f << "initialdiff = 0.01\n";
         f << "maxhashrate = 5TH\n";
         f << "maxdiff = 50000\n";
-        f << "inactivitytimeout = 120\n";
+        f << "timeout = 120\n";
     }
 
     {
@@ -437,7 +435,7 @@ void test_hashrate_and_difficulty_config() {
             "stratum-locald",
             "--min-diff=5000",
             "--max-hashrate=100TH",
-            "--inactivity-timeout=300"
+            "--timeout=300"
         };
         assert(stratum_local::load_server_config(4, const_cast<char**>(argv), config, err));
         assert(std::abs(config.min_difficulty - 5000.0) < 1e-3);
@@ -561,7 +559,7 @@ void test_service_config_loaders() {
             f << "upstream = 192.168.1.100:3332\n"
               << "port = 8888\n"
               << "bind = 127.0.0.1\n"
-              << "jsonmining = 1\n"
+              << "acceptshares = 1\n"
               << "allowedorigins = dashboard.local, mynode.lan\n"
               << "loglevel = debug\n";
         }
@@ -572,7 +570,7 @@ void test_service_config_loaders() {
         assert(config.upstream_port == 3332);
         assert(config.http_port == 9999); // CLI override
         assert(config.bind_address == "127.0.0.1");
-        assert(config.enable_json_mining == true);
+        assert(config.accept_shares == true);
         assert(config.allowed_origins.size() == 2);
         assert(config.allowed_origins[0] == "dashboard.local");
         assert(config.allowed_origins[1] == "mynode.lan");
@@ -663,7 +661,7 @@ void test_service_config_loaders() {
               << "port = 3332\n"
               << "[observer]\n"
               << "port = 8088\n"
-              << "enablejsonmining = 1\n"
+              << "acceptshares = 1\n"
               << "[sv1-proxy]\n"
               << "mode = upstream\n"
               << "user = pooluser\n"
@@ -677,7 +675,7 @@ void test_service_config_loaders() {
         const char* obs_argv[] = {"stratum-observer", "-c", unified_conf.c_str()};
         assert(stratum_local::load_observer_config(3, const_cast<char**>(obs_argv), obs_cfg, err));
         assert(obs_cfg.http_port == 8088);
-        assert(obs_cfg.enable_json_mining == true);
+        assert(obs_cfg.accept_shares == true);
 
         stratum_local::Sv1ProxyConfig sv1_cfg;
         const char* sv1_argv[] = {"stratum-sv1-proxy", "-c", unified_conf.c_str()};
@@ -775,11 +773,11 @@ void test_common_service_config() {
         assert(cfg.nominal_hashrate == 500000000000ULL);
         assert(cfg.user_agent == "custom-agent/1.0");
 
-        // CLI overrides with -d
+        // CLI overrides with --initial-diff
         const char* cli_argv[] = {
             "stratum-splitter", "-c", common_conf.c_str(),
             "--target-interval", "20.0",
-            "-d", "16.0"
+            "--initial-diff", "16.0"
         };
         assert(stratum_local::load_splitter_config(7, const_cast<char**>(cli_argv), cfg, err));
         assert(cfg.vardiff.target_share_interval_s == 20.0);
@@ -849,10 +847,10 @@ void test_common_service_config() {
         assert(cfg.initial_difficulty.has_value() && *cfg.initial_difficulty == 2.0);
         assert(cfg.inactivity_timeout_seconds == 120);
 
-        // CLI override with -diff
+        // CLI override with -initial-diff
         const char* cli_argv[] = {
             "stratum-locald", "-c", common_conf.c_str(),
-            "-diff", "4.0",
+            "-initial-diff", "4.0",
             "-target-interval", "12.5"
         };
         assert(stratum_local::load_server_config(7, const_cast<char**>(cli_argv), cfg, err));
@@ -989,8 +987,136 @@ void test_network_magic_config() {
         assert(config.magic == 0x11223344);
     }
 
+    // 4. Service config loaders support magic via file and CLI
+    {
+        std::ofstream f(test_magic_conf);
+        f << "[common]\n"
+          << "magic = 0x283F161C\n";
+    }
+    {
+        stratum_local::FailoverConfig fo;
+        std::string err;
+        const char* argv[] = {"stratum-failover", "-conf", test_magic_conf.c_str()};
+        assert(stratum_local::load_failover_config(3, const_cast<char**>(argv), fo, err));
+        assert(fo.magic == 0x283F161C);
+
+        stratum_local::SplitterConfig sp;
+        const char* argv_sp[] = {"stratum-splitter", "-conf", test_magic_conf.c_str(), "--magic=0xDAB5BFFA"};
+        assert(stratum_local::load_splitter_config(4, const_cast<char**>(argv_sp), sp, err));
+        assert(sp.magic == 0xDAB5BFFA);
+
+        stratum_local::PoolConfig pl;
+        const char* argv_pl[] = {"stratum-pool", "-conf", test_magic_conf.c_str()};
+        assert(stratum_local::load_pool_config(3, const_cast<char**>(argv_pl), pl, err));
+        assert(pl.magic == 0x283F161C);
+
+        stratum_local::Sv1ProxyConfig sv;
+        const char* argv_sv[] = {"stratum-sv1-proxy", "-conf", test_magic_conf.c_str(), "--magic=0x11223344"};
+        assert(stratum_local::load_sv1_proxy_config(4, const_cast<char**>(argv_sv), sv, err));
+        assert(sv.magic == 0x11223344);
+
+        stratum_local::ObserverConfig ob;
+        const char* argv_ob[] = {"stratum-observer", "-conf", test_magic_conf.c_str(), "--magic=0x99887766"};
+        assert(stratum_local::load_observer_config(4, const_cast<char**>(argv_ob), ob, err));
+        assert(ob.magic == 0x99887766);
+    }
+
     std::filesystem::remove(test_magic_conf);
     std::cout << "  [✓] test_network_magic_config verified" << std::endl;
+}
+
+void test_boolean_parsing() {
+    std::cout << "[TEST] Running test_boolean_parsing..." << std::endl;
+
+    // 1. Direct parse_bool_val tests
+    bool b = false;
+    assert(stratum_local::parse_bool_val("1", b) && b == true);
+    assert(stratum_local::parse_bool_val("0", b) && b == false);
+    assert(stratum_local::parse_bool_val("true", b) && b == true);
+    assert(stratum_local::parse_bool_val("false", b) && b == false);
+    assert(stratum_local::parse_bool_val("TRUE", b) && b == true);
+    assert(stratum_local::parse_bool_val("FALSE", b) && b == false);
+    assert(stratum_local::parse_bool_val("True", b) && b == true);
+    assert(stratum_local::parse_bool_val("False", b) && b == false);
+    assert(stratum_local::parse_bool_val("y", b) && b == true);
+    assert(stratum_local::parse_bool_val("n", b) && b == false);
+    assert(stratum_local::parse_bool_val("Y", b) && b == true);
+    assert(stratum_local::parse_bool_val("N", b) && b == false);
+    assert(stratum_local::parse_bool_val("yes", b) && b == true);
+    assert(stratum_local::parse_bool_val("no", b) && b == false);
+    assert(stratum_local::parse_bool_val("YES", b) && b == true);
+    assert(stratum_local::parse_bool_val("NO", b) && b == false);
+    assert(stratum_local::parse_bool_val("t", b) && b == true);
+    assert(stratum_local::parse_bool_val("f", b) && b == false);
+    assert(stratum_local::parse_bool_val("on", b) && b == true);
+    assert(stratum_local::parse_bool_val("off", b) && b == false);
+    assert(!stratum_local::parse_bool_val("maybe", b));
+    assert(!stratum_local::parse_bool_val("invalid", b));
+    assert(!stratum_local::parse_bool_val("2", b));
+
+    // 2. INI configuration file tests with true/false and y/n
+    std::string test_bool_conf = "test_bool.conf";
+    {
+        std::ofstream f(test_bool_conf);
+        f << "[server]\n"
+          << "allowunallocated = true\n"
+          << "mcast = y\n"
+          << "acceptshares = on\n";
+    }
+    {
+        stratum_local::ServerConfig cfg;
+        std::string err;
+        const char* argv[] = {"stratum-locald", "-c", test_bool_conf.c_str()};
+        assert(stratum_local::load_server_config(3, const_cast<char**>(argv), cfg, err));
+        assert(cfg.allow_unallocated == true);
+        assert(cfg.enable_multicast == true);
+        assert(cfg.accept_shares == true);
+    }
+    {
+        std::ofstream f(test_bool_conf);
+        f << "[server]\n"
+          << "allowunallocated = false\n"
+          << "mcast = n\n"
+          << "acceptshares = off\n";
+    }
+    {
+        stratum_local::ServerConfig cfg;
+        std::string err;
+        const char* argv[] = {"stratum-locald", "-c", test_bool_conf.c_str()};
+        assert(stratum_local::load_server_config(3, const_cast<char**>(argv), cfg, err));
+        assert(cfg.allow_unallocated == false);
+        assert(cfg.enable_multicast == false);
+        assert(cfg.accept_shares == false);
+    }
+    std::filesystem::remove(test_bool_conf);
+
+    // 3. CLI argument tests: --allow-unallocated=true, -allow-unallocated false, etc.
+    {
+        stratum_local::ServerConfig cfg;
+        std::string err;
+        const char* argv[] = {"stratum-locald", "--allow-unallocated=true", "--accept-shares=yes"};
+        assert(stratum_local::load_server_config(3, const_cast<char**>(argv), cfg, err));
+        assert(cfg.allow_unallocated == true);
+        assert(cfg.accept_shares == true);
+    }
+    {
+        stratum_local::ServerConfig cfg;
+        std::string err;
+        const char* argv[] = {"stratum-locald", "--allow-unallocated=false", "--accept-shares=no"};
+        assert(stratum_local::load_server_config(3, const_cast<char**>(argv), cfg, err));
+        assert(cfg.allow_unallocated == false);
+        assert(cfg.accept_shares == false);
+    }
+    {
+        stratum_local::ServerConfig cfg;
+        std::string err;
+        const char* argv[] = {"stratum-locald", "-allow-unallocated", "y", "-accept-shares", "n"};
+        assert(stratum_local::load_server_config(5, const_cast<char**>(argv), cfg, err));
+        assert(cfg.allow_unallocated == true);
+        assert(cfg.accept_shares == false);
+    }
+
+    std::cout << "  [✓] test_boolean_parsing verified" << std::endl;
 }
 
 int main() {
@@ -1012,6 +1138,7 @@ int main() {
     test_service_config_loaders();
     test_common_service_config();
     test_apply_server_policy_on_job();
+    test_boolean_parsing();
 
     std::cout << "========================================" << std::endl;
     std::cout << " All Config Unit Tests PASSED!          " << std::endl;

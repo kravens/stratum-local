@@ -65,7 +65,7 @@ def run_test():
         log_pass(f"stratum-locald daemon is live on Direct Framed TCP port {TCP_PORT}!")
 
         observer_args = [
-            "--enable-json-mining",
+            "--accept-shares",
             "--allowed-origins=umbrel.lan,dashboard.example"
         ]
         observer = StratumObserverProcess(upstream_port=TCP_PORT, http_port=HTTP_PORT, extra_args=observer_args)
@@ -83,7 +83,7 @@ def run_test():
             assert "application/json" in resp.headers.get("Content-Type", "")
             status_data = json.loads(resp.read().decode('utf-8'))
             assert status_data.get("service") == "stratum-locald"
-            assert status_data.get("json_mining_enabled") is True
+            assert status_data.get("accept_shares") is True
             log_pass(f"GET / verified: service={status_data['service']}, version={status_data['version']}")
 
         # 3.2 Prometheus Metrics (GET /metrics)

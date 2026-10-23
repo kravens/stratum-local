@@ -1,6 +1,6 @@
 #include "stratum-local/sv1_downstream.h"
 #include "stratum-local/sv1_upstream.h"
-#include "stratum-local/service_config.h"
+#include "stratum-local/config.h"
 #include "stratum-local/logging.h"
 #include "stratum-local/common.h"
 
@@ -118,6 +118,7 @@ int main(int argc, char* argv[]) {
         cfg.extranonce2_size = config.extranonce2_size;
         cfg.initial_difficulty = config.vardiff.initial_difficulty;
         cfg.nominal_hashrate = config.nominal_hashrate;
+        cfg.magic = config.magic;
         cfg.user_agent = config.user_agent;
 
         Sv1DownstreamGateway gateway(io_context, std::move(cfg));

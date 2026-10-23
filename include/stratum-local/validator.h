@@ -40,8 +40,8 @@ public:
     void setEnabled(bool enabled) { m_enabled.store(enabled, std::memory_order_relaxed); }
     bool isEnabled() const { return m_enabled.load(std::memory_order_relaxed); }
 
-    void setDisallowUnallocatedFunds(bool disallow) { m_disallow_unallocated_funds = disallow; }
-    bool getDisallowUnallocatedFunds() const { return m_disallow_unallocated_funds; }
+    void setAllowUnallocated(bool allow) { m_allow_unallocated = allow; }
+    bool getAllowUnallocated() const { return m_allow_unallocated; }
 
     void setMinDifficulty(double min_diff) { m_min_difficulty = min_diff; }
     double getMinDifficulty() const { return m_min_difficulty; }
@@ -86,7 +86,7 @@ public:
 
 private:
     std::atomic<bool> m_enabled{false};
-    bool m_disallow_unallocated_funds{true};
+    bool m_allow_unallocated{false};
     double m_min_difficulty{1.0};
     uint64_t m_max_hashrate{0};
 

@@ -108,51 +108,10 @@ std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
 } // anonymous namespace
 
 int main(int argc, char* argv[]) {
-    for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
-        if (arg == "--help" || arg == "-h" || arg == "-help") {
-            std::cout << "Usage: stratum-locald [options]\n\n"
-                      << "Configuration File (Bitcoin Core INI style):\n"
-                      << "  -c, -conf, --conf, --config <path>  Path to configuration file\n"
-                      << "                                      (default search: ./stratum-local.conf,\n"
-                      << "                                       ~/.stratum-local/stratum-local.conf,\n"
-                      << "                                       /etc/stratum-local/stratum-local.conf,\n"
-                      << "                                       /etc/stratum-local.conf)\n\n"
-                      << "Network Selection:\n"
-                      << "  --magic <hex|uint>           4-byte Bitcoin P2P network magic (default: 0xD9B4BEF9)\n\n"
-                      << "Options (support both -opt and --opt, = and space):\n"
-                      << "  -bind, --bind <address>      IP address to bind all listeners (default: 0.0.0.0)\n"
-                      << "  -ipc-sock <path>             Path to Bitcoin Core UNIX domain IPC socket (default: /run/bitcoind/mining.sock)\n"
-                      << "  -port <port>                 Direct Framed TCP server port (default: 3332)\n"
-                      << "  -val-cache-size <count>      Maximum number of validated payout scripts to cache (default: 1000)\n"
-                      << "  -allow-unallocated-funds     Allow shares that leave unallocated block rewards (default: false)\n"
-                      << "  -disallow-unallocated-funds  Disallow shares that leave unallocated block rewards (default: true)\n"
-                      << "  -graffiti <text>             Server graffiti text appended to scriptSig prefix\n"
-                      << "  -mcast, --mcast              Enable UDP multicast job distribution (BIP Section A.2)\n"
-                      << "  -no-mcast, --no-mcast        Disable UDP multicast job distribution (default)\n"
-                      << "  -mcast-group <ip[:port]>     Multicast group IP and optional port (default: 239.255.33.32:3332)\n"
-                      << "  -mcast-ttl <ttl>             Multicast TTL (default: 1)\n"
-                      << "  -payout <address>[:spec]     Server payout rule (e.g. bc1q...:100bps, bc1q...:50000sat, bc1q...)\n"
-                      << "  -log-level <level>           Log level: trace, debug, info, warn, error, off (default: info)\n"
-                      << "  -v, --verbose                Verbose logging (alias for -log-level debug)\n"
-                      << "  -q, --quiet                  Quiet logging (alias for -log-level warn)\n"
-                      << "  -workers <n>                 Number of SO_REUSEPORT worker reactor threads (default: 1, 0 for auto)\n"
-                      << "  -block-reserved-weight <wu>  Coinbase weight reservation in WU (default: 8000, min: 2000)\n"
-                      << "  -fee-threshold <sats>        Mempool fee increase in sats to trigger template update (default: 50000, 0 to disable)\n"
-                      << "  -target-interval <sec>       Target share submission cadence for vardiff (default: 10.0s)\n"
-                      << "  -min-diff <d>                Minimum allowed difficulty & valid PoW cutoff (default: 1.0)\n"
-                      << "  -initial-diff <d>            Initial difficulty for miners without declared nominal hashrate (default: 1.0)\n"
-                      << "  -max-hashrate <rate>         Maximum allowed worker hashrate cap (e.g. 5TH, 500GH, default: 0=unlimited)\n"
-                      << "  -max-diff <d>                Maximum allowed difficulty ceiling in vardiff (default: 1e15)\n"
-                      << "  -inactivity-timeout <sec>    Disconnect idle connections after inactivity seconds (default: 180s)\n"
-                      << "  -help, --help                Display this help\n";
-            return 0;
-        }
-    }
-
     stratum_local::ServerConfig config;
     std::string err_msg;
     if (!stratum_local::load_server_config(argc, argv, config, err_msg)) {
+        if (err_msg == "help") return 0;
         SL_LOG_ERROR("[CONFIG ERROR] " << err_msg);
         return 1;
     }
@@ -188,7 +147,7 @@ int main(int argc, char* argv[]) {
             std::cout << "  Fee Threshold             : " << config.fee_threshold << " sats" << std::endl;
         }
         std::cout << "  Validation Cache Capacity : " << config.val_cache_size << " scripts (LRU)" << std::endl;
-        std::cout << "  Unallocated Funds         : " << (config.disallow_unallocated_funds ? "DISALLOWED (shares leaving unallocated funds rejected)" : "ALLOWED (unallocated funds permitted)") << std::endl;
+        std::cout << "  Unallocated Funds         : " << (config.allow_unallocated ? "ALLOWED (unallocated funds permitted)" : "DISALLOWED (shares leaving unallocated funds rejected)") << std::endl;
         std::cout << "  SHA-256 Acceleration      : " << sha_impl << std::endl;
         std::cout << "  Workers                   : " << config.workers << (config.workers == 1 ? " (single reactor)" : " (SO_REUSEPORT multi-reactor)") << std::endl;
         std::cout << "  Coinbase Reserved Weight  : " << config.block_reserved_weight << " WU" << std::endl;
@@ -244,7 +203,7 @@ int main(int argc, char* argv[]) {
 
     auto shared_validator = std::make_shared<stratum_local::StratumValidator>();
     shared_validator->setEnabled(true);
-    shared_validator->setDisallowUnallocatedFunds(config.disallow_unallocated_funds);
+    shared_validator->setAllowUnallocated(config.allow_unallocated);
     shared_validator->setMinDifficulty(config.min_difficulty);
     shared_validator->setMaxHashrate(config.max_hashrate);
 

@@ -1,5 +1,5 @@
 #include "stratum-local/hashrate_splitter.h"
-#include "stratum-local/service_config.h"
+#include "stratum-local/config.h"
 #include <iostream>
 #include <vector>
 #include <string>

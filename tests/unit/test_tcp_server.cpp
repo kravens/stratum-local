@@ -220,7 +220,7 @@ void test_stratum_server_6_layer_validation() {
 
     auto validator = server.getValidator();
     assert(validator != nullptr);
-    validator->setDisallowUnallocatedFunds(false);
+    validator->setAllowUnallocated(true);
     validator->setMinDifficulty(0.0);
 
     // Configure an easy worker target (0xFFFF...FF) so any valid header meets PoW

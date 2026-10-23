@@ -91,25 +91,33 @@ kj::Promise<void> Sv1DownstreamGateway::connectUpstream() {
             auto bytes_ptr = reinterpret_cast<uint8_t*>(words.begin());
 
             return readExact(*m_upstream_stream, bytes_ptr, length)
-                .then([this, words = kj::mv(words)]() mutable {
+                .then([this, words = kj::mv(words)]() mutable -> kj::Promise<void> {
                     capnp::FlatArrayMessageReader reader(words);
                     auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
                     if (!msg.isRegisterResponse()) {
                         SL_LOG_WARN("[GATEWAY] Expected RegisterResponse, got another message");
-                        return;
+                        return KJ_EXCEPTION(FAILED, "Expected RegisterResponse");
                     }
                     auto resp = msg.getRegisterResponse();
                     if (resp.getStatus() != stratum::capnp::RegisterStatus::ACCEPTED) {
                         SL_LOG_WARN("[GATEWAY] Upstream registration rejected: " << resp.getRejectReason().cStr());
-                        return;
+                        return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
+                    }
+                    uint32_t magic = resp.getNetworkMagic();
+                    if (m_config.magic != 0 && magic != m_config.magic) {
+                        SL_LOG_ERROR("[GATEWAY] Upstream networkMagic mismatch! Expected 0x"
+                                     << std::hex << m_config.magic << " but upstream returned 0x" << magic << std::dec);
+                        return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
                     }
                     m_worker_prefix = resp.getWorkerPrefix();
                     m_current_job_prefix = m_worker_prefix;
                     m_slicer = std::make_unique<PrefixSlicer>(0, 8);
 
-                    SL_LOG_INFO("[GATEWAY] Registered upstream! workerPrefix=0x"
-                                << std::hex << m_worker_prefix << std::dec
+                    SL_LOG_INFO("[GATEWAY] Registered upstream! networkMagic=0x"
+                                << std::hex << magic << " workerPrefix=0x"
+                                << m_worker_prefix << std::dec
                                 << " derivedBudget=" << static_cast<int>(PrefixSlicer::leb4_budget(m_worker_prefix)));
+                    return kj::READY_NOW;
                 });
         })
         .then([this]() -> kj::Promise<void> {

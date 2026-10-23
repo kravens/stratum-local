@@ -46,25 +46,26 @@ kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, capnp::MessageBuilde
 int main(int argc, char* argv[]) {
     std::string endpoint_uri = "stratum-local://127.0.0.1:3332";
     std::string identity = "sim_miner_01";
+    uint32_t expected_magic = 0;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if ((arg == "--port" || arg == "--tcp-port" || arg == "--ws-port") && i + 1 < argc) {
+        if (arg == "--port" && i + 1 < argc) {
             endpoint_uri = "stratum-local://127.0.0.1:" + std::string(argv[++i]);
         } else if (arg.rfind("--port=", 0) == 0) {
             endpoint_uri = "stratum-local://127.0.0.1:" + arg.substr(7);
-        } else if (arg.rfind("--tcp-port=", 0) == 0) {
-            endpoint_uri = "stratum-local://127.0.0.1:" + arg.substr(11);
-        } else if (arg.rfind("--ws-port=", 0) == 0) {
-            endpoint_uri = "stratum-local://127.0.0.1:" + arg.substr(10);
-        } else if ((arg == "--endpoint" || arg == "--uri") && i + 1 < argc) {
+        } else if (arg == "--endpoint" && i + 1 < argc) {
             endpoint_uri = argv[++i];
         } else if (arg.rfind("--endpoint=", 0) == 0) {
             endpoint_uri = arg.substr(11);
-        } else if (arg.rfind("--uri=", 0) == 0) {
-            endpoint_uri = arg.substr(6);
         } else if (arg == "--worker" && i + 1 < argc) {
             identity = argv[++i];
+        } else if (arg.rfind("--worker=", 0) == 0) {
+            identity = arg.substr(9);
+        } else if (arg == "--magic" && i + 1 < argc) {
+            stratum_local::parse_magic(argv[++i], expected_magic);
+        } else if (arg.rfind("--magic=", 0) == 0) {
+            stratum_local::parse_magic(arg.substr(8), expected_magic);
         }
     }
 
@@ -109,11 +110,18 @@ int main(int argc, char* argv[]) {
         }
 
         auto resp = msg.getRegisterResponse();
+        uint32_t magic = resp.getNetworkMagic();
+        if (expected_magic != 0 && magic != expected_magic) {
+            std::cerr << "[MINER ERROR] Upstream networkMagic mismatch! Expected 0x"
+                      << std::hex << expected_magic << " but server returned 0x" << magic << std::dec << std::endl;
+            return 1;
+        }
         worker_prefix = resp.getWorkerPrefix();
         nonce_budget = stratum_local::PrefixSlicer::leb4_budget(worker_prefix);
         std::cout << "[MINER] Registered successfully:"
                   << " status=" << static_cast<int>(resp.getStatus())
-                  << " workerPrefix=0x" << std::hex << worker_prefix << std::dec
+                  << " networkMagic=0x" << std::hex << magic
+                  << " workerPrefix=0x" << worker_prefix << std::dec
                   << " derivedBudget=" << static_cast<int>(nonce_budget) << " bits" << std::endl;
     }
 

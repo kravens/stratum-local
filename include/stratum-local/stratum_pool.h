@@ -20,20 +20,9 @@
 #include <mutex>
 #include <atomic>
 
-namespace stratum_local {
+#include "stratum-local/config.h"
 
-struct PoolConfig {
-    Endpoint upstream_endpoint{Endpoint::parse("tcp://127.0.0.1:3332")};
-    Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3333")};
-    PplnsConfig pplns;
-    VardiffConfig vardiff;
-    uint32_t inactivity_timeout_seconds{180};
-    uint64_t nominal_hashrate{1000000000000ULL}; // 1 TH/s default nominal pool hashrate
-    std::string user_agent{"stratum-pool/0.1.0"};
-    double vardiff_min_diff{1.0};
-    std::string config_file_path;
-    LogLevel log_level{LogLevel::INFO};
-};
+namespace stratum_local {
 
 class StratumPool : public kj::AsyncObject {
 public:

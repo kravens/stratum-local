@@ -66,15 +66,15 @@ using StatsProvider = std::function<ServerTelemetryStats()>;
 #pragma GCC diagnostic ignored "-Wnon-virtual-dtor"
 class StratumWsServer final : public kj::HttpService {
 public:
-    explicit StratumWsServer(uint16_t port = 8080, bool enable_json_mining = false, std::vector<std::string> allowed_origins = {});
+    explicit StratumWsServer(uint16_t port = 8080, bool accept_shares = false, std::vector<std::string> allowed_origins = {});
     ~StratumWsServer();
 #pragma GCC diagnostic pop
 
     const kj::HttpHeaderTable& getHeaderTable() const { return *m_header_table; }
 
     // Configuration
-    void setEnableJsonMining(bool enable) { m_enable_json_mining = enable; }
-    bool isJsonMiningEnabled() const { return m_enable_json_mining; }
+    void setAcceptShares(bool accept) { m_accept_shares = accept; }
+    bool isAcceptSharesEnabled() const { return m_accept_shares; }
 
     void setNetworkMagic(uint32_t magic) {
         m_network_magic = magic;
@@ -139,7 +139,7 @@ public:
 
 private:
     uint16_t m_port;
-    bool m_enable_json_mining{false};
+    bool m_accept_shares{false};
     std::vector<std::string> m_allowed_origins;
     std::atomic<uint64_t> m_next_client_id{1};
 

@@ -1,4 +1,5 @@
 #include "stratum-local/config.h"
+#include "stratum-local/config_parser.h"
 #include "stratum-local/common.h"
 #include "stratum-local/job.h"
 #include "stratum-local/compat/script_builder.h"
@@ -12,58 +13,24 @@
 #include <sstream>
 #include <cstdlib>
 #include <thread>
+#include <limits>
+#include <vector>
+#include <string>
 
 namespace stratum_local {
 
-namespace {
-
-std::string trim(const std::string& s) {
-    size_t start = s.find_first_not_of(" \t\r\n");
-    if (start == std::string::npos) return "";
-    size_t end = s.find_last_not_of(" \t\r\n");
-    return s.substr(start, end - start + 1);
-}
-
-std::string normalize_key(const std::string& s) {
-    std::string out;
-    size_t start = 0;
-    while (start < s.size() && s[start] == '-') {
-        start++;
-    }
-    for (size_t i = start; i < s.size(); ++i) {
-        char c = s[i];
-        if (c == '_' || c == '-') continue;
-        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-    }
-    return out;
-}
-
-bool parse_bool_val(const std::string& val, bool& out) {
-    std::string v = trim(val);
-    for (auto& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    if (v == "1" || v == "true" || v == "yes" || v == "t" || v == "y") {
-        out = true;
-        return true;
-    }
-    if (v == "0" || v == "false" || v == "no" || v == "f" || v == "n") {
-        out = false;
-        return true;
-    }
-    return false;
-}
-
-} // anonymous namespace
-
 // ==============================================================================
-// Public API Implementations
+// 1. Bitcoin Address & Payout Math Helpers
 // ==============================================================================
 
 bool decode_bitcoin_address(const std::string& addr, std::vector<uint8_t>& script_pubkey, std::string& err_msg) {
-    std::string clean = trim(addr);
-    if (clean.empty()) {
+    size_t start = addr.find_first_not_of(" \t\r\n");
+    if (start == std::string::npos) {
         err_msg = "empty address";
         return false;
     }
+    size_t end = addr.find_last_not_of(" \t\r\n");
+    std::string clean = addr.substr(start, end - start + 1);
 
     uint8_t script_buf[MAX_SCRIPTPUBKEY_LEN];
     size_t script_len = 0;
@@ -84,11 +51,13 @@ std::string encode_bitcoin_address(const std::vector<uint8_t>& script_pubkey, co
 }
 
 bool parse_payout_rule(const std::string& spec_str, PayoutRule& rule, std::string& err_msg) {
-    std::string trimmed = trim(spec_str);
-    if (trimmed.empty()) {
+    size_t start = spec_str.find_first_not_of(" \t\r\n");
+    if (start == std::string::npos) {
         err_msg = "empty payout rule";
         return false;
     }
+    size_t end = spec_str.find_last_not_of(" \t\r\n");
+    std::string trimmed = spec_str.substr(start, end - start + 1);
 
     size_t colon_pos = trimmed.find(':');
     std::string addr_part;
@@ -98,8 +67,15 @@ bool parse_payout_rule(const std::string& spec_str, PayoutRule& rule, std::strin
         addr_part = trimmed;
         spec_part = ""; // default 100%
     } else {
-        addr_part = trim(trimmed.substr(0, colon_pos));
-        spec_part = trim(trimmed.substr(colon_pos + 1));
+        addr_part = trimmed.substr(0, colon_pos);
+        spec_part = trimmed.substr(colon_pos + 1);
+        size_t as = addr_part.find_first_not_of(" \t\r\n");
+        size_t ae = addr_part.find_last_not_of(" \t\r\n");
+        addr_part = (as == std::string::npos) ? "" : addr_part.substr(as, ae - as + 1);
+
+        size_t ss = spec_part.find_first_not_of(" \t\r\n");
+        size_t se = spec_part.find_last_not_of(" \t\r\n");
+        spec_part = (ss == std::string::npos) ? "" : spec_part.substr(ss, se - ss + 1);
     }
 
     rule.address = addr_part;
@@ -114,7 +90,7 @@ bool parse_payout_rule(const std::string& spec_str, PayoutRule& rule, std::strin
     }
 
     std::string lower_spec = spec_part;
-    std::transform(lower_spec.begin(), lower_spec.end(), lower_spec.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    for (char& c : lower_spec) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 
     if (lower_spec.ends_with("bps")) {
         std::string num = lower_spec.substr(0, lower_spec.size() - 3);
@@ -146,7 +122,7 @@ bool parse_payout_rule(const std::string& spec_str, PayoutRule& rule, std::strin
             return false;
         }
         rule.type = PayoutType::PPM;
-        rule.value = static_cast<uint64_t>(std::round(pct * 10000.0)); // 1% = 10,000 ppm
+        rule.value = static_cast<uint64_t>(std::round(pct * 10000.0));
         return true;
     }
 
@@ -158,7 +134,6 @@ bool parse_payout_rule(const std::string& spec_str, PayoutRule& rule, std::strin
         return true;
     }
 
-    // Bare number: if <= 10000, treat as bps; otherwise treat as fixed satoshis
     try {
         uint64_t val = std::stoull(lower_spec);
         if (val <= 10000) {
@@ -332,569 +307,872 @@ void apply_server_policy(const ServerConfig& config, MiningJobData& job) {
     }
 }
 
-bool load_server_config(int argc, char* argv[], ServerConfig& config, std::string& err_msg) {
-    // 1. Scan CLI arguments for explicit config file
-    std::string conf_path;
-    bool conf_explicit = false;
+namespace {
 
-    for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
-        if ((arg == "--conf" || arg == "-conf" || arg == "--config" || arg == "-config" || arg == "-c") && i + 1 < argc) {
-            conf_path = argv[++i];
-            conf_explicit = true;
-        } else if (arg.rfind("--conf=", 0) == 0) {
-            conf_path = arg.substr(7);
-            conf_explicit = true;
-        } else if (arg.rfind("-conf=", 0) == 0) {
-            conf_path = arg.substr(6);
-            conf_explicit = true;
-        } else if (arg.rfind("--config=", 0) == 0) {
-            conf_path = arg.substr(9);
-            conf_explicit = true;
-        } else if (arg.rfind("-config=", 0) == 0) {
-            conf_path = arg.substr(8);
-            conf_explicit = true;
+SplitterRouteConfig parse_splitter_route_spec(const std::string& spec) {
+    SplitterRouteConfig route;
+    auto eq_pos = spec.find('=');
+    if (eq_pos != std::string::npos) {
+        std::string prefix = spec.substr(0, eq_pos);
+        std::string uri = spec.substr(eq_pos + 1);
+        route.endpoint = Endpoint::parse(uri);
+        if (prefix.rfind("tag:", 0) == 0) {
+            route.tag = prefix.substr(4);
+        } else if (prefix.rfind("weight:", 0) == 0) {
+            route.weight = std::stod(prefix.substr(7));
+        } else {
+            route.tag = prefix;
         }
+    } else {
+        route.endpoint = Endpoint::parse(spec);
+    }
+    return route;
+}
+
+// ==============================================================================
+// 3. Parameter Handling Engine (Domain Semantics)
+// ==============================================================================
+
+bool handle_common_param(
+    VardiffConfig& vardiff,
+    uint32_t& timeout_sec,
+    uint64_t& nominal_hashrate,
+    std::string& user_agent,
+    uint32_t& magic,
+    LogLevel& log_level,
+    const ConfigEntry& entry) {
+
+    const auto& key = entry.key;
+    const auto& val = entry.val;
+
+    if (key == "magic") {
+        parse_magic(val, magic);
+        return true;
+    } else if (key == "targetinterval") {
+        try { vardiff.target_share_interval_s = std::stod(val); } catch (...) {}
+        return true;
+    } else if (key == "mindiff") {
+        try { vardiff.min_difficulty = std::stod(val); } catch (...) {}
+        return true;
+    } else if (key == "maxdiff") {
+        try { vardiff.max_difficulty = std::stod(val); } catch (...) {}
+        return true;
+    } else if (key == "initialdiff") {
+        try { vardiff.initial_difficulty = std::stod(val); } catch (...) {}
+        return true;
+    } else if (key == "dampening") {
+        try { vardiff.dampening_factor = std::stod(val); } catch (...) {}
+        return true;
+    } else if (key == "timeout") {
+        try { timeout_sec = static_cast<uint32_t>(std::stoul(val)); } catch (...) {}
+        return true;
+    } else if (key == "hashrate") {
+        uint64_t rate = 0;
+        std::string err;
+        if (parse_hashrate(val, rate, err)) {
+            nominal_hashrate = rate;
+        } else {
+            try { nominal_hashrate = std::stoull(val); } catch (...) {}
+        }
+        return true;
+    } else if (key == "useragent") {
+        user_agent = val;
+        return true;
+    } else if (key == "loglevel") {
+        log_level = parse_log_level(val);
+        return true;
+    } else if (key == "debug" || key == "v" || key == "verbose") {
+        bool b = false;
+        if (parse_bool_val(val, b)) {
+            if (b) log_level = LogLevel::DEBUG;
+        } else {
+            log_level = LogLevel::DEBUG;
+        }
+        return true;
+    } else if (key == "q" || key == "quiet") {
+        log_level = LogLevel::WARN;
+        return true;
+    } else if (key == "trace") {
+        log_level = LogLevel::TRACE;
+        return true;
+    }
+    return false;
+}
+
+bool handle_server_param(
+    ServerConfig& config,
+    const ConfigEntry& entry,
+    std::string& err_msg) {
+
+    const auto& sec = entry.section;
+    const auto& key = entry.key;
+    const auto& val = entry.val;
+    const int lineno = entry.lineno;
+
+    // Filter non-server sections in multi-section configs
+    if (!sec.empty() && sec != "server" && sec != "common" &&
+        sec != "http" && sec != "multicast" && sec != "ipc" &&
+        sec != "payouts" && sec != "mining") {
+        return true;
     }
 
-    if (!conf_explicit) {
-        // Search default hierarchy:
-        // 1. Current working directory ./stratum-local.conf
-        // 2. ~/.stratum-local/stratum-local.conf
-        // 3. /etc/stratum-local/stratum-local.conf
-        // 4. /etc/stratum-local.conf
-        std::vector<std::string> candidates = {"stratum-local.conf"};
-        const char* home = std::getenv("HOME");
-        if (home) {
-            candidates.push_back(std::string(home) + "/.stratum-local/stratum-local.conf");
+    if (key == "magic") {
+        parse_magic(val, config.magic);
+    } else if (key == "bind") {
+        auto c = val.rfind(':');
+        if (c != std::string::npos && val.find(':') == c) {
+            config.bind_address = val.substr(0, c);
+            config.tcp_port = static_cast<uint16_t>(std::stoi(val.substr(c + 1)));
+        } else {
+            config.bind_address = val;
         }
-        candidates.push_back("/etc/stratum-local/stratum-local.conf");
-        candidates.push_back("/etc/stratum-local.conf");
-
-        for (const auto& candidate : candidates) {
-            std::ifstream test(candidate);
-            if (test.good()) {
-                conf_path = candidate;
-                break;
-            }
+    } else if (key == "port") {
+        if (sec == "multicast" || sec == "mcast") {
+            config.mcast_port = static_cast<uint16_t>(std::stoi(val));
+        } else if (sec == "http") {
+            config.http_port = static_cast<uint16_t>(std::stoi(val));
+        } else {
+            config.tcp_port = static_cast<uint16_t>(std::stoi(val));
         }
-    }
-
-    // 2. Parse config file if present (Bitcoin Core INI style)
-    if (!conf_path.empty()) {
-        std::ifstream file(conf_path);
-        if (!file.is_open()) {
-            if (conf_explicit) {
-                err_msg = "unable to open specified config file: " + conf_path;
+    } else if (key == "ipcsocket") {
+        config.socket_path = val;
+    } else if (key == "payout") {
+        PayoutRule rule;
+        if (!parse_payout_rule(val, rule, err_msg)) {
+            if (lineno > 0) err_msg = "config file line " + std::to_string(lineno) + ": " + err_msg;
+            return false;
+        }
+        config.payouts.push_back(std::move(rule));
+    } else if (key == "graffiti") {
+        config.graffiti = val;
+    } else if (key == "valcachesize") {
+        config.val_cache_size = static_cast<size_t>(std::stoul(val));
+    } else if (key == "templateexpiry") {
+        uint32_t t = static_cast<uint32_t>(std::stoul(val));
+        if (t >= 10 && t <= 3600) config.template_expiry_seconds = t;
+    } else if (key == "feethreshold") {
+        try {
+            int64_t ft = std::stoll(val);
+            config.fee_threshold = (ft <= 0) ? std::numeric_limits<int64_t>::max() : ft;
+        } catch (...) {
+            err_msg = "invalid fee-threshold: " + val;
+            return false;
+        }
+    } else if (key == "workers") {
+        std::string v = trim(val);
+        if (v == "auto" || v == "0") {
+            config.workers = std::max(1u, std::thread::hardware_concurrency());
+        } else {
+            uint32_t w = static_cast<uint32_t>(std::stoul(v));
+            if (w >= 1 && w <= 256) config.workers = w;
+        }
+    } else if (key == "blockreservedweight") {
+        try {
+            uint64_t rw = std::stoull(val);
+            if (rw < 2000 || rw > 4000000) {
+                if (lineno > 0) {
+                    err_msg = "config file line " + std::to_string(lineno) + ": block-reserved-weight (" + std::to_string(rw) + ") must be between 2000 and 4000000 weight units";
+                } else {
+                    err_msg = "block-reserved-weight (" + std::to_string(rw) + ") must be between 2000 and 4000000 weight units";
+                }
                 return false;
             }
-        } else {
-            config.config_file_path = conf_path;
-
-            std::string line;
-            std::string current_section;
-            int lineno = 0;
-
-            while (std::getline(file, line)) {
-                lineno++;
-                std::string t = trim(line);
-                if (t.empty() || t[0] == '#' || t[0] == ';') continue;
-
-                // Section header: [section]
-                if (t.front() == '[' && t.back() == ']') {
-                    current_section = trim(t.substr(1, t.size() - 2));
-                    for (auto& c : current_section) {
-                        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                    }
-                    continue;
-                }
-
-                // Strip optional leading '-' in conf file (Bitcoin Core compatibility)
-                while (!t.empty() && t[0] == '-') {
-                    t = t.substr(1);
-                }
-                t = trim(t);
-                if (t.empty()) continue;
-
-                size_t eq_pos = t.find('=');
-                std::string raw_key;
-                std::string raw_val;
-
-                if (eq_pos != std::string::npos) {
-                    raw_key = trim(t.substr(0, eq_pos));
-                    raw_val = trim(t.substr(eq_pos + 1));
-                } else {
-                    // Bare flag without value
-                    std::string lk = t;
-                    for (auto& c : lk) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                    if (lk.rfind("no-", 0) == 0 || lk.rfind("no_", 0) == 0) {
-                        raw_key = t.substr(3);
-                        raw_val = "0";
-                    } else if (lk.rfind("no", 0) == 0 && lk.size() > 2) {
-                        raw_key = t.substr(2);
-                        raw_val = "0";
-                    } else {
-                        raw_key = t;
-                        raw_val = "1";
-                    }
-                }
-
-                // Strip optional surrounding quotes
-                if (raw_val.size() >= 2 && ((raw_val.front() == '"' && raw_val.back() == '"') || (raw_val.front() == '\'' && raw_val.back() == '\''))) {
-                    raw_val = raw_val.substr(1, raw_val.size() - 2);
-                }
-
-                std::string norm = normalize_key(raw_key);
-
-                // Section-specific mappings for component/subsystem sections
-                if (!current_section.empty()) {
-                    if (current_section == "server") {
-                        if (norm == "magic") {
-                            parse_magic(raw_val, config.magic);
-                            continue;
-                        } else if (norm == "port" || norm == "tcpport" || norm == "listenport") {
-                            config.tcp_port = static_cast<uint16_t>(std::stoi(raw_val));
-                            continue;
-                        } else if (norm == "bind" || norm == "bindaddress" || norm == "listenaddress") {
-                            config.bind_address = raw_val;
-                            continue;
-                        }
-                    } else if (current_section == "http" || current_section == "companion" || current_section == "ws") {
-                        if (norm == "port" || norm == "httpport") {
-                            config.http_port = static_cast<uint16_t>(std::stoi(raw_val));
-                            continue;
-                        } else if (norm == "enablejsonmining" || norm == "jsonmining") {
-                            bool b = false;
-                            parse_bool_val(raw_val, b);
-                            config.enable_json_mining = b;
-                            continue;
-                        } else if (norm == "allowedorigins" || norm == "allowedorigin") {
-                            std::stringstream ss(raw_val);
-                            std::string item;
-                            while (std::getline(ss, item, ',')) {
-                                std::string trimmed_item = trim(item);
-                                if (!trimmed_item.empty()) config.allowed_origins.push_back(trimmed_item);
-                            }
-                            continue;
-                        }
-                    } else if (current_section == "multicast" || current_section == "mcast") {
-                        if (norm == "port" || norm == "mcastport") {
-                            config.mcast_port = static_cast<uint16_t>(std::stoi(raw_val));
-                            continue;
-                        } else if (norm == "group" || norm == "mcastgroup") {
-                            auto c_pos = raw_val.rfind(':');
-                            if (c_pos != std::string::npos) {
-                                config.mcast_group = raw_val.substr(0, c_pos);
-                                config.mcast_port = static_cast<uint16_t>(std::stoi(raw_val.substr(c_pos + 1)));
-                            } else {
-                                config.mcast_group = raw_val;
-                            }
-                            config.enable_multicast = true;
-                            continue;
-                        } else if (norm == "ttl" || norm == "mcastttl") {
-                            config.mcast_ttl = static_cast<uint8_t>(std::stoi(raw_val));
-                            continue;
-                        } else if (norm == "enable" || norm == "enablemulticast" || norm == "mcast") {
-                            bool b = false;
-                            parse_bool_val(raw_val, b);
-                            config.enable_multicast = b;
-                            continue;
-                        }
-                    } else if (current_section == "ipc" || current_section == "bitcoin") {
-                        if (norm == "socketpath" || norm == "ipcsock" || norm == "ipcsocket" || norm == "path" || norm == "ipcconnect") {
-                            config.socket_path = raw_val;
-                            continue;
-                        }
-                    } else if (current_section == "payouts" || current_section == "mining") {
-                        if (norm == "payout" || norm == "payoutaddress" || norm == "address") {
-                            PayoutRule rule;
-                            if (!parse_payout_rule(raw_val, rule, err_msg)) {
-                                err_msg = "config file line " + std::to_string(lineno) + ": " + err_msg;
-                                return false;
-                            }
-                            config.payouts.push_back(std::move(rule));
-                            continue;
-                        }
-                    }
-                }
-
-                // Global / flat key fallbacks (standard Bitcoin Core format)
-                if (norm == "magic") {
-                    parse_magic(raw_val, config.magic);
-                } else if (norm == "ipcsock" || norm == "ipcsocket" || norm == "socketpath" || norm == "ipcconnect" || norm == "ipc") {
-                    config.socket_path = raw_val;
-                } else if (norm == "bind" || norm == "bindaddress" || norm == "listen" || norm == "listenaddress") {
-                    auto c_pos = raw_val.rfind(':');
-                    if (c_pos != std::string::npos && raw_val.find(':') == c_pos) {
-                        config.bind_address = raw_val.substr(0, c_pos);
-                        config.tcp_port = static_cast<uint16_t>(std::stoi(raw_val.substr(c_pos + 1)));
-                    } else {
-                        config.bind_address = raw_val;
-                    }
-                } else if (norm == "port" || norm == "tcpport" || norm == "listenport") {
-                    config.tcp_port = static_cast<uint16_t>(std::stoi(raw_val));
-                } else if (norm == "valcachesize") {
-                    config.val_cache_size = static_cast<size_t>(std::stoul(raw_val));
-                } else if (norm == "templateexpiry" || norm == "templateexpiryseconds" || norm == "template_expiry") {
-                    uint32_t val = static_cast<uint32_t>(std::stoul(raw_val));
-                    if (val >= 10 && val <= 3600) {
-                        config.template_expiry_seconds = val;
-                    }
-                } else if (norm == "feethreshold" || norm == "fee_threshold") {
-                    try {
-                        int64_t ft = std::stoll(raw_val);
-                        config.fee_threshold = (ft <= 0) ? std::numeric_limits<int64_t>::max() : ft;
-                    } catch (...) {}
-                } else if (norm == "workers" || norm == "workerthreads" || norm == "threads") {
-                    std::string v = trim(raw_val);
-                    if (v == "auto" || v == "0") {
-                        config.workers = std::max(1u, std::thread::hardware_concurrency());
-                    } else {
-                        try {
-                            int w = std::stoi(v);
-                            config.workers = (w <= 0) ? std::max(1u, std::thread::hardware_concurrency()) : static_cast<uint32_t>(w);
-                        } catch (...) {}
-                    }
-                } else if (norm == "blockreservedweight") {
-                    try {
-                        uint64_t w = std::stoull(raw_val);
-                        if (w < 2000 || w > 4000000) {
-                            err_msg = "config file line " + std::to_string(lineno) + ": block-reserved-weight (" + std::to_string(w) + ") must be between 2000 and 4000000 weight units";
-                            return false;
-                        }
-                        config.block_reserved_weight = static_cast<uint32_t>(w);
-                    } catch (...) {
-                        err_msg = "config file line " + std::to_string(lineno) + ": invalid block-reserved-weight: " + raw_val;
-                        return false;
-                    }
-                } else if (norm == "targetinterval" || norm == "shareinterval" || norm == "target_interval") {
-                    try {
-                        double ti = std::stod(raw_val);
-                        if (ti > 0.0) config.target_share_interval_s = ti;
-                    } catch (...) {}
-                } else if (norm == "mindiff" || norm == "mindifficulty" || norm == "min_diff" || norm == "min_difficulty") {
-                    try {
-                        double d = std::stod(raw_val);
-                        if (d > 0.0) config.min_difficulty = d;
-                    } catch (...) {}
-                } else if (norm == "initialdiff" || norm == "initialdifficulty" || norm == "initial_diff" || norm == "initial_difficulty" || norm == "diff") {
-                    try {
-                        double d = std::stod(raw_val);
-                        if (d > 0.0) config.initial_difficulty = d;
-                    } catch (...) {}
-                } else if (norm == "maxhashrate" || norm == "max_hashrate" || norm == "hashratecap") {
-                    uint64_t rate = 0;
-                    std::string err;
-                    if (parse_hashrate(raw_val, rate, err)) {
-                        config.max_hashrate = rate;
-                    }
-                } else if (norm == "maxdiff" || norm == "maxdifficulty" || norm == "max_diff" || norm == "max_difficulty") {
-                    try {
-                        double d = std::stod(raw_val);
-                        if (d > 0.0) config.max_difficulty = d;
-                    } catch (...) {}
-                } else if (norm == "inactivitytimeout" || norm == "inactivity_timeout" || norm == "timeout") {
-                    try {
-                        uint32_t to = static_cast<uint32_t>(std::stoul(raw_val));
-                        if (to >= 10 && to <= 86400) config.inactivity_timeout_seconds = to;
-                    } catch (...) {}
-                } else if (norm == "allowunallocated" || norm == "allowunallocatedfunds") {
-                    bool b = true;
-                    parse_bool_val(raw_val, b);
-                    config.disallow_unallocated_funds = !b;
-                } else if (norm == "disallowunallocated" || norm == "disallowunallocatedfunds") {
-                    bool b = true;
-                    parse_bool_val(raw_val, b);
-                    config.disallow_unallocated_funds = b;
-                } else if (norm == "graffiti") {
-                    config.graffiti = raw_val;
-                } else if (norm == "mcast" || norm == "multicast" || norm == "enablemulticast" || norm == "enablemcast") {
-                    bool b = false;
-                    parse_bool_val(raw_val, b);
-                    config.enable_multicast = b;
-                } else if (norm == "mcastgroup") {
-                    auto c_pos = raw_val.rfind(':');
-                    if (c_pos != std::string::npos) {
-                        config.mcast_group = raw_val.substr(0, c_pos);
-                        config.mcast_port = static_cast<uint16_t>(std::stoi(raw_val.substr(c_pos + 1)));
-                    } else {
-                        config.mcast_group = raw_val;
-                    }
-                    config.enable_multicast = true;
-                } else if (norm == "mcastport") {
-                    config.mcast_port = static_cast<uint16_t>(std::stoi(raw_val));
-                } else if (norm == "mcastttl") {
-                    config.mcast_ttl = static_cast<uint8_t>(std::stoi(raw_val));
-                } else if (norm == "httpport") {
-                    config.http_port = static_cast<uint16_t>(std::stoi(raw_val));
-                } else if (norm == "jsonmining" || norm == "enablejsonmining") {
-                    bool b = false;
-                    parse_bool_val(raw_val, b);
-                    config.enable_json_mining = b;
-                } else if (norm == "allowedorigins" || norm == "allowedorigin") {
-                    std::stringstream ss(raw_val);
-                    std::string item;
-                    while (std::getline(ss, item, ',')) {
-                        std::string trimmed_item = trim(item);
-                        if (!trimmed_item.empty()) {
-                            config.allowed_origins.push_back(trimmed_item);
-                        }
-                    }
-                } else if (norm == "payout" || norm == "payoutaddress") {
-                    PayoutRule rule;
-                    if (!parse_payout_rule(raw_val, rule, err_msg)) {
-                        err_msg = "config file line " + std::to_string(lineno) + ": " + err_msg;
-                        return false;
-                    }
-                    config.payouts.push_back(std::move(rule));
-                } else if (norm == "loglevel" || norm == "log_level" || norm == "log") {
-                    config.log_level = parse_log_level(raw_val);
-                } else if (norm == "debug") {
-                    bool b = false;
-                    if (parse_bool_val(raw_val, b) && b) {
-                        config.log_level = LogLevel::DEBUG;
-                    } else {
-                        config.log_level = parse_log_level(raw_val);
-                    }
-                }
-            }
-        }
-    }
-
-    // 3. Parse and apply CLI argument overrides (support -option and --option, = and space)
-    bool payout_cli_specified = false;
-    for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
-        if (arg.empty() || arg[0] != '-') continue;
-
-        // Skip config path and help flags
-        if (arg == "--help" || arg == "-help" || arg == "-h" || arg == "--conf" || arg == "-conf" ||
-            arg == "--config" || arg == "-config" || arg == "-c") {
-            if ((arg == "--conf" || arg == "-conf" || arg == "--config" || arg == "-config" || arg == "-c") && i + 1 < argc) {
-                i++;
-            }
-            continue;
-        }
-        if (arg.rfind("--conf=", 0) == 0 || arg.rfind("-conf=", 0) == 0 ||
-            arg.rfind("--config=", 0) == 0 || arg.rfind("-config=", 0) == 0) {
-            continue;
-        }
-
-        std::string opt = arg;
-        while (!opt.empty() && opt[0] == '-') {
-            opt = opt.substr(1);
-        }
-
-        size_t eq_pos = opt.find('=');
-        std::string raw_key, raw_val;
-        bool has_eq = (eq_pos != std::string::npos);
-
-        if (has_eq) {
-            raw_key = opt.substr(0, eq_pos);
-            raw_val = opt.substr(eq_pos + 1);
-        } else {
-            raw_key = opt;
-        }
-
-        std::string norm = normalize_key(raw_key);
-
-        // Helper to get value from '=' or next argv token
-        auto get_val = [&](std::string& out_val) -> bool {
-            if (has_eq) {
-                out_val = raw_val;
-                return true;
-            }
-            if (i + 1 < argc && argv[i + 1][0] != '-') {
-                out_val = argv[++i];
-                return true;
+            config.block_reserved_weight = static_cast<uint32_t>(rw);
+        } catch (...) {
+            if (lineno > 0) {
+                err_msg = "config file line " + std::to_string(lineno) + ": invalid block-reserved-weight: " + val;
+            } else {
+                err_msg = "invalid block-reserved-weight: " + val;
             }
             return false;
-        };
-
-        if (norm == "magic") {
-            std::string val;
-            if (get_val(val)) parse_magic(val, config.magic);
-        } else if (norm == "ipcsock" || norm == "ipcsocket" || norm == "socketpath" || norm == "ipcconnect") {
-            std::string val;
-            if (get_val(val)) config.socket_path = val;
-        } else if (norm == "bind" || norm == "bindaddress") {
-            std::string val;
-            if (get_val(val)) config.bind_address = val;
-        } else if (norm == "port" || norm == "tcpport" || norm == "wsport") {
-            std::string val;
-            if (get_val(val)) config.tcp_port = static_cast<uint16_t>(std::stoi(val));
-        } else if (norm == "valcachesize") {
-            std::string val;
-            if (get_val(val)) config.val_cache_size = static_cast<size_t>(std::stoul(val));
-        } else if (norm == "templateexpiry" || norm == "templateexpiryseconds" || norm == "template_expiry") {
-            std::string val;
-            if (get_val(val)) {
-                uint32_t v = static_cast<uint32_t>(std::stoul(val));
-                if (v >= 10 && v <= 3600) {
-                    config.template_expiry_seconds = v;
-                }
-            }
-        } else if (norm == "feethreshold" || norm == "fee_threshold") {
-            std::string val;
-            if (get_val(val)) {
-                try {
-                    int64_t ft = std::stoll(val);
-                    config.fee_threshold = (ft <= 0) ? std::numeric_limits<int64_t>::max() : ft;
-                } catch (...) {
-                    err_msg = "invalid fee-threshold: " + val;
-                    return false;
-                }
-            }
-        } else if (norm == "workers" || norm == "workerthreads" || norm == "threads") {
-            std::string val;
-            if (get_val(val)) {
-                std::string v = trim(val);
-                if (v == "auto" || v == "0") {
-                    config.workers = std::max(1u, std::thread::hardware_concurrency());
-                } else {
-                    try {
-                        int w = std::stoi(v);
-                        config.workers = (w <= 0) ? std::max(1u, std::thread::hardware_concurrency()) : static_cast<uint32_t>(w);
-                    } catch (...) {}
-                }
-            }
-        } else if (norm == "blockreservedweight") {
-            std::string val;
-            if (get_val(val)) {
-                try {
-                    uint64_t w = std::stoull(val);
-                    if (w < 2000 || w > 4000000) {
-                        err_msg = "block-reserved-weight (" + std::to_string(w) + ") must be between 2000 and 4000000 weight units";
-                        return false;
-                    }
-                    config.block_reserved_weight = static_cast<uint32_t>(w);
-                } catch (...) {
-                    err_msg = "invalid block-reserved-weight: " + val;
-                    return false;
-                }
-            }
-        } else if (norm == "targetinterval" || norm == "shareinterval" || norm == "target_interval") {
-            std::string val;
-            if (get_val(val)) {
-                try {
-                    double ti = std::stod(val);
-                    if (ti > 0.0) config.target_share_interval_s = ti;
-                } catch (...) {}
-            }
-        } else if (norm == "mindiff" || norm == "mindifficulty" || norm == "min_diff" || norm == "min_difficulty") {
-            std::string val;
-            if (get_val(val)) {
-                try {
-                    double d = std::stod(val);
-                    if (d > 0.0) config.min_difficulty = d;
-                } catch (...) {}
-            }
-        } else if (norm == "initialdiff" || norm == "initialdifficulty" || norm == "initial_diff" || norm == "initial_difficulty" || norm == "diff") {
-            std::string val;
-            if (get_val(val)) {
-                try {
-                    double d = std::stod(val);
-                    if (d > 0.0) config.initial_difficulty = d;
-                } catch (...) {}
-            }
-        } else if (norm == "maxhashrate" || norm == "max_hashrate" || norm == "hashratecap") {
-            std::string val;
-            if (get_val(val)) {
-                uint64_t rate = 0;
-                std::string err;
-                if (parse_hashrate(val, rate, err)) {
-                    config.max_hashrate = rate;
-                } else {
-                    err_msg = "invalid -max-hashrate: " + err;
-                    return false;
-                }
-            }
-        } else if (norm == "maxdiff" || norm == "maxdifficulty" || norm == "max_diff" || norm == "max_difficulty") {
-            std::string val;
-            if (get_val(val)) {
-                try {
-                    double d = std::stod(val);
-                    if (d > 0.0) config.max_difficulty = d;
-                } catch (...) {}
-            }
-        } else if (norm == "inactivitytimeout" || norm == "inactivity_timeout" || norm == "timeout") {
-            std::string val;
-            if (get_val(val)) {
-                try {
-                    uint32_t to = static_cast<uint32_t>(std::stoul(val));
-                    if (to >= 10 && to <= 86400) config.inactivity_timeout_seconds = to;
-                } catch (...) {}
-            }
-        } else if (norm == "allowunallocatedfunds" || norm == "allowunallocated") {
-            config.disallow_unallocated_funds = false;
-        } else if (norm == "disallowunallocatedfunds" || norm == "disallowunallocated") {
-            config.disallow_unallocated_funds = true;
-        } else if (norm == "graffiti") {
-            std::string val;
-            if (get_val(val)) config.graffiti = val;
-        } else if (norm == "mcast" || norm == "enablemcast" || norm == "multicast" || norm == "enablemulticast") {
-            config.enable_multicast = true;
-        } else if (norm == "nomcast" || norm == "disablemcast") {
-            config.enable_multicast = false;
-        } else if (norm == "mcastgroup") {
-            std::string mg;
-            if (get_val(mg)) {
-                auto c_pos = mg.rfind(':');
-                if (c_pos != std::string::npos) {
-                    config.mcast_group = mg.substr(0, c_pos);
-                    config.mcast_port = static_cast<uint16_t>(std::stoi(mg.substr(c_pos + 1)));
-                } else {
-                    config.mcast_group = mg;
-                }
-                config.enable_multicast = true;
-            }
-        } else if (norm == "mcastttl") {
-            std::string val;
-            if (get_val(val)) config.mcast_ttl = static_cast<uint8_t>(std::stoi(val));
-        } else if (norm == "httpport") {
-            std::string val;
-            if (get_val(val)) config.http_port = static_cast<uint16_t>(std::stoi(val));
-        } else if (norm == "enablejsonmining" || norm == "jsonmining") {
-            config.enable_json_mining = true;
-        } else if (norm == "nojsonmining" || norm == "disablejsonmining") {
-            config.enable_json_mining = false;
-        } else if (norm == "allowedorigins" || norm == "allowedorigin") {
-            std::string list;
-            if (get_val(list)) {
-                std::stringstream ss(list);
-                std::string item;
-                while (std::getline(ss, item, ',')) {
-                    std::string trimmed_item = trim(item);
-                    if (!trimmed_item.empty()) config.allowed_origins.push_back(trimmed_item);
-                }
-            }
-        } else if (norm == "payout" || norm == "payoutaddress") {
-            std::string pstr;
-            if (get_val(pstr)) {
-                if (!payout_cli_specified) {
-                    config.payouts.clear(); // CLI overrides config file payouts
-                    payout_cli_specified = true;
-                }
-                PayoutRule rule;
-                if (!parse_payout_rule(pstr, rule, err_msg)) {
-                    return false;
-                }
-                config.payouts.push_back(std::move(rule));
-            }
-        } else if (norm == "loglevel" || norm == "log_level") {
-            std::string val;
-            if (get_val(val)) config.log_level = parse_log_level(val);
-        } else if (norm == "v" || norm == "verbose" || norm == "debug") {
+        }
+    } else if (key == "allowunallocated") {
+        parse_bool_val(val, config.allow_unallocated);
+    } else if (key == "targetinterval") {
+        config.target_share_interval_s = std::stod(val);
+    } else if (key == "mindiff") {
+        config.min_difficulty = std::stod(val);
+    } else if (key == "maxdiff") {
+        config.max_difficulty = std::stod(val);
+    } else if (key == "initialdiff") {
+        config.initial_difficulty = std::stod(val);
+    } else if (key == "maxhashrate") {
+        uint64_t rate = 0;
+        std::string parse_err;
+        if (parse_hashrate(val, rate, parse_err)) {
+            config.max_hashrate = rate;
+        } else {
+            try { config.max_hashrate = std::stoull(val); } catch (...) {}
+        }
+    } else if (key == "timeout") {
+        config.inactivity_timeout_seconds = static_cast<uint32_t>(std::stoul(val));
+    } else if (key == "mcast" || (sec == "multicast" && key == "enable")) {
+        parse_bool_val(val, config.enable_multicast);
+    } else if (key == "mcastgroup" || (sec == "multicast" && key == "group")) {
+        auto c = val.rfind(':');
+        if (c != std::string::npos) {
+            config.mcast_group = val.substr(0, c);
+            config.mcast_port = static_cast<uint16_t>(std::stoi(val.substr(c + 1)));
+        } else {
+            config.mcast_group = val;
+        }
+        config.enable_multicast = true;
+    } else if (key == "mcastport") {
+        config.mcast_port = static_cast<uint16_t>(std::stoi(val));
+    } else if (key == "mcastttl" || (sec == "multicast" && key == "ttl")) {
+        config.mcast_ttl = static_cast<uint8_t>(std::stoi(val));
+    } else if (key == "httpport") {
+        config.http_port = static_cast<uint16_t>(std::stoi(val));
+    } else if (key == "acceptshares") {
+        parse_bool_val(val, config.accept_shares);
+    } else if (key == "allowedorigins") {
+        std::stringstream ss(val);
+        std::string item;
+        while (std::getline(ss, item, ',')) {
+            std::string it = trim(item);
+            if (!it.empty()) config.allowed_origins.push_back(it);
+        }
+    } else if (key == "loglevel") {
+        config.log_level = parse_log_level(val);
+    } else if (key == "debug" || key == "v" || key == "verbose") {
+        bool b = false;
+        if (parse_bool_val(val, b)) {
+            if (b) config.log_level = LogLevel::DEBUG;
+        } else {
             config.log_level = LogLevel::DEBUG;
-        } else if (norm == "trace") {
-            config.log_level = LogLevel::TRACE;
-        } else if (norm == "q" || norm == "quiet") {
-            config.log_level = LogLevel::WARN;
+        }
+    } else if (key == "q" || key == "quiet") {
+        config.log_level = LogLevel::WARN;
+    } else if (key == "trace") {
+        config.log_level = LogLevel::TRACE;
+    }
+    return true;
+}
+
+bool handle_failover_param(
+    FailoverConfig& config,
+    const ConfigEntry& entry,
+    bool is_dedicated,
+    bool& cli_upstreams_set,
+    std::string& err_msg) {
+
+    if (!section_matches(entry.section, {"failover"}, is_dedicated)) return true;
+
+    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry)) {
+        return true;
+    }
+
+    const auto& key = entry.key;
+    const auto& val = entry.val;
+
+    if (key == "upstream" || key == "u") {
+        if (!cli_upstreams_set && entry.section.empty()) {
+            config.upstreams.clear();
+            cli_upstreams_set = true;
+        }
+        config.upstreams.push_back(Endpoint::parse(val));
+    } else if (key == "listen" || key == "l") {
+        config.listen_endpoint = Endpoint::parse(val);
+    } else if (key == "policy" || key == "p") {
+        std::string p = normalize_key(val);
+        if (p == "hot") config.policy = FailoverPolicy::HOT_STANDBY;
+        else if (p == "cold") config.policy = FailoverPolicy::COLD_STANDBY;
+        else if (p == "racetotip") config.policy = FailoverPolicy::RACE_TO_TIP;
+        else if (p == "highestreward") config.policy = FailoverPolicy::HIGHEST_REWARD;
+        else {
+            err_msg = "unknown policy: " + val;
+            return false;
+        }
+    }
+    return true;
+}
+
+bool handle_splitter_param(
+    SplitterConfig& config,
+    const ConfigEntry& entry,
+    bool is_dedicated,
+    bool& cli_routes_set,
+    std::string& err_msg) {
+
+    (void)err_msg;
+    if (!section_matches(entry.section, {"splitter"}, is_dedicated)) return true;
+
+    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry)) {
+        return true;
+    }
+
+    const auto& key = entry.key;
+    const auto& val = entry.val;
+
+    if (key == "route" || key == "r") {
+        if (!cli_routes_set && entry.section.empty()) {
+            config.routes.clear();
+            cli_routes_set = true;
+        }
+        config.routes.push_back(parse_splitter_route_spec(val));
+    } else if (key == "listen" || key == "l") {
+        config.listen_endpoint = Endpoint::parse(val);
+    } else if (key == "fallback") {
+        parse_bool_val(val, config.allow_fallback);
+    }
+    return true;
+}
+
+bool handle_pool_param(
+    PoolConfig& config,
+    const ConfigEntry& entry,
+    bool is_dedicated,
+    std::string& err_msg) {
+
+    (void)err_msg;
+    if (!section_matches(entry.section, {"pool"}, is_dedicated)) return true;
+
+    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry)) {
+        config.vardiff_min_diff = config.vardiff.min_difficulty;
+        return true;
+    }
+
+    const auto& key = entry.key;
+    const auto& val = entry.val;
+
+    if (key == "upstream" || key == "u") {
+        config.upstream_endpoint = Endpoint::parse(val);
+    } else if (key == "listen" || key == "l") {
+        config.listen_endpoint = Endpoint::parse(val);
+    } else if (key == "fee") {
+        try { config.pplns.pool_fee_percent = std::stod(val); } catch (...) {}
+    } else if (key == "feeaddress") {
+        config.pplns.pool_fee_address = val;
+    } else if (key == "fallbackaddress") {
+        config.pplns.fallback_address = val;
+    } else if (key == "windowdiff") {
+        try { config.pplns.window_total_difficulty = std::stod(val); } catch (...) {}
+    }
+    return true;
+}
+
+bool handle_sv1_proxy_param(
+    Sv1ProxyConfig& config,
+    const ConfigEntry& entry,
+    bool is_dedicated,
+    std::string& err_msg) {
+
+    (void)err_msg;
+    if (!section_matches(entry.section, {"sv1proxy"}, is_dedicated)) return true;
+
+    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry)) {
+        config.initial_diff = config.vardiff.initial_difficulty;
+        return true;
+    }
+
+    const auto& key = entry.key;
+    const auto& val = entry.val;
+
+    if (key == "mode" || key == "m") {
+        config.mode = val;
+    } else if (key == "upstream" || key == "u") {
+        config.upstream = val;
+    } else if (key == "listen" || key == "l") {
+        config.listen = val;
+    } else if (key == "user") {
+        config.user = val;
+    } else if (key == "pass") {
+        config.pass = val;
+    } else if (key == "extranonce2size") {
+        config.extranonce2_size = static_cast<uint8_t>(std::stoi(val));
+    }
+    return true;
+}
+
+bool handle_observer_param(
+    ObserverConfig& config,
+    const ConfigEntry& entry,
+    bool is_dedicated,
+    std::string& err_msg) {
+
+    (void)err_msg;
+    if (!section_matches(entry.section, {"observer"}, is_dedicated)) return true;
+
+    const auto& key = entry.key;
+    const auto& val = entry.val;
+
+    if (key == "magic") {
+        parse_magic(val, config.magic);
+    } else if (key == "upstream" || key == "u") {
+        size_t c = val.rfind(':');
+        if (c != std::string::npos) {
+            config.upstream_host = val.substr(0, c);
+            config.upstream_port = static_cast<uint16_t>(std::stoi(val.substr(c + 1)));
+        } else {
+            config.upstream_host = val;
+        }
+    } else if (key == "bind") {
+        size_t c = val.rfind(':');
+        if (c != std::string::npos) {
+            config.bind_address = val.substr(0, c);
+            config.http_port = static_cast<uint16_t>(std::stoi(val.substr(c + 1)));
+        } else {
+            config.bind_address = val;
+        }
+    } else if (key == "listen" || key == "l") {
+        size_t c = val.rfind(':');
+        if (c != std::string::npos) {
+            config.bind_address = val.substr(0, c);
+            config.http_port = static_cast<uint16_t>(std::stoi(val.substr(c + 1)));
+        } else {
+            if (val.find('.') != std::string::npos) {
+                config.bind_address = val;
+            } else {
+                try {
+                    config.http_port = static_cast<uint16_t>(std::stoi(val));
+                } catch (...) {
+                    config.bind_address = val;
+                }
+            }
+        }
+    } else if (key == "port") {
+        config.http_port = static_cast<uint16_t>(std::stoi(val));
+    } else if (key == "acceptshares") {
+        parse_bool_val(val, config.accept_shares);
+    } else if (key == "allowedorigins") {
+        std::stringstream ss(val);
+        std::string item;
+        while (std::getline(ss, item, ',')) {
+            std::string it = trim(item);
+            if (!it.empty()) config.allowed_origins.push_back(it);
+        }
+    } else if (key == "loglevel") {
+        config.log_level = parse_log_level(val);
+    } else if (key == "debug" || key == "v" || key == "verbose") {
+        bool b = false;
+        if (parse_bool_val(val, b)) {
+            if (b) config.log_level = LogLevel::DEBUG;
+        } else {
+            config.log_level = LogLevel::DEBUG;
+        }
+    } else if (key == "q" || key == "quiet") {
+        config.log_level = LogLevel::WARN;
+    } else if (key == "trace") {
+        config.log_level = LogLevel::TRACE;
+    }
+    return true;
+}
+
+} // anonymous namespace
+
+// ==============================================================================
+// 4. Public Configuration Loaders
+// ==============================================================================
+
+bool load_server_config(int argc, char* argv[], ServerConfig& config, std::string& err_msg) {
+    std::vector<ConfigEntry> cli_entries;
+    std::string conf_path;
+    bool conf_explicit = false;
+    bool help_requested = false;
+
+    parse_cli_args(argc, argv, cli_entries, conf_path, conf_explicit, help_requested);
+
+    if (help_requested) {
+        std::cout << "Usage: stratum-locald [options]\n\n"
+                  << "Stratum Local Mining Reactor & Multiprocess Bitcoin Core Companion Daemon\n\n"
+                  << "Configuration File (Bitcoin Core INI style):\n"
+                  << "  -c, -conf, --config <path>   Path to configuration file\n"
+                  << "                               (default search: ./stratum-local.conf,\n"
+                  << "                                ~/.stratum-local/stratum-local.conf,\n"
+                  << "                                /etc/stratum-local/stratum-local.conf,\n"
+                  << "                                /etc/stratum-local.conf)\n\n"
+                  << "Network Selection:\n"
+                  << "  --magic <hex|dec>            4-byte Bitcoin P2P network magic (default: 0xD9B4BEF9 mainnet)\n\n"
+                  << "Server Options:\n"
+                  << "  --bind <address>             IP address to bind all listeners (default: 0.0.0.0)\n"
+                  << "  --port <port>                Direct Framed TCP listener port (default: 3332)\n"
+                  << "  --ipcsocket <path>           Path to bitcoind mining:ipc socket (default: /run/bitcoind/mining.sock)\n"
+                  << "  --payout <address[:spec]>    Server payout rule (repeatable, e.g. bc1q...:100bps, bc1q...:50000sat)\n"
+                  << "  --allow-unallocated          Allow shares leaving unallocated block rewards (default: false)\n"
+                  << "  --val-cache-size <count>     Maximum number of validated payout scripts to cache (default: 1000)\n"
+                  << "  --graffiti <text>            Server graffiti text appended to scriptSig prefix\n"
+                  << "  --workers <count>            Number of reactor worker threads (default: 1, 0 for auto)\n"
+                  << "  --block-reserved-weight <wu> Coinbase weight reservation in WU (default: 8000, min: 2000)\n"
+                  << "  --fee-threshold <sats>       Mempool fee increase in sats to trigger template update (default: 50000, 0 to disable)\n\n"
+                  << "Mining Difficulty & Policy:\n"
+                  << "  --target-interval <sec>      Target share submission cadence for vardiff (default: 10.0s)\n"
+                  << "  --min-diff <d>               Minimum allowed difficulty & valid PoW cutoff (default: 1.0)\n"
+                  << "  --initial-diff <d>           Initial difficulty for miners without declared nominal hashrate (default: 1.0)\n"
+                  << "  --max-hashrate <rate>        Maximum allowed worker hashrate cap (e.g. 5TH, 500GH, default: 0=unlimited)\n"
+                  << "  --max-diff <d>               Maximum allowed difficulty ceiling in vardiff (default: 1e15)\n"
+                  << "  --timeout <sec>              Worker inactivity timeout in seconds (default: 180s)\n\n"
+                  << "UDP Multicast (BIP Section A.2):\n"
+                  << "  --mcast                      Enable UDP multicast job distribution (default: disabled)\n"
+                  << "  --no-mcast                   Disable UDP multicast job distribution\n"
+                  << "  --mcast-group <ip[:port]>    Multicast group IP and optional port (default: 239.255.33.32:3332)\n"
+                  << "  --mcast-ttl <ttl>            Multicast TTL (default: 1)\n\n"
+                  << "HTTP & WebSocket (Appendix C):\n"
+                  << "  --http-port <port>           HTTP / WebSocket observability port (default: 8080, 0 to disable)\n"
+                  << "  --accept-shares              Accept share submissions via WebSocket (default: false)\n"
+                  << "  --no-accept-shares           Disable share submissions via WebSocket\n"
+                  << "  --allowed-origins <origins>  Allowed origins for CSWSH protection (comma-separated)\n\n"
+                  << "Logging & Diagnostics:\n"
+                  << "  --loglevel <level>           Log level: trace, debug, info, warn, error, off (default: info)\n"
+                  << "  -v, --verbose                Verbose logging (alias for --loglevel debug)\n"
+                  << "  -q, --quiet                  Quiet logging (alias for --loglevel warn)\n"
+                  << "  -h, --help                   Display this help message\n";
+        err_msg = "help";
+        return false;
+    }
+
+    bool is_explicit = conf_explicit;
+    std::string final_conf = find_config_path("stratum-local.conf", conf_path, is_explicit);
+    if (!final_conf.empty()) {
+        std::vector<ConfigEntry> ini_entries;
+        if (!parse_ini_file(final_conf, ini_entries, err_msg)) {
+            if (is_explicit) return false;
+        } else {
+            config.config_file_path = final_conf;
+            for (const auto& entry : ini_entries) {
+                if (entry.section == "common") {
+                    if (!handle_server_param(config, entry, err_msg)) return false;
+                }
+            }
+            for (const auto& entry : ini_entries) {
+                if (entry.section != "common") {
+                    if (!handle_server_param(config, entry, err_msg)) return false;
+                }
+            }
         }
     }
 
-    set_log_level(config.log_level);
+    bool cli_payouts_set = false;
+    for (const auto& entry : cli_entries) {
+        if (entry.key == "payout" && !cli_payouts_set) {
+            config.payouts.clear();
+            cli_payouts_set = true;
+        }
+        if (!handle_server_param(config, entry, err_msg)) {
+            return false;
+        }
+    }
+    return true;
+}
 
+bool load_failover_config(int argc, char* argv[], FailoverConfig& config, std::string& err_msg) {
+    std::vector<ConfigEntry> cli_entries;
+    std::string conf_path;
+    bool conf_explicit = false;
+    bool help_requested = false;
+
+    parse_cli_args(argc, argv, cli_entries, conf_path, conf_explicit, help_requested);
+
+    if (help_requested) {
+        std::cout << "Usage: stratum-failover [options]\n\n"
+                  << "Stratum Local Zero-Drop Failover Arbiter\n\n"
+                  << "Configuration File (Bitcoin Core INI style):\n"
+                  << "  -c, -conf, --config <path>   Path to configuration file\n"
+                  << "                               (default search: ./stratum-failover.conf,\n"
+                  << "                                ~/.stratum-local/stratum-failover.conf,\n"
+                  << "                                /etc/stratum-local/stratum-failover.conf,\n"
+                  << "                                /etc/stratum-failover.conf)\n\n"
+                  << "Options:\n"
+                  << "  --listen <endpoint>          Downstream listener endpoint (default: tcp://0.0.0.0:3332)\n"
+                  << "  --upstream <endpoint>        Upstream Stratum Local endpoint (repeatable, priority order)\n"
+                  << "  --policy <policy>            Failover policy: hot, cold, race-to-tip, highest-reward (default: hot)\n"
+                  << "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
+                  << "  --user-agent <string>        Upstream client user agent\n"
+                  << "  --timeout <sec>              Client inactivity timeout in seconds (default: 180s)\n"
+                  << "  --loglevel <level>           Log level: trace, debug, info, warn, error (default: info)\n"
+                  << "  -v, --verbose                Verbose logging (alias for --loglevel debug)\n"
+                  << "  -q, --quiet                  Quiet logging (alias for --loglevel warn)\n"
+                  << "  -h, --help                   Display this help message\n";
+        err_msg = "help";
+        return false;
+    }
+
+    bool is_explicit = conf_explicit;
+    std::string final_conf = find_config_path("stratum-failover.conf", conf_path, is_explicit);
+    bool is_dedicated = !is_shared_file(final_conf);
+
+    bool cli_upstreams_set = false;
+    if (!final_conf.empty()) {
+        std::vector<ConfigEntry> ini_entries;
+        if (!parse_ini_file(final_conf, ini_entries, err_msg)) {
+            if (is_explicit) return false;
+        } else {
+            config.config_file_path = final_conf;
+            for (const auto& entry : ini_entries) {
+                if (entry.section == "common") {
+                    if (!handle_failover_param(config, entry, is_dedicated, cli_upstreams_set, err_msg)) return false;
+                }
+            }
+            for (const auto& entry : ini_entries) {
+                if (entry.section != "common") {
+                    if (!handle_failover_param(config, entry, is_dedicated, cli_upstreams_set, err_msg)) return false;
+                }
+            }
+        }
+    }
+
+    for (const auto& entry : cli_entries) {
+        if (!handle_failover_param(config, entry, is_dedicated, cli_upstreams_set, err_msg)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool load_splitter_config(int argc, char* argv[], SplitterConfig& config, std::string& err_msg) {
+    std::vector<ConfigEntry> cli_entries;
+    std::string conf_path;
+    bool conf_explicit = false;
+    bool help_requested = false;
+
+    parse_cli_args(argc, argv, cli_entries, conf_path, conf_explicit, help_requested);
+
+    if (help_requested) {
+        std::cout << "Usage: stratum-splitter [options]\n\n"
+                  << "Stratum Local Hashrate Splitter & Fleet Multiplexer\n\n"
+                  << "Configuration File (Bitcoin Core INI style):\n"
+                  << "  -c, -conf, --config <path>   Path to configuration file\n"
+                  << "                               (default search: ./stratum-splitter.conf,\n"
+                  << "                                ~/.stratum-local/stratum-splitter.conf,\n"
+                  << "                                /etc/stratum-local/stratum-splitter.conf,\n"
+                  << "                                /etc/stratum-splitter.conf)\n\n"
+                  << "Options:\n"
+                  << "  --listen <endpoint>          Downstream listener endpoint (default: tcp://0.0.0.0:3332)\n"
+                  << "  --route <spec>               Routing rule: weight:<pct>=<endpoint> or tag:<id>=<endpoint>\n"
+                  << "  --fallback                   Fall back to connected routes if upstream drops (default: true)\n"
+                  << "  --no-fallback                Disable fallback routing\n"
+                  << "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
+                  << "  --user-agent <string>        Upstream client user agent\n"
+                  << "  --timeout <sec>              Client inactivity timeout in seconds (default: 180s)\n"
+                  << "  --loglevel <level>           Log level: trace, debug, info, warn, error (default: info)\n"
+                  << "  -v, --verbose                Verbose logging (alias for --loglevel debug)\n"
+                  << "  -q, --quiet                  Quiet logging (alias for --loglevel warn)\n"
+                  << "  -h, --help                   Display this help message\n";
+        err_msg = "help";
+        return false;
+    }
+
+    bool is_explicit = conf_explicit;
+    std::string final_conf = find_config_path("stratum-splitter.conf", conf_path, is_explicit);
+    bool is_dedicated = !is_shared_file(final_conf);
+
+    bool cli_routes_set = false;
+    if (!final_conf.empty()) {
+        std::vector<ConfigEntry> ini_entries;
+        if (!parse_ini_file(final_conf, ini_entries, err_msg)) {
+            if (is_explicit) return false;
+        } else {
+            config.config_file_path = final_conf;
+            for (const auto& entry : ini_entries) {
+                if (entry.section == "common") {
+                    if (!handle_splitter_param(config, entry, is_dedicated, cli_routes_set, err_msg)) return false;
+                }
+            }
+            for (const auto& entry : ini_entries) {
+                if (entry.section != "common") {
+                    if (!handle_splitter_param(config, entry, is_dedicated, cli_routes_set, err_msg)) return false;
+                }
+            }
+        }
+    }
+
+    for (const auto& entry : cli_entries) {
+        if (!handle_splitter_param(config, entry, is_dedicated, cli_routes_set, err_msg)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& err_msg) {
+    std::vector<ConfigEntry> cli_entries;
+    std::string conf_path;
+    bool conf_explicit = false;
+    bool help_requested = false;
+
+    parse_cli_args(argc, argv, cli_entries, conf_path, conf_explicit, help_requested);
+
+    if (help_requested) {
+        std::cout << "Usage: stratum-pool [options]\n\n"
+                  << "Stratum Local Micro-Pool PPLNS Reward Coordinator\n\n"
+                  << "Configuration File (Bitcoin Core INI style):\n"
+                  << "  -c, -conf, --config <path>   Path to configuration file\n"
+                  << "                               (default search: ./stratum-pool.conf,\n"
+                  << "                                ~/.stratum-local/stratum-pool.conf,\n"
+                  << "                                /etc/stratum-local/stratum-pool.conf,\n"
+                  << "                                /etc/stratum-pool.conf)\n\n"
+                  << "Options:\n"
+                  << "  --listen <endpoint>          Downstream miner listener endpoint (default: tcp://0.0.0.0:3333)\n"
+                  << "  --upstream <endpoint>        Upstream template provider endpoint (default: tcp://127.0.0.1:3332)\n"
+                  << "  --fee <pct>                  Pool fee percentage (default: 0.0)\n"
+                  << "  --fee-address <addr>         Bitcoin address for pool fee rewards\n"
+                  << "  --fallback-address <addr>    Fallback address for 100% coinbase when window empty\n"
+                  << "  --window-diff <d>            PPLNS cumulative difficulty capacity (default: 10000.0)\n"
+                  << "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
+                  << "  --loglevel <level>           Log level: trace, debug, info, warn, error (default: info)\n"
+                  << "  -v, --verbose                Verbose logging (alias for --loglevel debug)\n"
+                  << "  -q, --quiet                  Quiet logging (alias for --loglevel warn)\n"
+                  << "  -h, --help                   Display this help message\n";
+        err_msg = "help";
+        return false;
+    }
+
+    bool is_explicit = conf_explicit;
+    std::string final_conf = find_config_path("stratum-pool.conf", conf_path, is_explicit);
+    bool is_dedicated = !is_shared_file(final_conf);
+
+    if (!final_conf.empty()) {
+        std::vector<ConfigEntry> ini_entries;
+        if (!parse_ini_file(final_conf, ini_entries, err_msg)) {
+            if (is_explicit) return false;
+        } else {
+            config.config_file_path = final_conf;
+            for (const auto& entry : ini_entries) {
+                if (entry.section == "common") {
+                    if (!handle_pool_param(config, entry, is_dedicated, err_msg)) return false;
+                }
+            }
+            for (const auto& entry : ini_entries) {
+                if (entry.section != "common") {
+                    if (!handle_pool_param(config, entry, is_dedicated, err_msg)) return false;
+                }
+            }
+        }
+    }
+
+    for (const auto& entry : cli_entries) {
+        if (!handle_pool_param(config, entry, is_dedicated, err_msg)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool load_sv1_proxy_config(int argc, char* argv[], Sv1ProxyConfig& config, std::string& err_msg) {
+    std::vector<ConfigEntry> cli_entries;
+    std::string conf_path;
+    bool conf_explicit = false;
+    bool help_requested = false;
+
+    parse_cli_args(argc, argv, cli_entries, conf_path, conf_explicit, help_requested);
+
+    if (help_requested) {
+        std::cout << "Usage: stratum-sv1-proxy [options]\n\n"
+                  << "Stratum V1 / Stratum Local Bidirectional Gateway\n\n"
+                  << "Configuration File (Bitcoin Core INI style):\n"
+                  << "  -c, -conf, --config <path>   Path to configuration file\n"
+                  << "                               (default search: ./stratum-sv1-proxy.conf,\n"
+                  << "                                ~/.stratum-local/stratum-sv1-proxy.conf,\n"
+                  << "                                /etc/stratum-local/stratum-sv1-proxy.conf,\n"
+                  << "                                /etc/stratum-sv1-proxy.conf)\n\n"
+                  << "Options:\n"
+                  << "  --mode <mode>                Operational mode: auto, downstream, upstream (default: auto)\n"
+                  << "  --listen <endpoint>          Listening address/port (default: 0.0.0.0:3333 downstream, 0.0.0.0:3332 upstream)\n"
+                  << "  --upstream <endpoint>        Upstream address/port (default: 127.0.0.1:3332 downstream, 127.0.0.1:3333 upstream)\n"
+                  << "  --user <username>            Upstream pool worker username (for upstream mode)\n"
+                  << "  --pass <password>            Upstream pool worker password (for upstream mode)\n"
+                  << "  --extranonce2-size <bytes>   Extranonce2 byte size allocated to SV1 miners (default: 2)\n"
+                  << "  --initial-diff <d>           Initial difficulty for downstream miners (default: 1.0)\n"
+                  << "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
+                  << "  --loglevel <level>           Log level: trace, debug, info, warn, error (default: info)\n"
+                  << "  -v, --verbose                Verbose logging (alias for --loglevel debug)\n"
+                  << "  -q, --quiet                  Quiet logging (alias for --loglevel warn)\n"
+                  << "  -h, --help                   Display this help message\n";
+        err_msg = "help";
+        return false;
+    }
+
+    bool is_explicit = conf_explicit;
+    std::string final_conf = find_config_path("stratum-sv1-proxy.conf", conf_path, is_explicit);
+    bool is_dedicated = !is_shared_file(final_conf);
+
+    if (!final_conf.empty()) {
+        std::vector<ConfigEntry> ini_entries;
+        if (!parse_ini_file(final_conf, ini_entries, err_msg)) {
+            if (is_explicit) return false;
+        } else {
+            config.config_file_path = final_conf;
+            for (const auto& entry : ini_entries) {
+                if (entry.section == "common") {
+                    if (!handle_sv1_proxy_param(config, entry, is_dedicated, err_msg)) return false;
+                }
+            }
+            for (const auto& entry : ini_entries) {
+                if (entry.section != "common") {
+                    if (!handle_sv1_proxy_param(config, entry, is_dedicated, err_msg)) return false;
+                }
+            }
+        }
+    }
+
+    for (const auto& entry : cli_entries) {
+        if (!handle_sv1_proxy_param(config, entry, is_dedicated, err_msg)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::string& err_msg) {
+    std::vector<ConfigEntry> cli_entries;
+    std::string conf_path;
+    bool conf_explicit = false;
+    bool help_requested = false;
+
+    parse_cli_args(argc, argv, cli_entries, conf_path, conf_explicit, help_requested);
+
+    if (help_requested) {
+        std::cout << "Usage: stratum-observer [options]\n\n"
+                  << "Stratum Local Observability & Telemetry Gateway\n\n"
+                  << "Configuration File (Bitcoin Core INI style):\n"
+                  << "  -c, -conf, --config <path>   Path to configuration file\n"
+                  << "                               (default search: ./stratum-observer.conf,\n"
+                  << "                                ~/.stratum-local/stratum-observer.conf,\n"
+                  << "                                /etc/stratum-local/stratum-observer.conf,\n"
+                  << "                                /etc/stratum-observer.conf)\n\n"
+                  << "Options:\n"
+                  << "  --upstream <host[:port]>     stratum-locald host and port (default: 127.0.0.1:3332)\n"
+                  << "  --bind <ip>                  HTTP/WebSocket bind IP (default: 0.0.0.0)\n"
+                  << "  --port <port>                HTTP/WebSocket listener port (default: 8080)\n"
+                  << "  --accept-shares              Accept share submissions via WebSocket (default: false)\n"
+                  << "  --no-accept-shares           Disable share submissions via WebSocket\n"
+                  << "  --origin <origin>            Allowed WebSocket/HTTP origin (repeatable)\n"
+                  << "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
+                  << "  --loglevel <level>           Log level: trace, debug, info, warn, error (default: info)\n"
+                  << "  -v, --verbose                Verbose logging (alias for --loglevel debug)\n"
+                  << "  -q, --quiet                  Quiet logging (alias for --loglevel warn)\n"
+                  << "  -h, --help                   Display this help message\n";
+        err_msg = "help";
+        return false;
+    }
+
+    bool is_explicit = conf_explicit;
+    std::string final_conf = find_config_path("stratum-observer.conf", conf_path, is_explicit);
+    bool is_dedicated = !is_shared_file(final_conf);
+
+    if (!final_conf.empty()) {
+        std::vector<ConfigEntry> ini_entries;
+        if (!parse_ini_file(final_conf, ini_entries, err_msg)) {
+            if (is_explicit) return false;
+        } else {
+            config.config_file_path = final_conf;
+            for (const auto& entry : ini_entries) {
+                if (entry.section == "common") {
+                    if (!handle_observer_param(config, entry, is_dedicated, err_msg)) return false;
+                }
+            }
+            for (const auto& entry : ini_entries) {
+                if (entry.section != "common") {
+                    if (!handle_observer_param(config, entry, is_dedicated, err_msg)) return false;
+                }
+            }
+        }
+    }
+
+    for (const auto& entry : cli_entries) {
+        if (!handle_observer_param(config, entry, is_dedicated, err_msg)) {
+            return false;
+        }
+    }
     return true;
 }
 

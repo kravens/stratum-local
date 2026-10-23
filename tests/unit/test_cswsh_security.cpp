@@ -62,7 +62,7 @@ void test_json_websocket_and_mining_policy() {
 
     // Test 1: JSON mining disabled by default (policy guard)
     {
-        stratum_local::StratumWsServer server(8080, /*enable_json_mining=*/false);
+        stratum_local::StratumWsServer server(8080, /*accept_shares=*/false);
 
         auto pipe = kj::newWebSocketPipe();
         auto server_ws = kj::mv(pipe.ends[0]);
@@ -88,7 +88,7 @@ void test_json_websocket_and_mining_policy() {
 
     // Test 2: JSON mining enabled
     {
-        stratum_local::StratumWsServer server(8080, /*enable_json_mining=*/true);
+        stratum_local::StratumWsServer server(8080, /*accept_shares=*/true);
 
         server.setShareCallback([](const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<stratum_local::WsClientSession>) -> stratum_local::WsShareResult {
             assert(share.getShareId() == 202);

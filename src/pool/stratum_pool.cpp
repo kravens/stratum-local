@@ -67,6 +67,10 @@ StratumPool::StratumPool(kj::AsyncIoContext& context, PoolConfig config)
         std::shared_ptr<ClientSession> session) -> kj::Promise<StratumTcpServer::ShareResult> {
         return handleDownstreamShare(share, session);
     });
+
+    if (m_config.magic != 0) {
+        m_downstream_server->setNetworkMagic(m_config.magic);
+    }
 }
 
 StratumPool::~StratumPool() {
@@ -119,13 +123,22 @@ kj::Promise<void> StratumPool::connectUpstream() {
             auto bytes_ptr = reinterpret_cast<uint8_t*>(words.begin());
 
             return readExact(*m_upstream_stream, bytes_ptr, length)
-                .then([this, words = kj::mv(words)]() mutable {
+                .then([this, words = kj::mv(words)]() mutable -> kj::Promise<void> {
                     capnp::FlatArrayMessageReader reader(words);
                     auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
                     if (msg.isRegisterResponse()) {
                         auto resp = msg.getRegisterResponse();
+                        if (resp.getStatus() != stratum::capnp::RegisterStatus::ACCEPTED) {
+                            SL_LOG_WARN("[POOL] Upstream registration rejected: " << resp.getRejectReason().cStr());
+                            return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
+                        }
                         m_upstream_worker_prefix = resp.getWorkerPrefix();
                         uint32_t magic = resp.getNetworkMagic();
+                        if (m_config.magic != 0 && magic != m_config.magic) {
+                            SL_LOG_ERROR("[POOL] Upstream networkMagic mismatch! Expected 0x"
+                                         << std::hex << m_config.magic << " but upstream returned 0x" << magic << std::dec);
+                            return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
+                        }
                         if (m_downstream_server) {
                             m_downstream_server->setNetworkMagic(magic);
                         }
@@ -134,6 +147,7 @@ kj::Promise<void> StratumPool::connectUpstream() {
                                     << m_upstream_worker_prefix << std::dec
                                     << " budget=" << static_cast<int>(PrefixSlicer::leb4_budget(m_upstream_worker_prefix)));
                     }
+                    return kj::READY_NOW;
                 });
         })
         .then([this]() -> kj::Promise<void> {

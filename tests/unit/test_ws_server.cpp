@@ -163,7 +163,7 @@ void test_websocket_subprotocol_negotiation() {
     auto& network = io_context.provider->getNetwork();
     auto& timer = io_context.provider->getTimer();
 
-    stratum_local::StratumWsServer server(0, /*enable_json_mining=*/true);
+    stratum_local::StratumWsServer server(0, /*accept_shares=*/true);
 
     auto addr = network.parseAddress("127.0.0.1", 0).wait(waitScope);
     auto receiver = addr->listen();

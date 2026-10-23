@@ -9,9 +9,9 @@
 
 namespace stratum_local {
 
-StratumWsServer::StratumWsServer(uint16_t port, bool enable_json_mining, std::vector<std::string> allowed_origins)
+StratumWsServer::StratumWsServer(uint16_t port, bool accept_shares, std::vector<std::string> allowed_origins)
     : m_port(port),
-      m_enable_json_mining(enable_json_mining),
+      m_accept_shares(accept_shares),
       m_allowed_origins(std::move(allowed_origins)),
       m_hdr_sec_websocket_protocol(m_header_table_builder.add("Sec-WebSocket-Protocol")),
       m_hdr_origin(m_header_table_builder.add("Origin")),
@@ -293,7 +293,7 @@ kj::Promise<void> StratumWsServer::request(
                  << "  \"shares_accepted\": " << stats.total_shares_accepted << ",\n"
                  << "  \"shares_rejected\": " << stats.total_shares_rejected << ",\n"
                  << "  \"tip_height\": " << stats.tip_height << ",\n"
-                 << "  \"json_mining_enabled\": " << (m_enable_json_mining ? "true" : "false") << "\n"
+                 << "  \"accept_shares\": " << (m_accept_shares ? "true" : "false") << "\n"
                  << "}\n";
             std::string json_str = json.str();
 
@@ -448,8 +448,8 @@ kj::Promise<void> StratumWsServer::dispatchJsonMessage(
         case stratum::capnp::StratumMessage::REGISTER_REQUEST:
             return handleRegisterJson(ws, session, root.asReader().getRegisterRequest());
         case stratum::capnp::StratumMessage::SUBMIT_SHARE:
-            if (!m_enable_json_mining) {
-                return ws.close(1008, "JSON mining disabled; use binary transport");
+            if (!m_accept_shares) {
+                return ws.close(1008, "Share submissions disabled; use binary transport or enable acceptshares");
             }
             return handleSubmitShareJson(ws, session, root.asReader().getSubmitShare());
         default:

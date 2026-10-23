@@ -30,6 +30,7 @@ struct Sv1DownstreamConfig {
     uint8_t extranonce2_size{2}; // 2 bytes (default for 32-bit workerNonce slicing) or 4 bytes
     double initial_difficulty{1.0};
     uint64_t nominal_hashrate{0};
+    uint32_t magic{0}; // 0 = unconstrained; if non-zero, expected upstream magic
     std::string user_agent{"stratum-sv1-proxy/0.1.0"};
 };
 

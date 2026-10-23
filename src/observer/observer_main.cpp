@@ -1,5 +1,5 @@
 #include "stratum-local/ws_server.h"
-#include "stratum-local/service_config.h"
+#include "stratum-local/config.h"
 #include "stratum-local/common.h"
 #include "stratum-local/logging.h"
 #include "proto/stratum.capnp.h"
@@ -62,12 +62,14 @@ public:
         kj::Timer& timer,
         stratum_local::StratumWsServer& wsServer,
         std::string upstreamHost,
-        uint16_t upstreamPort)
+        uint16_t upstreamPort,
+        uint32_t expectedMagic = 0)
         : m_network(network),
           m_timer(timer),
           m_ws_server(wsServer),
           m_upstream_host(std::move(upstreamHost)),
-          m_upstream_port(upstreamPort) {}
+          m_upstream_port(upstreamPort),
+          m_expected_magic(expectedMagic) {}
 
     kj::Promise<void> start() {
         return connectAndRun();
@@ -79,6 +81,7 @@ private:
     stratum_local::StratumWsServer& m_ws_server;
     std::string m_upstream_host;
     uint16_t m_upstream_port;
+    uint32_t m_expected_magic{0};
     kj::AsyncIoStream* m_stream{nullptr};
     kj::Own<kj::AsyncIoStream> m_stream_holder;
     uint8_t m_len_buf[4];
@@ -122,22 +125,28 @@ private:
                 auto bytes_ptr = reinterpret_cast<uint8_t*>(words.begin());
 
                 return readExact(*m_stream, bytes_ptr, length)
-                    .then([this, words = kj::mv(words)]() mutable {
+                    .then([this, words = kj::mv(words)]() mutable -> kj::Promise<void> {
                         capnp::FlatArrayMessageReader reader(words);
                         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
                         if (!msg.isRegisterResponse()) {
-                            return;
+                            return KJ_EXCEPTION(FAILED, "Expected RegisterResponse");
                         }
                         auto resp = msg.getRegisterResponse();
                         if (resp.getStatus() != stratum::capnp::RegisterStatus::ACCEPTED) {
                             SL_LOG_WARN("[UPSTREAM] Registration rejected: " << resp.getRejectReason().cStr());
-                            return;
+                            return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
                         }
                         uint32_t magic = resp.getNetworkMagic();
+                        if (m_expected_magic != 0 && magic != m_expected_magic) {
+                            SL_LOG_ERROR("[UPSTREAM] NetworkMagic mismatch! Expected 0x"
+                                         << std::hex << m_expected_magic << " but upstream returned 0x" << magic << std::dec);
+                            return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
+                        }
                         m_upstream_worker_prefix = resp.getWorkerPrefix();
                         m_ws_server.setNetworkMagic(magic);
                         SL_LOG_INFO("[UPSTREAM] Registered successfully! NetworkMagic=0x"
                                     << std::hex << magic << " workerPrefix=0x" << m_upstream_worker_prefix << std::dec);
+                        return kj::READY_NOW;
                     });
             })
             .then([this]() -> kj::Promise<void> {
@@ -233,7 +242,7 @@ int main(int argc, char* argv[]) {
               << "    * REST Polling        : /job.json\n"
               << "    * REST Status         : / or /status\n"
               << "    * REST Prometheus     : /metrics\n"
-              << "  JSON Mining Policy      : " << (config.enable_json_mining ? "ENABLED (shares accepted)" : "DISABLED (broadcast-only)") << "\n";
+              << "  Share Submission Policy : " << (config.accept_shares ? "ENABLED (shares accepted)" : "DISABLED (broadcast-only)") << "\n";
     if (!config.allowed_origins.empty()) {
         std::cout << "  CSWSH Allowed Origins   : ";
         for (size_t i = 0; i < config.allowed_origins.size(); ++i) {
@@ -247,7 +256,7 @@ int main(int argc, char* argv[]) {
     auto& network = ioContext.provider->getNetwork();
     auto& timer = ioContext.provider->getTimer();
 
-    stratum_local::StratumWsServer wsServer(config.http_port, config.enable_json_mining, config.allowed_origins);
+    stratum_local::StratumWsServer wsServer(config.http_port, config.accept_shares, config.allowed_origins);
 
     wsServer.setStatsProvider([&wsServer]() -> stratum_local::ServerTelemetryStats {
         stratum_local::ServerTelemetryStats stats;
@@ -272,7 +281,7 @@ int main(int argc, char* argv[]) {
     SL_LOG_INFO("[NET] WebSocket & REST Gateway listening on " << config.bind_address << ":" << config.http_port);
 
     // 2. Connect to Upstream stratum-locald
-    UpstreamBridge bridge(network, timer, wsServer, config.upstream_host, config.upstream_port);
+    UpstreamBridge bridge(network, timer, wsServer, config.upstream_host, config.upstream_port, config.magic);
     auto bridgePromise = bridge.start().eagerlyEvaluate([](kj::Exception&& e) {
         SL_LOG_ERROR("[BRIDGE FATAL ERROR] " << e.getDescription().cStr());
     });

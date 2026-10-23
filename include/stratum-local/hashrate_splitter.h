@@ -19,25 +19,9 @@
 #include <mutex>
 #include <atomic>
 
+#include "stratum-local/config.h"
+
 namespace stratum_local {
-
-struct SplitterRouteConfig {
-    Endpoint endpoint;
-    std::string tag;      // e.g. "solo", "ocean"
-    double weight{1.0};   // proportional weight (e.g. 70.0, 30.0)
-};
-
-struct SplitterConfig {
-    std::vector<SplitterRouteConfig> routes;
-    Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3332")};
-    std::string user_agent{"stratum-splitter/0.1.0"};
-    bool allow_fallback{true};
-    VardiffConfig vardiff;
-    uint32_t inactivity_timeout_seconds{180};
-    uint64_t nominal_hashrate{0};
-    std::string config_file_path;
-    LogLevel log_level{LogLevel::INFO};
-};
 
 class HashrateSplitter : public kj::AsyncObject {
 public:

@@ -239,11 +239,11 @@ endif()
 # 3. Core Domain & Infrastructure Libraries
 # ------------------------------------------------------------------------------
 
-# 3a. Core Engine (Common utils, logging, config)
+# 3a. Core Engine (Common utils, logging, config parser)
 add_library(stratum_core STATIC
     src/common.cpp
     src/logging.cpp
-    src/config.cpp
+    src/config_parser.cpp
 )
 target_include_directories(stratum_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -318,9 +318,9 @@ target_link_libraries(stratum_pool_lib PUBLIC
     stratum_core
 )
 
-# 3f. Routing & Translation Services (Failover, Splitter, SV1 Bridge, Service Config)
+# 3f. Routing & Translation Services (Failover, Splitter, SV1 Bridge, Unified Config)
 add_library(stratum_routing STATIC
-    src/service_config.cpp
+    src/config.cpp
     src/failover/failover_arbiter.cpp
     src/splitter/hashrate_splitter.cpp
     src/sv1/sv1_protocol.cpp

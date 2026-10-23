@@ -206,7 +206,7 @@ ValidatedShare StratumValidator::validateShare(
         return reject(stratum::capnp::ShareStatus::REJECTED, "reward-overclaim",
                       "claimed=" + std::to_string(payout_total_sats) + " available=" + std::to_string(unallocated_reward) + " sats");
     }
-    if (m_disallow_unallocated_funds && payout_total_sats < unallocated_reward) {
+    if (!m_allow_unallocated && payout_total_sats < unallocated_reward) {
         return reject(stratum::capnp::ShareStatus::REJECTED, "unallocated-funds-prohibited",
                       "claimed=" + std::to_string(payout_total_sats) + " available=" + std::to_string(unallocated_reward) + " sats");
     }

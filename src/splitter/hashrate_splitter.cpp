@@ -68,6 +68,8 @@ HashrateSplitter::HashrateSplitter(kj::AsyncIoContext& context, SplitterConfig c
         std::shared_ptr<ClientSession> session) -> kj::Promise<StratumTcpServer::ShareResult> {
         return handleDownstreamShare(share, session);
     });
+
+    m_downstream_server->setNetworkMagic(m_config.magic);
 }
 
 HashrateSplitter::~HashrateSplitter() {
@@ -153,22 +155,31 @@ kj::Promise<void> HashrateSplitter::connectUpstream(size_t idx) {
             auto bytes_ptr = reinterpret_cast<uint8_t*>(words.begin());
 
             return readExact(*u.stream, bytes_ptr, length)
-                .then([this, idx, words = kj::mv(words)]() mutable {
+                .then([this, idx, words = kj::mv(words)]() mutable -> kj::Promise<void> {
                     capnp::FlatArrayMessageReader reader(words);
                     auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
                     if (msg.isRegisterResponse()) {
                         auto resp = msg.getRegisterResponse();
+                        if (resp.getStatus() != stratum::capnp::RegisterStatus::ACCEPTED) {
+                            SL_LOG_WARN("[SPLITTER] Upstream[" << idx << "] registration rejected: "
+                                        << resp.getRejectReason().cStr());
+                            return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
+                        }
                         auto& u = *m_upstreams[idx];
                         u.worker_prefix = resp.getWorkerPrefix();
                         uint32_t magic = resp.getNetworkMagic();
-                        if (m_downstream_server) {
-                            m_downstream_server->setNetworkMagic(magic);
+                        if (magic != m_config.magic) {
+                            SL_LOG_ERROR("[SPLITTER] Upstream[" << idx << "] networkMagic mismatch! Expected 0x"
+                                         << std::hex << m_config.magic << " but upstream returned 0x" << magic << std::dec
+                                         << ". Rejecting upstream connection.");
+                            return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
                         }
                         SL_LOG_INFO("[SPLITTER] Upstream[" << idx << "] registered! networkMagic=0x"
                                     << std::hex << magic << " workerPrefix=0x"
                                     << u.worker_prefix << std::dec
                                     << " budget=" << static_cast<int>(PrefixSlicer::leb4_budget(u.worker_prefix)));
                     }
+                    return kj::READY_NOW;
                 });
         })
         .then([this, idx]() -> kj::Promise<void> {
