@@ -168,12 +168,27 @@ kj::Promise<void> StratumServer::handleConnection(kj::Own<kj::AsyncIoStream> str
         uint8_t len_buf[4];
 
         kj::Promise<void> loop() {
-            // 1. Read 4-byte big-endian length prefix with inactivity / handshake timeout
+            // 1. Read 4-byte big-endian length prefix with inactivity / handshake timeout.
+            // Before registration: 30s handshake timeout protects against Slowloris / unauthenticated hangs.
+            // After registration:
+            //   - Physical ASICs (nominal_hash_rate > 0) enforce inactivity timeout (default: 180s) to reclaim dead miner state.
+            //   - Non-mining clients (nominal_hash_rate == 0, e.g. observers, proxies, concentrators) do not submit shares
+            //     and are maintained by OS-level TCP keepalives (SO_KEEPALIVE) without timing out on idle reads.
             auto timer = server->getTimer();
-            auto timeout = session->registered ? (server->getInactivityTimeout() * kj::SECONDS) : (30 * kj::SECONDS);
+            auto inactivity_sec = server->getInactivityTimeout();
+            bool apply_timeout = false;
+            kj::Duration timeout = 30 * kj::SECONDS;
+
+            if (!session->registered) {
+                apply_timeout = true;
+                timeout = 30 * kj::SECONDS;
+            } else if (session->nominal_hash_rate > 0 && inactivity_sec > 0) {
+                apply_timeout = true;
+                timeout = inactivity_sec * kj::SECONDS;
+            }
 
             auto readLenPromise = readExact(*stream, len_buf, 4);
-            auto waitPromise = (timer != nullptr) ? timer->timeoutAfter(timeout, kj::mv(readLenPromise)) : kj::mv(readLenPromise);
+            auto waitPromise = (timer != nullptr && apply_timeout) ? timer->timeoutAfter(timeout, kj::mv(readLenPromise)) : kj::mv(readLenPromise);
 
             return waitPromise.then([this]() mutable -> kj::Promise<void> {
                 uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
@@ -292,7 +307,7 @@ kj::Promise<void> StratumServer::handleRegister(
         net_target = m_network_target;
         vardiff = m_vardiff;
     }
-    if (vardiff) {
+    if (vardiff && session->nominal_hash_rate > 0) {
         session->vardiff_state = vardiff->initSession(session->session_id, session->nominal_hash_rate, net_target);
         session->target = session->vardiff_state.current_target;
     }
@@ -301,11 +316,18 @@ kj::Promise<void> StratumServer::handleRegister(
         m_register_callback(session, req);
     }
 
-    SL_LOG_INFO("[CLIENT REGISTER] ID=" << session->session_id
-                << " user=" << session->user_identity
-                << " nominal=" << format_hashrate(static_cast<double>(session->nominal_hash_rate))
-                << " agent=" << session->user_agent
-                << " initial_diff=" << format_difficulty(vardiff ? session->vardiff_state.current_difficulty : 1.0));
+    if (session->nominal_hash_rate > 0) {
+        SL_LOG_INFO("[CLIENT REGISTER] ID=" << session->session_id
+                    << " user=" << session->user_identity
+                    << " nominal=" << format_hashrate(static_cast<double>(session->nominal_hash_rate))
+                    << " agent=" << session->user_agent
+                    << " initial_diff=" << format_difficulty(vardiff ? session->vardiff_state.current_difficulty : 1.0));
+    } else {
+        SL_LOG_INFO("[CLIENT REGISTER] ID=" << session->session_id
+                    << " user=" << session->user_identity
+                    << " (non-mining listener/observer)"
+                    << " agent=" << session->user_agent);
+    }
 
     // 1. Construct RegisterResponse conforming to bip-stratum-local
     capnp::MallocMessageBuilder msg;
@@ -318,19 +340,25 @@ kj::Promise<void> StratumServer::handleRegister(
     resp.setWorkerPrefix(session->worker_prefix);
     resp.setRejectReason("");
 
-    // 2. Construct initial SetTarget frame
-    capnp::MallocMessageBuilder target_msg;
-    auto target_root = target_msg.initRoot<stratum::capnp::StratumMessage>();
-    auto set_target = target_root.initSetTarget();
-    set_target.setTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
-
     auto resp_words = capnp::messageToFlatArray(msg);
     auto resp_bytes = resp_words.asBytes();
-    auto target_words = capnp::messageToFlatArray(target_msg);
-    auto target_bytes = target_words.asBytes();
+
+    // 2. Construct initial SetTarget frame ONLY for mining clients (nominal_hash_rate > 0).
+    // Observers and non-mining peers have no ASIC hardware and do not perform proof-of-work.
+    std::vector<uint8_t> target_bytes_vec;
+    if (session->nominal_hash_rate > 0) {
+        capnp::MallocMessageBuilder target_msg;
+        auto target_root = target_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto set_target = target_root.initSetTarget();
+        set_target.setTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
+
+        auto target_words = capnp::messageToFlatArray(target_msg);
+        auto target_bytes = target_words.asBytes();
+        target_bytes_vec.assign(target_bytes.begin(), target_bytes.end());
+    }
 
     // 3. Deliver cached candidate template immediately upon registration
-    // Coalesce RegisterResponse, SetTarget, and MiningJob frames into a single TCP write
+    // Coalesce RegisterResponse, optional SetTarget, and MiningJob frames into a single TCP write
     std::vector<uint8_t> current_job;
     if (m_custom_job_provider) {
         current_job = m_custom_job_provider(*session);
@@ -339,7 +367,8 @@ kj::Promise<void> StratumServer::handleRegister(
         current_job = m_current_job;
     }
 
-    size_t total_len = (4 + resp_bytes.size()) + (4 + target_bytes.size())
+    size_t total_len = (4 + resp_bytes.size())
+                     + (target_bytes_vec.empty() ? 0 : (4 + target_bytes_vec.size()))
                      + (current_job.empty() ? 0 : (4 + current_job.size()));
     auto buffer = kj::heapArray<uint8_t>(total_len);
     uint8_t* ptr = buffer.begin();
@@ -350,11 +379,13 @@ kj::Promise<void> StratumServer::handleRegister(
     std::memcpy(ptr, resp_bytes.begin(), resp_bytes.size());
     ptr += resp_bytes.size();
 
-    uint32_t target_len_be = htonl(static_cast<uint32_t>(target_bytes.size()));
-    std::memcpy(ptr, &target_len_be, 4);
-    ptr += 4;
-    std::memcpy(ptr, target_bytes.begin(), target_bytes.size());
-    ptr += target_bytes.size();
+    if (!target_bytes_vec.empty()) {
+        uint32_t target_len_be = htonl(static_cast<uint32_t>(target_bytes_vec.size()));
+        std::memcpy(ptr, &target_len_be, 4);
+        ptr += 4;
+        std::memcpy(ptr, target_bytes_vec.data(), target_bytes_vec.size());
+        ptr += target_bytes_vec.size();
+    }
 
     if (!current_job.empty()) {
         uint32_t job_len_be = htonl(static_cast<uint32_t>(current_job.size()));

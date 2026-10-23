@@ -375,6 +375,7 @@ void test_failover_highest_reward_policy() {
         auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
         auto req = root.initRegisterRequest();
         req.setUserIdentity("miner_reward");
+        req.setNominalHashRate(500000000000ULL);
         writeFrame(*client, reg_msg).wait(waitScope);
     }
     // Read responses

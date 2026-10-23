@@ -330,10 +330,80 @@ void test_stratum_server_6_layer_validation() {
     std::cout << "  [PASS] 6-layer protocol share validation & duplicate detection verified." << std::endl;
 }
 
+void test_tcp_server_zero_hashrate_inactivity_exemption() {
+    std::cout << "[RUN] test_tcp_server_zero_hashrate_inactivity_exemption..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+    auto& timer = io_context.provider->getTimer();
+
+    stratum_local::StratumTcpServer server(3335);
+    server.setTimer(&timer);
+    server.setInactivityTimeout(1); // 1-second timeout
+
+    // Client A: nominalHashRate = 0 (Observer / proxy)
+    auto pipeA = io_context.provider->newTwoWayPipe();
+    auto server_promiseA = server.acceptSession(kj::mv(pipeA.ends[0])).eagerlyEvaluate(nullptr);
+
+    // Client B: nominalHashRate > 0 (Miner)
+    auto pipeB = io_context.provider->newTwoWayPipe();
+    auto server_promiseB = server.acceptSession(kj::mv(pipeB.ends[0])).eagerlyEvaluate(nullptr);
+
+    auto register_client = [&](kj::AsyncIoStream& client, uint64_t hashrate, const char* name) {
+        ::capnp::MallocMessageBuilder reg_msg;
+        auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto req = root.initRegisterRequest();
+        req.setUserIdentity(name);
+        req.setNominalHashRate(hashrate);
+        req.setUserAgent("TestAgent");
+
+        auto words = capnp::messageToFlatArray(reg_msg);
+        auto bytes = words.asBytes();
+        uint32_t len = static_cast<uint32_t>(bytes.size());
+        uint32_t len_be = htonl(len);
+
+        client.write(&len_be, 4).wait(waitScope);
+        client.write(bytes.begin(), bytes.size()).wait(waitScope);
+
+        // Read RegisterResponse
+        uint8_t resp_len_buf[4];
+        readExact(client, resp_len_buf, 4).wait(waitScope);
+        uint32_t resp_len = ntohl(*reinterpret_cast<uint32_t*>(resp_len_buf));
+        auto resp_words = kj::heapArray<capnp::word>(resp_len / sizeof(capnp::word));
+        readExact(client, reinterpret_cast<uint8_t*>(resp_words.begin()), resp_len).wait(waitScope);
+
+        // Read SetTarget ONLY if hashrate > 0 (non-mining clients do not receive SetTarget)
+        if (hashrate > 0) {
+            uint8_t target_len_buf[4];
+            readExact(client, target_len_buf, 4).wait(waitScope);
+            uint32_t target_len = ntohl(*reinterpret_cast<uint32_t*>(target_len_buf));
+            auto target_words = kj::heapArray<capnp::word>(target_len / sizeof(capnp::word));
+            readExact(client, reinterpret_cast<uint8_t*>(target_words.begin()), target_len).wait(waitScope);
+            capnp::FlatArrayMessageReader target_reader(target_words);
+            auto target_msg = target_reader.getRoot<stratum::capnp::StratumMessage>();
+            assert(target_msg.isSetTarget());
+        }
+    };
+
+    register_client(*pipeA.ends[1], 0, "observer-01");
+    register_client(*pipeB.ends[1], 1000000000ULL, "miner-01");
+
+    assert(server.activeClientCount() == 2);
+
+    // Wait 1.5 seconds (exceeding the 1-second timeout)
+    timer.afterDelay(1500 * kj::MILLISECONDS).wait(waitScope);
+
+    // Miner (pipeB) should be timed out and disconnected
+    // Observer (pipeA, nominalHashRate == 0) should remain connected!
+    assert(server.activeClientCount() == 1);
+    std::cout << "  [PASS] Observer with nominalHashRate=0 remained connected; miner with hashrate timed out." << std::endl;
+}
+
 int main() {
     test_tcp_server_lifecycle();
     test_tcp_server_hashrate_cap();
     test_stratum_server_6_layer_validation();
+    test_tcp_server_zero_hashrate_inactivity_exemption();
     std::cout << "[SUCCESS] test_tcp_server completed successfully." << std::endl;
     return 0;
 }
