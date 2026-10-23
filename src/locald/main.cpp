@@ -118,11 +118,8 @@ int main(int argc, char* argv[]) {
                       << "                                       ~/.stratum-local/stratum-local.conf,\n"
                       << "                                       /etc/stratum-local/stratum-local.conf,\n"
                       << "                                       /etc/stratum-local.conf)\n\n"
-                      << "Chain / Network Selection:\n"
-                      << "  -chain=<name>                Use network chain <name> (main, test, signet, regtest)\n"
-                      << "  -regtest, --regtest          Enter regression test mode (chain=regtest)\n"
-                      << "  -testnet, --testnet          Use the test chain (chain=test)\n"
-                      << "  -signet, --signet            Use the signet chain (chain=signet)\n\n"
+                      << "Network Selection:\n"
+                      << "  --magic <hex|uint>           4-byte Bitcoin P2P network magic (default: 0xD9B4BEF9)\n\n"
                       << "Options (support both -opt and --opt, = and space):\n"
                       << "  -bind, --bind <address>      IP address to bind all listeners (default: 0.0.0.0)\n"
                       << "  -ipc-sock <path>             Path to Bitcoin Core UNIX domain IPC socket (default: /run/bitcoind/mining.sock)\n"
@@ -168,8 +165,9 @@ int main(int argc, char* argv[]) {
     if (config.log_level <= stratum_local::LogLevel::INFO) {
         std::cout << "==================================================" << std::endl;
         std::cout << " stratum-locald: Stratum Local Companion Daemon   " << std::endl;
-        std::cout << "==================================================" << std::endl;
-        std::cout << "  Chain / Network           : " << config.chain << std::endl;
+        char magic_hex[16];
+        snprintf(magic_hex, sizeof(magic_hex), "0x%08X", config.magic);
+        std::cout << "  Network Magic             : " << magic_hex << std::endl;
         std::cout << "  Log Level                 : " << stratum_local::log_level_to_string(config.log_level) << std::endl;
         if (!config.config_file_path.empty()) {
             std::cout << "  Config File               : " << config.config_file_path << std::endl;
@@ -399,7 +397,7 @@ int main(int argc, char* argv[]) {
         auto worker = std::make_unique<WorkerReactor>();
         worker->id = i;
         worker->server = std::make_shared<stratum_local::StratumServer>(config.tcp_port);
-        worker->server->setNetworkMagic(stratum_local::get_network_magic(config.chain));
+        worker->server->setNetworkMagic(config.magic);
         worker->server->setVardiffEngine(shared_vardiff);
         worker->server->setValidator(shared_validator);
         worker->server->setMaxHashrate(config.max_hashrate);

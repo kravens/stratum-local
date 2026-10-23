@@ -125,8 +125,13 @@ kj::Promise<void> StratumPool::connectUpstream() {
                     if (msg.isRegisterResponse()) {
                         auto resp = msg.getRegisterResponse();
                         m_upstream_worker_prefix = resp.getWorkerPrefix();
-                        SL_LOG_INFO("[POOL] Registered with upstream! workerPrefix=0x"
-                                    << std::hex << m_upstream_worker_prefix << std::dec
+                        uint32_t magic = resp.getNetworkMagic();
+                        if (m_downstream_server) {
+                            m_downstream_server->setNetworkMagic(magic);
+                        }
+                        SL_LOG_INFO("[POOL] Registered with upstream! networkMagic=0x"
+                                    << std::hex << magic << " workerPrefix=0x"
+                                    << m_upstream_worker_prefix << std::dec
                                     << " budget=" << static_cast<int>(PrefixSlicer::leb4_budget(m_upstream_worker_prefix)));
                     }
                 });

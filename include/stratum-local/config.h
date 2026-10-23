@@ -29,7 +29,7 @@ struct ServerPayoutPlan {
 };
 
 struct ServerConfig {
-    std::string chain = "main"; // "main", "test", "signet", "regtest"
+    uint32_t magic = 0xD9B4BEF9; // 4-byte network magic (defaults to Bitcoin Mainnet: 0xD9B4BEF9)
     std::string bind_address = "0.0.0.0";
     std::string socket_path = "/run/bitcoind/mining.sock";
     uint16_t tcp_port = 3332;

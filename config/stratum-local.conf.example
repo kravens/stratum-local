@@ -13,16 +13,29 @@
 ##   - Lines starting with '#' or ';' are comments
 ##   - Options are specified as key=value (whitespace around '=' is optional)
 ##   - Boolean options can be specified as key=1 / key=0, or bare key / nokey
-##   - Network-specific options can be grouped under [main], [test], [signet], or [regtest]
-##   - Core mining server options can be placed at the root level or under [server]
-##   - Companion service options can be grouped under [observer], [sv1-proxy], [failover], [splitter], or [pool]
-##     Shared defaults across services can be grouped under [common]
+##   - Component options are grouped under their respective section header:
+##     [server], [observer], [sv1-proxy], [failover], [splitter], or [pool]
+##   - Shared defaults across services can be grouped under [common]
+##   - Options placed at the top-level (before any section header) apply to [server]
 ##
 
 # ==============================================================================
 # [server] - Stratum Local Core Mining Server Settings
 # ==============================================================================
 # (Options here can also be placed at the top-level of the file without a section header)
+
+# 4-byte Bitcoin P2P network magic (32-bit uint in hex or decimal).
+# Identifies the target Bitcoin network for miners and downstream proxies.
+# Downstream components dynamically inherit this value from the server.
+# Defaults to Bitcoin Mainnet (0xD9B4BEF9).
+#
+# Known network presets:
+#   Mainnet:  0xD9B4BEF9 (f9beb4d9)
+#   Testnet4: 0x283F161C (1c163f28)
+#   Signet:   0x40CF030A (0a03cf40) (or dynamic Hash(signetchallenge)[0..3])
+#   Regtest:  0xDAB5BFFA (fabfb5da)
+#
+# magic=0xD9B4BEF9
 
 # Bind to given address to listen for incoming miner connections
 # Use 0.0.0.0 for all interfaces, or 127.0.0.1 for localhost only
@@ -81,32 +94,6 @@ mcastttl=1
 
 # Number of worker threads for parallel share validation and hashing (0 = auto-detect hardware concurrency)
 workers=0
-
-# ==============================================================================
-# Network-specific options (Bitcoin Core INI style)
-# Options under [section] apply only when running on that network.
-# E.g. stratum-locald -regtest or stratum-locald -testnet
-# ==============================================================================
-
-[main]
-# Mainnet specific options
-# ipcsocket=/run/bitcoind/mining.sock
-# payout=bc1q...
-
-[test]
-# Testnet specific options
-# ipcsocket=/tmp/bitcoin-testnet/mining.sock
-# payout=tb1q...
-
-[signet]
-# Signet specific options
-# ipcsocket=/tmp/bitcoin-signet/mining.sock
-# payout=tb1q...
-
-[regtest]
-# Regtest specific options for local development and integration testing
-# ipcsocket=/tmp/bitcoin-regtest/mining.sock
-# payout=bcrt1q...
 
 
 # ==============================================================================

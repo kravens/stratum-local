@@ -333,10 +333,9 @@ void apply_server_policy(const ServerConfig& config, MiningJobData& job) {
 }
 
 bool load_server_config(int argc, char* argv[], ServerConfig& config, std::string& err_msg) {
-    // 1. Scan CLI arguments for explicit config file and active chain (Bitcoin Core style)
+    // 1. Scan CLI arguments for explicit config file
     std::string conf_path;
     bool conf_explicit = false;
-    std::string cli_chain;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -355,23 +354,7 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
         } else if (arg.rfind("-config=", 0) == 0) {
             conf_path = arg.substr(8);
             conf_explicit = true;
-        } else if (arg == "--regtest" || arg == "-regtest") {
-            cli_chain = "regtest";
-        } else if (arg == "--testnet" || arg == "-testnet" || arg == "--testnet4" || arg == "-testnet4" || arg == "-test" || arg == "--test") {
-            cli_chain = "test";
-        } else if (arg == "--signet" || arg == "-signet") {
-            cli_chain = "signet";
-        } else if (arg.rfind("--chain=", 0) == 0) {
-            cli_chain = arg.substr(8);
-        } else if (arg.rfind("-chain=", 0) == 0) {
-            cli_chain = arg.substr(7);
-        } else if ((arg == "--chain" || arg == "-chain") && i + 1 < argc) {
-            cli_chain = argv[++i];
         }
-    }
-
-    if (!cli_chain.empty()) {
-        config.chain = cli_chain;
     }
 
     if (!conf_explicit) {
@@ -408,44 +391,8 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
         } else {
             config.config_file_path = conf_path;
 
-            // If chain wasn't set explicitly via CLI, check top-level of config file
-            if (cli_chain.empty()) {
-                std::string line;
-                while (std::getline(file, line)) {
-                    std::string t = trim(line);
-                    if (t.empty() || t[0] == '#' || t[0] == ';') continue;
-                    if (t.front() == '[' && t.back() == ']') break; // reached first section
-                    while (!t.empty() && t[0] == '-') t = t.substr(1);
-                    size_t eq_pos = t.find('=');
-                    std::string k, v;
-                    if (eq_pos != std::string::npos) {
-                        k = normalize_key(t.substr(0, eq_pos));
-                        v = trim(t.substr(eq_pos + 1));
-                    } else {
-                        k = normalize_key(t);
-                        v = "1";
-                    }
-                    if (k == "chain") {
-                        config.chain = v;
-                    } else if (k == "regtest") {
-                        bool b = false;
-                        if (parse_bool_val(v, b) && b) config.chain = "regtest";
-                    } else if (k == "testnet" || k == "testnet4" || k == "test") {
-                        bool b = false;
-                        if (parse_bool_val(v, b) && b) config.chain = "test";
-                    } else if (k == "signet") {
-                        bool b = false;
-                        if (parse_bool_val(v, b) && b) config.chain = "signet";
-                    }
-                }
-                file.clear();
-                file.seekg(0, std::ios::beg);
-            }
-
             std::string line;
             std::string current_section;
-            bool current_section_active = true;
-            bool current_section_is_subsystem = false;
             int lineno = 0;
 
             while (std::getline(file, line)) {
@@ -459,31 +406,7 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                     for (auto& c : current_section) {
                         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                     }
-
-                    // Check if network section (Bitcoin Core idiom)
-                    bool is_net_sec = (current_section == "main" ||
-                                       current_section == "test" ||
-                                       current_section == "testnet" ||
-                                       current_section == "testnet4" ||
-                                       current_section == "signet" ||
-                                       current_section == "regtest");
-                    if (is_net_sec) {
-                        if (config.chain == "test") {
-                            current_section_active = (current_section == "test" || current_section == "testnet" || current_section == "testnet4");
-                        } else {
-                            current_section_active = (current_section == config.chain);
-                        }
-                        current_section_is_subsystem = false;
-                    } else {
-                        // Subsystem section (server, http, multicast, ipc, payouts)
-                        current_section_active = true;
-                        current_section_is_subsystem = true;
-                    }
                     continue;
-                }
-
-                if (!current_section_active) {
-                    continue; // Skip lines in other network sections
                 }
 
                 // Strip optional leading '-' in conf file (Bitcoin Core compatibility)
@@ -523,10 +446,13 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
 
                 std::string norm = normalize_key(raw_key);
 
-                // Section-specific mappings for subsystem sections
-                if (current_section_is_subsystem) {
+                // Section-specific mappings for component/subsystem sections
+                if (!current_section.empty()) {
                     if (current_section == "server") {
-                        if (norm == "port" || norm == "tcpport" || norm == "listenport") {
+                        if (norm == "magic") {
+                            parse_magic(raw_val, config.magic);
+                            continue;
+                        } else if (norm == "port" || norm == "tcpport" || norm == "listenport") {
                             config.tcp_port = static_cast<uint16_t>(std::stoi(raw_val));
                             continue;
                         } else if (norm == "bind" || norm == "bindaddress" || norm == "listenaddress") {
@@ -593,7 +519,9 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                 }
 
                 // Global / flat key fallbacks (standard Bitcoin Core format)
-                if (norm == "ipcsock" || norm == "ipcsocket" || norm == "socketpath" || norm == "ipcconnect" || norm == "ipc") {
+                if (norm == "magic") {
+                    parse_magic(raw_val, config.magic);
+                } else if (norm == "ipcsock" || norm == "ipcsocket" || norm == "socketpath" || norm == "ipcconnect" || norm == "ipc") {
                     config.socket_path = raw_val;
                 } else if (norm == "bind" || norm == "bindaddress" || norm == "listen" || norm == "listenaddress") {
                     auto c_pos = raw_val.rfind(':');
@@ -783,15 +711,9 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
             return false;
         };
 
-        if (norm == "chain") {
+        if (norm == "magic") {
             std::string val;
-            if (get_val(val)) config.chain = val;
-        } else if (norm == "regtest") {
-            config.chain = "regtest";
-        } else if (norm == "testnet" || norm == "testnet4" || norm == "test") {
-            config.chain = "test";
-        } else if (norm == "signet") {
-            config.chain = "signet";
+            if (get_val(val)) parse_magic(val, config.magic);
         } else if (norm == "ipcsock" || norm == "ipcsocket" || norm == "socketpath" || norm == "ipcconnect") {
             std::string val;
             if (get_val(val)) config.socket_path = val;

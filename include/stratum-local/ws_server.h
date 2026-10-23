@@ -76,7 +76,12 @@ public:
     void setEnableJsonMining(bool enable) { m_enable_json_mining = enable; }
     bool isJsonMiningEnabled() const { return m_enable_json_mining; }
 
-    void setNetworkMagic(uint32_t magic) { m_network_magic = magic; }
+    void setNetworkMagic(uint32_t magic) {
+        m_network_magic = magic;
+        bool is_testnet = (magic != 0xD9B4BEF9);
+        std::string hrp = (magic == 0xDAB5BFFA) ? "bcrt" : ((magic == 0xD9B4BEF9) ? "bc" : "tb");
+        m_meta_enricher.setNetworkParams(is_testnet, std::move(hrp));
+    }
     uint32_t getNetworkMagic() const { return m_network_magic; }
 
     void setAllowedOrigins(std::vector<std::string> origins) {

@@ -27,6 +27,11 @@ public:
     explicit MetaEnricher(bool is_testnet = false, std::string bech32_hrp = "bc");
     ~MetaEnricher() = default;
 
+    void setNetworkParams(bool is_testnet, std::string bech32_hrp) {
+        m_is_testnet = is_testnet;
+        m_bech32_hrp = std::move(bech32_hrp);
+    }
+
     std::string toRpcDisplayHash(kj::ArrayPtr<const kj::byte> prevHashWire) const;
     std::string formatNetworkDifficulty(uint32_t nbits) const;
     double calculateDifficultyFromNbits(uint32_t nbits) const;

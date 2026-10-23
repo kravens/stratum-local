@@ -262,72 +262,48 @@ void test_sectioned_config_file_loader() {
 void test_bitcoin_core_style_config() {
     std::cout << "[TEST] Running test_bitcoin_core_style_config..." << std::endl;
 
-    std::string test_conf = "test_bitcoin_core.conf";
+    std::string test_conf = "test_server_magic.conf";
     {
         std::ofstream f(test_conf);
-        f << "# Bitcoin Core INI style configuration\n"
+        f << "# Stratum Local unified configuration\n"
+          << "[server]\n"
           << "bind=127.0.0.1\n"
           << "port=3332\n"
           << "ipcsocket=/var/run/default/mining.sock\n"
+          << "magic=0xDAB5BFFA\n"
           << "httpport=8080\n"
           << "disallowunallocated=1\n"
           << "valcachesize=2500\n"
-          << "\n"
-          << "[main]\n"
-          << "ipcsocket=/var/run/mainnet/mining.sock\n"
-          << "payout=bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq:100%\n"
-          << "\n"
-          << "[test]\n"
-          << "ipcsocket=/var/run/testnet/mining.sock\n"
-          << "payout=tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx:100%\n"
-          << "\n"
-          << "[regtest]\n"
-          << "ipcsocket=/var/run/regtest/mining.sock\n"
           << "payout=bcrt1qcqlva59wdfrywdr7t6n636uvt7cyxcl6sr9k4n:100%\n";
     }
 
-    // 1. Default load without CLI network flag -> chain is main
+    // 1. Default load with magic=0xDAB5BFFA in [server]
     {
         stratum_local::ServerConfig config;
         std::string err;
         const char* argv[] = {"stratum-locald", "-conf", test_conf.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
-        assert(config.chain == "main");
+        assert(config.magic == 0xDAB5BFFA);
         assert(config.bind_address == "127.0.0.1");
         assert(config.tcp_port == 3332);
-        assert(config.socket_path == "/var/run/mainnet/mining.sock");
+        assert(config.socket_path == "/var/run/default/mining.sock");
         assert(config.http_port == 8080);
         assert(config.disallow_unallocated_funds == true);
         assert(config.val_cache_size == 2500);
         assert(config.payouts.size() == 1);
-        assert(config.payouts[0].address == "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq");
-    }
-
-    // 2. Load with -regtest CLI flag -> chain is regtest, uses [regtest] block
-    {
-        stratum_local::ServerConfig config;
-        std::string err;
-        const char* argv[] = {"stratum-locald", "-conf", test_conf.c_str(), "-regtest"};
-        assert(stratum_local::load_server_config(4, const_cast<char**>(argv), config, err));
-        assert(config.chain == "regtest");
-        assert(config.socket_path == "/var/run/regtest/mining.sock");
-        assert(config.payouts.size() == 1);
         assert(config.payouts[0].address == "bcrt1qcqlva59wdfrywdr7t6n636uvt7cyxcl6sr9k4n");
     }
 
-    // 3. Load with -testnet CLI flag -> chain is test, uses [test] block
+    // 2. Load with --magic CLI flag override
     {
         stratum_local::ServerConfig config;
         std::string err;
-        const char* argv[] = {"stratum-locald", "-conf", test_conf.c_str(), "-testnet"};
+        const char* argv[] = {"stratum-locald", "-conf", test_conf.c_str(), "--magic=0x283F161C"};
         assert(stratum_local::load_server_config(4, const_cast<char**>(argv), config, err));
-        assert(config.chain == "test");
-        assert(config.socket_path == "/var/run/testnet/mining.sock");
-        assert(config.payouts.size() == 1);
-        assert(config.payouts[0].address == "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx");
+        assert(config.magic == 0x283F161C);
     }
 
-    // 4. Test bare boolean flags and negation (nomcast, disallowunallocated)
+    // 3. Test bare boolean flags and negation (nomcast, disallowunallocated)
     std::string test_flags_conf = "test_flags.conf";
     {
         std::ofstream f(test_flags_conf);
@@ -340,13 +316,12 @@ void test_bitcoin_core_style_config() {
         const char* argv[] = {"stratum-locald", "-conf", test_flags_conf.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
         assert(config.enable_multicast == false);
-        assert(config.enable_multicast == false);
         assert(config.disallow_unallocated_funds == false);
     }
 
     std::filesystem::remove(test_conf);
     std::filesystem::remove(test_flags_conf);
-    std::cout << "  [✓] Bitcoin Core INI style config ([main], [test], [regtest], flags) verified" << std::endl;
+    std::cout << "  [✓] test_bitcoin_core_style_config verified" << std::endl;
 }
 
 void test_workers_config() {
@@ -979,6 +954,45 @@ void test_apply_server_policy_on_job() {
     std::cout << "  [✓] apply_server_policy (unallocated_sats=0 on 100% payout, OP_RETURN last, weight & graffiti budgets) verified" << std::endl;
 }
 
+void test_network_magic_config() {
+    std::cout << "[TEST] Running test_network_magic_config..." << std::endl;
+
+    // 1. parse_magic hex and decimal
+    uint32_t magic = 0;
+    assert(stratum_local::parse_magic("0xD9B4BEF9", magic) && magic == 0xD9B4BEF9);
+    assert(stratum_local::parse_magic("0xdab5bffa", magic) && magic == 0xDAB5BFFA);
+    assert(stratum_local::parse_magic("0x11223344", magic) && magic == 0x11223344);
+    assert(stratum_local::parse_magic("d9b4bef9", magic) && magic == 0xD9B4BEF9);
+    assert(stratum_local::parse_magic("3652501241", magic) && magic == 0xD9B4BEF9);
+
+    // 2. INI config loading with magic under [server]
+    std::string test_magic_conf = "test_magic.conf";
+    {
+        std::ofstream f(test_magic_conf);
+        f << "[server]\n"
+          << "magic = 0xDAB5BFFA\n";
+    }
+    {
+        stratum_local::ServerConfig config;
+        std::string err;
+        const char* argv[] = {"stratum-locald", "-conf", test_magic_conf.c_str()};
+        assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
+        assert(config.magic == 0xDAB5BFFA);
+    }
+
+    // 3. CLI override with --magic=0x11223344
+    {
+        stratum_local::ServerConfig config;
+        std::string err;
+        const char* argv[] = {"stratum-locald", "-conf", test_magic_conf.c_str(), "--magic=0x11223344"};
+        assert(stratum_local::load_server_config(4, const_cast<char**>(argv), config, err));
+        assert(config.magic == 0x11223344);
+    }
+
+    std::filesystem::remove(test_magic_conf);
+    std::cout << "  [✓] test_network_magic_config verified" << std::endl;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Running Stratum Local Config Unit Tests" << std::endl;
@@ -990,6 +1004,7 @@ int main() {
     test_config_file_loader();
     test_sectioned_config_file_loader();
     test_bitcoin_core_style_config();
+    test_network_magic_config();
     test_workers_config();
     test_hashrate_and_difficulty_config();
     test_block_reserved_weight_config();

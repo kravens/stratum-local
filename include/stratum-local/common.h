@@ -337,19 +337,48 @@ std::string format_hashrate(double hashrate_h_s);
 bool parse_hashrate(std::string_view str, uint64_t& out_h_s, std::string& err_msg);
 
 /**
- * Returns the 4-byte Bitcoin P2P network magic in consensus wire order (LE)
- * for a given network chain name.
- * 0xD9B4BEF9 = mainnet
- * 0x283F161C = testnet4
- * 0x40CF030A = signet
- * 0xDAB5BFFA = regtest
+ * Parses 4-byte network magic from hex ("0xD9B4BEF9", "0xdab5bffa", "fabfb5da")
+ * or decimal string ("3652501241"). Defaults to 0xD9B4BEF9 (Mainnet).
  */
-inline uint32_t get_network_magic(const std::string& chain) {
-    if (chain == "main" || chain == "mainnet") return 0xD9B4BEF9;
-    if (chain == "test" || chain == "testnet" || chain == "testnet4") return 0x283F161C;
-    if (chain == "signet") return 0x40CF030A;
-    if (chain == "regtest") return 0xDAB5BFFA;
-    return 0xDAB5BFFA;
+inline bool parse_magic(const std::string& str, uint32_t& magic_out) {
+    std::string s = str;
+    while (!s.empty() && isspace(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
+    while (!s.empty() && isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+    if (s.empty()) return false;
+
+    if (s.rfind("0x", 0) == 0 || s.rfind("0X", 0) == 0) {
+        char* end = nullptr;
+        unsigned long val = std::strtoul(s.c_str(), &end, 16);
+        if (end != s.c_str() && *end == '\0') {
+            magic_out = static_cast<uint32_t>(val);
+            return true;
+        }
+        return false;
+    }
+
+    if (s.size() == 8) {
+        bool all_hex = true;
+        for (char c : s) {
+            if (!isxdigit(static_cast<unsigned char>(c))) { all_hex = false; break; }
+        }
+        if (all_hex) {
+            char* end = nullptr;
+            unsigned long val = std::strtoul(s.c_str(), &end, 16);
+            if (end != s.c_str() && *end == '\0') {
+                magic_out = static_cast<uint32_t>(val);
+                return true;
+            }
+        }
+    }
+
+    char* end = nullptr;
+    unsigned long val = std::strtoul(s.c_str(), &end, 10);
+    if (end != s.c_str() && *end == '\0') {
+        magic_out = static_cast<uint32_t>(val);
+        return true;
+    }
+
+    return false;
 }
 
 } // namespace stratum_local

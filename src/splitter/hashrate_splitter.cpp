@@ -160,8 +160,13 @@ kj::Promise<void> HashrateSplitter::connectUpstream(size_t idx) {
                         auto resp = msg.getRegisterResponse();
                         auto& u = *m_upstreams[idx];
                         u.worker_prefix = resp.getWorkerPrefix();
-                        SL_LOG_INFO("[SPLITTER] Upstream[" << idx << "] registered! workerPrefix=0x"
-                                    << std::hex << u.worker_prefix << std::dec
+                        uint32_t magic = resp.getNetworkMagic();
+                        if (m_downstream_server) {
+                            m_downstream_server->setNetworkMagic(magic);
+                        }
+                        SL_LOG_INFO("[SPLITTER] Upstream[" << idx << "] registered! networkMagic=0x"
+                                    << std::hex << magic << " workerPrefix=0x"
+                                    << u.worker_prefix << std::dec
                                     << " budget=" << static_cast<int>(PrefixSlicer::leb4_budget(u.worker_prefix)));
                     }
                 });
