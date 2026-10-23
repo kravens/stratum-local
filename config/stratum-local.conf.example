@@ -108,20 +108,51 @@ workers=0
 
 
 # ==============================================================================
-# Optional Unified Companion Daemon Sections
-# When companion daemons (stratum-observer, stratum-sv1-proxy, etc.) share this configuration
-# file, they consume settings from their corresponding section block.
-# Standalone configuration files (e.g. stratum-observer.conf) are also supported.
+# Common Shared Settings across Companion Services
+# Options placed under [common] apply to all companion services (stratum-sv1-proxy,
+# stratum-failover, stratum-splitter, stratum-pool) unless explicitly overridden
+# in their specific service section.
+# ==============================================================================
+
+[common]
+# Target share submission interval in seconds for vardiff (default: 10.0)
+target_interval=10.0
+
+# Minimum vardiff share difficulty floor (default: 1.0)
+min_diff=1.0
+
+# Maximum vardiff share difficulty ceiling (default: 1e12)
+# max_diff=1000000.0
+
+# Initial vardiff difficulty assigned to freshly connected workers (default: 1.0)
+initial_diff=1.0
+
+# Vardiff adjustment dampening factor (default: 0.15)
+# dampening=0.15
+
+# Downstream client/miner inactivity timeout in seconds (default: 180)
+timeout=180
+
+# Nominal hashrate in H/s (0 = auto / relay mode)
+# hashrate=1000000000000
+
+# Custom upstream client user-agent string
+# user_agent=my-mining-rig/1.0
+
+
+# ==============================================================================
+# Companion Service Sections
+# Companion daemons share this configuration file and consume settings from their
+# corresponding section block.
 # ==============================================================================
 
 [observer]
 # Stratum Local Observability & Telemetry Gateway (stratum-observer)
-# Upstream stratum-locald daemon address
+# Upstream stratum-locald daemon address (host[:port], default: 127.0.0.1:3332)
 upstream=127.0.0.1:3332
-# HTTP / WebSocket listening port (cleartext default: 8080)
-port=8080
-bind=0.0.0.0
-# Permit mining share submissions over JSON WebSocket (/ws/json) (1 or 0)
+# HTTP / WebSocket server listening IP and port (default: 0.0.0.0:8080)
+listen=0.0.0.0:8080
+# Permit mining share submissions over JSON WebSocket (/ws/json) (1 or 0, default: 0)
 jsonmining=0
 # Allowed HTTP Origin headers for Cross-Site WebSocket Hijacking (CSWSH) protection
 # allowedorigins=umbrel.lan,start9.local,mynode.local
@@ -129,31 +160,57 @@ loglevel=info
 
 [sv1-proxy]
 # Stratum V1 Translation Bridge (stratum-sv1-proxy)
-# Mode: "downstream" (SV1 miners -> bridge -> Stratum Local daemon)
-#    or "upstream"   (Stratum Local miners -> bridge -> SV1 pool)
+# Operational mode:
+#   "downstream" (legacy SV1 miners -> bridge -> Stratum Local daemon)
+#   "upstream"   (Stratum Local native miners -> bridge -> legacy SV1 pool)
+#   "auto"       (default: auto-detected based on endpoints)
 mode=downstream
 upstream=127.0.0.1:3332
 listen=0.0.0.0:3333
-# Initial difficulty presented to SV1 miners (default: 1.0)
+# Upstream pool username / worker name (required for Mode B / upstream mode)
+# user=miner01.worker1
+# pass=x
+# Extranonce2 byte size allocated to SV1 miners: 2 or 4 (default: 2)
+extranonce2size=4
 initial_diff=1.0
 loglevel=info
 
 [failover]
 # Stratum Local Multi-Node Failover Arbiter (stratum-failover)
-# Local listener for downstream miners/proxies
+# Local listener endpoint for downstream miners/proxies
 listen=tcp://0.0.0.0:3332
 # Upstream Stratum Local endpoints in priority order (first = primary, rest = backups)
+# Can be specified multiple times. At least one upstream is required.
 upstream=tcp://127.0.0.1:3332
 # upstream=tcp://backup-node.local:3332
-heartbeat_ms=500
-timeout_ms=1500
+# Arbitration policy: hot, cold, race-to-tip, highest-reward (default: hot)
+policy=hot
 loglevel=info
 
 [splitter]
 # Stratum Local Hashrate Splitter & Multiplexer (stratum-splitter)
-# Local listener for downstream miners/proxies
+# Local listener endpoint for downstream miners/proxies
 listen=tcp://0.0.0.0:3332
-# Splitter routes: weight:<pct>=<endpoint> or tag:<id>=<endpoint>
-# route=weight:70=tcp://node-a.local:3332
-# route=weight:30=tcp://node-b.local:3332
+# Upstream routing targets (can be specified multiple times)
+# Route syntax: weight:<pct>=<endpoint> or tag:<id>=<endpoint>
+route=weight:70=tcp://node-a.local:3332
+route=weight:30=tcp://node-b.local:3332
+# route=tag:solo=tcp://127.0.0.1:3332
+# route=tag:ocean=unix:///run/bitcoin/ocean.sock
+loglevel=info
+
+[pool]
+# Stratum PPLNS Micro-Pool Coordinator (stratum-pool)
+# Local listener endpoint for downstream miners
+listen=tcp://0.0.0.0:3333
+# Upstream Bitcoin node / Stratum Local template provider
+upstream=tcp://127.0.0.1:3332
+# Pool fee percentage deducted from available unallocated block reward sats (default: 0.0)
+fee=0.0
+# Bitcoin address for pool fee rewards (e.g. bc1q... or bcrt1q...)
+# fee_address=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4
+# Optional fallback address for 100% coinbase reward when PPLNS window is empty (cold start)
+# fallback_address=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4
+# PPLNS sliding window cumulative difficulty capacity N (default: 10000.0)
+window_diff=10000.0
 loglevel=info
