@@ -19,13 +19,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /workspace
 COPY . .
 
-# Build and run all unit tests
+# Build and run all tests, then install to /install prefix
 RUN cmake -B build -DCMAKE_BUILD_TYPE=Release \
     && cmake --build build -j$(nproc) \
-    && ctest --test-dir build --output-on-failure
+    && ctest --test-dir build --output-on-failure \
+    && cmake --install build --prefix /install
 
 # ------------------------------------------------------------------------------
-# Stage 2: Minimal Runtime Image
+# Stage 2: Minimal Production Runtime Image
 # ------------------------------------------------------------------------------
 FROM ubuntu:24.04 AS runtime
 
@@ -36,16 +37,31 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libssl3 \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd -r -s /bin/false stratum
+    && useradd -r -u 1000 -s /bin/false -d /app stratum \
+    && mkdir -p /app /etc/stratum-local \
+    && chown -R stratum:stratum /app /etc/stratum-local
 
 WORKDIR /app
 
-# Copy compiled binaries and test runners
-COPY --from=builder /workspace/build/tests/test_varint /usr/local/bin/
-COPY --from=builder /workspace/build/tests/test_capnp_wire /usr/local/bin/
-COPY --from=builder /workspace/build/tests/test_ws_server /usr/local/bin/
+# Copy installed binaries and configuration templates
+COPY --from=builder /install/bin/ /usr/local/bin/
+COPY --from=builder /install/etc/stratum-local/ /etc/stratum-local/
 
 USER stratum
-EXPOSE 3332 8080
 
-CMD ["/usr/local/bin/test_ws_server"]
+# 3332: Direct Framed TCP (stratum-locald)
+# 4332: Native Framed TLS
+# 8080: Web/REST/WS/Prometheus (stratum-observer)
+# 3333: Stratum V1 Bridge (stratum-sv1-proxy)
+EXPOSE 3332 4332 8080 3333
+
+ENTRYPOINT ["/usr/local/bin/stratum-locald"]
+CMD ["--help"]
+
+# ------------------------------------------------------------------------------
+# Stage 3: Clean Artifact Export Stage (used with --output type=local)
+# ------------------------------------------------------------------------------
+FROM scratch AS artifacts
+COPY --from=builder /install /
+
+

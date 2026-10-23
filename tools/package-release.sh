@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# package-release.sh
+# Builds portable release tarballs for stratum-local using Docker Buildx.
+# ==============================================================================
+set -euo pipefail
+
+VERSION="${1:-}"
+TARGET_ARCH="${2:-all}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+DIST_DIR="${REPO_ROOT}/dist"
+
+if [ -z "${VERSION}" ]; then
+    echo "Usage: $0 <version> [x86_64|aarch64|all]"
+    echo "Example: $0 v0.1.0 all"
+    exit 1
+fi
+
+build_tarball() {
+    local ARCH="$1"
+    local PLATFORM=""
+
+    case "${ARCH}" in
+        x86_64|amd64)
+            ARCH="x86_64"
+            PLATFORM="linux/amd64"
+            ;;
+        aarch64|arm64)
+            ARCH="aarch64"
+            PLATFORM="linux/arm64"
+            ;;
+        *)
+            echo "Error: Unsupported architecture '${ARCH}'"
+            exit 1
+            ;;
+    esac
+
+    local PACKAGE_NAME="stratum-local-${VERSION}-${ARCH}-linux-gnu"
+    local STAGE_DIR="${DIST_DIR}/.stage-${ARCH}"
+
+    echo "============================================================"
+    echo "Building ${PACKAGE_NAME} for ${PLATFORM}..."
+    echo "============================================================"
+
+    rm -rf "${STAGE_DIR}"
+    mkdir -p "${STAGE_DIR}"
+
+    # Build and extract only the installed artifacts
+    docker buildx build \
+        --platform "${PLATFORM}" \
+        --target artifacts \
+        --output type=local,dest="${STAGE_DIR}" \
+        "${REPO_ROOT}"
+
+    local ARCHIVE_DIR="${STAGE_DIR}/${PACKAGE_NAME}"
+    mkdir -p "${ARCHIVE_DIR}/bin" "${ARCHIVE_DIR}/etc/stratum-local"
+
+    # Move extracted components into the package root
+    cp -a "${STAGE_DIR}/bin/." "${ARCHIVE_DIR}/bin/"
+    cp -a "${STAGE_DIR}/etc/stratum-local/." "${ARCHIVE_DIR}/etc/stratum-local/"
+    [ -f "${REPO_ROOT}/README.md" ] && cp "${REPO_ROOT}/README.md" "${ARCHIVE_DIR}/"
+
+    mkdir -p "${DIST_DIR}"
+    local TARBALL_PATH="${DIST_DIR}/${PACKAGE_NAME}.tar.gz"
+
+    echo "==> Packaging archive: ${TARBALL_PATH}"
+    tar -czf "${TARBALL_PATH}" -C "${STAGE_DIR}" "${PACKAGE_NAME}"
+
+    rm -rf "${STAGE_DIR}"
+    echo "==> Finished ${PACKAGE_NAME}.tar.gz"
+}
+
+mkdir -p "${DIST_DIR}"
+
+if [ "${TARGET_ARCH}" = "all" ]; then
+    build_tarball "x86_64"
+    build_tarball "aarch64"
+else
+    build_tarball "${TARGET_ARCH}"
+fi
+
+echo "============================================================"
+echo "Generating SHA256SUMS..."
+echo "============================================================"
+(cd "${DIST_DIR}" && sha256sum stratum-local-*.tar.gz > SHA256SUMS)
+cat "${DIST_DIR}/SHA256SUMS"
+
+echo "============================================================"
+echo "Artifacts successfully created in ${DIST_DIR}/"
+echo "============================================================"

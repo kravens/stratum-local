@@ -1,0 +1,118 @@
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  # ----------------------------------------------------------------------------
+  # 1. Multi-Arch Docker Container Build & Push to Forgejo Container Registry
+  # ----------------------------------------------------------------------------
+  publish-container:
+    name: Build & Publish OCI Images
+    runs-on: ubuntu-latest # Adjust if your forgejo-runner uses a custom label (e.g., 'docker')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Forgejo Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: git.mutatrum.com
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata for tags
+        id: meta
+        run: |
+          TAG="${GITHUB_REF_NAME:-latest}"
+          echo "tag=${TAG}" >> $GITHUB_OUTPUT
+
+      - name: Build & Push Multi-Arch Container Image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            git.mutatrum.com/${{ github.repository }}:${{ steps.meta.outputs.tag }}
+            git.mutatrum.com/${{ github.repository }}:latest
+
+  # ----------------------------------------------------------------------------
+  # 2. Multi-Arch Binary Tarballs & Release Assets
+  # ----------------------------------------------------------------------------
+  publish-binaries:
+    name: Build & Upload Release Binaries
+    runs-on: ubuntu-latest # Adjust if your forgejo-runner uses a custom label (e.g., 'docker')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build x86_64 and aarch64 Tarballs
+        run: |
+          VERSION="${GITHUB_REF_NAME:-v0.1.0}"
+          ./tools/package-release.sh "${VERSION}" all
+
+      - name: Create Forgejo Release & Upload Assets
+        run: |
+          TAG="${GITHUB_REF_NAME:-v0.1.0}"
+          API_URL="${GITHUB_API_URL:-https://git.mutatrum.com/api/v1}"
+          REPO="${GITHUB_REPOSITORY}"
+          TOKEN="${{ secrets.GITHUB_TOKEN }}"
+
+          echo "Targeting Forgejo API at ${API_URL}/repos/${REPO}"
+
+          # Check if a release for this tag already exists
+          REL_RESP=$(curl -s -H "Authorization: token ${TOKEN}" "${API_URL}/repos/${REPO}/releases/tags/${TAG}" || true)
+          RELEASE_ID=$(echo "${REL_RESP}" | jq -r '.id // empty' 2>/dev/null || true)
+
+          # If release does not exist, create it
+          if [ -z "${RELEASE_ID}" ] || [ "${RELEASE_ID}" = "null" ]; then
+            echo "Creating new release for ${TAG}..."
+            CREATE_PAYLOAD=$(jq -n \
+              --arg tag "${TAG}" \
+              --arg name "Stratum Local ${TAG}" \
+              --arg body "### Stratum Local ${TAG} Release\n\n- Pre-compiled binaries for \`x86_64\` and \`aarch64\` Linux.\n- Multi-arch Docker images available at \`git.mutatrum.com/${REPO}:${TAG}\`.\n\nVerify archive integrity using \`SHA256SUMS\`." \
+              '{tag_name: $tag, name: $name, body: $body, draft: false, prerelease: false}')
+
+            REL_RESP=$(curl -s -X POST \
+              -H "Authorization: token ${TOKEN}" \
+              -H "Content-Type: application/json" \
+              -d "${CREATE_PAYLOAD}" \
+              "${API_URL}/repos/${REPO}/releases")
+            RELEASE_ID=$(echo "${REL_RESP}" | jq -r '.id')
+          fi
+
+          if [ -z "${RELEASE_ID}" ] || [ "${RELEASE_ID}" = "null" ]; then
+            echo "Error: Failed to obtain or create release on Forgejo"
+            echo "Response: ${REL_RESP}"
+            exit 1
+          fi
+
+          echo "Uploading release assets to Release ID ${RELEASE_ID}..."
+          for asset in dist/stratum-local-*.tar.gz dist/SHA256SUMS; do
+            [ -f "${asset}" ] || continue
+            FILENAME=$(basename "${asset}")
+            echo "--> Uploading ${FILENAME}..."
+            curl -s -X POST \
+              -H "Authorization: token ${TOKEN}" \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary @"${asset}" \
+              "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}/assets?name=${FILENAME}" > /dev/null
+          done
+
+          echo "All release assets uploaded successfully!"

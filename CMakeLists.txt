@@ -424,3 +424,27 @@ target_link_libraries(stratum-pool PRIVATE
 enable_testing()
 
 add_subdirectory(tests)
+
+# ------------------------------------------------------------------------------
+# 5. Installation Rules
+# ------------------------------------------------------------------------------
+include(GNUInstallDirs)
+
+install(TARGETS
+    stratum-locald
+    stratum-observer
+    stratum-sv1-proxy
+    stratum-failover
+    stratum-splitter
+    stratum-pool
+    stratum-miner-sim
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+
+install(DIRECTORY config/
+    DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/stratum-local
+    FILES_MATCHING
+    PATTERN "*.example"
+    PATTERN "*.service"
+)
+
