@@ -191,109 +191,84 @@ SplitterRouteConfig parse_splitter_route_spec(const std::string& spec) {
     return route;
 }
 
-bool parse_common_ini_key(
-    const std::string& key,
+struct CliOption {
+    std::string key;
+    std::string norm_key;
+    std::string val;
+    bool has_val = false;
+};
+
+bool parse_cli_opt(int& i, int argc, char* argv[], CliOption& opt) {
+    if (i >= argc) return false;
+    std::string arg = argv[i];
+    if (arg.empty() || arg[0] != '-') return false;
+
+    size_t dash_count = 0;
+    while (dash_count < arg.size() && arg[dash_count] == '-') {
+        dash_count++;
+    }
+    if (dash_count == arg.size()) return false;
+    std::string s = arg.substr(dash_count);
+
+    size_t eq = s.find('=');
+    if (eq != std::string::npos) {
+        opt.key = s.substr(0, eq);
+        opt.norm_key = normalize_key(opt.key);
+        opt.val = s.substr(eq + 1);
+        opt.has_val = true;
+        return true;
+    }
+
+    opt.key = s;
+    opt.norm_key = normalize_key(opt.key);
+
+    if (i + 1 < argc && (argv[i + 1][0] != '-' || (argv[i + 1][1] >= '0' && argv[i + 1][1] <= '9'))) {
+        opt.val = argv[++i];
+        opt.has_val = true;
+    } else {
+        opt.val = "1";
+        opt.has_val = false;
+    }
+    return true;
+}
+
+bool parse_common_setting(
+    const std::string& norm_key,
     const std::string& val,
     VardiffConfig& vardiff,
     uint32_t& timeout_sec,
     uint64_t& nominal_hashrate,
     std::string& user_agent) {
 
-    if (key == "targetinterval" || key == "shareinterval" || key == "target_interval") {
+    if (norm_key == "targetinterval") {
         try { vardiff.target_share_interval_s = std::stod(val); } catch (...) {}
         return true;
-    } else if (key == "mindiff" || key == "mindifficulty" || key == "min_diff") {
+    } else if (norm_key == "mindiff") {
         try { vardiff.min_difficulty = std::stod(val); } catch (...) {}
         return true;
-    } else if (key == "maxdiff" || key == "maxdifficulty" || key == "max_diff") {
+    } else if (norm_key == "maxdiff") {
         try { vardiff.max_difficulty = std::stod(val); } catch (...) {}
         return true;
-    } else if (key == "initialdiff" || key == "initialdifficulty" || key == "initial_diff" || key == "diff") {
+    } else if (norm_key == "initialdiff" || norm_key == "d") {
         try { vardiff.initial_difficulty = std::stod(val); } catch (...) {}
         return true;
-    } else if (key == "dampening" || key == "vardiffdampening") {
+    } else if (norm_key == "dampening") {
         try { vardiff.dampening_factor = std::stod(val); } catch (...) {}
         return true;
-    } else if (key == "timeout" || key == "inactivitytimeout" || key == "inactivity_timeout") {
+    } else if (norm_key == "timeout" || norm_key == "t") {
         try { timeout_sec = static_cast<uint32_t>(std::stoul(val)); } catch (...) {}
         return true;
-    } else if (key == "hashrate" || key == "nominalhashrate" || key == "nominal_hashrate") {
+    } else if (norm_key == "hashrate") {
         try { nominal_hashrate = std::stoull(val); } catch (...) {}
         return true;
-    } else if (key == "useragent" || key == "agent" || key == "user_agent") {
+    } else if (norm_key == "useragent") {
         user_agent = val;
         return true;
     }
     return false;
 }
 
-bool parse_common_cli_arg(
-    int& i,
-    int argc,
-    char* argv[],
-    VardiffConfig& vardiff,
-    uint32_t& timeout_sec,
-    uint64_t& nominal_hashrate,
-    std::string& user_agent) {
 
-    std::string arg = argv[i];
-    if ((arg == "--target-interval" || arg == "-target-interval") && i + 1 < argc) {
-        try { vardiff.target_share_interval_s = std::stod(argv[++i]); } catch (...) {}
-        return true;
-    } else if (arg.rfind("--target-interval=", 0) == 0) {
-        try { vardiff.target_share_interval_s = std::stod(arg.substr(18)); } catch (...) {}
-        return true;
-    } else if ((arg == "--min-diff" || arg == "-min-diff") && i + 1 < argc) {
-        try { vardiff.min_difficulty = std::stod(argv[++i]); } catch (...) {}
-        return true;
-    } else if (arg.rfind("--min-diff=", 0) == 0) {
-        try { vardiff.min_difficulty = std::stod(arg.substr(11)); } catch (...) {}
-        return true;
-    } else if ((arg == "--max-diff" || arg == "-max-diff") && i + 1 < argc) {
-        try { vardiff.max_difficulty = std::stod(argv[++i]); } catch (...) {}
-        return true;
-    } else if (arg.rfind("--max-diff=", 0) == 0) {
-        try { vardiff.max_difficulty = std::stod(arg.substr(11)); } catch (...) {}
-        return true;
-    } else if ((arg == "--initial-diff" || arg == "-initial-diff" || arg == "--diff") && i + 1 < argc) {
-        try { vardiff.initial_difficulty = std::stod(argv[++i]); } catch (...) {}
-        return true;
-    } else if (arg.rfind("--initial-diff=", 0) == 0) {
-        try { vardiff.initial_difficulty = std::stod(arg.substr(15)); } catch (...) {}
-        return true;
-    } else if (arg.rfind("--diff=", 0) == 0) {
-        try { vardiff.initial_difficulty = std::stod(arg.substr(7)); } catch (...) {}
-        return true;
-    } else if ((arg == "--dampening" || arg == "-dampening") && i + 1 < argc) {
-        try { vardiff.dampening_factor = std::stod(argv[++i]); } catch (...) {}
-        return true;
-    } else if (arg.rfind("--dampening=", 0) == 0) {
-        try { vardiff.dampening_factor = std::stod(arg.substr(12)); } catch (...) {}
-        return true;
-    } else if ((arg == "--timeout" || arg == "-timeout") && i + 1 < argc) {
-        try { timeout_sec = static_cast<uint32_t>(std::stoul(argv[++i])); } catch (...) {}
-        return true;
-    } else if (arg.rfind("--timeout=", 0) == 0) {
-        try { timeout_sec = static_cast<uint32_t>(std::stoul(arg.substr(10))); } catch (...) {}
-        return true;
-    } else if ((arg == "--hashrate" || arg == "--nominal-hashrate") && i + 1 < argc) {
-        try { nominal_hashrate = std::stoull(argv[++i]); } catch (...) {}
-        return true;
-    } else if (arg.rfind("--hashrate=", 0) == 0) {
-        try { nominal_hashrate = std::stoull(arg.substr(11)); } catch (...) {}
-        return true;
-    } else if (arg.rfind("--nominal-hashrate=", 0) == 0) {
-        try { nominal_hashrate = std::stoull(arg.substr(19)); } catch (...) {}
-        return true;
-    } else if ((arg == "--user-agent" || arg == "-user-agent") && i + 1 < argc) {
-        user_agent = argv[++i];
-        return true;
-    } else if (arg.rfind("--user-agent=", 0) == 0) {
-        user_agent = arg.substr(13);
-        return true;
-    }
-    return false;
-}
 
 } // anonymous namespace
 
@@ -306,20 +281,18 @@ bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::s
         std::cout << "Usage: stratum-observer [options]\n\n"
                   << "Stratum Local Observability & Telemetry Gateway (stratum-observer)\n\n"
                   << "Configuration File (Bitcoin Core INI style):\n"
-                  << "  -c, -conf, --conf, --config <path>  Path to configuration file\n"
-                  << "                                      (default search: ./stratum-observer.conf,\n"
-                  << "                                       ~/.stratum-local/stratum-observer.conf,\n"
-                  << "                                       /etc/stratum-local/stratum-observer.conf,\n"
-                  << "                                       or [observer] in stratum-local.conf)\n\n"
+                  << "  -c, --config <path>          Path to configuration file\n"
+                  << "                               (default search: ./stratum-observer.conf,\n"
+                  << "                                ~/.stratum-local/stratum-observer.conf,\n"
+                  << "                                /etc/stratum-local/stratum-observer.conf,\n"
+                  << "                                or [observer] in stratum-local.conf)\n\n"
                   << "Options:\n"
                   << "  -u, --upstream <host[:port]> Host/IP and optional port of upstream stratum-locald\n"
                   << "                               (default: 127.0.0.1:3332)\n"
-                  << "  -p, --upstream-port <port>   Port of upstream stratum-locald (default: 3332)\n"
-                  << "  -port, --port <port>         HTTP / WebSocket listening port (default: 8080)\n"
-                  << "  -bind, --bind <ip>           Bind address for HTTP / WebSocket server (default: 0.0.0.0)\n"
-                  << "  --enable-json-mining         Allow clients to submit mining shares over JSON WebSocket\n"
-                  << "  --allowed-origins <origins>  Comma-separated list of allowed HTTP origins\n"
-                  << "  --log-level <level>          Log level: debug, info, warn, error (default: info)\n"
+                  << "  -l, --listen <[ip:]port>     HTTP / WebSocket bind IP and port (default: 0.0.0.0:8080)\n"
+                  << "      --enable-json-mining     Allow clients to submit mining shares over JSON WebSocket\n"
+                  << "      --allowed-origins <list> Comma-separated list of allowed HTTP origins\n"
+                  << "      --log-level <level>      Log level: debug, info, warn, error (default: info)\n"
                   << "  -h, --help                   Display this help message\n";
         err_msg = "help";
         return false;
@@ -356,7 +329,7 @@ bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::s
                 ParsedLine pl;
                 if (!parse_ini_key_val(t, pl)) continue;
 
-                if (pl.key == "upstream" || pl.key == "upstreamhost") {
+                if (pl.key == "upstream") {
                     size_t c = pl.val.rfind(':');
                     if (c != std::string::npos) {
                         config.upstream_host = pl.val.substr(0, c);
@@ -364,17 +337,27 @@ bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::s
                     } else {
                         config.upstream_host = pl.val;
                     }
-                } else if (pl.key == "upstreamport") {
-                    config.upstream_port = static_cast<uint16_t>(std::stoi(pl.val));
-                } else if (pl.key == "port" || pl.key == "httpport") {
+                } else if (pl.key == "listen") {
+                    size_t c = pl.val.rfind(':');
+                    if (c != std::string::npos) {
+                        config.bind_address = pl.val.substr(0, c);
+                        config.http_port = static_cast<uint16_t>(std::stoi(pl.val.substr(c + 1)));
+                    } else {
+                        try {
+                            config.http_port = static_cast<uint16_t>(std::stoi(pl.val));
+                        } catch (...) {
+                            config.bind_address = pl.val;
+                        }
+                    }
+                } else if (pl.key == "port") {
                     config.http_port = static_cast<uint16_t>(std::stoi(pl.val));
-                } else if (pl.key == "bind" || pl.key == "bindaddress") {
+                } else if (pl.key == "bind") {
                     config.bind_address = pl.val;
                 } else if (pl.key == "enablejsonmining" || pl.key == "jsonmining") {
                     bool b = false;
                     parse_bool_val(pl.val, b);
                     config.enable_json_mining = b;
-                } else if (pl.key == "allowedorigins" || pl.key == "allowedorigin") {
+                } else if (pl.key == "allowedorigins") {
                     std::stringstream ss(pl.val);
                     std::string item;
                     while (std::getline(ss, item, ',')) {
@@ -390,74 +373,49 @@ bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::s
 
     // CLI overrides
     for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
-        if (arg == "-c" || arg == "-conf" || arg == "--conf" || arg == "-config" || arg == "--config") {
-            if (i + 1 < argc) ++i;
-            continue;
-        }
-        if (arg.rfind("-conf=", 0) == 0 || arg.rfind("--conf=", 0) == 0 ||
-            arg.rfind("-config=", 0) == 0 || arg.rfind("--config=", 0) == 0 ||
-            arg.rfind("-c=", 0) == 0) {
-            continue;
-        }
-        if ((arg == "-u" || arg == "--upstream" || arg == "-upstream") && i + 1 < argc) {
-            std::string val = argv[++i];
-            size_t c = val.rfind(':');
+        CliOption opt;
+        if (!parse_cli_opt(i, argc, argv, opt)) continue;
+        if (opt.norm_key == "c" || opt.norm_key == "config") continue;
+
+        if (opt.norm_key == "u" || opt.norm_key == "upstream") {
+            size_t c = opt.val.rfind(':');
             if (c != std::string::npos) {
-                config.upstream_host = val.substr(0, c);
-                config.upstream_port = static_cast<uint16_t>(std::stoi(val.substr(c + 1)));
+                config.upstream_host = opt.val.substr(0, c);
+                config.upstream_port = static_cast<uint16_t>(std::stoi(opt.val.substr(c + 1)));
             } else {
-                config.upstream_host = val;
+                config.upstream_host = opt.val;
             }
-        } else if (arg.rfind("-u=", 0) == 0 || arg.rfind("--upstream=", 0) == 0 || arg.rfind("-upstream=", 0) == 0) {
-            size_t eq = arg.find('=');
-            std::string val = arg.substr(eq + 1);
-            size_t c = val.rfind(':');
+        } else if (opt.norm_key == "l" || opt.norm_key == "listen") {
+            size_t c = opt.val.rfind(':');
             if (c != std::string::npos) {
-                config.upstream_host = val.substr(0, c);
-                config.upstream_port = static_cast<uint16_t>(std::stoi(val.substr(c + 1)));
+                config.bind_address = opt.val.substr(0, c);
+                config.http_port = static_cast<uint16_t>(std::stoi(opt.val.substr(c + 1)));
             } else {
-                config.upstream_host = val;
+                try {
+                    config.http_port = static_cast<uint16_t>(std::stoi(opt.val));
+                } catch (...) {
+                    config.bind_address = opt.val;
+                }
             }
-        } else if ((arg == "-upstream-host" || arg == "--upstream-host") && i + 1 < argc) {
-            config.upstream_host = argv[++i];
-        } else if (arg.rfind("-upstream-host=", 0) == 0 || arg.rfind("--upstream-host=", 0) == 0) {
-            config.upstream_host = arg.substr(arg.find('=') + 1);
-        } else if ((arg == "-upstream-port" || arg == "--upstream-port" || arg == "-p" || arg == "--p") && i + 1 < argc) {
-            config.upstream_port = static_cast<uint16_t>(std::stoi(argv[++i]));
-        } else if (arg.rfind("-upstream-port=", 0) == 0 || arg.rfind("--upstream-port=", 0) == 0) {
-            config.upstream_port = static_cast<uint16_t>(std::stoi(arg.substr(arg.find('=') + 1)));
-        } else if ((arg == "-port" || arg == "--port" || arg == "-http-port" || arg == "--http-port") && i + 1 < argc) {
-            config.http_port = static_cast<uint16_t>(std::stoi(argv[++i]));
-        } else if (arg.rfind("-port=", 0) == 0 || arg.rfind("--port=", 0) == 0 ||
-                   arg.rfind("-http-port=", 0) == 0 || arg.rfind("--http-port=", 0) == 0) {
-            config.http_port = static_cast<uint16_t>(std::stoi(arg.substr(arg.find('=') + 1)));
-        } else if ((arg == "-bind" || arg == "--bind") && i + 1 < argc) {
-            config.bind_address = argv[++i];
-        } else if (arg.rfind("-bind=", 0) == 0 || arg.rfind("--bind=", 0) == 0) {
-            config.bind_address = arg.substr(arg.find('=') + 1);
-        } else if (arg == "-enable-json-mining" || arg == "--enable-json-mining") {
-            config.enable_json_mining = true;
-        } else if (arg == "-no-enable-json-mining" || arg == "--no-enable-json-mining") {
+        } else if (opt.norm_key == "port") {
+            config.http_port = static_cast<uint16_t>(std::stoi(opt.val));
+        } else if (opt.norm_key == "bind") {
+            config.bind_address = opt.val;
+        } else if (opt.norm_key == "enablejsonmining") {
+            bool b = true;
+            parse_bool_val(opt.val, b);
+            config.enable_json_mining = b;
+        } else if (opt.norm_key == "noenablejsonmining") {
             config.enable_json_mining = false;
-        } else if ((arg == "-allowed-origins" || arg == "--allowed-origins") && i + 1 < argc) {
-            std::stringstream ss(argv[++i]);
+        } else if (opt.norm_key == "allowedorigins") {
+            std::stringstream ss(opt.val);
             std::string item;
             while (std::getline(ss, item, ',')) {
                 std::string clean = trim(item);
                 if (!clean.empty()) config.allowed_origins.push_back(clean);
             }
-        } else if (arg.rfind("-allowed-origins=", 0) == 0 || arg.rfind("--allowed-origins=", 0) == 0) {
-            std::stringstream ss(arg.substr(arg.find('=') + 1));
-            std::string item;
-            while (std::getline(ss, item, ',')) {
-                std::string clean = trim(item);
-                if (!clean.empty()) config.allowed_origins.push_back(clean);
-            }
-        } else if ((arg == "--log-level" || arg == "-log-level") && i + 1 < argc) {
-            config.log_level = parse_log_level(argv[++i]);
-        } else if (arg.rfind("--log-level=", 0) == 0 || arg.rfind("-log-level=", 0) == 0) {
-            config.log_level = parse_log_level(arg.substr(arg.find('=') + 1));
+        } else if (opt.norm_key == "loglevel") {
+            config.log_level = parse_log_level(opt.val);
         }
     }
 
@@ -474,34 +432,30 @@ bool load_sv1_proxy_config(int argc, char* argv[], Sv1ProxyConfig& config, std::
                   << "Stratum SV1 Bidirectional Proxy (stratum-sv1-proxy)\n"
                   << "Bridges between modern Stratum Local (Cap'n Proto) and legacy Stratum V1 (JSON-RPC).\n\n"
                   << "Configuration File (Bitcoin Core INI style):\n"
-                  << "  -c, -conf, --conf, --config <path>  Path to configuration file\n"
-                  << "                                      (default search: ./stratum-sv1-proxy.conf,\n"
-                  << "                                       ~/.stratum-local/stratum-sv1-proxy.conf,\n"
-                  << "                                       /etc/stratum-local/stratum-sv1-proxy.conf,\n"
-                  << "                                       or [sv1-proxy] in stratum-local.conf)\n\n"
+                  << "  -c, --config <path>          Path to configuration file\n"
+                  << "                               (default search: ./stratum-sv1-proxy.conf,\n"
+                  << "                                ~/.stratum-local/stratum-sv1-proxy.conf,\n"
+                  << "                                /etc/stratum-local/stratum-sv1-proxy.conf,\n"
+                  << "                                or [sv1-proxy] in stratum-local.conf)\n\n"
                   << "Operational Modes:\n"
-                  << "  --mode downstream            (Mode A: local upstream -> SV1 downstream ASIC gateway)\n"
-                  << "  --mode upstream              (Mode B: SV1 upstream pool -> local downstream bridge)\n"
-                  << "  --mode auto                  (Auto-select mode based on upstream scheme; default)\n\n"
+                  << "  -m, --mode <mode>            'downstream', 'upstream', or 'auto' (default: auto)\n\n"
                   << "Options:\n"
-                  << "  --upstream <url|host:port>   Upstream endpoint\n"
+                  << "  -u, --upstream <endpoint>    Upstream endpoint\n"
                   << "                               Mode A default: 127.0.0.1:3332 (stratum-locald)\n"
                   << "                               Mode B example: stratum+tcp://pool.example.com:3333\n"
-                  << "  --listen <host:port>         Downstream listen address\n"
-                  << "                               Mode A default: 0.0.0.0:3333\n"
-                  << "                               Mode B default: 0.0.0.0:3332\n"
-                  << "  --user <username>            Worker username for Mode B pool authentication\n"
-                  << "  --pass <password>            Worker password for Mode B pool (default: 'x')\n"
-                  << "  --extranonce2-size <bytes>   Extranonce2 size in bytes for downstream SV1 (default: 2)\n"
-                  << "  --diff, --initial-diff <diff>Initial difficulty for downstream miners (default: 1.0)\n"
-                  << "  --min-diff <diff>            Minimum vardiff share difficulty (default: 1.0)\n"
-                  << "  --max-diff <diff>            Maximum vardiff share difficulty (default: 1e12)\n"
-                  << "  --target-interval <seconds>  Target share submission interval in seconds (default: 10.0)\n"
-                  << "  --timeout <seconds>          Miner inactivity timeout in seconds (default: 180)\n"
-                  << "  --hashrate <H/s>             Nominal hashrate in H/s (0 = auto/relay mode)\n"
-                  << "  --user-agent <string>        Custom user agent string for upstream connection\n"
-                  << "  --log-level <level>          Log level: debug, info, warn, error (default: info)\n"
-                  << "  --help, -h                   Show this help message\n";
+                  << "  -l, --listen <host:port>     Downstream listen address (default: 0.0.0.0:3333)\n"
+                  << "      --user <username>        Worker username for Mode B pool authentication\n"
+                  << "      --pass <password>        Worker password for Mode B pool (default: 'x')\n"
+                  << "      --extranonce2-size <n>   Extranonce2 byte size: 2 or 4 (default: 2)\n"
+                  << "  -d, --initial-diff <diff>    Initial vardiff difficulty (default: 1.0)\n"
+                  << "  -t, --timeout <seconds>      Miner inactivity timeout in seconds (default: 180)\n"
+                  << "      --target-interval <sec>  Target share submission interval in seconds (default: 10.0)\n"
+                  << "      --min-diff <diff>        Minimum vardiff share difficulty (default: 1.0)\n"
+                  << "      --max-diff <diff>        Maximum vardiff share difficulty (default: 1e12)\n"
+                  << "      --hashrate <H/s>         Nominal pool/proxy hashrate in H/s (default: 0)\n"
+                  << "      --user-agent <string>    Custom user agent string for upstream connection\n"
+                  << "      --log-level <level>      Log level: debug, info, warn, error (default: info)\n"
+                  << "  -h, --help                   Display this help message\n";
         err_msg = "help";
         return false;
     }
@@ -537,7 +491,7 @@ bool load_sv1_proxy_config(int argc, char* argv[], Sv1ProxyConfig& config, std::
                 ParsedLine pl;
                 if (!parse_ini_key_val(t, pl)) continue;
 
-                if (parse_common_ini_key(pl.key, pl.val, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
+                if (parse_common_setting(pl.key, pl.val, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
                     config.initial_diff = config.vardiff.initial_difficulty;
                     continue;
                 }
@@ -546,16 +500,14 @@ bool load_sv1_proxy_config(int argc, char* argv[], Sv1ProxyConfig& config, std::
                     config.mode = pl.val;
                 } else if (pl.key == "upstream") {
                     config.upstream = pl.val;
-                } else if (pl.key == "listen" || pl.key == "bind") {
+                } else if (pl.key == "listen") {
                     config.listen = pl.val;
-                } else if (pl.key == "user" || pl.key == "username") {
+                } else if (pl.key == "user") {
                     config.user = pl.val;
-                } else if (pl.key == "pass" || pl.key == "password") {
+                } else if (pl.key == "pass") {
                     config.pass = pl.val;
                 } else if (pl.key == "extranonce2size") {
                     config.extranonce2_size = static_cast<uint8_t>(std::stoi(pl.val));
-                } else if (pl.key == "diff" || pl.key == "initialdiff") {
-                    config.initial_diff = std::stod(pl.val);
                 } else if (pl.key == "loglevel") {
                     config.log_level = parse_log_level(pl.val);
                 }
@@ -565,52 +517,29 @@ bool load_sv1_proxy_config(int argc, char* argv[], Sv1ProxyConfig& config, std::
 
     // CLI overrides
     for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
-        if (arg == "-c" || arg == "-conf" || arg == "--conf" || arg == "-config" || arg == "--config") {
-            if (i + 1 < argc) ++i;
-            continue;
-        }
-        if (arg.rfind("-conf=", 0) == 0 || arg.rfind("--conf=", 0) == 0 ||
-            arg.rfind("-config=", 0) == 0 || arg.rfind("--config=", 0) == 0 ||
-            arg.rfind("-c=", 0) == 0) {
-            continue;
-        }
-        if (parse_common_cli_arg(i, argc, argv, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
+        CliOption opt;
+        if (!parse_cli_opt(i, argc, argv, opt)) continue;
+        if (opt.norm_key == "c" || opt.norm_key == "config") continue;
+
+        if (parse_common_setting(opt.norm_key, opt.val, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
             config.initial_diff = config.vardiff.initial_difficulty;
             continue;
         }
-        if (arg == "--mode" && i + 1 < argc) {
-            config.mode = argv[++i];
-        } else if (arg.rfind("--mode=", 0) == 0) {
-            config.mode = arg.substr(7);
-        } else if (arg == "--upstream" && i + 1 < argc) {
-            config.upstream = argv[++i];
-        } else if (arg.rfind("--upstream=", 0) == 0) {
-            config.upstream = arg.substr(11);
-        } else if (arg == "--listen" && i + 1 < argc) {
-            config.listen = argv[++i];
-        } else if (arg.rfind("--listen=", 0) == 0) {
-            config.listen = arg.substr(9);
-        } else if (arg == "--user" && i + 1 < argc) {
-            config.user = argv[++i];
-        } else if (arg.rfind("--user=", 0) == 0) {
-            config.user = arg.substr(7);
-        } else if (arg == "--pass" && i + 1 < argc) {
-            config.pass = argv[++i];
-        } else if (arg.rfind("--pass=", 0) == 0) {
-            config.pass = arg.substr(7);
-        } else if (arg == "--extranonce2-size" && i + 1 < argc) {
-            config.extranonce2_size = static_cast<uint8_t>(std::stoi(argv[++i]));
-        } else if (arg.rfind("--extranonce2-size=", 0) == 0) {
-            config.extranonce2_size = static_cast<uint8_t>(std::stoi(arg.substr(18)));
-        } else if (arg == "--diff" && i + 1 < argc) {
-            config.initial_diff = std::stod(argv[++i]);
-        } else if (arg.rfind("--diff=", 0) == 0) {
-            config.initial_diff = std::stod(arg.substr(7));
-        } else if ((arg == "--log-level" || arg == "-log-level") && i + 1 < argc) {
-            config.log_level = parse_log_level(argv[++i]);
-        } else if (arg.rfind("--log-level=", 0) == 0 || arg.rfind("-log-level=", 0) == 0) {
-            config.log_level = parse_log_level(arg.substr(arg.find('=') + 1));
+
+        if (opt.norm_key == "m" || opt.norm_key == "mode") {
+            config.mode = opt.val;
+        } else if (opt.norm_key == "u" || opt.norm_key == "upstream") {
+            config.upstream = opt.val;
+        } else if (opt.norm_key == "l" || opt.norm_key == "listen") {
+            config.listen = opt.val;
+        } else if (opt.norm_key == "user") {
+            config.user = opt.val;
+        } else if (opt.norm_key == "pass") {
+            config.pass = opt.val;
+        } else if (opt.norm_key == "extranonce2size") {
+            config.extranonce2_size = static_cast<uint8_t>(std::stoi(opt.val));
+        } else if (opt.norm_key == "loglevel") {
+            config.log_level = parse_log_level(opt.val);
         }
     }
 
@@ -626,26 +555,26 @@ bool load_failover_config(int argc, char* argv[], FailoverConfig& config, std::s
         std::cout << "Usage: stratum-failover [options]\n\n"
                   << "Stratum Failover & Template Arbiter (stratum-failover)\n\n"
                   << "Configuration File (Bitcoin Core INI style):\n"
-                  << "  -c, -conf, --conf, --config <path>  Path to configuration file\n"
-                  << "                                      (default search: ./stratum-failover.conf,\n"
-                  << "                                       ~/.stratum-local/stratum-failover.conf,\n"
-                  << "                                       /etc/stratum-local/stratum-failover.conf,\n"
-                  << "                                       or [failover] in stratum-local.conf)\n\n"
+                  << "  -c, --config <path>          Path to configuration file\n"
+                  << "                               (default search: ./stratum-failover.conf,\n"
+                  << "                                ~/.stratum-local/stratum-failover.conf,\n"
+                  << "                                /etc/stratum-local/stratum-failover.conf,\n"
+                  << "                                or [failover] in stratum-local.conf)\n\n"
                   << "Options:\n"
                   << "  -u, --upstream <uri>         Upstream endpoint (can specify multiple times in priority order)\n"
                   << "                               e.g. tcp://127.0.0.1:3332 or unix:///run/bitcoin/mining.sock\n"
                   << "  -l, --listen <uri>           Downstream listen endpoint (default: tcp://0.0.0.0:3332)\n"
                   << "  -p, --policy <policy>        Arbitration policy: hot, cold, race-to-tip, highest-reward\n"
                   << "                               (default: hot)\n"
+                  << "  -d, --initial-diff <diff>    Initial vardiff difficulty (default: 1.0)\n"
+                  << "  -t, --timeout <seconds>      Miner inactivity timeout in seconds (default: 180)\n"
                   << "      --target-interval <sec>  Target share submission interval in seconds (default: 10.0)\n"
                   << "      --min-diff <diff>        Minimum vardiff share difficulty (default: 1.0)\n"
                   << "      --max-diff <diff>        Maximum vardiff share difficulty (default: 1e12)\n"
-                  << "      --initial-diff <diff>    Initial vardiff difficulty (default: 1.0)\n"
-                  << "      --timeout <seconds>      Miner inactivity timeout in seconds (default: 180)\n"
                   << "      --hashrate <H/s>         Nominal hashrate in H/s (0 = auto/relay mode)\n"
                   << "      --user-agent <string>    Custom user agent string for upstream connection\n"
                   << "      --log-level <level>      DEBUG, INFO, WARN, ERROR (default: INFO)\n"
-                  << "  -h, --help                   Show this help message\n";
+                  << "  -h, --help                   Display this help message\n";
         err_msg = "help";
         return false;
     }
@@ -681,7 +610,7 @@ bool load_failover_config(int argc, char* argv[], FailoverConfig& config, std::s
                 ParsedLine pl;
                 if (!parse_ini_key_val(t, pl)) continue;
 
-                if (parse_common_ini_key(pl.key, pl.val, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
+                if (parse_common_setting(pl.key, pl.val, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
                     continue;
                 }
 
@@ -690,10 +619,11 @@ bool load_failover_config(int argc, char* argv[], FailoverConfig& config, std::s
                 } else if (pl.key == "listen") {
                     config.listen_endpoint = Endpoint::parse(pl.val);
                 } else if (pl.key == "policy") {
-                    if (pl.val == "hot") config.policy = FailoverPolicy::HOT_STANDBY;
-                    else if (pl.val == "cold") config.policy = FailoverPolicy::COLD_STANDBY;
-                    else if (pl.val == "race-to-tip" || pl.val == "racetotip") config.policy = FailoverPolicy::RACE_TO_TIP;
-                    else if (pl.val == "highest-reward" || pl.val == "highestreward") config.policy = FailoverPolicy::HIGHEST_REWARD;
+                    std::string p = normalize_key(pl.val);
+                    if (p == "hot" || p == "hotstandby") config.policy = FailoverPolicy::HOT_STANDBY;
+                    else if (p == "cold" || p == "coldstandby") config.policy = FailoverPolicy::COLD_STANDBY;
+                    else if (p == "racetotip") config.policy = FailoverPolicy::RACE_TO_TIP;
+                    else if (p == "highestreward") config.policy = FailoverPolicy::HIGHEST_REWARD;
                     else {
                         err_msg = "unknown policy: " + pl.val;
                         return false;
@@ -707,59 +637,34 @@ bool load_failover_config(int argc, char* argv[], FailoverConfig& config, std::s
 
     bool cli_upstreams_set = false;
     for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
-        if (arg == "-c" || arg == "-conf" || arg == "--conf" || arg == "-config" || arg == "--config") {
-            if (i + 1 < argc) ++i;
+        CliOption opt;
+        if (!parse_cli_opt(i, argc, argv, opt)) continue;
+        if (opt.norm_key == "c" || opt.norm_key == "config") continue;
+
+        if (parse_common_setting(opt.norm_key, opt.val, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
             continue;
         }
-        if (arg.rfind("-conf=", 0) == 0 || arg.rfind("--conf=", 0) == 0 ||
-            arg.rfind("-config=", 0) == 0 || arg.rfind("--config=", 0) == 0 ||
-            arg.rfind("-c=", 0) == 0) {
-            continue;
-        }
-        if (parse_common_cli_arg(i, argc, argv, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
-            continue;
-        }
-        if ((arg == "-u" || arg == "--upstream") && i + 1 < argc) {
+
+        if (opt.norm_key == "u" || opt.norm_key == "upstream") {
             if (!cli_upstreams_set) {
                 config.upstreams.clear();
                 cli_upstreams_set = true;
             }
-            config.upstreams.push_back(Endpoint::parse(argv[++i]));
-        } else if (arg.rfind("-u=", 0) == 0 || arg.rfind("--upstream=", 0) == 0) {
-            if (!cli_upstreams_set) {
-                config.upstreams.clear();
-                cli_upstreams_set = true;
-            }
-            config.upstreams.push_back(Endpoint::parse(arg.substr(arg.find('=') + 1)));
-        } else if ((arg == "-l" || arg == "--listen") && i + 1 < argc) {
-            config.listen_endpoint = Endpoint::parse(argv[++i]);
-        } else if (arg.rfind("-l=", 0) == 0 || arg.rfind("--listen=", 0) == 0) {
-            config.listen_endpoint = Endpoint::parse(arg.substr(arg.find('=') + 1));
-        } else if ((arg == "-p" || arg == "--policy") && i + 1 < argc) {
-            std::string p = argv[++i];
-            if (p == "hot") config.policy = FailoverPolicy::HOT_STANDBY;
-            else if (p == "cold") config.policy = FailoverPolicy::COLD_STANDBY;
-            else if (p == "race-to-tip" || p == "racetotip") config.policy = FailoverPolicy::RACE_TO_TIP;
-            else if (p == "highest-reward" || p == "highestreward") config.policy = FailoverPolicy::HIGHEST_REWARD;
+            config.upstreams.push_back(Endpoint::parse(opt.val));
+        } else if (opt.norm_key == "l" || opt.norm_key == "listen") {
+            config.listen_endpoint = Endpoint::parse(opt.val);
+        } else if (opt.norm_key == "p" || opt.norm_key == "policy") {
+            std::string p = normalize_key(opt.val);
+            if (p == "hot" || p == "hotstandby") config.policy = FailoverPolicy::HOT_STANDBY;
+            else if (p == "cold" || p == "coldstandby") config.policy = FailoverPolicy::COLD_STANDBY;
+            else if (p == "racetotip") config.policy = FailoverPolicy::RACE_TO_TIP;
+            else if (p == "highestreward") config.policy = FailoverPolicy::HIGHEST_REWARD;
             else {
-                err_msg = "unknown policy: " + p;
+                err_msg = "unknown policy: " + opt.val;
                 return false;
             }
-        } else if (arg.rfind("-p=", 0) == 0 || arg.rfind("--policy=", 0) == 0) {
-            std::string p = arg.substr(arg.find('=') + 1);
-            if (p == "hot") config.policy = FailoverPolicy::HOT_STANDBY;
-            else if (p == "cold") config.policy = FailoverPolicy::COLD_STANDBY;
-            else if (p == "race-to-tip" || p == "racetotip") config.policy = FailoverPolicy::RACE_TO_TIP;
-            else if (p == "highest-reward" || p == "highestreward") config.policy = FailoverPolicy::HIGHEST_REWARD;
-            else {
-                err_msg = "unknown policy: " + p;
-                return false;
-            }
-        } else if ((arg == "--log-level" || arg == "-log-level") && i + 1 < argc) {
-            config.log_level = parse_log_level(argv[++i]);
-        } else if (arg.rfind("--log-level=", 0) == 0 || arg.rfind("-log-level=", 0) == 0) {
-            config.log_level = parse_log_level(arg.substr(arg.find('=') + 1));
+        } else if (opt.norm_key == "loglevel") {
+            config.log_level = parse_log_level(opt.val);
         }
     }
 
@@ -779,11 +684,11 @@ bool load_splitter_config(int argc, char* argv[], SplitterConfig& config, std::s
         std::cout << "Usage: stratum-splitter [options]\n\n"
                   << "Stratum Hashrate Splitter & Fleet Router (stratum-splitter)\n\n"
                   << "Configuration File (Bitcoin Core INI style):\n"
-                  << "  -c, -conf, --conf, --config <path>  Path to configuration file\n"
-                  << "                                      (default search: ./stratum-splitter.conf,\n"
-                  << "                                       ~/.stratum-local/stratum-splitter.conf,\n"
-                  << "                                       /etc/stratum-local/stratum-splitter.conf,\n"
-                  << "                                       or [splitter] in stratum-local.conf)\n\n"
+                  << "  -c, --config <path>          Path to configuration file\n"
+                  << "                               (default search: ./stratum-splitter.conf,\n"
+                  << "                                ~/.stratum-local/stratum-splitter.conf,\n"
+                  << "                                /etc/stratum-local/stratum-splitter.conf,\n"
+                  << "                                or [splitter] in stratum-local.conf)\n\n"
                   << "Options:\n"
                   << "  -r, --route <spec>           Define route upstream:\n"
                   << "                               e.g. 'tag:solo=tcp://127.0.0.1:3332'\n"
@@ -791,15 +696,15 @@ bool load_splitter_config(int argc, char* argv[], SplitterConfig& config, std::s
                   << "                               e.g. 'weight:70=tcp://pool-a.org:3332'\n"
                   << "                               e.g. 'weight:30=tcp://pool-b.org:3332'\n"
                   << "  -l, --listen <uri>           Downstream listen endpoint (default: tcp://0.0.0.0:3332)\n"
+                  << "  -d, --initial-diff <diff>    Initial vardiff difficulty (default: 1.0)\n"
+                  << "  -t, --timeout <seconds>      Miner inactivity timeout in seconds (default: 180)\n"
                   << "      --target-interval <sec>  Target share submission interval in seconds (default: 10.0)\n"
                   << "      --min-diff <diff>        Minimum vardiff share difficulty (default: 1.0)\n"
                   << "      --max-diff <diff>        Maximum vardiff share difficulty (default: 1e12)\n"
-                  << "      --initial-diff <diff>    Initial vardiff difficulty (default: 1.0)\n"
-                  << "      --timeout <seconds>      Miner inactivity timeout in seconds (default: 180)\n"
                   << "      --hashrate <H/s>         Nominal hashrate in H/s (0 = auto/relay mode)\n"
                   << "      --user-agent <string>    Custom user agent string for upstream connection\n"
                   << "      --log-level <level>      DEBUG, INFO, WARN, ERROR (default: INFO)\n"
-                  << "  -h, --help                   Show this help message\n";
+                  << "  -h, --help                   Display this help message\n";
         err_msg = "help";
         return false;
     }
@@ -835,7 +740,7 @@ bool load_splitter_config(int argc, char* argv[], SplitterConfig& config, std::s
                 ParsedLine pl;
                 if (!parse_ini_key_val(t, pl)) continue;
 
-                if (parse_common_ini_key(pl.key, pl.val, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
+                if (parse_common_setting(pl.key, pl.val, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
                     continue;
                 }
 
@@ -852,39 +757,24 @@ bool load_splitter_config(int argc, char* argv[], SplitterConfig& config, std::s
 
     bool cli_routes_set = false;
     for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
-        if (arg == "-c" || arg == "-conf" || arg == "--conf" || arg == "-config" || arg == "--config") {
-            if (i + 1 < argc) ++i;
+        CliOption opt;
+        if (!parse_cli_opt(i, argc, argv, opt)) continue;
+        if (opt.norm_key == "c" || opt.norm_key == "config") continue;
+
+        if (parse_common_setting(opt.norm_key, opt.val, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
             continue;
         }
-        if (arg.rfind("-conf=", 0) == 0 || arg.rfind("--conf=", 0) == 0 ||
-            arg.rfind("-config=", 0) == 0 || arg.rfind("--config=", 0) == 0 ||
-            arg.rfind("-c=", 0) == 0) {
-            continue;
-        }
-        if (parse_common_cli_arg(i, argc, argv, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
-            continue;
-        }
-        if ((arg == "-r" || arg == "--route") && i + 1 < argc) {
+
+        if (opt.norm_key == "r" || opt.norm_key == "route") {
             if (!cli_routes_set) {
                 config.routes.clear();
                 cli_routes_set = true;
             }
-            config.routes.push_back(parse_splitter_route_spec(argv[++i]));
-        } else if (arg.rfind("-r=", 0) == 0 || arg.rfind("--route=", 0) == 0) {
-            if (!cli_routes_set) {
-                config.routes.clear();
-                cli_routes_set = true;
-            }
-            config.routes.push_back(parse_splitter_route_spec(arg.substr(arg.find('=') + 1)));
-        } else if ((arg == "-l" || arg == "--listen") && i + 1 < argc) {
-            config.listen_endpoint = Endpoint::parse(argv[++i]);
-        } else if (arg.rfind("-l=", 0) == 0 || arg.rfind("--listen=", 0) == 0) {
-            config.listen_endpoint = Endpoint::parse(arg.substr(arg.find('=') + 1));
-        } else if ((arg == "--log-level" || arg == "-log-level") && i + 1 < argc) {
-            config.log_level = parse_log_level(argv[++i]);
-        } else if (arg.rfind("--log-level=", 0) == 0 || arg.rfind("-log-level=", 0) == 0) {
-            config.log_level = parse_log_level(arg.substr(arg.find('=') + 1));
+            config.routes.push_back(parse_splitter_route_spec(opt.val));
+        } else if (opt.norm_key == "l" || opt.norm_key == "listen") {
+            config.listen_endpoint = Endpoint::parse(opt.val);
+        } else if (opt.norm_key == "loglevel") {
+            config.log_level = parse_log_level(opt.val);
         }
     }
 
@@ -905,11 +795,11 @@ bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& e
         std::cout << "Usage: stratum-pool [options]\n\n"
                   << "Stratum PPLNS Micro-Pool Coordinator (stratum-pool)\n\n"
                   << "Configuration File (Bitcoin Core INI style):\n"
-                  << "  -c, -conf, --conf, --config <path>  Path to configuration file\n"
-                  << "                                      (default search: ./stratum-pool.conf,\n"
-                  << "                                       ~/.stratum-local/stratum-pool.conf,\n"
-                  << "                                       /etc/stratum-local/stratum-pool.conf,\n"
-                  << "                                       or [pool] in stratum-local.conf)\n\n"
+                  << "  -c, --config <path>          Path to configuration file\n"
+                  << "                               (default search: ./stratum-pool.conf,\n"
+                  << "                                ~/.stratum-local/stratum-pool.conf,\n"
+                  << "                                /etc/stratum-local/stratum-pool.conf,\n"
+                  << "                                or [pool] in stratum-local.conf)\n\n"
                   << "Options:\n"
                   << "  -u, --upstream <uri>         Upstream Bitcoin node endpoint (default: tcp://127.0.0.1:3332)\n"
                   << "                               e.g. unix:///run/bitcoin/node.sock or tcp://127.0.0.1:8332\n"
@@ -918,15 +808,15 @@ bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& e
                   << "      --fee-address <addr>     Bitcoin address for pool fee rewards\n"
                   << "      --fallback-address <addr>Bitcoin address for 100% coinbase if window empty\n"
                   << "      --window-diff <diff>     PPLNS window cumulative difficulty capacity (default: 10000.0)\n"
+                  << "  -d, --initial-diff <diff>    Initial vardiff difficulty for undeclared workers (default: 1.0)\n"
+                  << "  -t, --timeout <seconds>      Miner inactivity timeout in seconds (default: 180)\n"
                   << "      --target-interval <sec>  Target share submission interval in seconds (default: 10.0)\n"
                   << "      --min-diff <diff>        Minimum vardiff share difficulty (default: 1.0)\n"
                   << "      --max-diff <diff>        Maximum vardiff share difficulty (default: 1e12)\n"
-                  << "      --initial-diff <diff>    Initial vardiff difficulty for undeclared workers (default: 1.0)\n"
-                  << "      --timeout <seconds>      Miner inactivity timeout in seconds (default: 180)\n"
                   << "      --hashrate <H/s>         Nominal pool hashrate in H/s (default: 1000000000000)\n"
                   << "      --user-agent <string>    Custom user agent string for upstream connection\n"
                   << "      --log-level <level>      DEBUG, INFO, WARN, ERROR (default: INFO)\n"
-                  << "  -h, --help                   Show this help message\n";
+                  << "  -h, --help                   Display this help message\n";
         err_msg = "help";
         return false;
     }
@@ -962,7 +852,7 @@ bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& e
                 ParsedLine pl;
                 if (!parse_ini_key_val(t, pl)) continue;
 
-                if (parse_common_ini_key(pl.key, pl.val, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
+                if (parse_common_setting(pl.key, pl.val, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
                     config.vardiff_min_diff = config.vardiff.min_difficulty;
                     continue;
                 }
@@ -971,20 +861,14 @@ bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& e
                     config.upstream_endpoint = Endpoint::parse(pl.val);
                 } else if (pl.key == "listen") {
                     config.listen_endpoint = Endpoint::parse(pl.val);
-                } else if (pl.key == "fee" || pl.key == "poolfee") {
+                } else if (pl.key == "fee") {
                     try { config.pplns.pool_fee_percent = std::stod(pl.val); } catch (...) {}
-                } else if (pl.key == "feeaddress" || pl.key == "poolfeeaddress") {
+                } else if (pl.key == "feeaddress") {
                     config.pplns.pool_fee_address = pl.val;
                 } else if (pl.key == "fallbackaddress") {
                     config.pplns.fallback_address = pl.val;
-                } else if (pl.key == "windowdiff" || pl.key == "windowdifficulty") {
+                } else if (pl.key == "windowdiff") {
                     try { config.pplns.window_total_difficulty = std::stod(pl.val); } catch (...) {}
-                } else if (pl.key == "mindiff" || pl.key == "mindifficulty") {
-                    try { config.vardiff.min_difficulty = std::stod(pl.val); } catch (...) {}
-                } else if (pl.key == "initialdiff" || pl.key == "initialdifficulty") {
-                    try { config.vardiff.initial_difficulty = std::stod(pl.val); } catch (...) {}
-                } else if (pl.key == "nominalhashrate" || pl.key == "hashrate") {
-                    try { config.nominal_hashrate = std::stoull(pl.val); } catch (...) {}
                 } else if (pl.key == "loglevel") {
                     config.log_level = parse_log_level(pl.val);
                 }
@@ -993,62 +877,29 @@ bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& e
     }
 
     for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
-        if (arg == "-c" || arg == "-conf" || arg == "--conf" || arg == "-config" || arg == "--config") {
-            if (i + 1 < argc) ++i;
-            continue;
-        }
-        if (arg.rfind("-conf=", 0) == 0 || arg.rfind("--conf=", 0) == 0 ||
-            arg.rfind("-config=", 0) == 0 || arg.rfind("--config=", 0) == 0 ||
-            arg.rfind("-c=", 0) == 0) {
-            continue;
-        }
-        if (parse_common_cli_arg(i, argc, argv, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
+        CliOption opt;
+        if (!parse_cli_opt(i, argc, argv, opt)) continue;
+        if (opt.norm_key == "c" || opt.norm_key == "config") continue;
+
+        if (parse_common_setting(opt.norm_key, opt.val, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
             config.vardiff_min_diff = config.vardiff.min_difficulty;
             continue;
         }
-        if ((arg == "-u" || arg == "--upstream") && i + 1 < argc) {
-            config.upstream_endpoint = Endpoint::parse(argv[++i]);
-        } else if (arg.rfind("-u=", 0) == 0 || arg.rfind("--upstream=", 0) == 0) {
-            config.upstream_endpoint = Endpoint::parse(arg.substr(arg.find('=') + 1));
-        } else if ((arg == "-l" || arg == "--listen") && i + 1 < argc) {
-            config.listen_endpoint = Endpoint::parse(argv[++i]);
-        } else if (arg.rfind("-l=", 0) == 0 || arg.rfind("--listen=", 0) == 0) {
-            config.listen_endpoint = Endpoint::parse(arg.substr(arg.find('=') + 1));
-        } else if (arg == "--fee" && i + 1 < argc) {
-            try { config.pplns.pool_fee_percent = std::stod(argv[++i]); } catch (...) {}
-        } else if (arg.rfind("--fee=", 0) == 0) {
-            try { config.pplns.pool_fee_percent = std::stod(arg.substr(6)); } catch (...) {}
-        } else if (arg == "--fee-address" && i + 1 < argc) {
-            config.pplns.pool_fee_address = argv[++i];
-        } else if (arg.rfind("--fee-address=", 0) == 0) {
-            config.pplns.pool_fee_address = arg.substr(14);
-        } else if (arg == "--fallback-address" && i + 1 < argc) {
-            config.pplns.fallback_address = argv[++i];
-        } else if (arg.rfind("--fallback-address=", 0) == 0) {
-            config.pplns.fallback_address = arg.substr(19);
-        } else if (arg == "--window-diff" && i + 1 < argc) {
-            try { config.pplns.window_total_difficulty = std::stod(argv[++i]); } catch (...) {}
-        } else if (arg.rfind("--window-diff=", 0) == 0) {
-            try { config.pplns.window_total_difficulty = std::stod(arg.substr(14)); } catch (...) {}
-        } else if (arg == "--min-diff" && i + 1 < argc) {
-            try { config.vardiff.min_difficulty = std::stod(argv[++i]); } catch (...) {}
-        } else if (arg.rfind("--min-diff=", 0) == 0) {
-            try { config.vardiff.min_difficulty = std::stod(arg.substr(11)); } catch (...) {}
-        } else if (arg == "--initial-diff" && i + 1 < argc) {
-            try { config.vardiff.initial_difficulty = std::stod(argv[++i]); } catch (...) {}
-        } else if (arg.rfind("--initial-diff=", 0) == 0) {
-            try { config.vardiff.initial_difficulty = std::stod(arg.substr(15)); } catch (...) {}
-        } else if ((arg == "--hashrate" || arg == "--nominal-hashrate") && i + 1 < argc) {
-            try { config.nominal_hashrate = std::stoull(argv[++i]); } catch (...) {}
-        } else if (arg.rfind("--hashrate=", 0) == 0) {
-            try { config.nominal_hashrate = std::stoull(arg.substr(11)); } catch (...) {}
-        } else if (arg.rfind("--nominal-hashrate=", 0) == 0) {
-            try { config.nominal_hashrate = std::stoull(arg.substr(19)); } catch (...) {}
-        } else if ((arg == "--log-level" || arg == "-log-level") && i + 1 < argc) {
-            config.log_level = parse_log_level(argv[++i]);
-        } else if (arg.rfind("--log-level=", 0) == 0 || arg.rfind("-log-level=", 0) == 0) {
-            config.log_level = parse_log_level(arg.substr(arg.find('=') + 1));
+
+        if (opt.norm_key == "u" || opt.norm_key == "upstream") {
+            config.upstream_endpoint = Endpoint::parse(opt.val);
+        } else if (opt.norm_key == "l" || opt.norm_key == "listen") {
+            config.listen_endpoint = Endpoint::parse(opt.val);
+        } else if (opt.norm_key == "fee") {
+            try { config.pplns.pool_fee_percent = std::stod(opt.val); } catch (...) {}
+        } else if (opt.norm_key == "feeaddress") {
+            config.pplns.pool_fee_address = opt.val;
+        } else if (opt.norm_key == "fallbackaddress") {
+            config.pplns.fallback_address = opt.val;
+        } else if (opt.norm_key == "windowdiff") {
+            try { config.pplns.window_total_difficulty = std::stod(opt.val); } catch (...) {}
+        } else if (opt.norm_key == "loglevel") {
+            config.log_level = parse_log_level(opt.val);
         }
     }
 

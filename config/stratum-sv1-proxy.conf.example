@@ -36,7 +36,7 @@ listen=0.0.0.0:3333
 extranonce2size=4
 
 # Initial difficulty presented to SV1 miners (default: 1.0)
-diff=1.0
+initial_diff=1.0
 
 # Logging level: debug, info, warn, error (default: info)
 loglevel=info

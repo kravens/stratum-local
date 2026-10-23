@@ -135,7 +135,7 @@ mode=downstream
 upstream=127.0.0.1:3332
 listen=0.0.0.0:3333
 # Initial difficulty presented to SV1 miners (default: 1.0)
-diff=1.0
+initial_diff=1.0
 loglevel=info
 
 [failover]

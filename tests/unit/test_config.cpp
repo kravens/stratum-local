@@ -616,11 +616,11 @@ void test_service_config_loaders() {
               << "user = miner01\n"
               << "pass = secret\n"
               << "extranonce2size = 4\n"
-              << "diff = 2.5\n"
+              << "initial_diff = 2.5\n"
               << "loglevel = warn\n";
         }
         stratum_local::Sv1ProxyConfig config;
-        const char* argv[] = {"stratum-sv1-proxy", "-c", conf_file.c_str(), "--diff=5.0"};
+        const char* argv[] = {"stratum-sv1-proxy", "-c", conf_file.c_str(), "--initial-diff=5.0"};
         assert(stratum_local::load_sv1_proxy_config(4, const_cast<char**>(argv), config, err));
         assert(config.mode == "downstream");
         assert(config.upstream == "127.0.0.1:3332");
@@ -800,11 +800,11 @@ void test_common_service_config() {
         assert(cfg.nominal_hashrate == 500000000000ULL);
         assert(cfg.user_agent == "custom-agent/1.0");
 
-        // CLI overrides with --diff
+        // CLI overrides with -d
         const char* cli_argv[] = {
             "stratum-splitter", "-c", common_conf.c_str(),
             "--target-interval", "20.0",
-            "--diff", "16.0"
+            "-d", "16.0"
         };
         assert(stratum_local::load_splitter_config(7, const_cast<char**>(cli_argv), cfg, err));
         assert(cfg.vardiff.target_share_interval_s == 20.0);
@@ -825,11 +825,11 @@ void test_common_service_config() {
         assert(cfg.nominal_hashrate == 500000000000ULL);
         assert(cfg.user_agent == "custom-agent/1.0");
 
-        // CLI overrides
+        // CLI overrides with --initial-diff
         const char* cli_argv[] = {
             "stratum-sv1-proxy", "-c", common_conf.c_str(),
             "--target-interval", "12.0",
-            "--diff", "32.0"
+            "--initial-diff", "32.0"
         };
         assert(stratum_local::load_sv1_proxy_config(7, const_cast<char**>(cli_argv), cfg, err));
         assert(cfg.vardiff.target_share_interval_s == 12.0);
