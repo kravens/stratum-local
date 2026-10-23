@@ -727,6 +727,168 @@ void test_service_config_loaders() {
     std::cout << "  [✓] Service configuration loaders (dedicated & unified sectioned conf) verified" << std::endl;
 }
 
+void test_common_service_config() {
+    std::cout << "[TEST] Running test_common_service_config..." << std::endl;
+
+    std::string err;
+    std::string common_conf = "test_common_vardiff.conf";
+    {
+        std::ofstream f(common_conf);
+        f << "# Shared common settings\n"
+          << "[common]\n"
+          << "targetinterval = 8.5\n"
+          << "mindiff = 0.5\n"
+          << "maxdiff = 500000.0\n"
+          << "initialdiff = 2.0\n"
+          << "timeout = 120\n"
+          << "hashrate = 500000000000\n"
+          << "useragent = custom-agent/1.0\n"
+          << "[failover]\n"
+          << "upstream = tcp://127.0.0.1:3332\n"
+          << "[splitter]\n"
+          << "route = tag:solo=tcp://127.0.0.1:3332\n"
+          << "[sv1-proxy]\n"
+          << "mode = downstream\n"
+          << "[pool]\n"
+          << "upstream = tcp://127.0.0.1:3332\n";
+    }
+
+    // 1. FailoverConfig inherits [common]
+    {
+        stratum_local::FailoverConfig cfg;
+        const char* argv[] = {"stratum-failover", "-c", common_conf.c_str()};
+        assert(stratum_local::load_failover_config(3, const_cast<char**>(argv), cfg, err));
+        assert(cfg.vardiff.target_share_interval_s == 8.5);
+        assert(cfg.vardiff.min_difficulty == 0.5);
+        assert(cfg.vardiff.max_difficulty == 500000.0);
+        assert(cfg.vardiff.initial_difficulty == 2.0);
+        assert(cfg.inactivity_timeout_seconds == 120);
+        assert(cfg.nominal_hashrate == 500000000000ULL);
+        assert(cfg.user_agent == "custom-agent/1.0");
+
+        // CLI overrides
+        const char* cli_argv[] = {
+            "stratum-failover", "-c", common_conf.c_str(),
+            "--target-interval", "15.0",
+            "--min-diff", "4.0",
+            "--max-diff", "100000.0",
+            "--initial-diff", "8.0",
+            "--timeout", "300",
+            "--hashrate", "2000000000000",
+            "--user-agent", "cli-agent/2.0"
+        };
+        assert(stratum_local::load_failover_config(17, const_cast<char**>(cli_argv), cfg, err));
+        assert(cfg.vardiff.target_share_interval_s == 15.0);
+        assert(cfg.vardiff.min_difficulty == 4.0);
+        assert(cfg.vardiff.max_difficulty == 100000.0);
+        assert(cfg.vardiff.initial_difficulty == 8.0);
+        assert(cfg.inactivity_timeout_seconds == 300);
+        assert(cfg.nominal_hashrate == 2000000000000ULL);
+        assert(cfg.user_agent == "cli-agent/2.0");
+    }
+
+    // 2. SplitterConfig inherits [common]
+    {
+        stratum_local::SplitterConfig cfg;
+        const char* argv[] = {"stratum-splitter", "-c", common_conf.c_str()};
+        assert(stratum_local::load_splitter_config(3, const_cast<char**>(argv), cfg, err));
+        assert(cfg.vardiff.target_share_interval_s == 8.5);
+        assert(cfg.vardiff.min_difficulty == 0.5);
+        assert(cfg.vardiff.max_difficulty == 500000.0);
+        assert(cfg.vardiff.initial_difficulty == 2.0);
+        assert(cfg.inactivity_timeout_seconds == 120);
+        assert(cfg.nominal_hashrate == 500000000000ULL);
+        assert(cfg.user_agent == "custom-agent/1.0");
+
+        // CLI overrides with --diff
+        const char* cli_argv[] = {
+            "stratum-splitter", "-c", common_conf.c_str(),
+            "--target-interval", "20.0",
+            "--diff", "16.0"
+        };
+        assert(stratum_local::load_splitter_config(7, const_cast<char**>(cli_argv), cfg, err));
+        assert(cfg.vardiff.target_share_interval_s == 20.0);
+        assert(cfg.vardiff.initial_difficulty == 16.0);
+    }
+
+    // 3. Sv1ProxyConfig inherits [common]
+    {
+        stratum_local::Sv1ProxyConfig cfg;
+        const char* argv[] = {"stratum-sv1-proxy", "-c", common_conf.c_str()};
+        assert(stratum_local::load_sv1_proxy_config(3, const_cast<char**>(argv), cfg, err));
+        assert(cfg.vardiff.target_share_interval_s == 8.5);
+        assert(cfg.vardiff.min_difficulty == 0.5);
+        assert(cfg.vardiff.max_difficulty == 500000.0);
+        assert(cfg.vardiff.initial_difficulty == 2.0);
+        assert(cfg.initial_diff == 2.0);
+        assert(cfg.inactivity_timeout_seconds == 120);
+        assert(cfg.nominal_hashrate == 500000000000ULL);
+        assert(cfg.user_agent == "custom-agent/1.0");
+
+        // CLI overrides
+        const char* cli_argv[] = {
+            "stratum-sv1-proxy", "-c", common_conf.c_str(),
+            "--target-interval", "12.0",
+            "--diff", "32.0"
+        };
+        assert(stratum_local::load_sv1_proxy_config(7, const_cast<char**>(cli_argv), cfg, err));
+        assert(cfg.vardiff.target_share_interval_s == 12.0);
+        assert(cfg.vardiff.initial_difficulty == 32.0);
+        assert(cfg.initial_diff == 32.0);
+    }
+
+    // 4. PoolConfig inherits [common]
+    {
+        stratum_local::PoolConfig cfg;
+        const char* argv[] = {"stratum-pool", "-c", common_conf.c_str()};
+        assert(stratum_local::load_pool_config(3, const_cast<char**>(argv), cfg, err));
+        assert(cfg.vardiff.target_share_interval_s == 8.5);
+        assert(cfg.vardiff.min_difficulty == 0.5);
+        assert(cfg.vardiff_min_diff == 0.5);
+        assert(cfg.vardiff.max_difficulty == 500000.0);
+        assert(cfg.vardiff.initial_difficulty == 2.0);
+        assert(cfg.inactivity_timeout_seconds == 120);
+        assert(cfg.nominal_hashrate == 500000000000ULL);
+        assert(cfg.user_agent == "custom-agent/1.0");
+
+        // CLI overrides
+        const char* cli_argv[] = {
+            "stratum-pool", "-c", common_conf.c_str(),
+            "--min-diff", "2.5",
+            "--initial-diff", "10.0"
+        };
+        assert(stratum_local::load_pool_config(7, const_cast<char**>(cli_argv), cfg, err));
+        assert(cfg.vardiff.min_difficulty == 2.5);
+        assert(cfg.vardiff_min_diff == 2.5);
+        assert(cfg.vardiff.initial_difficulty == 10.0);
+    }
+
+    // 5. ServerConfig inherits [common]
+    {
+        stratum_local::ServerConfig cfg;
+        const char* argv[] = {"stratum-locald", "-c", common_conf.c_str()};
+        assert(stratum_local::load_server_config(3, const_cast<char**>(argv), cfg, err));
+        assert(cfg.target_share_interval_s == 8.5);
+        assert(cfg.min_difficulty == 0.5);
+        assert(cfg.max_difficulty == 500000.0);
+        assert(cfg.initial_difficulty.has_value() && *cfg.initial_difficulty == 2.0);
+        assert(cfg.inactivity_timeout_seconds == 120);
+
+        // CLI override with -diff
+        const char* cli_argv[] = {
+            "stratum-locald", "-c", common_conf.c_str(),
+            "-diff", "4.0",
+            "-target-interval", "12.5"
+        };
+        assert(stratum_local::load_server_config(7, const_cast<char**>(cli_argv), cfg, err));
+        assert(cfg.initial_difficulty.has_value() && *cfg.initial_difficulty == 4.0);
+        assert(cfg.target_share_interval_s == 12.5);
+    }
+
+    std::filesystem::remove(common_conf);
+    std::cout << "  [✓] Standardized [common] and CLI flags across all stratum services verified" << std::endl;
+}
+
 void test_apply_server_policy_on_job() {
     std::cout << "[TEST] Running test_apply_server_policy_on_job..." << std::endl;
 
@@ -833,6 +995,7 @@ int main() {
     test_block_reserved_weight_config();
     test_default_ports_config();
     test_service_config_loaders();
+    test_common_service_config();
     test_apply_server_policy_on_job();
 
     std::cout << "========================================" << std::endl;

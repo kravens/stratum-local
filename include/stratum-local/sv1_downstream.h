@@ -29,6 +29,8 @@ struct Sv1DownstreamConfig {
     uint16_t listen_port{3333};
     uint8_t extranonce2_size{2}; // 2 bytes (default for 32-bit workerNonce slicing) or 4 bytes
     double initial_difficulty{1.0};
+    uint64_t nominal_hashrate{0};
+    std::string user_agent{"stratum-sv1-proxy/0.1.0"};
 };
 
 class Sv1DownstreamGateway : public kj::AsyncObject {

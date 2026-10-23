@@ -639,12 +639,17 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                         err_msg = "config file line " + std::to_string(lineno) + ": invalid block-reserved-weight: " + raw_val;
                         return false;
                     }
+                } else if (norm == "targetinterval" || norm == "shareinterval" || norm == "target_interval") {
+                    try {
+                        double ti = std::stod(raw_val);
+                        if (ti > 0.0) config.target_share_interval_s = ti;
+                    } catch (...) {}
                 } else if (norm == "mindiff" || norm == "mindifficulty" || norm == "min_diff" || norm == "min_difficulty") {
                     try {
                         double d = std::stod(raw_val);
                         if (d > 0.0) config.min_difficulty = d;
                     } catch (...) {}
-                } else if (norm == "initialdiff" || norm == "initialdifficulty" || norm == "initial_diff" || norm == "initial_difficulty") {
+                } else if (norm == "initialdiff" || norm == "initialdifficulty" || norm == "initial_diff" || norm == "initial_difficulty" || norm == "diff") {
                     try {
                         double d = std::stod(raw_val);
                         if (d > 0.0) config.initial_difficulty = d;
@@ -846,6 +851,14 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                     return false;
                 }
             }
+        } else if (norm == "targetinterval" || norm == "shareinterval" || norm == "target_interval") {
+            std::string val;
+            if (get_val(val)) {
+                try {
+                    double ti = std::stod(val);
+                    if (ti > 0.0) config.target_share_interval_s = ti;
+                } catch (...) {}
+            }
         } else if (norm == "mindiff" || norm == "mindifficulty" || norm == "min_diff" || norm == "min_difficulty") {
             std::string val;
             if (get_val(val)) {
@@ -854,7 +867,7 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                     if (d > 0.0) config.min_difficulty = d;
                 } catch (...) {}
             }
-        } else if (norm == "initialdiff" || norm == "initialdifficulty" || norm == "initial_diff" || norm == "initial_difficulty") {
+        } else if (norm == "initialdiff" || norm == "initialdifficulty" || norm == "initial_diff" || norm == "initial_difficulty" || norm == "diff") {
             std::string val;
             if (get_val(val)) {
                 try {

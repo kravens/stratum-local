@@ -47,6 +47,9 @@ HashrateSplitter::HashrateSplitter(kj::AsyncIoContext& context, SplitterConfig c
     }
 
     m_downstream_server = std::make_unique<StratumTcpServer>(m_config.listen_endpoint.port);
+    m_downstream_server->setTimer(&m_context.provider->getTimer());
+    m_downstream_server->setVardiffEngine(std::make_shared<VardiffEngine>(m_config.vardiff));
+    m_downstream_server->setInactivityTimeout(m_config.inactivity_timeout_seconds);
 
     m_downstream_server->setRegisterCallback([this](std::shared_ptr<ClientSession> session, const stratum::capnp::RegisterRequest::Reader& req) {
         onClientRegister(session, req);
@@ -130,7 +133,7 @@ kj::Promise<void> HashrateSplitter::connectUpstream(size_t idx) {
             auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
             auto req = root.initRegisterRequest();
             req.setUserIdentity("stratum-splitter");
-            req.setNominalHashRate(0);
+            req.setNominalHashRate(m_config.nominal_hashrate);
             req.setUserAgent(m_config.user_agent);
 
             return writeFrame(*u.stream, reg_msg);

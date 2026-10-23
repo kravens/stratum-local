@@ -45,6 +45,7 @@ struct ServerConfig {
     uint32_t block_reserved_weight = 8000; // Coinbase weight reservation in Weight Units (default: 8000, min: 2000, max: 4000000)
 
     // Mining Difficulty & Hashrate Policy (micro-miner pool support)
+    double target_share_interval_s = 10.0; // Desired share cadence in seconds (default: 10.0s)
     double min_difficulty = 1.0; // Valid PoW threshold & vardiff floor (default: 1.0)
     std::optional<double> initial_difficulty; // Initial difficulty for undeclared workers
     uint64_t max_hashrate = 0; // 0 = unlimited, otherwise maximum allowed worker hashrate in H/s

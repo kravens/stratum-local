@@ -72,8 +72,8 @@ kj::Promise<void> Sv1DownstreamGateway::connectUpstream() {
             auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
             auto req = root.initRegisterRequest();
             req.setUserIdentity("stratum-sv1-proxy");
-            req.setNominalHashRate(0);
-            req.setUserAgent("stratum-sv1-proxy/0.1.0");
+            req.setNominalHashRate(m_config.nominal_hashrate);
+            req.setUserAgent(m_config.user_agent);
 
             return writeFrame(*m_upstream_stream, reg_msg);
         })

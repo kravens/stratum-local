@@ -2,6 +2,7 @@
 
 #include "stratum-local/logging.h"
 #include "stratum-local/endpoint.h"
+#include "stratum-local/vardiff.h"
 #include "stratum-local/failover_arbiter.h"
 #include "stratum-local/hashrate_splitter.h"
 #include "stratum-local/stratum_pool.h"
@@ -40,6 +41,10 @@ struct Sv1ProxyConfig {
     std::string pass = "x";
     uint8_t extranonce2_size = 2;
     double initial_diff = 1.0;
+    VardiffConfig vardiff;
+    uint32_t inactivity_timeout_seconds = 180;
+    uint64_t nominal_hashrate = 0;
+    std::string user_agent = "stratum-sv1-proxy/0.1.0";
     std::string config_file_path;
     LogLevel log_level = LogLevel::INFO;
 };

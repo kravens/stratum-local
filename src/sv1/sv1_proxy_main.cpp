@@ -116,7 +116,9 @@ int main(int argc, char* argv[]) {
         cfg.listen_host = listen_host;
         cfg.listen_port = listen_port;
         cfg.extranonce2_size = config.extranonce2_size;
-        cfg.initial_difficulty = config.initial_diff;
+        cfg.initial_difficulty = config.vardiff.initial_difficulty;
+        cfg.nominal_hashrate = config.nominal_hashrate;
+        cfg.user_agent = config.user_agent;
 
         Sv1DownstreamGateway gateway(io_context, std::move(cfg));
         auto promise = gateway.start();

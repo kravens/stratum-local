@@ -46,7 +46,9 @@ StratumPool::StratumPool(kj::AsyncIoContext& context, PoolConfig config)
     vcfg.initial_difficulty = std::max(vcfg.min_difficulty, vcfg.initial_difficulty);
 
     m_downstream_server = std::make_unique<StratumTcpServer>(m_config.listen_endpoint.port);
+    m_downstream_server->setTimer(&m_context.provider->getTimer());
     m_downstream_server->setVardiffEngine(std::make_shared<VardiffEngine>(vcfg));
+    m_downstream_server->setInactivityTimeout(m_config.inactivity_timeout_seconds);
 
     m_downstream_server->setRegisterCallback([this](std::shared_ptr<ClientSession> session, const stratum::capnp::RegisterRequest::Reader& req) {
         onClientRegister(session, req);
@@ -99,7 +101,7 @@ kj::Promise<void> StratumPool::connectUpstream() {
             auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
             auto req = root.initRegisterRequest();
             req.setUserIdentity("stratum-pool");
-            req.setNominalHashRate(0);
+            req.setNominalHashRate(m_config.nominal_hashrate);
             req.setUserAgent(m_config.user_agent);
 
             return writeFrame(*m_upstream_stream, reg_msg);

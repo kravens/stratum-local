@@ -3,6 +3,7 @@
 #include "stratum-local/endpoint.h"
 #include "stratum-local/tcp_server.h"
 #include "stratum-local/prefix_slicer.h"
+#include "stratum-local/vardiff.h"
 #include "stratum-local/logging.h"
 #include "proto/stratum.capnp.h"
 
@@ -31,6 +32,9 @@ struct SplitterConfig {
     Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3332")};
     std::string user_agent{"stratum-splitter/0.1.0"};
     bool allow_fallback{true};
+    VardiffConfig vardiff;
+    uint32_t inactivity_timeout_seconds{180};
+    uint64_t nominal_hashrate{0};
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};
 };

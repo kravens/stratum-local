@@ -162,7 +162,10 @@ bool is_service_section_active(const std::string& section, const std::vector<std
         }
         if (norm_sec == norm_a) return true;
     }
-    if (is_dedicated_file && (norm_sec == "main" || norm_sec == "general" || norm_sec == "server" || norm_sec == "service")) {
+    if (norm_sec == "common" || norm_sec == "general") {
+        return true;
+    }
+    if (is_dedicated_file && (norm_sec == "main" || norm_sec == "server" || norm_sec == "service")) {
         return true;
     }
     return false;
@@ -186,6 +189,110 @@ SplitterRouteConfig parse_splitter_route_spec(const std::string& spec) {
         route.endpoint = Endpoint::parse(spec);
     }
     return route;
+}
+
+bool parse_common_ini_key(
+    const std::string& key,
+    const std::string& val,
+    VardiffConfig& vardiff,
+    uint32_t& timeout_sec,
+    uint64_t& nominal_hashrate,
+    std::string& user_agent) {
+
+    if (key == "targetinterval" || key == "shareinterval" || key == "target_interval") {
+        try { vardiff.target_share_interval_s = std::stod(val); } catch (...) {}
+        return true;
+    } else if (key == "mindiff" || key == "mindifficulty" || key == "min_diff") {
+        try { vardiff.min_difficulty = std::stod(val); } catch (...) {}
+        return true;
+    } else if (key == "maxdiff" || key == "maxdifficulty" || key == "max_diff") {
+        try { vardiff.max_difficulty = std::stod(val); } catch (...) {}
+        return true;
+    } else if (key == "initialdiff" || key == "initialdifficulty" || key == "initial_diff" || key == "diff") {
+        try { vardiff.initial_difficulty = std::stod(val); } catch (...) {}
+        return true;
+    } else if (key == "dampening" || key == "vardiffdampening") {
+        try { vardiff.dampening_factor = std::stod(val); } catch (...) {}
+        return true;
+    } else if (key == "timeout" || key == "inactivitytimeout" || key == "inactivity_timeout") {
+        try { timeout_sec = static_cast<uint32_t>(std::stoul(val)); } catch (...) {}
+        return true;
+    } else if (key == "hashrate" || key == "nominalhashrate" || key == "nominal_hashrate") {
+        try { nominal_hashrate = std::stoull(val); } catch (...) {}
+        return true;
+    } else if (key == "useragent" || key == "agent" || key == "user_agent") {
+        user_agent = val;
+        return true;
+    }
+    return false;
+}
+
+bool parse_common_cli_arg(
+    int& i,
+    int argc,
+    char* argv[],
+    VardiffConfig& vardiff,
+    uint32_t& timeout_sec,
+    uint64_t& nominal_hashrate,
+    std::string& user_agent) {
+
+    std::string arg = argv[i];
+    if ((arg == "--target-interval" || arg == "-target-interval") && i + 1 < argc) {
+        try { vardiff.target_share_interval_s = std::stod(argv[++i]); } catch (...) {}
+        return true;
+    } else if (arg.rfind("--target-interval=", 0) == 0) {
+        try { vardiff.target_share_interval_s = std::stod(arg.substr(18)); } catch (...) {}
+        return true;
+    } else if ((arg == "--min-diff" || arg == "-min-diff") && i + 1 < argc) {
+        try { vardiff.min_difficulty = std::stod(argv[++i]); } catch (...) {}
+        return true;
+    } else if (arg.rfind("--min-diff=", 0) == 0) {
+        try { vardiff.min_difficulty = std::stod(arg.substr(11)); } catch (...) {}
+        return true;
+    } else if ((arg == "--max-diff" || arg == "-max-diff") && i + 1 < argc) {
+        try { vardiff.max_difficulty = std::stod(argv[++i]); } catch (...) {}
+        return true;
+    } else if (arg.rfind("--max-diff=", 0) == 0) {
+        try { vardiff.max_difficulty = std::stod(arg.substr(11)); } catch (...) {}
+        return true;
+    } else if ((arg == "--initial-diff" || arg == "-initial-diff" || arg == "--diff") && i + 1 < argc) {
+        try { vardiff.initial_difficulty = std::stod(argv[++i]); } catch (...) {}
+        return true;
+    } else if (arg.rfind("--initial-diff=", 0) == 0) {
+        try { vardiff.initial_difficulty = std::stod(arg.substr(15)); } catch (...) {}
+        return true;
+    } else if (arg.rfind("--diff=", 0) == 0) {
+        try { vardiff.initial_difficulty = std::stod(arg.substr(7)); } catch (...) {}
+        return true;
+    } else if ((arg == "--dampening" || arg == "-dampening") && i + 1 < argc) {
+        try { vardiff.dampening_factor = std::stod(argv[++i]); } catch (...) {}
+        return true;
+    } else if (arg.rfind("--dampening=", 0) == 0) {
+        try { vardiff.dampening_factor = std::stod(arg.substr(12)); } catch (...) {}
+        return true;
+    } else if ((arg == "--timeout" || arg == "-timeout") && i + 1 < argc) {
+        try { timeout_sec = static_cast<uint32_t>(std::stoul(argv[++i])); } catch (...) {}
+        return true;
+    } else if (arg.rfind("--timeout=", 0) == 0) {
+        try { timeout_sec = static_cast<uint32_t>(std::stoul(arg.substr(10))); } catch (...) {}
+        return true;
+    } else if ((arg == "--hashrate" || arg == "--nominal-hashrate") && i + 1 < argc) {
+        try { nominal_hashrate = std::stoull(argv[++i]); } catch (...) {}
+        return true;
+    } else if (arg.rfind("--hashrate=", 0) == 0) {
+        try { nominal_hashrate = std::stoull(arg.substr(11)); } catch (...) {}
+        return true;
+    } else if (arg.rfind("--nominal-hashrate=", 0) == 0) {
+        try { nominal_hashrate = std::stoull(arg.substr(19)); } catch (...) {}
+        return true;
+    } else if ((arg == "--user-agent" || arg == "-user-agent") && i + 1 < argc) {
+        user_agent = argv[++i];
+        return true;
+    } else if (arg.rfind("--user-agent=", 0) == 0) {
+        user_agent = arg.substr(13);
+        return true;
+    }
+    return false;
 }
 
 } // anonymous namespace
@@ -386,7 +493,13 @@ bool load_sv1_proxy_config(int argc, char* argv[], Sv1ProxyConfig& config, std::
                   << "  --user <username>            Worker username for Mode B pool authentication\n"
                   << "  --pass <password>            Worker password for Mode B pool (default: 'x')\n"
                   << "  --extranonce2-size <bytes>   Extranonce2 size in bytes for downstream SV1 (default: 2)\n"
-                  << "  --diff <difficulty>          Initial difficulty for downstream miners (default: 1.0)\n"
+                  << "  --diff, --initial-diff <diff>Initial difficulty for downstream miners (default: 1.0)\n"
+                  << "  --min-diff <diff>            Minimum vardiff share difficulty (default: 1.0)\n"
+                  << "  --max-diff <diff>            Maximum vardiff share difficulty (default: 1e12)\n"
+                  << "  --target-interval <seconds>  Target share submission interval in seconds (default: 10.0)\n"
+                  << "  --timeout <seconds>          Miner inactivity timeout in seconds (default: 180)\n"
+                  << "  --hashrate <H/s>             Nominal hashrate in H/s (0 = auto/relay mode)\n"
+                  << "  --user-agent <string>        Custom user agent string for upstream connection\n"
                   << "  --log-level <level>          Log level: debug, info, warn, error (default: info)\n"
                   << "  --help, -h                   Show this help message\n";
         err_msg = "help";
@@ -424,6 +537,11 @@ bool load_sv1_proxy_config(int argc, char* argv[], Sv1ProxyConfig& config, std::
                 ParsedLine pl;
                 if (!parse_ini_key_val(t, pl)) continue;
 
+                if (parse_common_ini_key(pl.key, pl.val, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
+                    config.initial_diff = config.vardiff.initial_difficulty;
+                    continue;
+                }
+
                 if (pl.key == "mode") {
                     config.mode = pl.val;
                 } else if (pl.key == "upstream") {
@@ -455,6 +573,10 @@ bool load_sv1_proxy_config(int argc, char* argv[], Sv1ProxyConfig& config, std::
         if (arg.rfind("-conf=", 0) == 0 || arg.rfind("--conf=", 0) == 0 ||
             arg.rfind("-config=", 0) == 0 || arg.rfind("--config=", 0) == 0 ||
             arg.rfind("-c=", 0) == 0) {
+            continue;
+        }
+        if (parse_common_cli_arg(i, argc, argv, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
+            config.initial_diff = config.vardiff.initial_difficulty;
             continue;
         }
         if (arg == "--mode" && i + 1 < argc) {
@@ -510,13 +632,20 @@ bool load_failover_config(int argc, char* argv[], FailoverConfig& config, std::s
                   << "                                       /etc/stratum-local/stratum-failover.conf,\n"
                   << "                                       or [failover] in stratum-local.conf)\n\n"
                   << "Options:\n"
-                  << "  -u, --upstream <uri>     Upstream endpoint (can specify multiple times in priority order)\n"
-                  << "                           e.g. tcp://127.0.0.1:3332 or unix:///run/bitcoin/mining.sock\n"
-                  << "  -l, --listen <uri>       Downstream listen endpoint (default: tcp://0.0.0.0:3332)\n"
-                  << "  -p, --policy <policy>    Arbitration policy: hot, cold, race-to-tip, highest-reward\n"
-                  << "                           (default: hot)\n"
-                  << "      --log-level <level>  DEBUG, INFO, WARN, ERROR (default: INFO)\n"
-                  << "  -h, --help               Show this help message\n";
+                  << "  -u, --upstream <uri>         Upstream endpoint (can specify multiple times in priority order)\n"
+                  << "                               e.g. tcp://127.0.0.1:3332 or unix:///run/bitcoin/mining.sock\n"
+                  << "  -l, --listen <uri>           Downstream listen endpoint (default: tcp://0.0.0.0:3332)\n"
+                  << "  -p, --policy <policy>        Arbitration policy: hot, cold, race-to-tip, highest-reward\n"
+                  << "                               (default: hot)\n"
+                  << "      --target-interval <sec>  Target share submission interval in seconds (default: 10.0)\n"
+                  << "      --min-diff <diff>        Minimum vardiff share difficulty (default: 1.0)\n"
+                  << "      --max-diff <diff>        Maximum vardiff share difficulty (default: 1e12)\n"
+                  << "      --initial-diff <diff>    Initial vardiff difficulty (default: 1.0)\n"
+                  << "      --timeout <seconds>      Miner inactivity timeout in seconds (default: 180)\n"
+                  << "      --hashrate <H/s>         Nominal hashrate in H/s (0 = auto/relay mode)\n"
+                  << "      --user-agent <string>    Custom user agent string for upstream connection\n"
+                  << "      --log-level <level>      DEBUG, INFO, WARN, ERROR (default: INFO)\n"
+                  << "  -h, --help                   Show this help message\n";
         err_msg = "help";
         return false;
     }
@@ -552,6 +681,10 @@ bool load_failover_config(int argc, char* argv[], FailoverConfig& config, std::s
                 ParsedLine pl;
                 if (!parse_ini_key_val(t, pl)) continue;
 
+                if (parse_common_ini_key(pl.key, pl.val, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
+                    continue;
+                }
+
                 if (pl.key == "upstream") {
                     config.upstreams.push_back(Endpoint::parse(pl.val));
                 } else if (pl.key == "listen") {
@@ -582,6 +715,9 @@ bool load_failover_config(int argc, char* argv[], FailoverConfig& config, std::s
         if (arg.rfind("-conf=", 0) == 0 || arg.rfind("--conf=", 0) == 0 ||
             arg.rfind("-config=", 0) == 0 || arg.rfind("--config=", 0) == 0 ||
             arg.rfind("-c=", 0) == 0) {
+            continue;
+        }
+        if (parse_common_cli_arg(i, argc, argv, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
             continue;
         }
         if ((arg == "-u" || arg == "--upstream") && i + 1 < argc) {
@@ -649,14 +785,21 @@ bool load_splitter_config(int argc, char* argv[], SplitterConfig& config, std::s
                   << "                                       /etc/stratum-local/stratum-splitter.conf,\n"
                   << "                                       or [splitter] in stratum-local.conf)\n\n"
                   << "Options:\n"
-                  << "  -r, --route <spec>       Define route upstream:\n"
-                  << "                           e.g. 'tag:solo=tcp://127.0.0.1:3332'\n"
-                  << "                           e.g. 'tag:ocean=unix:///run/bitcoin/ocean.sock'\n"
-                  << "                           e.g. 'weight:70=tcp://pool-a.org:3332'\n"
-                  << "                           e.g. 'weight:30=tcp://pool-b.org:3332'\n"
-                  << "  -l, --listen <uri>       Downstream listen endpoint (default: tcp://0.0.0.0:3332)\n"
-                  << "      --log-level <level>  DEBUG, INFO, WARN, ERROR (default: INFO)\n"
-                  << "  -h, --help               Show this help message\n";
+                  << "  -r, --route <spec>           Define route upstream:\n"
+                  << "                               e.g. 'tag:solo=tcp://127.0.0.1:3332'\n"
+                  << "                               e.g. 'tag:ocean=unix:///run/bitcoin/ocean.sock'\n"
+                  << "                               e.g. 'weight:70=tcp://pool-a.org:3332'\n"
+                  << "                               e.g. 'weight:30=tcp://pool-b.org:3332'\n"
+                  << "  -l, --listen <uri>           Downstream listen endpoint (default: tcp://0.0.0.0:3332)\n"
+                  << "      --target-interval <sec>  Target share submission interval in seconds (default: 10.0)\n"
+                  << "      --min-diff <diff>        Minimum vardiff share difficulty (default: 1.0)\n"
+                  << "      --max-diff <diff>        Maximum vardiff share difficulty (default: 1e12)\n"
+                  << "      --initial-diff <diff>    Initial vardiff difficulty (default: 1.0)\n"
+                  << "      --timeout <seconds>      Miner inactivity timeout in seconds (default: 180)\n"
+                  << "      --hashrate <H/s>         Nominal hashrate in H/s (0 = auto/relay mode)\n"
+                  << "      --user-agent <string>    Custom user agent string for upstream connection\n"
+                  << "      --log-level <level>      DEBUG, INFO, WARN, ERROR (default: INFO)\n"
+                  << "  -h, --help                   Show this help message\n";
         err_msg = "help";
         return false;
     }
@@ -692,6 +835,10 @@ bool load_splitter_config(int argc, char* argv[], SplitterConfig& config, std::s
                 ParsedLine pl;
                 if (!parse_ini_key_val(t, pl)) continue;
 
+                if (parse_common_ini_key(pl.key, pl.val, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
+                    continue;
+                }
+
                 if (pl.key == "route") {
                     config.routes.push_back(parse_splitter_route_spec(pl.val));
                 } else if (pl.key == "listen") {
@@ -713,6 +860,9 @@ bool load_splitter_config(int argc, char* argv[], SplitterConfig& config, std::s
         if (arg.rfind("-conf=", 0) == 0 || arg.rfind("--conf=", 0) == 0 ||
             arg.rfind("-config=", 0) == 0 || arg.rfind("--config=", 0) == 0 ||
             arg.rfind("-c=", 0) == 0) {
+            continue;
+        }
+        if (parse_common_cli_arg(i, argc, argv, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
             continue;
         }
         if ((arg == "-r" || arg == "--route") && i + 1 < argc) {
@@ -768,8 +918,13 @@ bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& e
                   << "      --fee-address <addr>     Bitcoin address for pool fee rewards\n"
                   << "      --fallback-address <addr>Bitcoin address for 100% coinbase if window empty\n"
                   << "      --window-diff <diff>     PPLNS window cumulative difficulty capacity (default: 10000.0)\n"
+                  << "      --target-interval <sec>  Target share submission interval in seconds (default: 10.0)\n"
                   << "      --min-diff <diff>        Minimum vardiff share difficulty (default: 1.0)\n"
+                  << "      --max-diff <diff>        Maximum vardiff share difficulty (default: 1e12)\n"
                   << "      --initial-diff <diff>    Initial vardiff difficulty for undeclared workers (default: 1.0)\n"
+                  << "      --timeout <seconds>      Miner inactivity timeout in seconds (default: 180)\n"
+                  << "      --hashrate <H/s>         Nominal pool hashrate in H/s (default: 1000000000000)\n"
+                  << "      --user-agent <string>    Custom user agent string for upstream connection\n"
                   << "      --log-level <level>      DEBUG, INFO, WARN, ERROR (default: INFO)\n"
                   << "  -h, --help                   Show this help message\n";
         err_msg = "help";
@@ -807,6 +962,11 @@ bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& e
                 ParsedLine pl;
                 if (!parse_ini_key_val(t, pl)) continue;
 
+                if (parse_common_ini_key(pl.key, pl.val, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
+                    config.vardiff_min_diff = config.vardiff.min_difficulty;
+                    continue;
+                }
+
                 if (pl.key == "upstream") {
                     config.upstream_endpoint = Endpoint::parse(pl.val);
                 } else if (pl.key == "listen") {
@@ -823,6 +983,8 @@ bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& e
                     try { config.vardiff.min_difficulty = std::stod(pl.val); } catch (...) {}
                 } else if (pl.key == "initialdiff" || pl.key == "initialdifficulty") {
                     try { config.vardiff.initial_difficulty = std::stod(pl.val); } catch (...) {}
+                } else if (pl.key == "nominalhashrate" || pl.key == "hashrate") {
+                    try { config.nominal_hashrate = std::stoull(pl.val); } catch (...) {}
                 } else if (pl.key == "loglevel") {
                     config.log_level = parse_log_level(pl.val);
                 }
@@ -839,6 +1001,10 @@ bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& e
         if (arg.rfind("-conf=", 0) == 0 || arg.rfind("--conf=", 0) == 0 ||
             arg.rfind("-config=", 0) == 0 || arg.rfind("--config=", 0) == 0 ||
             arg.rfind("-c=", 0) == 0) {
+            continue;
+        }
+        if (parse_common_cli_arg(i, argc, argv, config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent)) {
+            config.vardiff_min_diff = config.vardiff.min_difficulty;
             continue;
         }
         if ((arg == "-u" || arg == "--upstream") && i + 1 < argc) {
@@ -873,6 +1039,12 @@ bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& e
             try { config.vardiff.initial_difficulty = std::stod(argv[++i]); } catch (...) {}
         } else if (arg.rfind("--initial-diff=", 0) == 0) {
             try { config.vardiff.initial_difficulty = std::stod(arg.substr(15)); } catch (...) {}
+        } else if ((arg == "--hashrate" || arg == "--nominal-hashrate") && i + 1 < argc) {
+            try { config.nominal_hashrate = std::stoull(argv[++i]); } catch (...) {}
+        } else if (arg.rfind("--hashrate=", 0) == 0) {
+            try { config.nominal_hashrate = std::stoull(arg.substr(11)); } catch (...) {}
+        } else if (arg.rfind("--nominal-hashrate=", 0) == 0) {
+            try { config.nominal_hashrate = std::stoull(arg.substr(19)); } catch (...) {}
         } else if ((arg == "--log-level" || arg == "-log-level") && i + 1 < argc) {
             config.log_level = parse_log_level(argv[++i]);
         } else if (arg.rfind("--log-level=", 0) == 0 || arg.rfind("-log-level=", 0) == 0) {

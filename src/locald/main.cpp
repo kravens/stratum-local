@@ -142,6 +142,7 @@ int main(int argc, char* argv[]) {
                       << "  -workers <n>                 Number of SO_REUSEPORT worker reactor threads (default: 1, 0 for auto)\n"
                       << "  -block-reserved-weight <wu>  Coinbase weight reservation in WU (default: 8000, min: 2000)\n"
                       << "  -fee-threshold <sats>        Mempool fee increase in sats to trigger template update (default: 50000, 0 to disable)\n"
+                      << "  -target-interval <sec>       Target share submission cadence for vardiff (default: 10.0s)\n"
                       << "  -min-diff <d>                Minimum allowed difficulty & valid PoW cutoff (default: 1.0)\n"
                       << "  -initial-diff <d>            Initial difficulty for miners without declared nominal hashrate (default: 1.0)\n"
                       << "  -max-hashrate <rate>         Maximum allowed worker hashrate cap (e.g. 5TH, 500GH, default: 0=unlimited)\n"
@@ -194,6 +195,7 @@ int main(int argc, char* argv[]) {
         std::cout << "  Workers                   : " << config.workers << (config.workers == 1 ? " (single reactor)" : " (SO_REUSEPORT multi-reactor)") << std::endl;
         std::cout << "  Coinbase Reserved Weight  : " << config.block_reserved_weight << " WU" << std::endl;
         std::cout << "  Min Difficulty (PoW cutoff): " << stratum_local::format_difficulty(config.min_difficulty) << std::endl;
+        std::cout << "  Target Share Interval     : " << config.target_share_interval_s << "s" << std::endl;
         if (config.initial_difficulty.has_value()) {
             std::cout << "  Initial Difficulty        : " << stratum_local::format_difficulty(*config.initial_difficulty) << std::endl;
         }
@@ -228,6 +230,7 @@ int main(int argc, char* argv[]) {
     auto& timer = ioContext.provider->getTimer();
 
     stratum_local::VardiffConfig vardiff_cfg;
+    vardiff_cfg.target_share_interval_s = config.target_share_interval_s;
     vardiff_cfg.min_difficulty = config.min_difficulty;
     if (config.initial_difficulty.has_value()) {
         vardiff_cfg.initial_difficulty = *config.initial_difficulty;
