@@ -14,13 +14,15 @@
 ##   - Options are specified as key=value (whitespace around '=' is optional)
 ##   - Boolean options can be specified as key=1 / key=0, or bare key / nokey
 ##   - Network-specific options can be grouped under [main], [test], [signet], or [regtest]
-##   - Service-specific options can be grouped under [observer], [sv1-proxy], [failover], [splitter], or [pool]
-##     (or in dedicated per-daemon config files such as stratum-observer.conf)
+##   - Core mining server options can be placed at the root level or under [server]
+##   - Companion service options can be grouped under [observer], [sv1-proxy], [failover], [splitter], or [pool]
+##     Shared defaults across services can be grouped under [common]
 ##
 
 # ==============================================================================
-# stratum-locald Core Mining Daemon Settings
+# [server] - Stratum Local Core Mining Server Settings
 # ==============================================================================
+# (Options here can also be placed at the top-level of the file without a section header)
 
 # Bind to given address to listen for incoming miner connections
 # Use 0.0.0.0 for all interfaces, or 127.0.0.1 for localhost only
@@ -148,7 +150,9 @@ timeout=180
 
 [observer]
 # Stratum Local Observability & Telemetry Gateway (stratum-observer)
-# Upstream stratum-locald daemon address (host[:port], default: 127.0.0.1:3332)
+# Upstream target to monitor (default: 127.0.0.1:3332).
+# Can point to the core server (127.0.0.1:3332 or 'server'), a pool coordinator
+# (e.g. 127.0.0.1:3333 or 'pool'), or an external Stratum Local node.
 upstream=127.0.0.1:3332
 # HTTP / WebSocket server listening IP and port (default: 0.0.0.0:8080)
 listen=0.0.0.0:8080
