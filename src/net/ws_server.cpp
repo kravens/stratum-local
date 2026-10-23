@@ -79,6 +79,7 @@ bool StratumWsServer::isOriginAllowed(kj::StringPtr origin_ptr, const std::vecto
     // 3. User-configured allowed origins
     for (const auto& allowed : allowed_origins) {
         if (allowed.empty()) continue;
+        if (allowed == "*") return true;
 
         std::string allowed_lower = allowed;
         std::transform(allowed_lower.begin(), allowed_lower.end(), allowed_lower.begin(), [](unsigned char c) {

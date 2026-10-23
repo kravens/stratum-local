@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Stratum Local Template</title>
+  <style>
+    body {
+      font-family: monospace;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <h2>Stratum Local Block Template</h2>
+
+  <div>
+    <label>Observer Host: </label>
+    <input id="host" type="text" value="192.168.1.160:8080" size="30">
+    <button onclick="start()">Connect</button>
+    <span id="status"></span>
+  </div>
+  <br>
+
+  <table border="1" cellpadding="6" cellspacing="0">
+    <thead>
+      <tr>
+        <th align="left">Field</th>
+        <th align="left">Value</th>
+      </tr>
+    </thead>
+    <tbody id="tbody">
+      <tr><td colspan="2">No data yet.</td></tr>
+    </tbody>
+  </table>
+
+  <script>
+    let ws = null;
+
+    function initHost() {
+      const input = document.getElementById('host');
+      if (window.location.hostname) {
+        input.value = window.location.hostname + ':8080';
+      }
+    }
+
+    async function start() {
+      const host = document.getElementById('host').value.trim();
+      const status = document.getElementById('status');
+
+      // 1. Initial REST JSON fetch
+      status.textContent = 'Fetching /job.json...';
+      try {
+        const res = await fetch('http://' + host + '/job.json');
+        if (res.ok) {
+          const json = await res.json();
+          render(json);
+          status.textContent = 'Loaded /job.json. Connecting WS...';
+        }
+      } catch (err) {
+        status.textContent = 'Fetch error: ' + err.message + '. Connecting WS...';
+      }
+
+      // 2. Connect WebSocket
+      if (ws) {
+        try { ws.close(); } catch(e) {}
+      }
+      ws = new WebSocket('ws://' + host + '/ws/json');
+
+      ws.onopen = () => {
+        status.textContent = 'WebSocket connected';
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const json = JSON.parse(event.data);
+          render(json);
+          status.textContent = 'WebSocket live (last update: ' + new Date().toLocaleTimeString() + ')';
+        } catch (e) {
+          console.error(e);
+        }
+      };
+
+      ws.onclose = () => {
+        status.textContent = 'WebSocket closed';
+      };
+
+      ws.onerror = () => {
+        status.textContent = 'WebSocket error';
+      };
+    }
+
+    function render(data) {
+      const job = data.miningJob || data;
+      const tbody = document.getElementById('tbody');
+      tbody.innerHTML = '';
+
+      function addRow(k, v) {
+        const tr = document.createElement('tr');
+        const tdK = document.createElement('td');
+        const tdV = document.createElement('td');
+        tdK.textContent = k;
+        tdV.textContent = (typeof v === 'object' && v !== null) ? JSON.stringify(v, null, 2) : String(v);
+        tr.appendChild(tdK);
+        tr.appendChild(tdV);
+        tbody.appendChild(tr);
+      }
+
+      for (const [k, v] of Object.entries(job)) {
+        if (k === '_meta' && typeof v === 'object' && v !== null) {
+          for (const [mk, mv] of Object.entries(v)) {
+            addRow('_meta.' + mk, mv);
+          }
+        } else {
+          addRow(k, v);
+        }
+      }
+    }
+
+    window.onload = () => {
+      initHost();
+      start();
+    };
+  </script>
+</body>
+</html>
