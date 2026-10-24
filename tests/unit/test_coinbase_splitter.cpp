@@ -44,7 +44,6 @@ static void test_split_and_assemble_mode_a() {
     // 2-byte extranonce1 + 2-byte extranonce2 = 4-byte workerNonce
     const uint8_t en1[2] = {0x12, 0x34};
     const uint8_t en2[2] = {0x56, 0x78};
-    uint32_t worker_nonce = 0x12 | (0x34 << 8) | (0x56 << 16) | (0x78 << 24);
 
     // Assembled via SV1 split
     auto sv1_cb = CoinbaseSplitter::assemble_coinbase_from_coinb(
@@ -54,7 +53,8 @@ static void test_split_and_assemble_mode_a() {
     auto local_cb = assemble_legacy_coinbase(
         job.coinbase_version,
         job.script_sig_head,
-        worker_nonce,
+        en1,
+        en2,
         {}, // empty graffiti
         job.script_sig_tail,
         {}, 0, // no miner vouts
@@ -109,12 +109,12 @@ static void test_parse_mode_b() {
     expected_head.insert(expected_head.end(), pool_en1, pool_en1 + 4);
     assert(parsed_job.script_sig_head == expected_head);
 
-    // Now assemble from Stratum Local with worker_nonce matching miner_en2
-    uint32_t worker_nonce = 0x11 | (0x22 << 8) | (0x33 << 16) | (0x44 << 24);
+    // Now assemble from Stratum Local with session_extranonce1 + miner_en2
     auto local_cb = assemble_legacy_coinbase(
         parsed_job.coinbase_version,
         parsed_job.script_sig_head,
-        worker_nonce,
+        {},
+        miner_en2,
         {},
         parsed_job.script_sig_tail,
         {}, 0,

@@ -32,7 +32,7 @@ struct WsClientSession {
     std::string user_identity;
     uint64_t nominal_hash_rate{0};
     std::string user_agent;
-    uint32_t worker_prefix{0};
+    std::vector<uint8_t> session_extranonce1;
     std::optional<SubAllocation> prefix_alloc;
     std::array<uint8_t, 32> target{};
 
@@ -152,7 +152,7 @@ private:
     kj::Own<const kj::HttpHeaderTable> m_header_table;
 
     mutable std::mutex m_mutex;
-    PrefixSlicer m_slicer{0, 8};
+    PrefixSlicer m_slicer;
     std::unordered_map<uint32_t, std::shared_ptr<WsClientSession>> m_sessions;
     std::vector<uint8_t> m_current_job;
     std::string m_current_job_json;

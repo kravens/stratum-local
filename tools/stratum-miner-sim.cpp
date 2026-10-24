@@ -90,8 +90,7 @@ int main(int argc, char* argv[]) {
         std::cout << "[MINER] Sent RegisterRequest for worker: " << identity << std::endl;
     }
 
-    uint32_t worker_prefix = 0;
-    uint8_t nonce_budget = 32;
+    std::vector<uint8_t> session_extranonce1;
 
     // 2. Receive framed RegisterResponse
     {
@@ -116,13 +115,14 @@ int main(int argc, char* argv[]) {
                       << std::hex << expected_magic << " but server returned 0x" << magic << std::dec << std::endl;
             return 1;
         }
-        worker_prefix = resp.getWorkerPrefix();
-        nonce_budget = stratum_local::PrefixSlicer::leb4_budget(worker_prefix);
+        if (resp.hasSessionExtraNonce1()) {
+            auto en1 = resp.getSessionExtraNonce1();
+            session_extranonce1.assign(en1.begin(), en1.end());
+        }
         std::cout << "[MINER] Registered successfully:"
                   << " status=" << static_cast<int>(resp.getStatus())
-                  << " networkMagic=0x" << std::hex << magic
-                  << " workerPrefix=0x" << worker_prefix << std::dec
-                  << " derivedBudget=" << static_cast<int>(nonce_budget) << " bits" << std::endl;
+                  << " networkMagic=0x" << std::hex << magic << std::dec
+                  << " sessionExtraNonce1 len=" << session_extranonce1.size() << std::endl;
     }
 
     // 3. Receive initial framed SetTarget
@@ -147,7 +147,7 @@ int main(int argc, char* argv[]) {
 
     // 4. Receive framed MiningJob
     uint32_t job_id = 0;
-    uint32_t job_prefix = 0;
+    uint8_t extranonce2_len = 4;
     uint32_t version = 0;
     uint32_t ntime = 0;
     uint64_t unallocated_reward = 0;
@@ -169,14 +169,14 @@ int main(int argc, char* argv[]) {
 
         auto job = msg.getMiningJob();
         job_id = job.getJobId();
-        job_prefix = job.getJobPrefix();
+        extranonce2_len = job.getExtraNonce2Len();
         version = job.getVersion();
         ntime = job.getNtime();
         unallocated_reward = job.getUnallocatedSats();
         cb_weight_budget = job.getCoinbaseWeightBudget();
 
         std::cout << "[MINER] Received MiningJob: job_id=" << job_id
-                  << " jobPrefix=0x" << std::hex << job_prefix << std::dec
+                  << " extraNonce2Len=" << static_cast<int>(extranonce2_len)
                   << " height=" << job.getHeight()
                   << " merkle_branches=" << (job.getMerklePath().size() / 32)
                   << " unallocatedSats=" << unallocated_reward << " sats"
@@ -194,11 +194,11 @@ int main(int argc, char* argv[]) {
         submit.setNtime(ntime);
         submit.setVersion(version);
 
-        // Derive workerNonce using LEB4 Combine(jobPrefix, workerPrefix) (BIP Section 2.1 & 4.2)
-        uint32_t local_counter = 0x01;
-        uint32_t effective_prefix = stratum_local::PrefixSlicer::leb4_combine(job_prefix, worker_prefix).value_or(worker_prefix);
-        uint32_t worker_nonce = stratum_local::PrefixSlicer::leb4_make_worker_nonce(effective_prefix, local_counter);
-        submit.setWorkerNonce(worker_nonce);
+        std::vector<uint8_t> extranonce2(extranonce2_len, 0);
+        if (!extranonce2.empty()) {
+            extranonce2[0] = 0x01;
+        }
+        submit.setExtraNonce2(capnp::Data::Reader(extranonce2.data(), extranonce2.size()));
         submit.setGraffiti(kj::arrayPtr(static_cast<const capnp::byte*>(nullptr), 0));
 
         std::vector<uint8_t> miner_vouts;
@@ -217,8 +217,8 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        // Verify coinbase weight budget invariant (BIP Section 1.2): (4 + len(graffiti) + len(minerVouts)) * 4 <= cb_weight_budget
-        size_t additions_wu = (4 + 0 + miner_vouts.size()) * 4;
+        // Verify coinbase weight budget invariant: (len(extranonce2) + len(graffiti) + len(minerVouts)) * 4 <= cb_weight_budget
+        size_t additions_wu = (extranonce2.size() + 0 + miner_vouts.size()) * 4;
         if (additions_wu > cb_weight_budget) {
             std::cerr << "[MINER ERROR] Candidate additions weight " << additions_wu
                       << " WU exceeds coinbaseWeightBudget " << cb_weight_budget << " WU" << std::endl;

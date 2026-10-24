@@ -67,11 +67,12 @@ public:
     //   6. Per-Tip Duplicate Share Detection
     ValidatedShare validateShare(
         const stratum::capnp::SubmitShare::Reader& share,
-        uint32_t worker_prefix,
+        std::span<const uint8_t> session_extranonce1,
         const std::array<uint8_t, 32>& session_target,
         const VardiffSessionState* vardiff_state,
         const std::shared_ptr<VardiffEngine>& vardiff,
         uint64_t max_hashrate_override = 0);
+
 
     void recordAcceptedShare() { m_total_shares_accepted.fetch_add(1, std::memory_order_relaxed); }
     void recordRejectedShare() { m_total_shares_rejected.fetch_add(1, std::memory_order_relaxed); }

@@ -362,7 +362,8 @@ void test_sv1_upstream_bridge_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(77);
         sub.setJobId(received_job_id);
-        sub.setWorkerNonce(0x12345678);
+        uint8_t en2[4] = {0x12, 0x34, 0x56, 0x78};
+        sub.setExtraNonce2(capnp::Data::Reader(en2, 4));
         sub.setNonce(0xdeadbeef);
         sub.setNtime(0x4f4e70e6);
         sub.setVersion(0x20000000);
@@ -483,16 +484,16 @@ void test_sv1_chained_bridge_and_gateway_e2e() {
     stratum_local::Sv1SubscribeResult sub2_res;
     bool ok2_sub = stratum_local::Sv1Protocol::parse_subscribe_response(sub2_msg, sub2_res);
     assert(ok2_sub); (void)ok2_sub;
-    if (stratum_local::to_hex(sub2_res.extranonce1) != "0100" || sub2_res.extranonce2_size != 2) std::abort();
+    if (stratum_local::to_hex(sub2_res.extranonce1) != "0001" || sub2_res.extranonce2_size != 2) std::abort();
 
-    // Miner 2 submits a share with extranonce2="abcd" -> upstream pool must receive "0100abcd"
+    // Miner 2 submits a share with extranonce2="abcd" -> upstream pool must receive "0001abcd"
     writeLine(*miner2, R"({"id": 4, "method": "mining.submit", "params": ["worker2", "00000065", "abcd", "4f4e70e6", "00000002"]})").wait(waitScope);
 
     std::string pool_sub_line = readLine(*pool_stream, pool_buf).wait(waitScope);
     stratum_local::Sv1Message pool_sub_msg;
     bool ok_pool = stratum_local::Sv1Protocol::parse_line(pool_sub_line, pool_sub_msg);
     assert(ok_pool); (void)ok_pool;
-    if (pool_sub_msg.params.size() < 5 || pool_sub_msg.params[2] != "0100abcd") std::abort();
+    if (pool_sub_msg.params.size() < 5 || pool_sub_msg.params[2] != "0001abcd") std::abort();
     std::cout << "  [PASS] Chained SV1->SL->SV1 forwarded composite extranonce2=" << pool_sub_msg.params[2] << " to upstream pool!" << std::endl;
 
     std::string pool_resp = R"({"id": )" + pool_sub_msg.id_str + R"(, "result": true, "error": null})";
@@ -509,10 +510,10 @@ void test_sv1_chained_bridge_and_gateway_e2e() {
 // =============================================================================
 // Test 4: Industrial SV1 Mode A (8B Upstream Pool -> Sv1UpstreamBridge ->
 //         Sv1DownstreamGateway -> Multiple SV1 Miners with extranonce2_size=4
-//         and 4B LE LEB4 effectivePrefix as extranonce1)
+//         and 4B slot prefix as extranonce1)
 // =============================================================================
-void test_sv1_chained_8byte_leb4_mode_a_e2e() {
-    std::cout << "[RUN] test_sv1_chained_8byte_leb4_mode_a_e2e (8B SV1 Pool -> Bridge -> Gateway Mode A -> SV1 Miners)..." << std::endl;
+void test_sv1_chained_8byte_mode_a_e2e() {
+    std::cout << "[RUN] test_sv1_chained_8byte_mode_a_e2e (8B SV1 Pool -> Bridge -> Gateway Mode A -> SV1 Miners)..." << std::endl;
 
     auto io_context = kj::setupAsyncIo();
     auto& waitScope = io_context.waitScope;
@@ -569,16 +570,16 @@ void test_sv1_chained_8byte_leb4_mode_a_e2e() {
     auto miner2 = gw_addr->connect().wait(waitScope);
     std::string buf1, buf2;
 
-    // Gateway received workerPrefix = 0x10000000 from bridge.
-    // Miner 1 gets slot 0 (0x10000000) -> effectivePrefix = Combine(0x10000000, 0x10000000) = 0x11000000 (LE: "00000011")
-    // Miner 2 gets slot 1 (0x20000000) -> effectivePrefix = Combine(0x10000000, 0x20000000) = 0x12000000 (LE: "00000012")
+    // Gateway receives empty sessionExtraNonce1 from bridge.
+    // Miner 1 gets 4-byte slot 0 -> "00000000"
+    // Miner 2 gets 4-byte slot 1 -> "00000001"
     writeLine(*miner1, R"({"id": 1, "method": "mining.subscribe", "params": ["bm1370/1.0"]})").wait(waitScope);
     std::string sub1_line = readLine(*miner1, buf1).wait(waitScope);
     stratum_local::Sv1Message sub1_msg;
     assert(stratum_local::Sv1Protocol::parse_line(sub1_line, sub1_msg));
     stratum_local::Sv1SubscribeResult sub1_res;
     assert(stratum_local::Sv1Protocol::parse_subscribe_response(sub1_msg, sub1_res));
-    assert(stratum_local::to_hex(sub1_res.extranonce1) == "00000011");
+    assert(stratum_local::to_hex(sub1_res.extranonce1) == "00000000");
     assert(sub1_res.extranonce2_size == 4);
 
     writeLine(*miner2, R"({"id": 1, "method": "mining.subscribe", "params": ["bm1370/1.0"]})").wait(waitScope);
@@ -587,19 +588,19 @@ void test_sv1_chained_8byte_leb4_mode_a_e2e() {
     assert(stratum_local::Sv1Protocol::parse_line(sub2_line, sub2_msg));
     stratum_local::Sv1SubscribeResult sub2_res;
     assert(stratum_local::Sv1Protocol::parse_subscribe_response(sub2_msg, sub2_res));
-    assert(stratum_local::to_hex(sub2_res.extranonce1) == "00000012");
+    assert(stratum_local::to_hex(sub2_res.extranonce1) == "00000001");
     assert(sub2_res.extranonce2_size == 4);
 
     // Miner 2 submits a share with 4-byte extranonce2="cafebabe"
-    // Upstream pool must receive 8-byte extranonce2 = "00000012cafebabe"
+    // Upstream pool must receive 8-byte extranonce2 = "00000001cafebabe"
     writeLine(*miner2, R"({"id": 4, "method": "mining.submit", "params": ["worker2", "00000065", "cafebabe", "4f4e70e6", "00000002"]})").wait(waitScope);
 
     std::string pool_sub_line = readLine(*pool_stream, pool_buf).wait(waitScope);
     stratum_local::Sv1Message pool_sub_msg;
     assert(stratum_local::Sv1Protocol::parse_line(pool_sub_line, pool_sub_msg));
     assert(pool_sub_msg.params.size() >= 5);
-    assert(pool_sub_msg.params[2] == "00000012cafebabe");
-    std::cout << "  [PASS] Chained 8B SV1 Mode A forwarded LEB4+graffiti extranonce2=" << pool_sub_msg.params[2] << "!" << std::endl;
+    assert(pool_sub_msg.params[2] == "00000001cafebabe");
+    std::cout << "  [PASS] Chained 8B SV1 Mode A forwarded extranonce2=" << pool_sub_msg.params[2] << "!" << std::endl;
 
     std::string pool_resp = R"({"id": )" + pool_sub_msg.id_str + R"(, "result": true, "error": null})";
     writeLine(*pool_stream, pool_resp).wait(waitScope);
@@ -616,7 +617,7 @@ int main() {
     test_sv1_downstream_gateway_e2e();
     test_sv1_upstream_bridge_e2e();
     test_sv1_chained_bridge_and_gateway_e2e();
-    test_sv1_chained_8byte_leb4_mode_a_e2e();
+    test_sv1_chained_8byte_mode_a_e2e();
     std::cout << "\n>>> ALL SV1 PROXY END-TO-END TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }

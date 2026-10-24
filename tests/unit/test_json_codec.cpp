@@ -93,7 +93,7 @@ void test_submit_share_json_decode() {
             "nonce": 305419896,
             "ntime": 1700000005,
             "version": 536870912,
-            "workerNonce": 123456,
+            "extraNonce2": "01020304",
             "graffiti": "01020304"
         }
     })";
@@ -109,7 +109,9 @@ void test_submit_share_json_decode() {
     assert(share.getNonce() == 305419896);
     assert(share.getNtime() == 1700000005);
     assert(share.getVersion() == 536870912);
-    assert(share.getWorkerNonce() == 123456);
+    auto en2 = share.getExtraNonce2();
+    assert(en2.size() == 4);
+    assert(en2[0] == 0x01 && en2[1] == 0x02 && en2[2] == 0x03 && en2[3] == 0x04);
     auto graf = share.getGraffiti();
     assert(graf.size() == 4);
     assert(graf[0] == 0x01 && graf[1] == 0x02 && graf[2] == 0x03 && graf[3] == 0x04);

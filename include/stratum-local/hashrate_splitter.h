@@ -43,6 +43,7 @@ private:
         bool connected{false};
         uint8_t len_buf[4]{};
 
+        std::vector<uint8_t> session_extranonce1;
         uint32_t worker_prefix{0};
 
         std::vector<uint8_t> current_job;

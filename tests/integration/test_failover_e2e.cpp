@@ -74,6 +74,7 @@ std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats, uint8_
     job.setCoinbaseVersion(2);
     job.setCoinbaseSequence(0xfffffffe);
     job.setCoinbaseLockTime(840000);
+    job.setExtraNonce2Len(4);
 
     auto words = capnp::messageToFlatArray(msg);
     auto bytes = words.asBytes();
@@ -192,9 +193,9 @@ void test_failover_hot_standby_e2e() {
         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
         assert(msg.isMiningJob());
         virt_job_id_1 = msg.getMiningJob().getJobId();
-        assert(msg.getMiningJob().getJobPrefix() == 0x10000000U);
+        assert(msg.getMiningJob().getExtraNonce2Len() == 4);
         std::cout << "  [PASS] Miner received initial job with virtual id=" << virt_job_id_1
-                  << " jobPrefix=0x" << std::hex << msg.getMiningJob().getJobPrefix() << std::dec << std::endl;
+                  << " extraNonce2Len=" << static_cast<int>(msg.getMiningJob().getExtraNonce2Len()) << std::endl;
     }
 
     // Submit share for virtual job 1 (should route to primary upstream)
@@ -204,7 +205,8 @@ void test_failover_hot_standby_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(10);
         sub.setJobId(virt_job_id_1);
-        sub.setWorkerNonce(0x11223344);
+        uint8_t en2[4] = {0x11, 0x22, 0x33, 0x44};
+        sub.setExtraNonce2(capnp::Data::Reader(en2, 4));
         sub.setNonce(0x00000002);
         sub.setNtime(1700000000);
         sub.setVersion(0x20000000);
@@ -245,7 +247,8 @@ void test_failover_hot_standby_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(11);
         sub.setJobId(virt_job_id_2);
-        sub.setWorkerNonce(0x55667788);
+        uint8_t en2[4] = {0x55, 0x66, 0x77, 0x88};
+        sub.setExtraNonce2(capnp::Data::Reader(en2, 4));
         sub.setNonce(0x00000004);
         sub.setNtime(1700000000);
         sub.setVersion(0x20000000);
@@ -284,7 +287,8 @@ void test_failover_hot_standby_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(12);
         sub.setJobId(virt_job_id_3);
-        sub.setWorkerNonce(0x99887766);
+        uint8_t en2[4] = {0x99, 0x88, 0x77, 0x66};
+        sub.setExtraNonce2(capnp::Data::Reader(en2, 4));
         sub.setNonce(0x00000005);
         sub.setNtime(1700000000);
         sub.setVersion(0x20000000);

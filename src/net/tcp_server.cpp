@@ -120,9 +120,9 @@ kj::Promise<void> StratumServer::acceptSession(kj::Own<kj::AsyncIoStream> stream
     session->session_id = static_cast<uint32_t>(client_num);
     if (auto alloc = m_slicer.allocate()) {
         session->prefix_alloc = *alloc;
-        session->worker_prefix = alloc->worker_prefix;
+        session->session_extranonce1 = alloc->session_extranonce1;
     } else {
-        session->worker_prefix = 0;
+        session->session_extranonce1.clear();
     }
 
     std::array<uint8_t, 32> net_target;
@@ -300,6 +300,14 @@ kj::Promise<void> StratumServer::handleRegister(
 
     session->registered = true;
 
+    if (session->nominal_hash_rate == 0) {
+        if (session->prefix_alloc.has_value()) {
+            m_slicer.release(*session->prefix_alloc);
+            session->prefix_alloc.reset();
+            session->session_extranonce1.clear();
+        }
+    }
+
     std::array<uint8_t, 32> net_target;
     std::shared_ptr<VardiffEngine> vardiff;
     {
@@ -337,7 +345,7 @@ kj::Promise<void> StratumServer::handleRegister(
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
     resp.setServerAgent("stratum-locald/0.1.0");
     resp.setNetworkMagic(m_network_magic);
-    resp.setWorkerPrefix(session->worker_prefix);
+    resp.setSessionExtraNonce1(capnp::Data::Reader(session->session_extranonce1.data(), session->session_extranonce1.size()));
     resp.setRejectReason("");
 
     auto resp_words = capnp::messageToFlatArray(msg);
@@ -490,7 +498,7 @@ kj::Promise<void> StratumServer::handleSubmitShare(
         } else {
             auto val = validator->validateShare(
                 share,
-                session->worker_prefix,
+                session->session_extranonce1,
                 session->target,
                 &session->vardiff_state,
                 vardiff,

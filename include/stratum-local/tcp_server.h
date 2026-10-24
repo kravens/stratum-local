@@ -39,7 +39,7 @@ struct ClientSession {
     std::string user_identity;
     uint64_t nominal_hash_rate{0};
     std::string user_agent;
-    uint32_t worker_prefix{0};
+    std::vector<uint8_t> session_extranonce1;
     std::optional<SubAllocation> prefix_alloc;
     std::array<uint8_t, 32> target{};
     VardiffSessionState vardiff_state;
@@ -131,6 +131,9 @@ public:
     static kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, const void* data, size_t size);
     static kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, capnp::MessageBuilder& msg);
 
+    PrefixSlicer& slicer() { return m_slicer; }
+    const PrefixSlicer& slicer() const { return m_slicer; }
+
     static void resetClientIdCounter(uint64_t start_id = 1) { s_next_client_id.store(start_id); }
 
     // Forcibly disconnects all active sessions (e.g. server shutdown or failover testing)
@@ -141,7 +144,7 @@ private:
     inline static std::atomic<uint64_t> s_next_client_id{1};
 
     mutable std::mutex m_mutex;
-    PrefixSlicer m_slicer{0, 8};
+    PrefixSlicer m_slicer;
     std::unordered_map<uint32_t, std::shared_ptr<ClientSession>> m_sessions;
     std::vector<uint8_t> m_current_job;
     std::vector<std::vector<uint8_t>> m_pending_broadcasts;

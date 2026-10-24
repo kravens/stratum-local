@@ -291,7 +291,8 @@ void apply_server_policy(const ServerConfig& config, MiningJobData& job) {
         auto base_cb = assemble_legacy_coinbase(
             job.coinbase_version,
             job.script_sig_head,
-            0,
+            {},
+            {},
             {},
             job.script_sig_tail,
             {},

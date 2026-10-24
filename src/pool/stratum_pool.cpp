@@ -132,7 +132,10 @@ kj::Promise<void> StratumPool::connectUpstream() {
                             SL_LOG_WARN("[POOL] Upstream registration rejected: " << resp.getRejectReason().cStr());
                             return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
                         }
-                        m_upstream_worker_prefix = resp.getWorkerPrefix();
+                        if (resp.hasSessionExtraNonce1()) {
+                            auto en1 = resp.getSessionExtraNonce1();
+                            m_session_extranonce1.assign(en1.begin(), en1.end());
+                        }
                         uint32_t magic = resp.getNetworkMagic();
                         if (m_config.magic != 0 && magic != m_config.magic) {
                             SL_LOG_ERROR("[POOL] Upstream networkMagic mismatch! Expected 0x"
@@ -141,11 +144,11 @@ kj::Promise<void> StratumPool::connectUpstream() {
                         }
                         if (m_downstream_server) {
                             m_downstream_server->setNetworkMagic(magic);
+                            m_downstream_server->slicer().set_base(m_session_extranonce1, m_upstream_extranonce2_len);
                         }
                         SL_LOG_INFO("[POOL] Registered with upstream! networkMagic=0x"
-                                    << std::hex << magic << " workerPrefix=0x"
-                                    << m_upstream_worker_prefix << std::dec
-                                    << " budget=" << static_cast<int>(PrefixSlicer::leb4_budget(m_upstream_worker_prefix)));
+                                    << std::hex << magic << std::dec
+                                    << " sessionExtraNonce1 len=" << m_session_extranonce1.size());
                     }
                     return kj::READY_NOW;
                 });
@@ -283,6 +286,7 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
             std::memcpy(h.data(), mp.begin() + off, 32);
             m_current_job_data.merkle_path.push_back(h);
         }
+        m_current_job_data.extranonce2_len = base_job.getExtraNonce2Len();
         m_has_current_job = true;
     }
 
@@ -293,9 +297,7 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
 
     out_job.setJobId(base_job.getJobId());
     out_job.setVersionRollingMask(base_job.getVersionRollingMask());
-    uint32_t combined_prefix = PrefixSlicer::leb4_combine(
-        base_job.getJobPrefix(), m_upstream_worker_prefix).value_or(base_job.getJobPrefix());
-    out_job.setJobPrefix(combined_prefix);
+    out_job.setExtraNonce2Len(base_job.getExtraNonce2Len());
     out_job.setCoinbaseVersion(base_job.getCoinbaseVersion());
     out_job.setScriptSigHead(base_job.getScriptSigHead());
     out_job.setCoinbaseSequence(base_job.getCoinbaseSequence());
@@ -352,7 +354,7 @@ void StratumPool::onClientRegister(
 
     SL_LOG_INFO("[POOL CLIENT] Registered: ID=" << session->session_id
                 << " identity=" << identity
-                << " workerPrefix=0x" << std::hex << session->worker_prefix << std::dec);
+                << " sessionExtraNonce1 len=" << session->session_extranonce1.size());
 }
 
 std::vector<uint8_t> StratumPool::onClientGetJob(const ClientSession&) {
@@ -410,10 +412,18 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
                 reinterpret_cast<const uint8_t*>(graf_reader.begin()),
                 graf_reader.size());
 
+            std::span<const uint8_t> s_en1 = (session && !session->session_extranonce1.empty())
+                ? std::span<const uint8_t>(session->session_extranonce1)
+                : std::span<const uint8_t>{};
+            std::span<const uint8_t> en2 = share.hasExtraNonce2()
+                ? std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(share.getExtraNonce2().begin()), share.getExtraNonce2().size())
+                : std::span<const uint8_t>{};
+
             auto cb_tx = assemble_legacy_coinbase(
                 job_snapshot.coinbase_version,
                 job_snapshot.script_sig_head,
-                share.getWorkerNonce(),
+                s_en1,
+                en2,
                 graffiti,
                 job_snapshot.script_sig_tail,
                 miner_vouts,
@@ -448,12 +458,24 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
                 combined_miner_vouts.insert(combined_miner_vouts.end(), pool_vouts.begin(), pool_vouts.end());
                 uint16_t combined_vout_count = static_cast<uint16_t>(miner_vout_count + pool_vout_count);
 
+                // Build forwarded extraNonce2: session_extranonce1 suffix + share.extraNonce2
+                std::vector<uint8_t> fwd_en2;
+                if (session && session->session_extranonce1.size() > m_session_extranonce1.size()) {
+                    fwd_en2.insert(fwd_en2.end(),
+                                   session->session_extranonce1.begin() + m_session_extranonce1.size(),
+                                   session->session_extranonce1.end());
+                }
+                if (share.hasExtraNonce2()) {
+                    auto s_en2 = share.getExtraNonce2();
+                    fwd_en2.insert(fwd_en2.end(), s_en2.begin(), s_en2.end());
+                }
+
                 ::capnp::MallocMessageBuilder up_msg;
                 auto root = up_msg.initRoot<stratum::capnp::StratumMessage>();
                 auto up_sub = root.initSubmitShare();
                 up_sub.setShareId(m_next_upstream_share_id.fetch_add(1));
                 up_sub.setJobId(upstream_job_id);
-                up_sub.setWorkerNonce(share.getWorkerNonce());
+                up_sub.setExtraNonce2(capnp::Data::Reader(fwd_en2.data(), fwd_en2.size()));
                 up_sub.setNonce(share.getNonce());
                 up_sub.setNtime(ntime);
                 up_sub.setVersion(ver);

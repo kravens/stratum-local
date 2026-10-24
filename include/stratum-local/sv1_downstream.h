@@ -112,14 +112,13 @@ private:
     // Upstream Stratum Local state
     kj::Own<kj::AsyncIoStream> m_upstream_stream;
     uint8_t m_len_buf[4];
-    uint32_t m_worker_prefix{0};
-    uint32_t m_current_job_prefix{0};
+    std::vector<uint8_t> m_session_extranonce1;
+    uint8_t m_upstream_extranonce2_len{4};
     std::unique_ptr<PrefixSlicer> m_slicer;
 
     // Current cached job
     std::mutex m_job_mutex;
     Sv1NotifyParams m_current_notify;
-    uint32_t m_last_seen_job_prefix{0};
     bool m_has_job{false};
     double m_current_diff{1.0};
 

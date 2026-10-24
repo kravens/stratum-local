@@ -86,8 +86,8 @@ void test_tcp_server_lifecycle() {
         auto reg_resp = reg_msg_read.getRegisterResponse();
         assert(reg_resp.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
         assert(reg_resp.getServerAgent() == "stratum-locald/0.1.0");
-        assert(reg_resp.getWorkerPrefix() == 0x10000000U);
-        assert(stratum_local::PrefixSlicer::leb4_budget(reg_resp.getWorkerPrefix()) == 28);
+        assert(reg_resp.hasSessionExtraNonce1());
+        assert(reg_resp.getSessionExtraNonce1().size() >= 1);
         std::cout << "  [PASS] Received framed RegisterResponse: agent=" << reg_resp.getServerAgent().cStr() << std::endl;
 
         // 3. Client receives initial SetTarget immediately after RegisterResponse
@@ -239,7 +239,7 @@ void test_stratum_server_6_layer_validation() {
     job.job_id = 500;
     job.version = 0x20000000;
     job.version_rolling_mask = 0x1fffe000;
-    job.job_prefix = 0;
+    job.extranonce2_len = 4;
     job.prev_hash.fill(0xAA);
     job.nbits = 0x207fffff;
     job.ntime = 1700000000;
@@ -253,16 +253,17 @@ void test_stratum_server_6_layer_validation() {
     validator->upsertJob(job);
     assert(validator->isEnabled());
 
-    uint32_t worker_prefix = 0x10000000U;
-    uint32_t valid_worker_nonce = worker_prefix | 1U;
+    std::vector<uint8_t> session_en1 = {0x01};
+    job.extranonce2_len = 4;
+    std::vector<uint8_t> valid_extra_nonce2 = {0x11, 0x22, 0x33, 0x44};
 
-    auto make_share = [&](uint32_t job_id, uint32_t worker_nonce, uint32_t version, uint32_t ntime, uint32_t nonce) {
+    auto make_share = [&](uint32_t job_id, std::span<const uint8_t> extra_nonce2, uint32_t version, uint32_t ntime, uint32_t nonce) {
         auto msg = std::make_unique<capnp::MallocMessageBuilder>();
         auto root = msg->initRoot<stratum::capnp::StratumMessage>();
         auto s = root.initSubmitShare();
         s.setShareId(1);
         s.setJobId(job_id);
-        s.setWorkerNonce(worker_nonce);
+        s.setExtraNonce2(capnp::Data::Reader(extra_nonce2.data(), extra_nonce2.size()));
         s.setVersion(version);
         s.setNtime(ntime);
         s.setNonce(nonce);
@@ -271,60 +272,61 @@ void test_stratum_server_6_layer_validation() {
 
     // Layer 1: Stale job
     {
-        auto msg = make_share(999, valid_worker_nonce, job.version, job.ntime, 1);
+        auto msg = make_share(999, valid_extra_nonce2, job.version, job.ntime, 1);
         auto res = validator->validateShare(
             msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
-            worker_prefix, easy_target, nullptr, nullptr);
+            session_en1, easy_target, nullptr, nullptr);
         assert(res.status == stratum::capnp::ShareStatus::STALE);
         assert(res.reason == "stale-job");
     }
 
-    // Layer 2a: Invalid worker prefix
+    // Layer 2a: Invalid extranonce2 length
     {
-        auto msg = make_share(500, 0x20000001U, job.version, job.ntime, 1);
+        std::vector<uint8_t> invalid_en2 = {0x01, 0x02}; // length 2 != 4
+        auto msg = make_share(500, invalid_en2, job.version, job.ntime, 1);
         auto res = validator->validateShare(
             msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
-            worker_prefix, easy_target, nullptr, nullptr);
+            session_en1, easy_target, nullptr, nullptr);
         assert(res.status == stratum::capnp::ShareStatus::REJECTED);
-        assert(res.reason == "invalid-worker-prefix");
+        assert(res.reason == "invalid-extranonce2-length");
     }
 
     // Layer 2b: Invalid BIP 320 version mask
     {
-        auto msg = make_share(500, valid_worker_nonce, job.version ^ 0x00000004U, job.ntime, 1);
+        auto msg = make_share(500, valid_extra_nonce2, job.version ^ 0x00000004U, job.ntime, 1);
         auto res = validator->validateShare(
             msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
-            worker_prefix, easy_target, nullptr, nullptr);
+            session_en1, easy_target, nullptr, nullptr);
         assert(res.status == stratum::capnp::ShareStatus::REJECTED);
         assert(res.reason == "invalid-version-mask");
     }
 
     // Layer 2c: Invalid ntime (time-too-old)
     {
-        auto msg = make_share(500, valid_worker_nonce, job.version, job.ntime - 10, 1);
+        auto msg = make_share(500, valid_extra_nonce2, job.version, job.ntime - 10, 1);
         auto res = validator->validateShare(
             msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
-            worker_prefix, easy_target, nullptr, nullptr);
+            session_en1, easy_target, nullptr, nullptr);
         assert(res.status == stratum::capnp::ShareStatus::REJECTED);
         assert(res.reason == "time-too-old");
     }
 
     // Layers 3-5: Valid share accepted
     {
-        auto msg = make_share(500, valid_worker_nonce, job.version, job.ntime, 0x42424242U);
+        auto msg = make_share(500, valid_extra_nonce2, job.version, job.ntime, 0x42424242U);
         auto res = validator->validateShare(
             msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
-            worker_prefix, easy_target, nullptr, nullptr);
+            session_en1, easy_target, nullptr, nullptr);
         assert(res.status == stratum::capnp::ShareStatus::ACCEPTED);
         assert(res.reason.empty());
     }
 
     // Layer 6: Duplicate share on the same tip rejected with REJECTED
     {
-        auto msg = make_share(500, valid_worker_nonce, job.version, job.ntime, 0x42424242U);
+        auto msg = make_share(500, valid_extra_nonce2, job.version, job.ntime, 0x42424242U);
         auto res = validator->validateShare(
             msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
-            worker_prefix, easy_target, nullptr, nullptr);
+            session_en1, easy_target, nullptr, nullptr);
         assert(res.status == stratum::capnp::ShareStatus::REJECTED);
         assert(res.reason == "duplicate");
     }

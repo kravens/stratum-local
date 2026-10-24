@@ -65,7 +65,7 @@ std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
     // --- 1. Job Control & Dispatch ---
     mjob.setJobId(job.job_id);
     mjob.setVersionRollingMask(0x1fffe000);
-    mjob.setJobPrefix(job.job_prefix);
+    mjob.setExtraNonce2Len(job.extranonce2_len);
 
     // --- 2. Candidate Coinbase Assembly Envelope (Leaf 0) ---
     mjob.setCoinbaseVersion(job.coinbase_version);
@@ -714,7 +714,8 @@ int main(int argc, char* argv[]) {
                             auto ext_cb = stratum_local::assemble_extended_coinbase(
                                 job_opt->coinbase_version,
                                 job_opt->script_sig_head,
-                                0,
+                                {},
+                                {},
                                 {},
                                 job_opt->script_sig_tail,
                                 dummy_miner_vouts,
@@ -728,7 +729,8 @@ int main(int argc, char* argv[]) {
                             auto leg_cb = stratum_local::assemble_legacy_coinbase(
                                 job_opt->coinbase_version,
                                 job_opt->script_sig_head,
-                                0,
+                                {},
+                                {},
                                 {},
                                 job_opt->script_sig_tail,
                                 dummy_miner_vouts,

@@ -166,7 +166,10 @@ kj::Promise<void> HashrateSplitter::connectUpstream(size_t idx) {
                             return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
                         }
                         auto& u = *m_upstreams[idx];
-                        u.worker_prefix = resp.getWorkerPrefix();
+                        if (resp.hasSessionExtraNonce1()) {
+                            auto en1 = resp.getSessionExtraNonce1();
+                            u.session_extranonce1.assign(en1.begin(), en1.end());
+                        }
                         uint32_t magic = resp.getNetworkMagic();
                         if (magic != m_config.magic) {
                             SL_LOG_ERROR("[SPLITTER] Upstream[" << idx << "] networkMagic mismatch! Expected 0x"
@@ -175,9 +178,8 @@ kj::Promise<void> HashrateSplitter::connectUpstream(size_t idx) {
                             return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
                         }
                         SL_LOG_INFO("[SPLITTER] Upstream[" << idx << "] registered! networkMagic=0x"
-                                    << std::hex << magic << " workerPrefix=0x"
-                                    << u.worker_prefix << std::dec
-                                    << " budget=" << static_cast<int>(PrefixSlicer::leb4_budget(u.worker_prefix)));
+                                    << std::hex << magic << " sessionExtraNonce1="
+                                    << to_hex(u.session_extranonce1) << std::dec);
                     }
                     return kj::READY_NOW;
                 });
@@ -238,17 +240,7 @@ void HashrateSplitter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessage
             return;
         }
         auto& u = *m_upstreams[idx];
-        auto in_job = msg.getMiningJob();
-        uint32_t combined_prefix = PrefixSlicer::leb4_combine(
-            in_job.getJobPrefix(), u.worker_prefix).value_or(in_job.getJobPrefix());
-
-        ::capnp::MallocMessageBuilder out_msg;
-        auto out_root = out_msg.initRoot<stratum::capnp::StratumMessage>();
-        out_root.setMiningJob(in_job);
-        out_root.getMiningJob().setJobPrefix(combined_prefix);
-        auto out_words = capnp::messageToFlatArray(out_msg);
-        auto out_bytes = out_words.asBytes();
-        u.current_job.assign(out_bytes.begin(), out_bytes.end());
+        u.current_job.assign(raw_bytes.begin(), raw_bytes.end());
 
         // Broadcast specifically to sessions mapped to this upstream
         m_downstream_server->broadcastToFilter(u.current_job, [this, idx](const ClientSession& s) {
@@ -465,7 +457,9 @@ kj::Promise<StratumTcpServer::ShareResult> HashrateSplitter::handleDownstreamSha
     auto fwd_share = root.initSubmitShare();
     fwd_share.setShareId(u_share_id);
     fwd_share.setJobId(share.getJobId());
-    fwd_share.setWorkerNonce(share.getWorkerNonce());
+    if (share.hasExtraNonce2()) {
+        fwd_share.setExtraNonce2(share.getExtraNonce2());
+    }
     fwd_share.setNonce(share.getNonce());
     fwd_share.setNtime(share.getNtime());
     fwd_share.setVersion(share.getVersion());

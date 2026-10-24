@@ -83,7 +83,7 @@ private:
     kj::AsyncIoStream* m_stream{nullptr};
     kj::Own<kj::AsyncIoStream> m_stream_holder;
     uint8_t m_len_buf[4];
-    uint32_t m_upstream_worker_prefix{0};
+    std::vector<uint8_t> m_session_extranonce1;
 
     kj::Promise<void> connectAndRun() {
         if (!g_running.load()) return kj::READY_NOW;
@@ -147,10 +147,13 @@ private:
                                          << std::hex << m_expected_magic << " but upstream returned 0x" << magic << std::dec);
                             return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
                         }
-                        m_upstream_worker_prefix = resp.getWorkerPrefix();
+                        if (resp.hasSessionExtraNonce1()) {
+                            auto en1 = resp.getSessionExtraNonce1();
+                            m_session_extranonce1.assign(en1.begin(), en1.end());
+                        }
                         m_ws_server.setNetworkMagic(magic);
                         SL_LOG_INFO("[UPSTREAM] Registered successfully! NetworkMagic=0x"
-                                    << std::hex << magic << " workerPrefix=0x" << m_upstream_worker_prefix << std::dec);
+                                    << std::hex << magic << std::dec << " sessionExtraNonce1 len=" << m_session_extranonce1.size());
                         return kj::READY_NOW;
                     });
             })
@@ -191,22 +194,10 @@ private:
                     if (msg.isMiningJob()) {
                         auto job = msg.getMiningJob();
                         g_tip_height.store(job.getHeight());
-                        uint32_t combined_prefix = stratum_local::PrefixSlicer::leb4_combine(
-                            job.getJobPrefix(), m_upstream_worker_prefix).value_or(job.getJobPrefix());
                         SL_LOG_INFO("[UPSTREAM] Received MiningJob: height=" << job.getHeight()
                                     << " id=" << job.getJobId()
-                                    << " jobPrefix=0x" << std::hex << combined_prefix << std::dec
+                                    << " extraNonce2Len=" << static_cast<int>(job.getExtraNonce2Len())
                                     << " reward=" << job.getTotalSats() << " sats");
-
-                        if (combined_prefix != job.getJobPrefix()) {
-                            ::capnp::MallocMessageBuilder out_msg;
-                            auto out_root = out_msg.initRoot<stratum::capnp::StratumMessage>();
-                            out_root.setMiningJob(job);
-                            out_root.getMiningJob().setJobPrefix(combined_prefix);
-                            auto flat = capnp::messageToFlatArray(out_msg);
-                            auto flat_bytes = flat.asBytes();
-                            frame_bytes.assign(flat_bytes.begin(), flat_bytes.end());
-                        }
 
                         m_ws_server.setCurrentJob(frame_bytes);
                         m_ws_server.queueBroadcast(std::move(frame_bytes));

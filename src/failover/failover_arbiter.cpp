@@ -146,7 +146,10 @@ kj::Promise<void> FailoverArbiter::connectUpstream(size_t idx) {
                             return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
                         }
                         auto& u = *m_upstreams[idx];
-                        u.worker_prefix = resp.getWorkerPrefix();
+                        if (resp.hasSessionExtraNonce1()) {
+                            auto en1 = resp.getSessionExtraNonce1();
+                            u.session_extranonce1.assign(en1.begin(), en1.end());
+                        }
                         uint32_t magic = resp.getNetworkMagic();
                         if (magic != m_config.magic) {
                             SL_LOG_ERROR("[FAILOVER] Upstream[" << idx << "] networkMagic mismatch! Expected 0x"
@@ -155,7 +158,7 @@ kj::Promise<void> FailoverArbiter::connectUpstream(size_t idx) {
                             return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
                         }
                         SL_LOG_INFO("[FAILOVER] Upstream[" << idx << "] registered! networkMagic=0x"
-                                    << std::hex << magic << " workerPrefix=0x" << u.worker_prefix << std::dec);
+                                    << std::hex << magic << " sessionExtraNonce1=" << to_hex(u.session_extranonce1) << std::dec);
                     }
                     return kj::READY_NOW;
                 });
@@ -277,9 +280,7 @@ void FailoverArbiter::broadcastJob(size_t idx, const UpstreamState::CachedJob& j
 
     out_job.setJobId(virt_id);
     out_job.setVersionRollingMask(job.version_rolling_mask);
-    uint32_t combined_prefix = PrefixSlicer::leb4_combine(
-        job.job_prefix, m_upstreams[idx]->worker_prefix).value_or(job.job_prefix);
-    out_job.setJobPrefix(combined_prefix);
+    out_job.setExtraNonce2Len(job.extranonce2_len);
     out_job.setCoinbaseVersion(job.coinbase_version);
     out_job.setScriptSigHead(capnp::Data::Reader(job.script_sig_head.data(), job.script_sig_head.size()));
     out_job.setCoinbaseSequence(job.coinbase_sequence);
@@ -320,7 +321,7 @@ void FailoverArbiter::evaluateSwitchOnJob(
     u.has_job = true;
     u.cached_job.job_id = job.getJobId();
     u.cached_job.version_rolling_mask = job.getVersionRollingMask();
-    u.cached_job.job_prefix = job.getJobPrefix();
+    u.cached_job.extranonce2_len = job.getExtraNonce2Len();
     u.cached_job.coinbase_version = job.getCoinbaseVersion();
     auto ssh = job.getScriptSigHead();
     u.cached_job.script_sig_head.assign(ssh.begin(), ssh.end());
@@ -503,7 +504,9 @@ kj::Promise<StratumTcpServer::ShareResult> FailoverArbiter::handleDownstreamShar
     auto fwd_share = root.initSubmitShare();
     fwd_share.setShareId(u_share_id);
     fwd_share.setJobId(map.real_job_id);
-    fwd_share.setWorkerNonce(share.getWorkerNonce());
+    if (share.hasExtraNonce2()) {
+        fwd_share.setExtraNonce2(share.getExtraNonce2());
+    }
     fwd_share.setNonce(share.getNonce());
     fwd_share.setNtime(share.getNtime());
     fwd_share.setVersion(share.getVersion());

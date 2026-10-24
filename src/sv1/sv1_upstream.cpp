@@ -229,7 +229,7 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             auto root = builder.initRoot<stratum::capnp::StratumMessage>();
             auto mj = root.initMiningJob();
             mj.setJobId(job.job_id);
-            mj.setJobPrefix(0);
+            mj.setExtraNonce2Len(m_extranonce2_size);
             mj.setCoinbaseVersion(job.coinbase_version);
             mj.setCoinbaseSequence(job.coinbase_sequence);
             mj.setCoinbaseLockTime(job.coinbase_lock_time);
@@ -270,24 +270,15 @@ kj::Promise<StratumTcpServer::ShareResult> Sv1UpstreamBridge::handleDownstreamSh
     const stratum::capnp::SubmitShare::Reader& share,
     std::shared_ptr<ClientSession> session) {
 
-    uint32_t worker_nonce = share.getWorkerNonce();
     std::vector<uint8_t> en2_vec;
-    en2_vec.reserve(m_extranonce2_size);
-    en2_vec.push_back(static_cast<uint8_t>(worker_nonce & 0xff));
-    en2_vec.push_back(static_cast<uint8_t>((worker_nonce >> 8) & 0xff));
-    en2_vec.push_back(static_cast<uint8_t>((worker_nonce >> 16) & 0xff));
-    en2_vec.push_back(static_cast<uint8_t>((worker_nonce >> 24) & 0xff));
-
-    if (m_extranonce2_size <= 4) {
+    if (share.hasExtraNonce2()) {
+        auto en2_data = share.getExtraNonce2();
+        en2_vec.assign(en2_data.begin(), en2_data.end());
+    }
+    if (en2_vec.size() < m_extranonce2_size) {
+        en2_vec.resize(m_extranonce2_size, 0x00);
+    } else if (en2_vec.size() > m_extranonce2_size) {
         en2_vec.resize(m_extranonce2_size);
-    } else {
-        auto graf = share.getGraffiti();
-        size_t extra_needed = m_extranonce2_size - 4;
-        size_t copy_len = std::min<size_t>(graf.size(), extra_needed);
-        en2_vec.insert(en2_vec.end(), graf.begin(), graf.begin() + copy_len);
-        if (en2_vec.size() < m_extranonce2_size) {
-            en2_vec.resize(m_extranonce2_size, 0x00);
-        }
     }
 
     std::string en2_hex = to_hex(en2_vec);

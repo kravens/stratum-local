@@ -93,7 +93,7 @@ void StratumValidator::logShareReject(
 
 ValidatedShare StratumValidator::validateShare(
     const stratum::capnp::SubmitShare::Reader& share,
-    uint32_t worker_prefix,
+    std::span<const uint8_t> session_extranonce1,
     const std::array<uint8_t, 32>& session_target,
     const VardiffSessionState* vardiff_state,
     const std::shared_ptr<VardiffEngine>& vardiff,
@@ -122,12 +122,12 @@ ValidatedShare StratumValidator::validateShare(
     }
     const auto& job = out.job;
 
-    // 2. Worker Nonce, LEB4 Prefix, Graffiti, BIP 320 Version Mask & nTime Bounds
-    uint32_t worker_nonce = share.getWorkerNonce();
-    auto effective_prefix_opt = PrefixSlicer::leb4_combine(job.job_prefix, worker_prefix);
-    if (!effective_prefix_opt || !PrefixSlicer::is_valid_worker_nonce(worker_nonce, *effective_prefix_opt)) {
-        return reject(stratum::capnp::ShareStatus::REJECTED, "invalid-worker-prefix",
-                      "workerNonce=" + std::to_string(worker_nonce) + " prefix=" + std::to_string(worker_prefix));
+    // 2. ExtraNonce2, Graffiti, BIP 320 Version Mask & nTime Bounds
+    auto en2_capnp = share.getExtraNonce2();
+    std::span<const uint8_t> en2(reinterpret_cast<const uint8_t*>(en2_capnp.begin()), en2_capnp.size());
+    if (job.extranonce2_len > 0 && en2.size() != job.extranonce2_len) {
+        return reject(stratum::capnp::ShareStatus::REJECTED, "invalid-extranonce2-length",
+                      "len=" + std::to_string(en2.size()) + " expected=" + std::to_string(job.extranonce2_len));
     }
 
     auto graffiti_capnp = share.getGraffiti();
@@ -137,7 +137,7 @@ ValidatedShare StratumValidator::validateShare(
                       "len=" + std::to_string(graffiti.size()) + " budget=" + std::to_string(job.graffiti_budget));
     }
 
-    size_t script_sig_len = job.script_sig_head.size() + 4 + graffiti.size() + job.script_sig_tail.size();
+    size_t script_sig_len = job.script_sig_head.size() + session_extranonce1.size() + en2.size() + graffiti.size() + job.script_sig_tail.size();
     if (script_sig_len > 100) {
         return reject(stratum::capnp::ShareStatus::REJECTED, "scriptsig-too-long",
                       "len=" + std::to_string(script_sig_len) + " max=100");
@@ -216,7 +216,8 @@ ValidatedShare StratumValidator::validateShare(
     auto legacy_cb = assemble_legacy_coinbase(
         job.coinbase_version,
         job.script_sig_head,
-        worker_nonce,
+        session_extranonce1,
+        en2,
         graffiti,
         job.script_sig_tail,
         miner_vouts,
@@ -227,7 +228,7 @@ ValidatedShare StratumValidator::validateShare(
         job.coinbase_lock_time
     );
 
-    size_t miner_additions_bytes = 4 + graffiti.size() + miner_vouts.size();
+    size_t miner_additions_bytes = session_extranonce1.size() + en2.size() + graffiti.size() + miner_vouts.size();
     size_t miner_additions_wu = miner_additions_bytes * 4;
     uint32_t effective_budget = job.coinbase_weight_budget;
     if (miner_additions_wu > effective_budget) {
@@ -305,7 +306,8 @@ ValidatedShare StratumValidator::validateShare(
     out.extended_cb = assemble_extended_coinbase(
         job.coinbase_version,
         job.script_sig_head,
-        worker_nonce,
+        session_extranonce1,
+        en2,
         graffiti,
         job.script_sig_tail,
         miner_vouts,
@@ -321,5 +323,6 @@ ValidatedShare StratumValidator::validateShare(
     out.reason = "";
     return out;
 }
+
 
 } // namespace stratum_local

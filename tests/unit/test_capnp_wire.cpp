@@ -16,7 +16,7 @@ void test_mining_job_wire_size_and_mtu() {
 
     job.setJobId(1042);
     job.setVersionRollingMask(0x1fffe000); // BIP 320 standard
-    job.setJobPrefix(0x38100000);          // LEB4 upstream path prefix
+    job.setExtraNonce2Len(4);              // Extranonce2 budget length
     job.setVersion(0x20000000);
     job.setCoinbaseVersion(2);
     job.setCoinbaseSequence(0xFFFFFFFF);
@@ -72,7 +72,7 @@ void test_mining_job_wire_size_and_mtu() {
     assert(read_root.isMiningJob());
     auto read_job = read_root.getMiningJob();
     assert(read_job.getJobId() == 1042);
-    assert(read_job.getJobPrefix() == 0x38100000);
+    assert(read_job.getExtraNonce2Len() == 4);
     assert(read_job.getCoinbaseSequence() == 0xFFFFFFFF);
     assert(read_job.getCoinbaseLockTime() == 0);
     assert(read_job.getNtime() == 1700000000);
@@ -121,7 +121,8 @@ void test_register_and_share_cycle() {
         resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
         resp.setServerAgent("stratum-locald/0.1.0");
         resp.setNetworkMagic(0xD9B4BEF9);
-        resp.setWorkerPrefix(0x10000000);
+        uint8_t en1[2] = {0x12, 0x34};
+        resp.setSessionExtraNonce1(::capnp::Data::Reader(en1, 2));
         resp.setRejectReason("");
 
         auto words = capnp::messageToFlatArray(msg);
@@ -131,7 +132,7 @@ void test_register_and_share_cycle() {
         auto r = read_root.getRegisterResponse();
         assert(r.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
         assert(r.getServerAgent() == "stratum-locald/0.1.0");
-        assert(r.getWorkerPrefix() == 0x10000000);
+        assert(r.getSessionExtraNonce1().size() == 2);
         assert(r.getNetworkMagic() == 0xD9B4BEF9);
     }
 
@@ -146,7 +147,8 @@ void test_register_and_share_cycle() {
         share.setNtime(1700000010);
         share.setVersion(0x20000000);
         share.setMinerVoutCount(0);
-        share.setWorkerNonce(0x01);
+        uint8_t en2[4] = {0x01, 0x00, 0x00, 0x00};
+        share.setExtraNonce2(::capnp::Data::Reader(en2, 4));
 
         uint8_t tail[4] = {0x01, 0x02, 0x03, 0x04};
         share.setGraffiti(::capnp::Data::Reader(tail, 4));
@@ -159,7 +161,7 @@ void test_register_and_share_cycle() {
         assert(s.getShareId() == 7);
         assert(s.getNonce() == 0x12345678);
         assert(s.getMinerVoutCount() == 0);
-        assert(s.getWorkerNonce() == 0x01);
+        assert(s.getExtraNonce2().size() == 4);
         assert(s.getGraffiti().size() == 4);
     }
 

@@ -26,24 +26,24 @@ struct StratumMessage {
 # ==============================================================================
 
 struct RegisterRequest {
-    userIdentity      @0 :Text;     # Application-defined worker or account identifier (e.g. "axe01")
-    userAgent         @1 :Text;     # Client firmware/hardware model identifier (BIP 14 format recommended,
-                                    # e.g. "ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)")
-    nominalHashRate   @2 :UInt64;   # Declared physical device hashrate in Hashes/sec (0 for proxies/concentrators)
+    userIdentity       @0 :Text;     # Application-defined worker or account identifier (e.g. "axe01")
+    userAgent          @1 :Text;     # Client firmware/hardware model identifier (BIP 14 format recommended,
+                                     # e.g. "ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)")
+    nominalHashRate    @2 :UInt64;   # Declared physical device hashrate in Hashes/sec (0 for proxies/concentrators)
 }
 
 struct RegisterResponse {
-    status            @0 :RegisterStatus;
-    serverAgent       @1 :Text;     # Server software/version banner (BIP 14 format recommended, e.g. "stratum-locald/0.1.0")
-    networkMagic      @2 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
-    workerPrefix      @3 :UInt32;   # Self-describing 1-based Nibble-LEB4 session prefix in 32-bit workerNonce (LE)
-    rejectReason      @4 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
+    status             @0 :RegisterStatus;
+    serverAgent        @1 :Text;     # Server software/version banner (BIP 14 format recommended, e.g. "stratum-locald/0.1.0")
+    networkMagic       @2 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
+    sessionExtraNonce1 @3 :Data;     # Unique session-level extranonce prefix (e.g. 1 to 4 bytes in consensus order)
+    rejectReason       @4 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
 }
 
 enum RegisterStatus {
-    accepted          @0;           # Handshake accepted; session active
-    unauthorized      @1;           # Authentication failed (miner should NOT retry with same credentials)
-    rejected          @2;           # Generic or policy rejection (miner inspects rejectReason)
+    accepted           @0;           # Handshake accepted; session active
+    unauthorized       @1;           # Authentication failed (miner should NOT retry with same credentials)
+    rejected           @2;           # Generic or policy rejection (miner inspects rejectReason)
 }
 
 # ==============================================================================
@@ -54,11 +54,11 @@ struct MiningJob {
     # --- 1. Job Control & Dispatch ---
     jobId                 @0 :UInt32;      # Monotonic job sequence ID
     versionRollingMask    @1 :UInt32;      # Allowed rollable version bits (BIP 320 Overt AsicBoost + voting)
-    jobPrefix             @2 :UInt32;      # Self-describing 1-based Nibble-LEB4 upstream path prefix (0 = root)
+    extraNonce2Len        @2 :UInt8;       # Rolling byte length available for SubmitShare.extraNonce2
 
     # --- 2. Candidate Coinbase Assembly Envelope (Leaf 0) ---
     coinbaseVersion       @3 :UInt32;      # Coinbase transaction nVersion in consensus wire order (LE; e.g. 2)
-    scriptSigHead         @4 :Data;        # Mandatory BIP 34 block height push + optional server/fleet graffiti
+    scriptSigHead         @4 :Data;        # Mandatory BIP 34 block height push + pool/route extranonce prefixes
     coinbaseSequence      @5 :UInt32;      # Coinbase input nSequence in consensus wire order (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
     templateVoutCount     @6 :UInt16;      # Number of serialized TxOuts in templateVouts
     templateVouts         @7 :Data;        # Mandatory consensus outputs serialized verbatim as contiguous TxOuts
@@ -98,12 +98,12 @@ struct SubmitShare {
     jobId             @1 :UInt32;      # References MiningJob.jobId this solve was built upon
     
     # --- Solved Block Header Fields ---
-    nonce             @2 :UInt32;      # Winning 32-bit nonce discovered by ASIC (LE)
+    nonce             @2 :UInt32;      # Winning 32-bit nonce discovered by ASIC (0..0xFFFFFFFF)
     ntime             @3 :UInt32;      # Block timestamp in Unix epoch seconds (>= job.ntime, LE)
     version           @4 :UInt32;      # Full 32-bit candidate header version (LE) conforming to versionRollingMask
 
     # --- Miner's Coinbase Solution ---
-    workerNonce       @5 :UInt32;      # Fixed 4-byte LE worker rolling slot (workerPrefix | (counter & mask))
+    extraNonce2       @5 :Data;        # Miner's rolling extranonce bytes (length == job.extraNonce2Len)
     graffiti          @6 :Data;        # Miner's optional vanity text (empty if graffitiBudget == 0)
     minerVoutCount    @7 :UInt16;      # Number of serialized TxOuts in minerVouts (0 if minerVouts is empty)
     minerVouts        @8 :Data;        # Serialized Bitcoin TxOuts paying the miner

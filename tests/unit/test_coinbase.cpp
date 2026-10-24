@@ -85,9 +85,11 @@ void test_coinbase_assembly() {
 
     std::vector<uint8_t> witness_reserved(32, 0x00);
 
+    const uint8_t en[4] = {0x78, 0x56, 0x34, 0x12};
+
     // Legacy coinbase
     auto legacy_cb = assemble_legacy_coinbase(
-        2, script_sig_head, 0x12345678, script_sig_body, script_sig_tail, miner_vouts, miner_vout_count, template_vouts, template_vout_count
+        2, script_sig_head, {}, en, script_sig_body, script_sig_tail, miner_vouts, miner_vout_count, template_vouts, template_vout_count
     );
     assert(legacy_cb.size() > 60);
     // Version = 2
@@ -95,7 +97,7 @@ void test_coinbase_assembly() {
 
     // Extended coinbase
     auto extended_cb = assemble_extended_coinbase(
-        2, script_sig_head, 0x12345678, script_sig_body, script_sig_tail, miner_vouts, miner_vout_count, template_vouts, template_vout_count, witness_reserved
+        2, script_sig_head, {}, en, script_sig_body, script_sig_tail, miner_vouts, miner_vout_count, template_vouts, template_vout_count, witness_reserved
     );
     assert(extended_cb.size() > legacy_cb.size());
     // Marker 0x00 and Flag 0x01 at index 4 and 5
@@ -112,7 +114,7 @@ void test_coinbase_assembly() {
     assert(root != cb_txid);
 
     // Validation key calculation
-    auto val_key = compute_validation_key(1, 0x12345678, miner_vouts);
+    auto val_key = compute_validation_key(1, en, miner_vouts);
     for (auto b : val_key) assert(b != 0 || true); // non-empty
 
     std::cout << "  [PASS] Legacy and Extended coinbase assembled and verified." << std::endl;
@@ -238,7 +240,7 @@ void test_bip_canonical_vectors() {
     // --- Inputs from Test Vector 2 (RegisterResponse) & Test Vector 3 (MiningJob) ---
     uint32_t coinbase_version = 2;
     std::vector<uint8_t> script_sig_head = from_hex("0320a107"); // BIP 34 height 840000 push
-    uint32_t worker_nonce = 0x04030201;                          // 01 02 03 04 LE
+    std::vector<uint8_t> extranonce = {0x01, 0x02, 0x03, 0x04};  // 01 02 03 04 LE
     std::vector<uint8_t> script_sig_tail;                        // empty
     uint32_t coinbase_sequence = 0xFFFFFFFF;
     uint32_t coinbase_lock_time = 0;
@@ -272,7 +274,7 @@ void test_bip_canonical_vectors() {
         uint32_t nonce = 0x12345678;
 
         auto legacy_cb = assemble_legacy_coinbase(
-            coinbase_version, script_sig_head, worker_nonce, graffiti, script_sig_tail,
+            coinbase_version, script_sig_head, {}, extranonce, graffiti, script_sig_tail,
             miner_vouts, miner_vout_count, template_vouts, template_vout_count,
             coinbase_sequence, coinbase_lock_time
         );
@@ -320,7 +322,7 @@ void test_bip_canonical_vectors() {
         uint32_t nonce = 0x12345679;
 
         auto legacy_cb = assemble_legacy_coinbase(
-            coinbase_version, script_sig_head, worker_nonce, graffiti, script_sig_tail,
+            coinbase_version, script_sig_head, {}, extranonce, graffiti, script_sig_tail,
             miner_vouts, miner_vout_count, template_vouts, template_vout_count,
             coinbase_sequence, coinbase_lock_time
         );
