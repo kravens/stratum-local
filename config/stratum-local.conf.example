@@ -14,7 +14,7 @@
 ##   - Options are specified as key=value (whitespace around '=' is optional)
 ##   - Boolean options can be specified as 1/0, true/false, y/n, yes/no, on/off, or bare key / nokey
 ##   - Component options are grouped under their respective section header:
-##     [server], [observer], [sv1-proxy], [failover], [splitter], or [pool]
+##     [server], [observer], [sv1-gateway], [sv1-bridge], [failover], [splitter], or [pool]
 ##   - Shared defaults across services can be grouped under [common]
 ##   - Options placed at the top-level (before any section header) apply to [server]
 ##
@@ -43,6 +43,11 @@ bind=0.0.0.0
 
 # Stratum Local Direct Framed TCP listener port for miners (stratum+tcp://)
 port=3332
+
+# Local UNIX domain socket listener path (stratum-local+unix://, BIP Appendix A.3)
+# Allows local companion services and test harnesses to connect with zero TCP loopback overhead.
+# Default: /run/stratum-local/stratum.sock (set to none or empty to disable)
+listensocket=/run/stratum-local/stratum.sock
 
 # Path to Bitcoin Core multiprocess UNIX domain IPC socket (bitcoin-node -ipcbind)
 ipcsocket=/run/bitcoind/mining.sock
@@ -98,8 +103,8 @@ workers=0
 
 # ==============================================================================
 # Common Shared Settings across Companion Services
-# Options placed under [common] apply to all companion services (stratum-sv1-proxy,
-# stratum-failover, stratum-splitter, stratum-pool) unless explicitly overridden
+# Options placed under [common] apply to all companion services (stratum-sv1-gateway,
+# stratum-sv1-bridge, stratum-failover, stratum-splitter, stratum-pool) unless explicitly overridden
 # in their specific service section.
 # ==============================================================================
 
@@ -137,10 +142,11 @@ timeout=180
 
 [observer]
 # Stratum Local Observability & Telemetry Gateway (stratum-observer)
-# Upstream target to monitor (default: 127.0.0.1:3332).
-# Can point to the core server (127.0.0.1:3332 or 'server'), a pool coordinator
-# (e.g. 127.0.0.1:3333 or 'pool'), or an external Stratum Local node.
+# Upstream target to monitor (default: 127.0.0.1:3332 or unix:///run/stratum-local/stratum.sock).
+# Can point to the core server (127.0.0.1:3332 or unix:///run/stratum-local/stratum.sock),
+# a pool coordinator (e.g. 127.0.0.1:3333 or 'pool'), or an external Stratum Local node.
 upstream=127.0.0.1:3332
+# upstream=unix:///run/stratum-local/stratum.sock
 # HTTP / WebSocket server listening IP and port (default: 0.0.0.0:8080)
 listen=0.0.0.0:8080
 # Permit mining share submissions from downstream WebSocket clients (true/false, 1/0, y/n; default: false)
@@ -149,30 +155,41 @@ acceptshares=0
 # allowedorigins=umbrel.lan,start9.local,mynode.local
 loglevel=info
 
-[sv1-proxy]
-# Stratum V1 Translation Bridge (stratum-sv1-proxy)
-# Operational mode:
-#   "downstream" (legacy SV1 miners -> bridge -> Stratum Local daemon)
-#   "upstream"   (Stratum Local native miners -> bridge -> legacy SV1 pool)
-#   "auto"       (default: auto-detected based on endpoints)
-mode=downstream
+[sv1-gateway]
+# Stratum V1 Downstream ASIC Gateway (stratum-sv1-gateway)
+# Translates stock SV1 ASIC miners into high-efficiency Stratum Local binary streams.
+# Upstream target (stratum-locald TCP or UNIX domain socket, e.g. unix:///run/stratum-local/stratum.sock)
 upstream=127.0.0.1:3332
+# upstream=unix:///run/stratum-local/stratum.sock
+# Downstream listening address/port or UNIX domain socket for SV1 ASICs
 listen=0.0.0.0:3333
-# Upstream pool username / worker name (required for Mode B / upstream mode)
-# user=miner01.worker1
-# pass=x
+# listen=unix:///run/stratum-local/sv1.sock
 # Extranonce2 byte size allocated to SV1 miners: 2 or 4 (default: 2)
 extranonce2size=4
 initial_diff=1.0
 loglevel=info
 
+[sv1-bridge]
+# Stratum V1 Upstream Pool Bridge (stratum-sv1-bridge)
+# Bridges local Stratum Local miners to legacy external Stratum V1 pools.
+# Upstream legacy SV1 pool host:port or stratum+tcp:// endpoint
+pool=stratum+tcp://pool.example.com:3333
+# Downstream listening address/port or UNIX domain socket for Stratum Local miners
+listen=0.0.0.0:3332
+# listen=unix:///run/stratum-local/stratum.sock
+# Upstream pool worker username and password
+user=miner01.worker1
+pass=x
+loglevel=info
+
 [failover]
 # Stratum Local Multi-Node Failover Arbiter (stratum-failover)
-# Local listener endpoint for downstream miners/proxies
+# Local listener endpoint for downstream miners/proxies (TCP or unix:///...)
 listen=tcp://0.0.0.0:3332
 # Upstream Stratum Local endpoints in priority order (first = primary, rest = backups)
-# Can be specified multiple times. At least one upstream is required.
+# Can be specified multiple times. Supports TCP (tcp://...) and UNIX sockets (unix:///...).
 upstream=tcp://127.0.0.1:3332
+# upstream=unix:///run/stratum-local/stratum.sock
 # upstream=tcp://backup-node.local:3332
 # Arbitration policy: hot, cold, race-to-tip, highest-reward (default: hot)
 policy=hot
@@ -180,22 +197,23 @@ loglevel=info
 
 [splitter]
 # Stratum Local Hashrate Splitter & Multiplexer (stratum-splitter)
-# Local listener endpoint for downstream miners/proxies
+# Local listener endpoint for downstream miners/proxies (TCP or unix:///...)
 listen=tcp://0.0.0.0:3332
 # Upstream routing targets (can be specified multiple times)
 # Route syntax: weight:<pct>=<endpoint> or tag:<id>=<endpoint>
 route=weight:70=tcp://node-a.local:3332
 route=weight:30=tcp://node-b.local:3332
-# route=tag:solo=tcp://127.0.0.1:3332
+# route=tag:solo=unix:///run/stratum-local/stratum.sock
 # route=tag:ocean=unix:///run/bitcoin/ocean.sock
 loglevel=info
 
 [pool]
 # Stratum PPLNS Micro-Pool Coordinator (stratum-pool)
-# Local listener endpoint for downstream miners
+# Local listener endpoint for downstream miners (TCP or unix:///...)
 listen=tcp://0.0.0.0:3333
-# Upstream Bitcoin node / Stratum Local template provider
+# Upstream Bitcoin node / Stratum Local template provider (TCP or unix:///...)
 upstream=tcp://127.0.0.1:3332
+# upstream=unix:///run/stratum-local/stratum.sock
 # Pool fee percentage deducted from available unallocated block reward sats (default: 0.0)
 fee=0.0
 # Bitcoin address for pool fee rewards (e.g. bc1q... or bcrt1q...)

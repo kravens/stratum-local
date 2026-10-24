@@ -436,6 +436,8 @@ bool handle_server_param(
         }
     } else if (key == "ipcsocket") {
         config.socket_path = val;
+    } else if (key == "listensocket" || key == "socket") {
+        config.listen_socket = (val == "none" || val == "off" || val == "0" || val == "disabled") ? "" : val;
     } else if (key == "payout") {
         PayoutRule rule;
         if (!parse_payout_rule(val, rule, err_msg)) {
@@ -651,35 +653,66 @@ bool handle_pool_param(
     return true;
 }
 
-bool handle_sv1_proxy_param(
-    Sv1ProxyConfig& config,
+bool handle_sv1_gateway_param(
+    Sv1GatewayConfig& config,
     const ConfigEntry& entry,
     bool is_dedicated,
     std::string& err_msg) {
 
     (void)err_msg;
-    if (!section_matches(entry.section, {"sv1proxy"}, is_dedicated)) return true;
+    if (!section_matches(entry.section, {"sv1gateway", "sv1-gateway", "gateway"}, is_dedicated)) return true;
 
     if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry)) {
-        config.initial_diff = config.vardiff.initial_difficulty;
+        config.initial_difficulty = config.vardiff.initial_difficulty;
         return true;
     }
 
     const auto& key = entry.key;
     const auto& val = entry.val;
 
-    if (key == "mode" || key == "m") {
-        config.mode = val;
-    } else if (key == "upstream" || key == "u") {
+    if (key == "upstream" || key == "u") {
         config.upstream = val;
+        config.upstream_endpoint = Endpoint::parse(val, 3332, "127.0.0.1");
     } else if (key == "listen" || key == "l") {
         config.listen = val;
+        config.listen_endpoint = Endpoint::parse(val, 3333, "0.0.0.0");
+    } else if (key == "extranonce2size" || key == "extranonce2-size") {
+        config.extranonce2_size = static_cast<uint8_t>(std::stoi(val));
+    }
+    return true;
+}
+
+bool handle_sv1_bridge_param(
+    Sv1BridgeConfig& config,
+    const ConfigEntry& entry,
+    bool is_dedicated,
+    std::string& err_msg) {
+
+    (void)err_msg;
+    if (!section_matches(entry.section, {"sv1bridge", "sv1-bridge", "bridge"}, is_dedicated)) return true;
+
+    uint32_t dummy_inactivity = 0;
+    uint64_t dummy_hashrate = 0;
+    std::string dummy_agent;
+    uint32_t dummy_magic = 0;
+    VardiffConfig dummy_vardiff;
+    if (handle_common_param(dummy_vardiff, dummy_inactivity, dummy_hashrate, dummy_agent, dummy_magic, config.log_level, entry)) {
+        return true;
+    }
+
+    const auto& key = entry.key;
+    const auto& val = entry.val;
+
+    if (key == "pool" || key == "upstream" || key == "u") {
+        config.pool = val;
+        config.pool_endpoint = Endpoint::parse(val, 3333, "127.0.0.1");
+    } else if (key == "listen" || key == "l") {
+        config.listen = val;
+        config.listen_endpoint = Endpoint::parse(val, 3332, "0.0.0.0");
     } else if (key == "user") {
         config.user = val;
     } else if (key == "pass") {
         config.pass = val;
-    } else if (key == "extranonce2size") {
-        config.extranonce2_size = static_cast<uint8_t>(std::stoi(val));
     }
     return true;
 }
@@ -699,13 +732,9 @@ bool handle_observer_param(
     if (key == "magic") {
         parse_magic(val, config.magic);
     } else if (key == "upstream" || key == "u") {
-        size_t c = val.rfind(':');
-        if (c != std::string::npos) {
-            config.upstream_host = val.substr(0, c);
-            config.upstream_port = static_cast<uint16_t>(std::stoi(val.substr(c + 1)));
-        } else {
-            config.upstream_host = val;
-        }
+        config.upstream_endpoint = Endpoint::parse(val, 3332, "127.0.0.1");
+        config.upstream_host = config.upstream_endpoint.host_or_path;
+        config.upstream_port = config.upstream_endpoint.port;
     } else if (key == "bind") {
         size_t c = val.rfind(':');
         if (c != std::string::npos) {
@@ -786,6 +815,7 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                   << "Server Options:\n"
                   << "  --bind <address>             IP address to bind all listeners (default: 0.0.0.0)\n"
                   << "  --port <port>                Direct Framed TCP listener port (default: 3332)\n"
+                  << "  --listensocket <path>        Path to local UNIX domain socket listener (default: /run/stratum-local/stratum.sock)\n"
                   << "  --ipcsocket <path>           Path to bitcoind mining:ipc socket (default: /run/bitcoind/mining.sock)\n"
                   << "  --payout <address[:spec]>    Server payout rule (repeatable, e.g. bc1q...:100bps, bc1q...:50000sat)\n"
                   << "  --allow-unallocated          Allow shares leaving unallocated block rewards (default: false)\n"
@@ -1047,7 +1077,7 @@ bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& e
     return true;
 }
 
-bool load_sv1_proxy_config(int argc, char* argv[], Sv1ProxyConfig& config, std::string& err_msg) {
+bool load_sv1_gateway_config(int argc, char* argv[], Sv1GatewayConfig& config, std::string& err_msg) {
     std::vector<ConfigEntry> cli_entries;
     std::string conf_path;
     bool conf_explicit = false;
@@ -1056,21 +1086,18 @@ bool load_sv1_proxy_config(int argc, char* argv[], Sv1ProxyConfig& config, std::
     parse_cli_args(argc, argv, cli_entries, conf_path, conf_explicit, help_requested);
 
     if (help_requested) {
-        std::cout << "Usage: stratum-sv1-proxy [options]\n\n"
-                  << "Stratum V1 / Stratum Local Bidirectional Gateway\n\n"
+        std::cout << "Usage: stratum-sv1-gateway [options]\n\n"
+                  << "Stratum V1 Downstream ASIC Gateway (Legacy Miners -> Stratum Local)\n\n"
                   << "Configuration File (Bitcoin Core INI style):\n"
                   << "  -c, -conf, --config <path>   Path to configuration file\n"
-                  << "                               (default search: ./stratum-sv1-proxy.conf,\n"
-                  << "                                ~/.stratum-local/stratum-sv1-proxy.conf,\n"
-                  << "                                /etc/stratum-local/stratum-sv1-proxy.conf,\n"
-                  << "                                /etc/stratum-sv1-proxy.conf)\n\n"
+                  << "                               (default search: ./stratum-sv1-gateway.conf,\n"
+                  << "                                ~/.stratum-local/stratum-sv1-gateway.conf,\n"
+                  << "                                /etc/stratum-local/stratum-sv1-gateway.conf,\n"
+                  << "                                /etc/stratum-sv1-gateway.conf)\n\n"
                   << "Options:\n"
-                  << "  --mode <mode>                Operational mode: auto, downstream, upstream (default: auto)\n"
-                  << "  --listen <endpoint>          Listening address/port (default: 0.0.0.0:3333 downstream, 0.0.0.0:3332 upstream)\n"
-                  << "  --upstream <endpoint>        Upstream address/port (default: 127.0.0.1:3332 downstream, 127.0.0.1:3333 upstream)\n"
-                  << "  --user <username>            Upstream pool worker username (for upstream mode)\n"
-                  << "  --pass <password>            Upstream pool worker password (for upstream mode)\n"
-                  << "  --extranonce2-size <bytes>   Extranonce2 byte size allocated to SV1 miners (default: 2)\n"
+                  << "  --upstream <endpoint>        stratum-locald upstream address or UNIX socket (default: 127.0.0.1:3332)\n"
+                  << "  --listen <endpoint>          SV1 ASIC listening address/port or UNIX socket (default: 0.0.0.0:3333)\n"
+                  << "  --extranonce2-size <bytes>   Extranonce2 byte size allocated to SV1 miners: 2 or 4 (default: 2)\n"
                   << "  --initial-diff <d>           Initial difficulty for downstream miners (default: 1.0)\n"
                   << "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
                   << "  --loglevel <level>           Log level: trace, debug, info, warn, error (default: info)\n"
@@ -1082,7 +1109,7 @@ bool load_sv1_proxy_config(int argc, char* argv[], Sv1ProxyConfig& config, std::
     }
 
     bool is_explicit = conf_explicit;
-    std::string final_conf = find_config_path("stratum-sv1-proxy.conf", conf_path, is_explicit);
+    std::string final_conf = find_config_path("stratum-sv1-gateway.conf", conf_path, is_explicit);
     bool is_dedicated = !is_shared_file(final_conf);
 
     if (!final_conf.empty()) {
@@ -1093,19 +1120,80 @@ bool load_sv1_proxy_config(int argc, char* argv[], Sv1ProxyConfig& config, std::
             config.config_file_path = final_conf;
             for (const auto& entry : ini_entries) {
                 if (entry.section == "common") {
-                    if (!handle_sv1_proxy_param(config, entry, is_dedicated, err_msg)) return false;
+                    if (!handle_sv1_gateway_param(config, entry, is_dedicated, err_msg)) return false;
                 }
             }
             for (const auto& entry : ini_entries) {
                 if (entry.section != "common") {
-                    if (!handle_sv1_proxy_param(config, entry, is_dedicated, err_msg)) return false;
+                    if (!handle_sv1_gateway_param(config, entry, is_dedicated, err_msg)) return false;
                 }
             }
         }
     }
 
     for (const auto& entry : cli_entries) {
-        if (!handle_sv1_proxy_param(config, entry, is_dedicated, err_msg)) {
+        if (!handle_sv1_gateway_param(config, entry, is_dedicated, err_msg)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool load_sv1_bridge_config(int argc, char* argv[], Sv1BridgeConfig& config, std::string& err_msg) {
+    std::vector<ConfigEntry> cli_entries;
+    std::string conf_path;
+    bool conf_explicit = false;
+    bool help_requested = false;
+
+    parse_cli_args(argc, argv, cli_entries, conf_path, conf_explicit, help_requested);
+
+    if (help_requested) {
+        std::cout << "Usage: stratum-sv1-bridge [options]\n\n"
+                  << "Stratum V1 Upstream Pool Bridge (Stratum Local Miners -> Legacy SV1 Pool)\n\n"
+                  << "Configuration File (Bitcoin Core INI style):\n"
+                  << "  -c, -conf, --config <path>   Path to configuration file\n"
+                  << "                               (default search: ./stratum-sv1-bridge.conf,\n"
+                  << "                                ~/.stratum-local/stratum-sv1-bridge.conf,\n"
+                  << "                                /etc/stratum-local/stratum-sv1-bridge.conf,\n"
+                  << "                                /etc/stratum-sv1-bridge.conf)\n\n"
+                  << "Options:\n"
+                  << "  --pool, --upstream <endpoint> Remote legacy SV1 pool host:port (default: 127.0.0.1:3333)\n"
+                  << "  --listen <endpoint>           Stratum Local listening address/port or UNIX socket (default: 0.0.0.0:3332)\n"
+                  << "  --user <username>             Upstream pool worker username (default: proxy_worker)\n"
+                  << "  --pass <password>             Upstream pool worker password (default: x)\n"
+                  << "  --loglevel <level>            Log level: trace, debug, info, warn, error (default: info)\n"
+                  << "  -v, --verbose                 Verbose logging (alias for --loglevel debug)\n"
+                  << "  -q, --quiet                   Quiet logging (alias for --loglevel warn)\n"
+                  << "  -h, --help                    Display this help message\n";
+        err_msg = "help";
+        return false;
+    }
+
+    bool is_explicit = conf_explicit;
+    std::string final_conf = find_config_path("stratum-sv1-bridge.conf", conf_path, is_explicit);
+    bool is_dedicated = !is_shared_file(final_conf);
+
+    if (!final_conf.empty()) {
+        std::vector<ConfigEntry> ini_entries;
+        if (!parse_ini_file(final_conf, ini_entries, err_msg)) {
+            if (is_explicit) return false;
+        } else {
+            config.config_file_path = final_conf;
+            for (const auto& entry : ini_entries) {
+                if (entry.section == "common") {
+                    if (!handle_sv1_bridge_param(config, entry, is_dedicated, err_msg)) return false;
+                }
+            }
+            for (const auto& entry : ini_entries) {
+                if (entry.section != "common") {
+                    if (!handle_sv1_bridge_param(config, entry, is_dedicated, err_msg)) return false;
+                }
+            }
+        }
+    }
+
+    for (const auto& entry : cli_entries) {
+        if (!handle_sv1_bridge_param(config, entry, is_dedicated, err_msg)) {
             return false;
         }
     }
@@ -1130,7 +1218,7 @@ bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::s
                   << "                                /etc/stratum-local/stratum-observer.conf,\n"
                   << "                                /etc/stratum-observer.conf)\n\n"
                   << "Options:\n"
-                  << "  --upstream <host[:port]>     stratum-locald host and port (default: 127.0.0.1:3332)\n"
+                  << "  --upstream <endpoint>        stratum-locald host[:port] or UNIX socket (default: 127.0.0.1:3332)\n"
                   << "  --bind <ip>                  HTTP/WebSocket bind IP (default: 0.0.0.0)\n"
                   << "  --port <port>                HTTP/WebSocket listener port (default: 8080)\n"
                   << "  --accept-shares              Accept share submissions via WebSocket (default: false)\n"

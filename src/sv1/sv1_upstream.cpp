@@ -1,6 +1,7 @@
 #include "stratum-local/sv1_upstream.h"
 #include <sstream>
 #include <iomanip>
+#include <unistd.h>
 
 namespace stratum_local {
 
@@ -22,7 +23,8 @@ Sv1UpstreamBridge::Sv1UpstreamBridge(
       m_next_req_id(100) {}
 
 kj::Promise<void> Sv1UpstreamBridge::start() {
-    m_tcp_server = std::make_unique<StratumTcpServer>(m_config.listen_port);
+    auto listen_ep = m_config.effective_listen_endpoint();
+    m_tcp_server = std::make_unique<StratumTcpServer>(listen_ep.port);
     m_tcp_server->setTimer(&m_context.provider->getTimer());
 
     m_tcp_server->setAsyncShareCallback(
@@ -30,13 +32,11 @@ kj::Promise<void> Sv1UpstreamBridge::start() {
             return handleDownstreamShare(share, session);
         });
 
-    SL_LOG_INFO("[BRIDGE] Starting downstream server on "
-                << m_config.listen_host << ":" << m_config.listen_port << "...");
+    SL_LOG_INFO("[BRIDGE] Starting downstream server on " << listen_ep.to_string() << "...");
 
     // Start listening downstream
-    auto listen_promise = m_context.provider->getNetwork().parseAddress(m_config.listen_host.c_str(), m_config.listen_port)
-        .then([this](kj::Own<kj::NetworkAddress> addr) {
-            auto receiver = addr->listen();
+    auto listen_promise = listen_ep.listen(m_context)
+        .then([this](kj::Own<kj::ConnectionReceiver> receiver) {
             auto receiver_ptr = receiver.get();
 
             struct AcceptLoop {
@@ -60,19 +60,16 @@ kj::Promise<void> Sv1UpstreamBridge::start() {
 }
 
 kj::Promise<void> Sv1UpstreamBridge::connectPool() {
-    SL_LOG_INFO("[BRIDGE] Connecting to upstream SV1 pool at "
-                << m_config.pool_host << ":" << m_config.pool_port << "...");
+    auto pool_ep = m_config.effective_pool_endpoint();
+    SL_LOG_INFO("[BRIDGE] Connecting to upstream SV1 pool at " << pool_ep.to_string() << "...");
 
-    return m_context.provider->getNetwork().parseAddress(m_config.pool_host.c_str(), m_config.pool_port)
-        .then([](kj::Own<kj::NetworkAddress> addr) {
-            return addr->connect();
-        })
+    return pool_ep.connect(m_context)
         .then([this](kj::Own<kj::AsyncIoStream> stream) mutable -> kj::Promise<void> {
             m_pool_stream = kj::mv(stream);
             SL_LOG_INFO("[BRIDGE] Connected to upstream SV1 pool!");
 
             // Send mining.subscribe
-            std::string sub_req = Sv1Protocol::format_subscribe_request(1, "stratum-sv1-proxy/0.1.0");
+            std::string sub_req = Sv1Protocol::format_subscribe_request(1, "stratum-sv1-bridge/0.1.0");
             return sendToPool(std::move(sub_req));
         })
         .then([this]() -> kj::Promise<void> {

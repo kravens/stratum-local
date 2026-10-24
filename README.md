@@ -16,7 +16,8 @@ Building this repository (`cmake --build build`) produces the following componen
 | :--- | :--- | :--- | :--- |
 | **`stratum-locald`** | [`src/locald/`](src/locald/main.cpp) | Core Daemon | Reference Bitcoin Core companion mining daemon. Interfaces node IPC (`createNewBlock` / `submitSolution`), serves Direct Framed TCP on port `3332`, performs consensus pre-validation (`checkBlock`), and broadcasts UDP Multicast templates. |
 | **`stratum-observer`** | [`src/observer/`](src/observer/README.md) | Web & Observability | Telemetry, Prometheus, and WebSocket gateway (formerly `ws-proxy`). Serves binary WebSockets (`/ws/capnp`), real-time JSON event streams (`/ws/json`), REST polling (`/job.json`), status telemetry (`/status`), and Prometheus metrics (`/metrics`). |
-| **`stratum-sv1-proxy`** | [`src/sv1/`](src/sv1/README.md) | Translation Bridge | Bidirectional Stratum V1 bridge. Translates between legacy SV1 ASIC hardware and Stratum Local daemons (Mode A: ASIC Gateway; Mode B: Upstream Pool Bridge). |
+| **`stratum-sv1-gateway`** | [`src/sv1/`](src/sv1/README.md) | ASIC Gateway | Downstream Stratum V1 gateway. Translates legacy SV1 ASIC hardware (Antminer, Whatsminer, Avalon) into high-efficiency Stratum Local binary streams. |
+| **`stratum-sv1-bridge`** | [`src/sv1/`](src/sv1/README.md) | Pool Bridge | Upstream Stratum V1 bridge. Connects native Stratum Local miners to external legacy SV1 mining pools. |
 | **`stratum-failover`** | [`src/failover/`](src/failover/README.md) | High Availability | Upstream failover arbiter and template multiplexer. Maintains persistent connections across multiple upstreams with Hot Standby, Cold Standby, Race-to-Tip, and Highest-Reward policies. |
 | **`stratum-splitter`** | [`src/splitter/`](src/splitter/README.md) | Traffic Management | Hashrate splitter and fleet router. Distributes connected miners across multiple upstream targets by proportional weight (e.g. 70/30 split) or worker identity tags. |
 | **`stratum-pool`** | [`src/pool/`](src/pool/README.md) | Micro-Pool | Accountless on-chain PPLNS pool coordinator. Reserves a ≥ 546-sat `unallocatedSats` finder slot so miners self-declare PoW-committed `scriptPubKey`s via `SubmitShare.minerVouts` from share #1 while keeping `MiningJob` broadcasts byte-identical. |
@@ -27,7 +28,7 @@ Building this repository (`cmake --build build`) produces the following componen
 ## Key Features
 
 * **Default Transport: Direct Framed TCP (`stratum-local://`):** Uses standard port `3332` with a 4-byte big-endian length prefix and unpacked Cap'n Proto serialization. Inbound server endpoints are cleanly decoupled from TLS, allowing edge termination on port `4332` (`stratum-local+tls://`) via standard reverse proxies (HAProxy, Caddy, nginx).
-* **Native Outbound TLS Client Support (`kj-tls`):** Outbound client and proxy connections (`stratum-failover`, `stratum-splitter`, `stratum-pool`, `stratum-sv1-proxy`) support native embedded TLS encryption (`stratum-local+tls://` on port `4332`, `stratum-local+wss://` on port `443`) via Cap'n Proto's async stream wrapper (`kj-tls`). Connects directly to TLS upstreams and pools with system CA trust store verification and custom CA pinning (`?ca=/path/to/ca.crt`), eliminating the need for external port-forwarding utilities like `stunnel` or `socat`.
+* **Native Outbound TLS Client Support (`kj-tls`):** Outbound client and proxy connections (`stratum-failover`, `stratum-splitter`, `stratum-pool`, `stratum-sv1-gateway`, `stratum-sv1-bridge`) support native embedded TLS encryption (`stratum-local+tls://` on port `4332`, `stratum-local+wss://` on port `443`) via Cap'n Proto's async stream wrapper (`kj-tls`). Connects directly to TLS upstreams and pools with system CA trust store verification and custom CA pinning (`?ca=/path/to/ca.crt`), eliminating the need for external port-forwarding utilities like `stunnel` or `socat`.
 * **Optional Multicast Job Distribution (`stratum-local+mcast://`):** UDP multicast job distribution fits an entire candidate block template into a single ~800–850 byte datagram for O(1) distribution across dense local mining farms.
 * **Modular Companion Proxies:** A composable suite of companion proxies (`ws`, `sv1`, `failover`, `splitter`) decouples transcoding, fleet routing, and dashboard traffic from the core mining loop.
 * **Vendored Bitcoin Core SHA-256 & Zero Crypto Dependencies:** Incorporates Bitcoin Core's hardware-accelerated `CSHA256` (AVX2, SSE4.1, x86 SHA-NI, ARMv8 Crypto), eliminating external `libssl`/`libcrypto` runtime dependencies for PoW validation and mining routines.
@@ -68,7 +69,7 @@ stratum-local/
 │   ├── observer/              # stratum-observer (observability, Prometheus metrics, REST, WS)
 │   ├── failover/              # stratum-failover (upstream failover & template arbiter)
 │   ├── splitter/              # stratum-splitter (dynamic hashrate splitter & fleet router)
-│   ├── sv1/                   # stratum-sv1-proxy (bidirectional Stratum V1 bridge & splitter)
+│   ├── sv1/                   # stratum-sv1-gateway & stratum-sv1-bridge (Stratum V1 ASIC gateway & pool bridge)
 │   ├── protocol/              # Wire & validation logic (validator, LEB4 slicer, vardiff, codecs)
 │   ├── net/                   # Direct Framed TCP server, endpoints, UDP multicast, HTTP/WS
 │   ├── ipc/                   # Bitcoin Core multiprocess IPC client (interfaces::Mining)

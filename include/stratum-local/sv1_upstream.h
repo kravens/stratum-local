@@ -5,7 +5,7 @@
 #include "stratum-local/vardiff.h"
 #include "stratum-local/tcp_server.h"
 #include "stratum-local/common.h"
-#include "stratum-local/logging.h"
+#include "stratum-local/endpoint.h"
 #include "proto/stratum.capnp.h"
 
 #include <kj/async-io.h>
@@ -23,11 +23,47 @@ namespace stratum_local {
 struct Sv1UpstreamConfig {
     std::string pool_host{"127.0.0.1"};
     uint16_t pool_port{3333};
+    Endpoint pool_endpoint{Endpoint::parse("tcp://127.0.0.1:3333")};
+    std::string pool{"127.0.0.1:3333"};
     std::string user{"proxy_worker"};
     std::string pass{"x"};
     std::string listen_host{"0.0.0.0"};
     uint16_t listen_port{3332};
+    Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3332")};
+    std::string listen{"0.0.0.0:3332"};
+    std::string config_file_path;
+    LogLevel log_level{LogLevel::INFO};
+
+    Endpoint effective_pool_endpoint() const {
+        if (pool_endpoint.type == EndpointType::UNIX_SOCKET) return pool_endpoint;
+        if (pool_port == 0 || pool_host.rfind("unix:", 0) == 0 || (!pool_host.empty() && (pool_host.front() == '/' || pool_host.front() == '@'))) {
+            return Endpoint::parse(pool_host, pool_port);
+        }
+        if (pool_port != 3333 || pool_host != "127.0.0.1") {
+            return Endpoint::parse(pool_host + ":" + std::to_string(pool_port), pool_port);
+        }
+        if (!pool.empty() && pool != "127.0.0.1:3333") {
+            return Endpoint::parse(pool, 3333, "127.0.0.1");
+        }
+        return pool_endpoint;
+    }
+
+    Endpoint effective_listen_endpoint() const {
+        if (listen_endpoint.type == EndpointType::UNIX_SOCKET) return listen_endpoint;
+        if (listen_port == 0 || listen_host.rfind("unix:", 0) == 0 || (!listen_host.empty() && (listen_host.front() == '/' || listen_host.front() == '@'))) {
+            return Endpoint::parse(listen_host, listen_port);
+        }
+        if (listen_port != 3332 || listen_host != "0.0.0.0") {
+            return Endpoint::parse(listen_host + ":" + std::to_string(listen_port), listen_port);
+        }
+        if (!listen.empty() && listen != "0.0.0.0:3332") {
+            return Endpoint::parse(listen, 3332, "0.0.0.0");
+        }
+        return listen_endpoint;
+    }
 };
+
+using Sv1BridgeConfig = Sv1UpstreamConfig;
 
 class Sv1UpstreamBridge : public kj::AsyncObject {
 public:

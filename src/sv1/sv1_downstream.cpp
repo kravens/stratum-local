@@ -1,6 +1,7 @@
 #include "stratum-local/sv1_downstream.h"
 #include <sstream>
 #include <iomanip>
+#include <unistd.h>
 
 namespace stratum_local {
 
@@ -56,13 +57,10 @@ kj::Promise<void> Sv1DownstreamGateway::start() {
 }
 
 kj::Promise<void> Sv1DownstreamGateway::connectUpstream() {
-    SL_LOG_INFO("[GATEWAY] Connecting upstream to stratum-locald at "
-                << m_config.upstream_host << ":" << m_config.upstream_port << "...");
+    auto ep = m_config.effective_upstream_endpoint();
+    SL_LOG_INFO("[GATEWAY] Connecting upstream to stratum-locald at " << ep.to_string() << "...");
 
-    return m_context.provider->getNetwork().parseAddress(m_config.upstream_host.c_str(), m_config.upstream_port)
-        .then([](kj::Own<kj::NetworkAddress> addr) {
-            return addr->connect();
-        })
+    return ep.connect(m_context)
         .then([this](kj::Own<kj::AsyncIoStream> stream) mutable -> kj::Promise<void> {
             m_upstream_stream = kj::mv(stream);
             SL_LOG_INFO("[GATEWAY] Connected upstream to stratum-locald!");
@@ -71,7 +69,7 @@ kj::Promise<void> Sv1DownstreamGateway::connectUpstream() {
             ::capnp::MallocMessageBuilder reg_msg;
             auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
             auto req = root.initRegisterRequest();
-            req.setUserIdentity("stratum-sv1-proxy");
+            req.setUserIdentity("stratum-sv1-gateway");
             req.setNominalHashRate(m_config.nominal_hashrate);
             req.setUserAgent(m_config.user_agent);
 
@@ -293,15 +291,13 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
 }
 
 kj::Promise<void> Sv1DownstreamGateway::listenDownstream() {
-    SL_LOG_INFO("[GATEWAY] Listening for downstream SV1 miners on "
-                << m_config.listen_host << ":" << m_config.listen_port << "...");
+    auto ep = m_config.effective_listen_endpoint();
+    SL_LOG_INFO("[GATEWAY] Listening for downstream SV1 miners on " << ep.to_string() << "...");
 
-    return m_context.provider->getNetwork().parseAddress(m_config.listen_host.c_str(), m_config.listen_port)
-        .then([this](kj::Own<kj::NetworkAddress> addr) {
-            auto receiver = addr->listen();
-            auto receiver_ptr = receiver.get();
-            return acceptLoop(*receiver_ptr).attach(kj::mv(receiver));
-        });
+    return ep.listen(m_context).then([this](kj::Own<kj::ConnectionReceiver> receiver) {
+        auto receiver_ptr = receiver.get();
+        return acceptLoop(*receiver_ptr).attach(kj::mv(receiver));
+    });
 }
 
 kj::Promise<void> Sv1DownstreamGateway::acceptLoop(kj::ConnectionReceiver& receiver) {

@@ -6,6 +6,7 @@
 #include "stratum-local/vardiff.h"
 #include "stratum-local/common.h"
 #include "stratum-local/logging.h"
+#include "stratum-local/endpoint.h"
 #include "proto/stratum.capnp.h"
 
 #include <kj/async-io.h>
@@ -27,12 +28,50 @@ struct Sv1DownstreamConfig {
     uint16_t upstream_port{3332};
     std::string listen_host{"0.0.0.0"};
     uint16_t listen_port{3333};
+    Endpoint upstream_endpoint{Endpoint::parse("tcp://127.0.0.1:3332")};
+    Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3333")};
+    std::string upstream{"127.0.0.1:3332"};
+    std::string listen{"0.0.0.0:3333"};
     uint8_t extranonce2_size{2}; // 2 bytes (default for 32-bit workerNonce slicing) or 4 bytes
     double initial_difficulty{1.0};
+    VardiffConfig vardiff;
+    uint32_t inactivity_timeout_seconds{180};
     uint64_t nominal_hashrate{0};
     uint32_t magic{0}; // 0 = unconstrained; if non-zero, expected upstream magic
-    std::string user_agent{"stratum-sv1-proxy/0.1.0"};
+    std::string user_agent{"stratum-sv1-gateway/0.1.0"};
+    std::string config_file_path;
+    LogLevel log_level{LogLevel::INFO};
+
+    Endpoint effective_upstream_endpoint() const {
+        if (upstream_endpoint.type == EndpointType::UNIX_SOCKET) return upstream_endpoint;
+        if (upstream_port == 0 || upstream_host.rfind("unix:", 0) == 0 || (!upstream_host.empty() && (upstream_host.front() == '/' || upstream_host.front() == '@'))) {
+            return Endpoint::parse(upstream_host, upstream_port);
+        }
+        if (upstream_port != 3332 || upstream_host != "127.0.0.1") {
+            return Endpoint::parse(upstream_host + ":" + std::to_string(upstream_port), upstream_port);
+        }
+        if (!upstream.empty() && upstream != "127.0.0.1:3332") {
+            return Endpoint::parse(upstream, 3332, "127.0.0.1");
+        }
+        return upstream_endpoint;
+    }
+
+    Endpoint effective_listen_endpoint() const {
+        if (listen_endpoint.type == EndpointType::UNIX_SOCKET) return listen_endpoint;
+        if (listen_port == 0 || listen_host.rfind("unix:", 0) == 0 || (!listen_host.empty() && (listen_host.front() == '/' || listen_host.front() == '@'))) {
+            return Endpoint::parse(listen_host, listen_port);
+        }
+        if (listen_port != 3333 || listen_host != "0.0.0.0") {
+            return Endpoint::parse(listen_host + ":" + std::to_string(listen_port), listen_port);
+        }
+        if (!listen.empty() && listen != "0.0.0.0:3333") {
+            return Endpoint::parse(listen, 3333, "0.0.0.0");
+        }
+        return listen_endpoint;
+    }
 };
+
+using Sv1GatewayConfig = Sv1DownstreamConfig;
 
 class Sv1DownstreamGateway : public kj::AsyncObject {
 public:

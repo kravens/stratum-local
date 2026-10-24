@@ -4,6 +4,8 @@
 #include "stratum-local/endpoint.h"
 #include "stratum-local/vardiff.h"
 #include "stratum-local/pplns_ledger.h"
+#include "stratum-local/sv1_downstream.h"
+#include "stratum-local/sv1_upstream.h"
 
 #include <string>
 #include <vector>
@@ -41,6 +43,7 @@ struct ServerConfig {
     std::string bind_address = "0.0.0.0";
     std::string socket_path = "/run/bitcoind/mining.sock";
     uint16_t tcp_port = 3332;
+    std::string listen_socket = "/run/stratum-local/stratum.sock";
     size_t val_cache_size = 1000;
     bool allow_unallocated = false;
     std::string graffiti;
@@ -129,26 +132,11 @@ struct PoolConfig {
     LogLevel log_level{LogLevel::INFO};
 };
 
-struct Sv1ProxyConfig {
-    std::string mode = "auto"; // "auto", "downstream", "upstream"
-    std::string upstream;
-    std::string listen;
-    std::string user = "proxy_worker";
-    std::string pass = "x";
-    uint8_t extranonce2_size = 2;
-    double initial_diff = 1.0;
-    VardiffConfig vardiff;
-    uint32_t inactivity_timeout_seconds = 180;
-    uint64_t nominal_hashrate = 0;
-    uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet
-    std::string user_agent = "stratum-sv1-proxy/0.1.0";
-    std::string config_file_path;
-    LogLevel log_level = LogLevel::INFO;
-};
 
 struct ObserverConfig {
     std::string upstream_host = "127.0.0.1";
     uint16_t upstream_port = 3332;
+    Endpoint upstream_endpoint{Endpoint::parse("tcp://127.0.0.1:3332")};
     std::string bind_address = "0.0.0.0";
     uint16_t http_port = 8080;
     bool accept_shares = false;
@@ -183,7 +171,8 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
 bool load_failover_config(int argc, char* argv[], FailoverConfig& config, std::string& err_msg);
 bool load_splitter_config(int argc, char* argv[], SplitterConfig& config, std::string& err_msg);
 bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& err_msg);
-bool load_sv1_proxy_config(int argc, char* argv[], Sv1ProxyConfig& config, std::string& err_msg);
+bool load_sv1_gateway_config(int argc, char* argv[], Sv1GatewayConfig& config, std::string& err_msg);
+bool load_sv1_bridge_config(int argc, char* argv[], Sv1BridgeConfig& config, std::string& err_msg);
 bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::string& err_msg);
 
 } // namespace stratum_local
