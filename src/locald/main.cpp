@@ -23,6 +23,9 @@
 #include <condition_variable>
 #include <map>
 #include <unordered_set>
+#include <filesystem>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace {
 
@@ -132,8 +135,14 @@ int main(int argc, char* argv[]) {
             std::cout << "  Config File               : " << config.config_file_path << std::endl;
         }
         std::cout << "  Bind Address              : " << config.bind_address << std::endl;
-        std::cout << "  Transport                 : Direct Framed TCP (stratum+tcp://)" << std::endl;
-        std::cout << "  TCP Port                  : " << config.tcp_port << std::endl;
+        if (config.tcp_port > 0) {
+            std::cout << "  TCP Port                  : " << config.tcp_port << std::endl;
+        } else {
+            std::cout << "  TCP Listener              : DISABLED" << std::endl;
+        }
+        if (!config.listen_socket.empty()) {
+            std::cout << "  UNIX Domain Socket        : " << config.listen_socket << std::endl;
+        }
         if (config.enable_multicast) {
             std::cout << "  UDP Multicast             : ENABLED (" << config.mcast_group << ":" << config.mcast_port << ", TTL=" << static_cast<int>(config.mcast_ttl) << ")" << std::endl;
         } else {
@@ -387,11 +396,6 @@ int main(int argc, char* argv[]) {
                 WorkerErrorHandler errorHandler(idx);
                 kj::TaskSet tasks(errorHandler);
 
-                // 1. Create SO_REUSEPORT cleartext TCP listener
-                auto listener = stratum_local::create_reuseport_listener(
-                    *ioCtx.lowLevelProvider, config.bind_address, config.tcp_port
-                );
-
                 struct AcceptLoop {
                     kj::ConnectionReceiver& listener;
                     stratum_local::StratumServer& server;
@@ -404,10 +408,50 @@ int main(int argc, char* argv[]) {
                     }
                 };
 
-                auto acceptLoop = kj::heap<AcceptLoop>(AcceptLoop{*listener, *w_ptr->server, tasks});
-                auto acceptPromise = acceptLoop->loop().eagerlyEvaluate([idx](kj::Exception&& e) {
-                    SL_LOG_ERROR("[WORKER " << idx << " TCP ACCEPT ERROR] " << e.getDescription().cStr());
-                }).attach(kj::mv(acceptLoop));
+                // 1. Create SO_REUSEPORT cleartext TCP listener (if enabled)
+                kj::Own<kj::ConnectionReceiver> listener;
+                kj::Promise<void> acceptPromise = kj::NEVER_DONE;
+                if (config.tcp_port > 0) {
+                    listener = stratum_local::create_reuseport_listener(
+                        *ioCtx.lowLevelProvider, config.bind_address, config.tcp_port
+                    );
+
+                    auto acceptLoop = kj::heap<AcceptLoop>(AcceptLoop{*listener, *w_ptr->server, tasks});
+                    acceptPromise = acceptLoop->loop().eagerlyEvaluate([idx](kj::Exception&& e) {
+                        SL_LOG_ERROR("[WORKER " << idx << " TCP ACCEPT ERROR] " << e.getDescription().cStr());
+                    }).attach(kj::mv(acceptLoop));
+                }
+
+                // 2. Create UNIX domain socket listener (Worker 0 only)
+                kj::Own<kj::ConnectionReceiver> unix_listener;
+                kj::Promise<void> unixAcceptPromise = kj::NEVER_DONE;
+                if (idx == 0 && !config.listen_socket.empty()) {
+                    try {
+                        std::filesystem::path sock_path(config.listen_socket);
+                        if (sock_path.has_parent_path()) {
+                            std::error_code ec;
+                            std::filesystem::create_directories(sock_path.parent_path(), ec);
+                        }
+                        if (config.listen_socket.front() != '@') {
+                            unlink(config.listen_socket.c_str());
+                        }
+                        auto ep = stratum_local::Endpoint::parse(config.listen_socket);
+                        unix_listener = ep.listen(ioCtx).wait(w_waitScope);
+                        if (config.listen_socket.front() != '@') {
+                            chmod(config.listen_socket.c_str(), 0666);
+                        }
+
+                        auto unixAcceptLoop = kj::heap<AcceptLoop>(AcceptLoop{*unix_listener, *w_ptr->server, tasks});
+                        unixAcceptPromise = unixAcceptLoop->loop().eagerlyEvaluate([idx](kj::Exception&& e) {
+                            SL_LOG_ERROR("[WORKER " << idx << " UNIX ACCEPT ERROR] " << e.getDescription().cStr());
+                        }).attach(kj::mv(unixAcceptLoop));
+                        SL_LOG_INFO("[NET] Local UNIX domain socket listener active at " << config.listen_socket);
+                    } catch (const std::exception& e) {
+                        SL_LOG_WARN("[NET] Failed to bind UNIX domain socket " << config.listen_socket << ": " << e.what());
+                    } catch (const kj::Exception& e) {
+                        SL_LOG_WARN("[NET] Failed to bind UNIX domain socket " << config.listen_socket << ": " << e.getDescription().cStr());
+                    }
+                }
 
                 startup_promises[idx].set_value(true);
 
@@ -416,10 +460,15 @@ int main(int argc, char* argv[]) {
                     w_timer.afterDelay(10 * kj::MILLISECONDS).wait(w_waitScope);
                 }
 
-                // Cleanly cancel accept loop and background session tasks
+                // Cleanly cancel accept loops and background session tasks
                 acceptPromise = kj::READY_NOW;
+                unixAcceptPromise = kj::READY_NOW;
                 tasks.clear();
                 listener = nullptr;
+                unix_listener = nullptr;
+                if (idx == 0 && !config.listen_socket.empty() && config.listen_socket.front() != '@') {
+                    unlink(config.listen_socket.c_str());
+                }
 
                 // Drop executor reference and drain remaining events
                 w_ptr->executor = nullptr;

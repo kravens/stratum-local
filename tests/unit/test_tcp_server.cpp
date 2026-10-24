@@ -1,10 +1,12 @@
 #include "stratum-local/tcp_server.h"
+#include "stratum-local/endpoint.h"
 #include "proto/stratum.capnp.h"
 
 #include <capnp/message.h>
 #include <capnp/serialize.h>
 #include <kj/async-io.h>
 #include <arpa/inet.h>
+#include <unistd.h>
 #include <cassert>
 #include <iostream>
 
@@ -399,11 +401,89 @@ void test_tcp_server_zero_hashrate_inactivity_exemption() {
     std::cout << "  [PASS] Observer with nominalHashRate=0 remained connected; miner with hashrate timed out." << std::endl;
 }
 
+void test_unix_domain_socket_session() {
+    std::cout << "[RUN] test_unix_domain_socket_session..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    std::string sock_path = "/tmp/test_stratum_local_" + std::to_string(getpid()) + ".sock";
+    unlink(sock_path.c_str());
+
+    stratum_local::StratumTcpServer server(0);
+    assert(server.activeClientCount() == 0);
+
+    auto ep = stratum_local::Endpoint::parse("unix://" + sock_path);
+    auto receiver = ep.listen(io_context).wait(waitScope);
+
+    // Accept loop promise
+    auto accept_promise = receiver->accept().then([&server](kj::Own<kj::AsyncIoStream> stream) {
+        return server.acceptSession(kj::mv(stream));
+    }).eagerlyEvaluate(nullptr);
+
+    // Connect client via UNIX domain socket Endpoint
+    auto client_stream = ep.connect(io_context).wait(waitScope);
+
+    // Send framed RegisterRequest from client
+    {
+        ::capnp::MallocMessageBuilder reg_msg;
+        auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto req = root.initRegisterRequest();
+        req.setUserIdentity("unix_worker");
+        req.setNominalHashRate(100e9f);
+        req.setUserAgent("unix-test/0.1");
+
+        auto words = capnp::messageToFlatArray(reg_msg);
+        auto bytes = words.asBytes();
+        uint32_t len_be = htonl(static_cast<uint32_t>(bytes.size()));
+        auto buf = kj::heapArray<uint8_t>(4 + bytes.size());
+        std::memcpy(buf.begin(), &len_be, 4);
+        std::memcpy(buf.begin() + 4, bytes.begin(), bytes.size());
+        client_stream->write(buf.begin(), buf.size()).wait(waitScope);
+    }
+
+    // Read RegisterResponse from server
+    {
+        uint8_t len_buf[4];
+        readExact(*client_stream, len_buf, 4).wait(waitScope);
+        uint32_t len = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
+        auto words = kj::heapArray<capnp::word>(len / sizeof(capnp::word));
+        readExact(*client_stream, reinterpret_cast<uint8_t*>(words.begin()), len).wait(waitScope);
+
+        capnp::FlatArrayMessageReader reader(words);
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(msg.isRegisterResponse());
+        assert(msg.getRegisterResponse().getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
+    }
+
+    // Read SetTarget
+    {
+        uint8_t len_buf[4];
+        readExact(*client_stream, len_buf, 4).wait(waitScope);
+        uint32_t len = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
+        auto words = kj::heapArray<capnp::word>(len / sizeof(capnp::word));
+        readExact(*client_stream, reinterpret_cast<uint8_t*>(words.begin()), len).wait(waitScope);
+
+        capnp::FlatArrayMessageReader reader(words);
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(msg.isSetTarget());
+    }
+
+    assert(server.activeClientCount() == 1);
+
+    // Disconnect and clean up
+    client_stream = nullptr;
+    unlink(sock_path.c_str());
+
+    std::cout << "  [PASS] UNIX domain socket session established, registered, and validated." << std::endl;
+}
+
 int main() {
     test_tcp_server_lifecycle();
     test_tcp_server_hashrate_cap();
     test_stratum_server_6_layer_validation();
     test_tcp_server_zero_hashrate_inactivity_exemption();
+    test_unix_domain_socket_session();
     std::cout << "[SUCCESS] test_tcp_server completed successfully." << std::endl;
     return 0;
 }

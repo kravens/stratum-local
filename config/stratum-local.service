@@ -8,6 +8,8 @@ Wants=bitcoind.service
 Type=simple
 User=bitcoin
 Group=bitcoin
+RuntimeDirectory=stratum-local
+RuntimeDirectoryMode=0755
 
 ExecStart=/usr/local/bin/stratum-locald --config=/etc/stratum-local/stratum-local.conf
 Restart=always

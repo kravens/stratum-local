@@ -1,6 +1,7 @@
 #include "stratum-local/ws_server.h"
 #include "stratum-local/config.h"
 #include "stratum-local/common.h"
+#include "stratum-local/endpoint.h"
 #include "stratum-local/logging.h"
 #include "proto/stratum.capnp.h"
 
@@ -61,14 +62,12 @@ public:
         kj::Network& network,
         kj::Timer& timer,
         stratum_local::StratumWsServer& wsServer,
-        std::string upstreamHost,
-        uint16_t upstreamPort,
+        stratum_local::Endpoint endpoint,
         uint32_t expectedMagic = 0)
         : m_network(network),
           m_timer(timer),
           m_ws_server(wsServer),
-          m_upstream_host(std::move(upstreamHost)),
-          m_upstream_port(upstreamPort),
+          m_endpoint(std::move(endpoint)),
           m_expected_magic(expectedMagic) {}
 
     kj::Promise<void> start() {
@@ -79,8 +78,7 @@ private:
     kj::Network& m_network;
     kj::Timer& m_timer;
     stratum_local::StratumWsServer& m_ws_server;
-    std::string m_upstream_host;
-    uint16_t m_upstream_port;
+    stratum_local::Endpoint m_endpoint;
     uint32_t m_expected_magic{0};
     kj::AsyncIoStream* m_stream{nullptr};
     kj::Own<kj::AsyncIoStream> m_stream_holder;
@@ -90,9 +88,16 @@ private:
     kj::Promise<void> connectAndRun() {
         if (!g_running.load()) return kj::READY_NOW;
 
-        SL_LOG_INFO("[UPSTREAM] Connecting to stratum-locald at " << m_upstream_host << ":" << m_upstream_port << "...");
+        SL_LOG_INFO("[UPSTREAM] Connecting to stratum-locald at " << m_endpoint.to_string() << "...");
 
-        return m_network.parseAddress(m_upstream_host.c_str(), m_upstream_port)
+        kj::Promise<kj::Own<kj::NetworkAddress>> addrPromise = nullptr;
+        if (m_endpoint.type == stratum_local::EndpointType::UNIX_SOCKET) {
+            addrPromise = m_network.parseAddress(("unix:" + m_endpoint.host_or_path).c_str());
+        } else {
+            addrPromise = m_network.parseAddress(m_endpoint.host_or_path.c_str(), m_endpoint.port);
+        }
+
+        return addrPromise
             .then([](kj::Own<kj::NetworkAddress> addr) {
                 return addr->connect();
             })
@@ -235,7 +240,7 @@ int main(int argc, char* argv[]) {
     std::cout << "========================================================================\n"
               << " Stratum Local Observability & Telemetry Gateway (stratum-observer)     \n"
               << "========================================================================\n"
-              << "  Upstream stratum-locald : " << config.upstream_host << ":" << config.upstream_port << "\n"
+              << "  Upstream stratum-locald : " << config.upstream_endpoint.to_string() << "\n"
               << "  HTTP / WebSockets Port  : " << config.http_port << " (" << config.bind_address << ":" << config.http_port << ")\n"
               << "    * Binary WebSocket    : /ws/capnp (stratum-local)\n"
               << "    * JSON WebSocket      : /ws/json (text JSON stream)\n"
@@ -281,7 +286,7 @@ int main(int argc, char* argv[]) {
     SL_LOG_INFO("[NET] WebSocket & REST Gateway listening on " << config.bind_address << ":" << config.http_port);
 
     // 2. Connect to Upstream stratum-locald
-    UpstreamBridge bridge(network, timer, wsServer, config.upstream_host, config.upstream_port, config.magic);
+    UpstreamBridge bridge(network, timer, wsServer, config.upstream_endpoint, config.magic);
     auto bridgePromise = bridge.start().eagerlyEvaluate([](kj::Exception&& e) {
         SL_LOG_ERROR("[BRIDGE FATAL ERROR] " << e.getDescription().cStr());
     });
