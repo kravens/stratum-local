@@ -213,24 +213,29 @@ kj::Promise<void> StratumServer::handleConnection(kj::Own<kj::AsyncIoStream> str
     auto state = kj::heap<ConnectionState>(ConnectionState{kj::mv(stream), session_id, session, this, {0, 0, 0, 0}});
     auto promise = state->loop();
     return promise.then([this, session, session_id]() {
-        SL_LOG_INFO("[CLIENT DISCONNECT] Session ID=" << session_id);
-        session->stream = nullptr;
         if (session->prefix_alloc) {
+            SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id << " released slot=" << session->prefix_alloc->slot_id);
             m_slicer.release(*session->prefix_alloc);
             session->prefix_alloc.reset();
+        } else {
+            SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id);
         }
+        session->stream = nullptr;
         if (m_disconnect_callback) {
             m_disconnect_callback(session_id);
         }
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(session_id);
     }).catch_([this, session, session_id](kj::Exception&& e) {
-        SL_LOG_INFO("[CLIENT DISCONNECT] Session ID=" << session_id << " (" << e.getDescription().cStr() << ")");
-        session->stream = nullptr;
         if (session->prefix_alloc) {
+            SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id << " released slot=" << session->prefix_alloc->slot_id
+                        << " (" << e.getDescription().cStr() << ")");
             m_slicer.release(*session->prefix_alloc);
             session->prefix_alloc.reset();
+        } else {
+            SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id << " (" << e.getDescription().cStr() << ")");
         }
+        session->stream = nullptr;
         if (m_disconnect_callback) {
             m_disconnect_callback(session_id);
         }
@@ -268,7 +273,7 @@ kj::Promise<void> StratumServer::handleRegister(
     const stratum::capnp::RegisterRequest::Reader& req) {
 
     if (session->registered) {
-        SL_LOG_WARN("[CLIENT REGISTER] Ignoring duplicate registration for session ID=" << session->session_id);
+        SL_LOG_WARN("[CLIENT REGISTER] Ignoring duplicate registration for conn=" << session->session_id);
         return kj::READY_NOW;
     }
 
@@ -284,7 +289,7 @@ kj::Promise<void> StratumServer::handleRegister(
 
     // Enforce configured pool hashrate cap
     if (m_max_hashrate > 0 && session->nominal_hash_rate > m_max_hashrate) {
-        SL_LOG_WARN("[CLIENT REGISTER REJECT] Session ID=" << session->session_id
+        SL_LOG_WARN("[CLIENT REGISTER REJECT] conn=" << session->session_id
                     << " user=" << session->user_identity
                     << " nominal hashrate " << format_hashrate(static_cast<double>(session->nominal_hash_rate))
                     << " exceeds pool cap " << format_hashrate(static_cast<double>(m_max_hashrate)));
@@ -325,15 +330,16 @@ kj::Promise<void> StratumServer::handleRegister(
     }
 
     if (session->nominal_hash_rate > 0) {
-        SL_LOG_INFO("[CLIENT REGISTER] ID=" << session->session_id
+        SL_LOG_INFO("[CLIENT REGISTER] conn=" << session->session_id
+                    << (session->prefix_alloc ? (" slot=" + std::to_string(session->prefix_alloc->slot_id) + " en1=" + to_hex(session->session_extranonce1)) : "")
                     << " user=" << session->user_identity
                     << " nominal=" << format_hashrate(static_cast<double>(session->nominal_hash_rate))
                     << " agent=" << session->user_agent
                     << " initial_diff=" << format_difficulty(vardiff ? session->vardiff_state.current_difficulty : 1.0));
     } else {
-        SL_LOG_INFO("[CLIENT REGISTER] ID=" << session->session_id
+        SL_LOG_INFO("[CLIENT REGISTER] conn=" << session->session_id
                     << " user=" << session->user_identity
-                    << " (non-mining listener/observer)"
+                    << " (non-mining observer)"
                     << " agent=" << session->user_agent);
     }
 
@@ -638,24 +644,39 @@ size_t StratumServer::activeClientCount() const {
 StratumServer::MiningStats StratumServer::getMiningStats() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     MiningStats stats;
-    stats.active_workers = m_sessions.size();
     for (const auto& [sid, session] : m_sessions) {
         (void)sid;
-        if (m_vardiff) {
-            stats.estimated_hashrate_h_s += m_vardiff->getEstimatedHashrate(session->vardiff_state);
-        } else if (session->nominal_hash_rate > 0) {
-            stats.estimated_hashrate_h_s += static_cast<double>(session->nominal_hash_rate);
+        if (!session->registered) {
+            continue;
+        }
+        if (session->nominal_hash_rate > 0) {
+            stats.active_miners++;
+            if (m_vardiff) {
+                stats.estimated_hashrate_h_s += m_vardiff->getEstimatedHashrate(session->vardiff_state);
+            } else {
+                stats.estimated_hashrate_h_s += static_cast<double>(session->nominal_hash_rate);
+            }
+        } else {
+            stats.active_observers++;
         }
     }
+    stats.active_workers = stats.active_miners + stats.active_observers;
     return stats;
 }
 
 std::string StratumServer::generatePrometheusMetrics() const {
+    auto stats = getMiningStats();
     size_t count = activeClientCount();
     std::ostringstream oss;
-    oss << "# HELP stratum_local_connected_clients Number of active connected TCP miners\n"
+    oss << "# HELP stratum_local_connected_clients Total active connected TCP sockets\n"
         << "# TYPE stratum_local_connected_clients gauge\n"
-        << "stratum_local_connected_clients " << count << "\n";
+        << "stratum_local_connected_clients " << count << "\n"
+        << "# HELP stratum_local_active_miners Number of active producing miners\n"
+        << "# TYPE stratum_local_active_miners gauge\n"
+        << "stratum_local_active_miners " << stats.active_miners << "\n"
+        << "# HELP stratum_local_active_observers Number of active non-mining observers\n"
+        << "# TYPE stratum_local_active_observers gauge\n"
+        << "stratum_local_active_observers " << stats.active_observers << "\n";
     return oss.str();
 }
 

@@ -122,6 +122,8 @@ public:
     size_t activeClientCount() const;
     struct MiningStats {
         size_t active_workers{0};
+        size_t active_miners{0};
+        size_t active_observers{0};
         double estimated_hashrate_h_s{0.0};
     };
     MiningStats getMiningStats() const;

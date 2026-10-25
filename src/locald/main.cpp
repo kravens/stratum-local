@@ -866,15 +866,17 @@ int main(int argc, char* argv[]) {
             double elapsed_s = std::chrono::duration<double>(now_tick - last_mining_ticker).count();
             last_mining_ticker = now_tick;
 
-            size_t total_active_workers = 0;
+            size_t total_miners = 0;
+            size_t total_observers = 0;
             double total_hashrate = 0.0;
             for (const auto& worker : workers) {
                 auto w_stats = worker->server->getMiningStats();
-                total_active_workers += w_stats.active_workers;
+                total_miners += w_stats.active_miners;
+                total_observers += w_stats.active_observers;
                 total_hashrate += w_stats.estimated_hashrate_h_s;
             }
 
-            if (total_active_workers > 0) {
+            if (total_miners > 0 || total_observers > 0) {
                 uint64_t cur_acc = shared_validator->totalSharesAccepted();
                 uint64_t cur_rej = shared_validator->totalSharesRejected();
                 uint64_t acc_delta = (cur_acc >= last_shares_accepted_count) ? (cur_acc - last_shares_accepted_count) : 0;
@@ -886,10 +888,16 @@ int main(int argc, char* argv[]) {
                 uint64_t total_delta = acc_delta + rej_delta;
                 double rej_pct = (total_delta > 0) ? (static_cast<double>(rej_delta) * 100.0 / static_cast<double>(total_delta)) : 0.0;
 
-                SL_LOG_INFO("[MINING] " << total_active_workers << (total_active_workers == 1 ? " miner online | " : " miners online | ")
-                            << stratum_local::format_hashrate(total_hashrate) << " | "
-                            << std::fixed << std::setprecision(1) << shares_per_sec << " shares/s ("
-                            << std::setprecision(2) << rej_pct << "% rejects) | tip=" << g_last_tip_height.load(std::memory_order_relaxed));
+                std::ostringstream oss;
+                oss << "[MINING] " << total_miners << (total_miners == 1 ? " miner" : " miners");
+                if (total_observers > 0) {
+                    oss << " (" << total_observers << (total_observers == 1 ? " observer" : " observers") << ")";
+                }
+                oss << " online | "
+                    << stratum_local::format_hashrate(total_hashrate) << " | "
+                    << std::fixed << std::setprecision(1) << shares_per_sec << " shares/s ("
+                    << std::setprecision(2) << rej_pct << "% rejects) | tip=" << g_last_tip_height.load(std::memory_order_relaxed);
+                SL_LOG_INFO(oss.str());
             }
         }
 
