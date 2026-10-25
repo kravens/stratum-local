@@ -480,12 +480,81 @@ void test_unix_domain_socket_session() {
     std::cout << "  [PASS] UNIX domain socket session established, registered, and validated." << std::endl;
 }
 
+void test_zero_hashrate_registration_skips_set_target() {
+    std::cout << "[RUN] test_zero_hashrate_registration_skips_set_target..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    stratum_local::StratumTcpServer server(3336);
+    auto pipe = io_context.provider->newTwoWayPipe();
+    auto server_promise = server.acceptSession(kj::mv(pipe.ends[0])).eagerlyEvaluate(nullptr);
+
+    // Provide a cached job
+    {
+        ::capnp::MallocMessageBuilder job_msg;
+        auto root = job_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto job = root.initMiningJob();
+        job.setJobId(101);
+        job.setHeight(840000);
+        auto words = capnp::messageToFlatArray(job_msg);
+        auto bytes = words.asBytes();
+        server.setCurrentJob(std::vector<uint8_t>(bytes.begin(), bytes.end()));
+    }
+
+    auto& client = *pipe.ends[1];
+
+    // Send RegisterRequest with nominalHashRate = 0
+    {
+        ::capnp::MallocMessageBuilder reg_msg;
+        auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto req = root.initRegisterRequest();
+        req.setUserIdentity("proxy-downstream-01");
+        req.setNominalHashRate(0);
+        req.setUserAgent("DownstreamProxy/1.0");
+
+        auto words = capnp::messageToFlatArray(reg_msg);
+        auto bytes = words.asBytes();
+        uint32_t len_be = htonl(static_cast<uint32_t>(bytes.size()));
+        client.write(&len_be, 4).wait(waitScope);
+        client.write(bytes.begin(), bytes.size()).wait(waitScope);
+    }
+
+    // Read RegisterResponse
+    {
+        uint8_t len_buf[4];
+        readExact(client, len_buf, 4).wait(waitScope);
+        uint32_t len = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
+        auto words = kj::heapArray<capnp::word>(len / sizeof(capnp::word));
+        readExact(client, reinterpret_cast<uint8_t*>(words.begin()), len).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(words);
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(msg.isRegisterResponse());
+        assert(msg.getRegisterResponse().getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
+    }
+
+    // Next message MUST be MiningJob directly (SetTarget is skipped for nominalHashRate = 0)
+    {
+        uint8_t len_buf[4];
+        readExact(client, len_buf, 4).wait(waitScope);
+        uint32_t len = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
+        auto words = kj::heapArray<capnp::word>(len / sizeof(capnp::word));
+        readExact(client, reinterpret_cast<uint8_t*>(words.begin()), len).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(words);
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(msg.isMiningJob());
+        assert(msg.getMiningJob().getJobId() == 101);
+        std::cout << "  [PASS] Verified nominalHashRate=0 receives MiningJob directly without SetTarget." << std::endl;
+    }
+}
+
 int main() {
     test_tcp_server_lifecycle();
     test_tcp_server_hashrate_cap();
     test_stratum_server_6_layer_validation();
     test_tcp_server_zero_hashrate_inactivity_exemption();
     test_unix_domain_socket_session();
+    test_zero_hashrate_registration_skips_set_target();
     std::cout << "[SUCCESS] test_tcp_server completed successfully." << std::endl;
     return 0;
 }

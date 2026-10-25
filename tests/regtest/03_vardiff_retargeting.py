@@ -4,7 +4,7 @@ Test 03: Dynamic Vardiff Retargeting & BIP Section 8 Compliance (Stratum Local)
 =============================================================================
 Tests:
   1. Worker Registration with nominalHashRate (Bitaxe Ultra 500 GH/s -> diff ~1164 initial target).
-  2. Default Worker Registration with nominalHashRate = 0 (diff 1.0 baseline).
+  2. Default Worker Registration with nominalHashRate = 0 (no initial SetTarget; downstream target management).
   3. Dynamic Retarget Step-Up: Rapid share submissions trigger server-side SetTarget frame.
   4. Client Target Updating: Worker updates comparison target upon receipt of SetTarget.
   5. BIP Section 8 30-Second Grace Period: Shares meeting old target during propagation are accepted.
@@ -84,23 +84,20 @@ def run_test():
             vendor="Generic Miner"
         )
 
-        target_default_int = miner_default.target_int
-        diff_default = diff1_target / target_default_int if target_default_int > 0 else 0
-        log_info(f"Default worker initial diff: {diff_default:.8f}")
-        assert diff_default < 0.001, f"Expected regtest initial diff < 0.001, got {diff_default}"
-        log_pass("Verified: Default worker with nominal_hashrate=0 initialized at network target on regtest!")
+        assert miner_default.target == b"", "Expected no initial SetTarget for nominalHashRate = 0"
+        log_pass("Verified: Default worker with nominal_hashrate=0 did not receive initial SetTarget at registration!")
 
         job_default = miner_default.recv_job()
+        assert job_default["jobId"] >= 1
 
         log_step(5, "Dynamic Retarget Step-Up (Rapid Share Arrivals)")
-        old_target = miner_default.target
         retarget_received = False
         new_target_bytes = None
 
         log_info("Submitting rapid shares at low difficulty to trigger Vardiff step-up...")
         active_job = job_default
         for i in range(1, 6):
-            nonce, h, _ = miner_default.solve_job(active_job, local_counter=i)
+            nonce, h, _ = miner_default.solve_job(active_job, local_counter=i, use_network_target=True)
             ack = miner_default.submit_share(
                 share_id=i,
                 job_id=active_job["jobId"],
@@ -113,6 +110,8 @@ def run_test():
             if ack.get("setTarget") is not None:
                 retarget_received = True
                 new_target_bytes = ack["setTarget"]
+                miner_default.target = new_target_bytes
+                miner_default.target_int = int.from_bytes(new_target_bytes, "little")
                 log_info(f"Received SetTarget frame on share #{i}! New target: {new_target_bytes.hex()[:16]}...")
             if ack.get("blockFound"):
                 active_job = miner_default.recv_job()
@@ -122,11 +121,10 @@ def run_test():
                 break
 
         assert retarget_received, "Failed to receive SetTarget frame after rapid shares!"
-        assert new_target_bytes != old_target, "New target must differ from old target"
-        new_target_int = int.from_bytes(new_target_bytes, "little")
-        old_target_int = int.from_bytes(old_target, "little")
-        assert new_target_int < old_target_int, "New target must be harder (smaller) than old target"
-        log_pass("Verified: Server issued SetTarget step-up frame upon rapid share arrival!")
+        net_target_int = target_from_nbits(job_default["nbits"])
+        assert miner_default.target_int < net_target_int, "New target must be harder (smaller) than network target"
+        diff_new = diff1_target / miner_default.target_int if miner_default.target_int > 0 else 0
+        log_pass(f"Verified: Server issued SetTarget step-up frame upon rapid share arrival (diff: {diff_new:.2f})!")
 
         log_step(6, "BIP Section 8 30-Second Grace Period Verification")
         # Submit another share generated immediately under the previous target

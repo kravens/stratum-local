@@ -476,18 +476,20 @@ kj::Promise<void> StratumWsServer::handleRegister(
     resp.setSessionExtraNonce1(capnp::Data::Reader(session->session_extranonce1.data(), session->session_extranonce1.size()));
     resp.setRejectReason("");
 
-    capnp::MallocMessageBuilder target_msg;
-    auto target_root = target_msg.initRoot<stratum::capnp::StratumMessage>();
-    auto set_target = target_root.initSetTarget();
-    set_target.setTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
-
     auto flat = capnp::messageToFlatArray(msg);
-    auto target_flat = capnp::messageToFlatArray(target_msg);
+    kj::Promise<void> send_resp = ws.send(flat.asBytes()).attach(kj::mv(flat));
 
-    auto send_resp = ws.send(flat.asBytes()).attach(kj::mv(flat))
-        .then([&ws, target_flat = kj::mv(target_flat)]() mutable {
+    if (session->nominal_hash_rate > 0) {
+        capnp::MallocMessageBuilder target_msg;
+        auto target_root = target_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto set_target = target_root.initSetTarget();
+        set_target.setTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
+
+        auto target_flat = capnp::messageToFlatArray(target_msg);
+        send_resp = send_resp.then([&ws, target_flat = kj::mv(target_flat)]() mutable {
             return ws.send(target_flat.asBytes()).attach(kj::mv(target_flat));
         });
+    }
 
     std::vector<uint8_t> current_job;
     {
@@ -526,20 +528,23 @@ kj::Promise<void> StratumWsServer::handleRegisterJson(
     kj::String base_json = m_json_transcoder.encodeMessage(root.asReader());
     std::string enriched_json = m_meta_enricher.enrichMessage(root.asReader(), std::string(base_json.cStr(), base_json.size()));
 
-    capnp::MallocMessageBuilder target_msg;
-    auto target_root = target_msg.initRoot<stratum::capnp::StratumMessage>();
-    auto set_target = target_root.initSetTarget();
-    set_target.setTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
-
-    kj::String base_target_json = m_json_transcoder.encodeMessage(target_root.asReader());
-    std::string enriched_target_json = m_meta_enricher.enrichMessage(target_root.asReader(), std::string(base_target_json.cStr(), base_target_json.size()));
-
     kj::ArrayPtr<const char> json_slice(enriched_json.data(), enriched_json.size());
-    auto send_resp = ws.send(json_slice).attach(kj::mv(enriched_json))
-        .then([&ws, target_json = std::move(enriched_target_json)]() mutable {
+    kj::Promise<void> send_resp = ws.send(json_slice).attach(kj::mv(enriched_json));
+
+    if (session->nominal_hash_rate > 0) {
+        capnp::MallocMessageBuilder target_msg;
+        auto target_root = target_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto set_target = target_root.initSetTarget();
+        set_target.setTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
+
+        kj::String base_target_json = m_json_transcoder.encodeMessage(target_root.asReader());
+        std::string enriched_target_json = m_meta_enricher.enrichMessage(target_root.asReader(), std::string(base_target_json.cStr(), base_target_json.size()));
+
+        send_resp = send_resp.then([&ws, target_json = std::move(enriched_target_json)]() mutable {
             kj::ArrayPtr<const char> slice(target_json.data(), target_json.size());
             return ws.send(slice).attach(kj::mv(target_json));
         });
+    }
 
     std::string current_job_json;
     {

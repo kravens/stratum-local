@@ -143,7 +143,7 @@ A frequent source of bugs in Stratum translation shims is mismatched hash byte o
 
 Legacy Stratum V1 specifies share difficulty as a floating-point multiplier relative to Bitcoin's historic difficulty 1 target (`target_1 = 0x00000000ffff0000000000000000000000000000000000000000000000000000`).
 
-Stratum Local specifies difficulty directly as an exact **32-byte little-endian target boundary** (`SetTarget.target`, emitted at registration and on vardiff retargets), eliminating floating-point rounding divergence across hardware.
+Stratum Local specifies difficulty directly as an exact **32-byte little-endian target boundary** (`SetTarget.target`, emitted upon registration when `nominalHashRate > 0` and on dynamic vardiff retargets), eliminating floating-point rounding divergence across hardware.
 
 #### Converting SV1 Difficulty Float to Stratum Local 32-Byte Target:
 `target_256 = floor(0x00000000ffff0000000000000000000000000000000000000000000000000000 / difficulty)`

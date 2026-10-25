@@ -195,7 +195,7 @@ class StratumLocalTcpClient:
             self.session_extranonce1 = bytes(resp.sessionExtraNonce1)
             self.session_id = 0
 
-        if status == 0:
+        if status == 0 and req.nominalHashRate > 0:
             with self.recv_frame() as target_msg:
                 t_which = target_msg.which()
                 if t_which != "setTarget":
@@ -392,7 +392,7 @@ class StratumLocalTcpClient:
         head = job["scriptSigHead"]
         tail = job.get("scriptSigTail", b"")
         hdr_version = version if version is not None else job["version"]
-        target = target_from_nbits(job["nbits"]) if use_network_target else self.target_int
+        target = target_from_nbits(job["nbits"]) if (use_network_target or self.target_int == 0) else self.target_int
 
         template_vouts = job["templateVouts"]
         template_vout_count = job.get("templateVoutCount", 1 if len(template_vouts) > 0 else 0)

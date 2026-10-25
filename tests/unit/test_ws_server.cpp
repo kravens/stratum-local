@@ -243,6 +243,64 @@ void test_websocket_subprotocol_negotiation() {
     std::cout << "  [PASS] WebSocket subprotocol negotiation verified." << std::endl;
 }
 
+void test_websocket_zero_hashrate_registration() {
+    std::cout << "[RUN] test_websocket_zero_hashrate_registration..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    stratum_local::StratumWsServer server(0, /*accept_shares=*/true);
+
+    // Provide a cached job
+    ::capnp::MallocMessageBuilder job_msg;
+    auto job_root = job_msg.initRoot<stratum::capnp::StratumMessage>();
+    auto job = job_root.initMiningJob();
+    job.setJobId(999);
+    job.setHeight(840002);
+    auto flat_job = capnp::messageToFlatArray(job_msg);
+    std::vector<uint8_t> job_buf(reinterpret_cast<const uint8_t*>(flat_job.asBytes().begin()), reinterpret_cast<const uint8_t*>(flat_job.asBytes().end()));
+    server.broadcastMiningJob(job_buf).detach([](kj::Exception&&) {});
+
+    auto ws_pipe = kj::newWebSocketPipe();
+
+    auto server_promise = server.acceptSession(kj::mv(ws_pipe.ends[0]), stratum_local::SessionType::CAPNP).eagerlyEvaluate(nullptr);
+    auto client_ws = kj::mv(ws_pipe.ends[1]);
+
+    // Send RegisterRequest with nominalHashRate = 0
+    {
+        ::capnp::MallocMessageBuilder reg_msg;
+        auto reg_root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto reg_req = reg_root.initRegisterRequest();
+        reg_req.setUserIdentity("observer-ws");
+        reg_req.setNominalHashRate(0);
+        reg_req.setUserAgent("WebObserver");
+
+        auto flat_reg = capnp::messageToFlatArray(reg_msg);
+        client_ws->send(flat_reg.asBytes()).wait(waitScope);
+
+        // Receive RegisterResponse
+        auto msg = client_ws->receive(65536).wait(waitScope);
+        assert(msg.is<kj::Array<kj::byte>>());
+        auto& bytes = msg.get<kj::Array<kj::byte>>();
+        kj::ArrayPtr<const capnp::word> words(reinterpret_cast<const capnp::word*>(bytes.begin()), bytes.size() / sizeof(capnp::word));
+        capnp::FlatArrayMessageReader reader(words);
+        auto stratum_msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(stratum_msg.isRegisterResponse());
+        assert(stratum_msg.getRegisterResponse().getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
+
+        // Next message MUST be MiningJob directly (no SetTarget)
+        auto jmsg = client_ws->receive(65536).wait(waitScope);
+        assert(jmsg.is<kj::Array<kj::byte>>());
+        auto& job_bytes = jmsg.get<kj::Array<kj::byte>>();
+        kj::ArrayPtr<const capnp::word> job_words(reinterpret_cast<const capnp::word*>(job_bytes.begin()), job_bytes.size() / sizeof(capnp::word));
+        capnp::FlatArrayMessageReader job_reader(job_words);
+        auto job_stratum_msg = job_reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(job_stratum_msg.isMiningJob());
+        assert(job_stratum_msg.getMiningJob().getJobId() == 999);
+        std::cout << "  [PASS] WebSocket client with nominalHashRate=0 received MiningJob without SetTarget." << std::endl;
+    }
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Stratum-Local Phase 3 Unit Tests       " << std::endl;
@@ -251,6 +309,7 @@ int main() {
     test_metrics_and_status();
     test_websocket_session_lifecycle();
     test_websocket_subprotocol_negotiation();
+    test_websocket_zero_hashrate_registration();
 
     std::cout << "All Stratum-Local Phase 3 tests passed successfully!" << std::endl;
     return 0;
