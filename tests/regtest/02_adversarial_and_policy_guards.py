@@ -66,16 +66,16 @@ def run_test():
         miner_a.connect()
         ack_a = miner_a.register(user_identity="worker_A", vendor="Bitaxe Ultra")
         assert ack_a["status"] == 0
-        assert len(ack_a["sessionExtraNonce1"]) > 0
+        assert len(ack_a["extraNonce1"]) > 0
 
         miner_b = StratumLocalTcpClient(port=TCP_PORT)
         miner_b.connect()
         ack_b = miner_b.register(user_identity="worker_B", vendor="Bitaxe Supra")
         assert ack_b["status"] == 0
-        assert len(ack_b["sessionExtraNonce1"]) > 0
+        assert len(ack_b["extraNonce1"]) > 0
 
-        assert ack_a["sessionExtraNonce1"] != ack_b["sessionExtraNonce1"], "sessionExtraNonce1 must not collide!"
-        log_pass(f"Assigned non-overlapping session prefixes: Worker A={ack_a['sessionExtraNonce1'].hex()}, Worker B={ack_b['sessionExtraNonce1'].hex()}")
+        assert ack_a["extraNonce1"] != ack_b["extraNonce1"], "extraNonce1 must not collide!"
+        log_pass(f"Assigned non-overlapping session prefixes: Worker A={ack_a['extraNonce1'].hex()}, Worker B={ack_b['extraNonce1'].hex()}")
 
         job1 = miner_a.recv_job()
         miner_b.recv_job() # drain initial job on miner B
@@ -212,7 +212,7 @@ def run_test():
         net_target_int = target_from_nbits(job1["nbits"])
         legacy_cb_test = assemble_legacy_coinbase(
             job1["scriptSigHead"],
-            miner_a.session_extranonce1,
+            miner_a.extranonce1,
             b"\x00" * job1["extraNonce2Len"],
             b"",
             job1["scriptSigTail"],

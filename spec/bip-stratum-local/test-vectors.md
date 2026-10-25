@@ -79,10 +79,10 @@ Each message on the wire is transmitted as:
 | Word  3 |  24.. 31 | `0x0003000100000000` | `00 00 00 00 01 00 03 00` | **StratumMessage Struct Pointer**: points to `RegisterResponse` struct (data=1, ptr=3, offset=0) |
 | Word  4 |  32.. 39 | `0xd9b4bef900000000` | `00 00 00 00 f9 be b4 d9` | **RegisterResponse Data Word 0**: `status = 0` (accepted, bytes 0..1), padding (bytes 2..3), `networkMagic = 0xD9B4BEF9` (bytes 4..7) |
 | Word  5 |  40.. 47 | `0x0000003200000009` | `09 00 00 00 32 00 00 00` | **serverAgent Pointer**: List(1-byte, Text), offset=2 (Word 8), len=6 bytes (`"ready\0"`) |
-| Word  6 |  48.. 55 | `0x0000002200000009` | `09 00 00 00 22 00 00 00` | **sessionExtraNonce1 Pointer**: List(1-byte, Data), offset=2 (Word 9), len=4 bytes (`0x01020304`) |
+| Word  6 |  48.. 55 | `0x0000002200000009` | `09 00 00 00 22 00 00 00` | **extraNonce1 Pointer**: List(1-byte, Data), offset=2 (Word 9), len=4 bytes (`0x01020304`) |
 | Word  7 |  56.. 63 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **rejectReason Pointer**: null pointer (omitted when status == accepted) |
 | Word  8 |  64.. 71 | `0x0000007964616572` | `72 65 61 64 79 00 00 00` | **serverAgent String**: `"ready\0"` padded to 8 bytes |
-| Word  9 |  72.. 79 | `0x0000000004030201` | `01 02 03 04 00 00 00 00` | **sessionExtraNonce1 Data**: `0x01 0x02 0x03 0x04` padded to 8 bytes |
+| Word  9 |  72.. 79 | `0x0000000004030201` | `01 02 03 04 00 00 00 00` | **extraNonce1 Data**: `0x01 0x02 0x03 0x04` padded to 8 bytes |
 
 ---
 ## 3. MiningJob
@@ -284,7 +284,7 @@ This section provides end-to-end cryptographic test vectors combining the sessio
 ### Common Session & Template Inputs
 - **`coinbaseVersion` (4 bytes LE, from TV3)**: `02000000` (`2`)
 - **`scriptSigHead` (4 bytes, from TV3)**: `0320a107` (BIP 34 height `840000`)
-- **`sessionExtraNonce1` (4 bytes, from TV2)**: `01020304` (`RegisterResponse.sessionExtraNonce1`)
+- **`extraNonce1` (4 bytes, from TV2)**: `01020304` (`RegisterResponse.extraNonce1`)
 - **`extraNonce2` (4 bytes, from TV4 / TV5)**: `00000201` (`SubmitShare.extraNonce2`)
 - **`scriptSigTail` (0 bytes, from TV3)**: empty
 - **`coinbaseSequence` (4 bytes LE, from TV3)**: `ffffffff` (`0xFFFFFFFF`)
@@ -305,7 +305,7 @@ This section provides end-to-end cryptographic test vectors combining the sessio
 When `graffiti` is omitted, `minerVouts` is empty (`minerVoutCount = 0`, `voutCount = 0 + 1 = 1`), and `nonce = 0x12345678` (`78563412` LE):
 
 Assembled `scriptSig` (12 bytes, `0x0c`):
-`scriptSig = scriptSigHead || sessionExtraNonce1 || extraNonce2 || graffiti || scriptSigTail = 0320a1070102030400000201`
+`scriptSig = scriptSigHead || extraNonce1 || extraNonce2 || graffiti || scriptSigTail = 0320a1070102030400000201`
 
 #### 1. Candidate Legacy Coinbase Transaction (110 bytes)
 ```hex
@@ -322,7 +322,7 @@ Assembled `scriptSig` (12 bytes, `0x0c`):
 | `5..36` | 32 | `00...00` | Coinbase `prevout.hash` (32 zero bytes) |
 | `37..40` | 4 | `ffffffff` | Coinbase `prevout.n = 0xFFFFFFFF` |
 | `41` | 1 | `0c` | `scriptSig` CompactSize length (`12` bytes) |
-| `42..53` | 12 | `0320a1070102030400000201` | `scriptSigHead` (`0320a107`) \|\| `sessionExtraNonce1` (`01020304`) \|\| `extraNonce2` (`00000201`) |
+| `42..53` | 12 | `0320a1070102030400000201` | `scriptSigHead` (`0320a107`) \|\| `extraNonce1` (`01020304`) \|\| `extraNonce2` (`00000201`) |
 | `54..57` | 4 | `ffffffff` | `coinbaseSequence = 0xFFFFFFFF` (LE) |
 | `58` | 1 | `01` | `voutCount = 1` (`minerVoutCount (0) + templateVoutCount (1)`) |
 | `59..105` | 47 | `0000000000000000266a24aa21a9ed00...00` | `templateVouts` (SegWit commitment `TxOut`) |
@@ -352,7 +352,7 @@ Assembled `scriptSig` (12 bytes, `0x0c`):
 When `graffiti` is populated (`"axe01"` = `0x6178653031`, 5 bytes), `minerVouts` is populated (`minerVoutCount = 1`, `voutCount = 1 + 1 = 2`, claiming `362,500,000 sats` to P2PKH `76a91411...1188ac`), and `nonce = 0x12345679` (`79563412` LE):
 
 Assembled `scriptSig` (17 bytes, `0x11`):
-`scriptSig = scriptSigHead || sessionExtraNonce1 || extraNonce2 || graffiti || scriptSigTail = 0320a10701020304000002016178653031`
+`scriptSig = scriptSigHead || extraNonce1 || extraNonce2 || graffiti || scriptSigTail = 0320a10701020304000002016178653031`
 
 #### 1. Candidate Legacy Coinbase Transaction (149 bytes)
 ```hex
@@ -368,7 +368,7 @@ a04f9b15000000001976a9141111111111111111111111111111111111111111
 | `0..36` | 37 | `02000000...00` | Identical version, vin, and `prevout` as Section 8.1 |
 | `37..40` | 4 | `ffffffff` | Coinbase `prevout.n = 0xFFFFFFFF` |
 | `41` | 1 | `11` | `scriptSig` CompactSize length (`17` bytes) |
-| `42..58` | 17 | `0320a10701020304000002016178653031` | `scriptSigHead` \|\| `sessionExtraNonce1` \|\| `extraNonce2` \|\| `graffiti` |
+| `42..58` | 17 | `0320a10701020304000002016178653031` | `scriptSigHead` \|\| `extraNonce1` \|\| `extraNonce2` \|\| `graffiti` |
 | `59..62` | 4 | `ffffffff` | `coinbaseSequence = 0xFFFFFFFF` (LE) |
 | `63` | 1 | `02` | `voutCount = 2` (`minerVoutCount (1) + templateVoutCount (1)`) |
 | `64..97` | 34 | `a04f9b15000000001976a91411...1188ac` | `minerVouts` (362,500,000 sats to P2PKH script, placed before `templateVouts`) |
@@ -422,7 +422,7 @@ Normative test vectors for **Self-Describing Variable-Length High-Bit Prefix Enc
 
 Hierarchical proxy chaining demonstrates how upstream extranonce allocations are progressively partitioned among downstream concentrators and leaf miners. Assuming an initial 8-byte extranonce budget:
 
-| Hop | Role | Upstream Prefix | Slot ID | Encoded Slot | Cumulative `sessionExtraNonce1` | ExtraNonce2 Budget | Annotation |
+| Hop | Role | Upstream Prefix | Slot ID | Encoded Slot | Cumulative `extraNonce1` | ExtraNonce2 Budget | Annotation |
 |:---:|:---|:---|---:|:---|:---|---:|:---|
 | Root | Stratum Pool / Node | `(empty)` | - | - | `(empty)` | 8 B | Base mining job template |
 | 1 | Farm Regional Proxy | `(empty)` | 2 | `0x02` | `0x02` | 7 B | Upstream assigns slot 2 (Tier 0) |
@@ -430,11 +430,11 @@ Hierarchical proxy chaining demonstrates how upstream extranonce allocations are
 | 3 | End ASIC Miner | `0x028002` | 5 | `0x05` | `0x02800205` | 4 B | Concentrator assigns slot 5 (Tier 0) |
 
 **Leaf Worker Extranonce Assembly:**
-- Assigned `sessionExtraNonce1`: `0x02800205` (4 bytes)
+- Assigned `extraNonce1`: `0x02800205` (4 bytes)
 - Available `extraNonce2Len`: `4` bytes (guaranteeing $\ge 4$-byte rolling floor for industrial ASICs)
 - Local ASIC Rolling Counter (`extraNonce2`): `0x00000042` (`42 00 00 00` LE)
 - Coinbase `scriptSig` extranonce sequence:
-  `sessionExtraNonce1 || extraNonce2 = 02 80 02 05 42 00 00 00`
+  `extraNonce1 || extraNonce2 = 02 80 02 05 42 00 00 00`
 
 ### 9.3 Validation Predicates & Edge Cases
 

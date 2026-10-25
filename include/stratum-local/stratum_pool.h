@@ -49,7 +49,7 @@ private:
     std::atomic<bool> m_upstream_connected{false};
     kj::Own<kj::AsyncIoStream> m_upstream_stream;
     uint8_t m_len_buf[4]{};
-    std::vector<uint8_t> m_session_extranonce1;
+    std::vector<uint8_t> m_extranonce1;
     uint8_t m_upstream_extranonce2_len{4};
 
     // Upstream raw template & synthesized pool vouts

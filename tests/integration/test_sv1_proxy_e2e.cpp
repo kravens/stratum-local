@@ -570,7 +570,7 @@ void test_sv1_chained_8byte_mode_a_e2e() {
     auto miner2 = gw_addr->connect().wait(waitScope);
     std::string buf1, buf2;
 
-    // Gateway receives empty sessionExtraNonce1 from bridge.
+    // Gateway receives empty extraNonce1 from bridge.
     // Miner 1 gets 4-byte slot 0 -> "00000000"
     // Miner 2 gets 4-byte slot 1 -> "00000001"
     writeLine(*miner1, R"({"id": 1, "method": "mining.subscribe", "params": ["bm1370/1.0"]})").wait(waitScope);

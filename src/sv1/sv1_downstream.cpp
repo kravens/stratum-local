@@ -107,15 +107,15 @@ kj::Promise<void> Sv1DownstreamGateway::connectUpstream() {
                                      << std::hex << m_config.magic << " but upstream returned 0x" << magic << std::dec);
                         return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
                     }
-                    if (resp.hasSessionExtraNonce1()) {
-                        auto en1 = resp.getSessionExtraNonce1();
-                        m_session_extranonce1.assign(en1.begin(), en1.end());
+                    if (resp.hasExtraNonce1()) {
+                        auto en1 = resp.getExtraNonce1();
+                        m_extranonce1.assign(en1.begin(), en1.end());
                     }
-                    m_slicer = std::make_unique<PrefixSlicer>(m_session_extranonce1, m_upstream_extranonce2_len, 1, 1);
+                    m_slicer = std::make_unique<PrefixSlicer>(m_extranonce1, m_upstream_extranonce2_len, 1, 1);
 
                     SL_LOG_INFO("[GATEWAY] Registered upstream! networkMagic=0x"
-                                << std::hex << magic << " sessionExtraNonce1="
-                                << to_hex(m_session_extranonce1) << std::dec);
+                                << std::hex << magic << " extraNonce1="
+                                << to_hex(m_extranonce1) << std::dec);
                     return kj::READY_NOW;
                 });
         })
@@ -173,7 +173,7 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
                 slot_bytes = static_cast<uint8_t>(m_upstream_extranonce2_len - m_config.extranonce2_size);
                 min_budget = m_config.extranonce2_size;
             }
-            m_slicer->set_base(m_session_extranonce1, m_upstream_extranonce2_len, min_budget, slot_bytes);
+            m_slicer->set_base(m_extranonce1, m_upstream_extranonce2_len, min_budget, slot_bytes);
         }
         jd.coinbase_version = job.getCoinbaseVersion();
         jd.coinbase_sequence = job.getCoinbaseSequence();
@@ -328,7 +328,7 @@ kj::Promise<void> Sv1DownstreamGateway::handleClient(kj::Own<kj::AsyncIoStream> 
         auto alloc = m_slicer->allocate();
         if (alloc.has_value()) {
             session->prefix_alloc = *alloc;
-            session->extranonce1 = alloc->session_extranonce1;
+            session->extranonce1 = alloc->extranonce1;
             session->extranonce2_size = alloc->extranonce2_len;
         }
     }

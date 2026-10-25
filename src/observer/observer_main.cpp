@@ -83,7 +83,7 @@ private:
     kj::AsyncIoStream* m_stream{nullptr};
     kj::Own<kj::AsyncIoStream> m_stream_holder;
     uint8_t m_len_buf[4];
-    std::vector<uint8_t> m_session_extranonce1;
+    std::vector<uint8_t> m_extranonce1;
 
     kj::Promise<void> connectAndRun() {
         if (!g_running.load()) return kj::READY_NOW;
@@ -147,13 +147,13 @@ private:
                                          << std::hex << m_expected_magic << " but upstream returned 0x" << magic << std::dec);
                             return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
                         }
-                        if (resp.hasSessionExtraNonce1()) {
-                            auto en1 = resp.getSessionExtraNonce1();
-                            m_session_extranonce1.assign(en1.begin(), en1.end());
+                        if (resp.hasExtraNonce1()) {
+                            auto en1 = resp.getExtraNonce1();
+                            m_extranonce1.assign(en1.begin(), en1.end());
                         }
                         m_ws_server.setNetworkMagic(magic);
                         SL_LOG_INFO("[UPSTREAM] Registered successfully! NetworkMagic=0x"
-                                    << std::hex << magic << std::dec << " sessionExtraNonce1 len=" << m_session_extranonce1.size());
+                                    << std::hex << magic << std::dec << " extraNonce1 len=" << m_extranonce1.size());
                         return kj::READY_NOW;
                     });
             })

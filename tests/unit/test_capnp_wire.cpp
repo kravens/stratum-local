@@ -122,7 +122,7 @@ void test_register_and_share_cycle() {
         resp.setServerAgent("stratum-locald/0.1.0");
         resp.setNetworkMagic(0xD9B4BEF9);
         uint8_t en1[2] = {0x12, 0x34};
-        resp.setSessionExtraNonce1(::capnp::Data::Reader(en1, 2));
+        resp.setExtraNonce1(::capnp::Data::Reader(en1, 2));
         resp.setRejectReason("");
 
         auto words = capnp::messageToFlatArray(msg);
@@ -132,7 +132,7 @@ void test_register_and_share_cycle() {
         auto r = read_root.getRegisterResponse();
         assert(r.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
         assert(r.getServerAgent() == "stratum-locald/0.1.0");
-        assert(r.getSessionExtraNonce1().size() == 2);
+        assert(r.getExtraNonce1().size() == 2);
         assert(r.getNetworkMagic() == 0xD9B4BEF9);
     }
 

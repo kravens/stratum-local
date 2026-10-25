@@ -28,12 +28,12 @@ public:
      * In SV1:
      *   coinbase = coinb1 || extranonce1 || extranonce2 || coinb2
      * In Stratum Local:
-     *   coinbase = tx_header || scriptSigHead || sessionExtraNonce1 || extraNonce2 || graffiti || scriptSigTail || tx_suffix
+     *   coinbase = tx_header || scriptSigHead || extraNonce1 || extraNonce2 || graffiti || scriptSigTail || tx_suffix
      *
      * Mapping:
      *   coinb1 = tx_header || scriptSigHead
      *   coinb2 = graffiti || scriptSigTail || tx_suffix
-     *   SV1 extranonce1 and extranonce2 map to sessionExtraNonce1 and extraNonce2.
+     *   SV1 extranonce1 and extranonce2 map to extraNonce1 and extraNonce2.
      */
     static bool split_job_to_coinb(
         const MiningJobData& job,

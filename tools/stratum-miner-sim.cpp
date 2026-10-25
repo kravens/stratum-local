@@ -90,7 +90,7 @@ int main(int argc, char* argv[]) {
         std::cout << "[MINER] Sent RegisterRequest for worker: " << identity << std::endl;
     }
 
-    std::vector<uint8_t> session_extranonce1;
+    std::vector<uint8_t> extranonce1;
 
     // 2. Receive framed RegisterResponse
     {
@@ -115,14 +115,14 @@ int main(int argc, char* argv[]) {
                       << std::hex << expected_magic << " but server returned 0x" << magic << std::dec << std::endl;
             return 1;
         }
-        if (resp.hasSessionExtraNonce1()) {
-            auto en1 = resp.getSessionExtraNonce1();
-            session_extranonce1.assign(en1.begin(), en1.end());
+        if (resp.hasExtraNonce1()) {
+            auto en1 = resp.getExtraNonce1();
+            extranonce1.assign(en1.begin(), en1.end());
         }
         std::cout << "[MINER] Registered successfully:"
                   << " status=" << static_cast<int>(resp.getStatus())
                   << " networkMagic=0x" << std::hex << magic << std::dec
-                  << " sessionExtraNonce1 len=" << session_extranonce1.size() << std::endl;
+                  << " extraNonce1 len=" << extranonce1.size() << std::endl;
     }
 
     // 3. Receive initial framed SetTarget

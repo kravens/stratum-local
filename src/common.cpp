@@ -190,7 +190,7 @@ std::array<uint8_t, 32> fold_merkle_root(
 std::vector<uint8_t> assemble_legacy_coinbase(
     uint32_t coinbase_version,
     std::span<const uint8_t> script_sig_head,
-    std::span<const uint8_t> session_extranonce1,
+    std::span<const uint8_t> extranonce1,
     std::span<const uint8_t> extranonce2,
     std::span<const uint8_t> graffiti,
     std::span<const uint8_t> script_sig_tail,
@@ -216,10 +216,10 @@ std::vector<uint8_t> assemble_legacy_coinbase(
     // Prevout index (0xFFFFFFFF)
     for (int i = 0; i < 4; ++i) tx.push_back(0xff);
 
-    // ScriptSig: scriptSigHead || session_extranonce1 || extranonce2 || graffiti || scriptSigTail
+    // ScriptSig: scriptSigHead || extranonce1 || extranonce2 || graffiti || scriptSigTail
     std::vector<uint8_t> script_sig;
     script_sig.insert(script_sig.end(), script_sig_head.begin(), script_sig_head.end());
-    script_sig.insert(script_sig.end(), session_extranonce1.begin(), session_extranonce1.end());
+    script_sig.insert(script_sig.end(), extranonce1.begin(), extranonce1.end());
     script_sig.insert(script_sig.end(), extranonce2.begin(), extranonce2.end());
     script_sig.insert(script_sig.end(), graffiti.begin(), graffiti.end());
     script_sig.insert(script_sig.end(), script_sig_tail.begin(), script_sig_tail.end());
@@ -250,7 +250,7 @@ std::vector<uint8_t> assemble_legacy_coinbase(
 std::vector<uint8_t> assemble_extended_coinbase(
     uint32_t coinbase_version,
     std::span<const uint8_t> script_sig_head,
-    std::span<const uint8_t> session_extranonce1,
+    std::span<const uint8_t> extranonce1,
     std::span<const uint8_t> extranonce2,
     std::span<const uint8_t> graffiti,
     std::span<const uint8_t> script_sig_tail,
@@ -281,10 +281,10 @@ std::vector<uint8_t> assemble_extended_coinbase(
     // Prevout index (0xFFFFFFFF)
     for (int i = 0; i < 4; ++i) tx.push_back(0xff);
 
-    // ScriptSig: scriptSigHead || session_extranonce1 || extranonce2 || graffiti || scriptSigTail
+    // ScriptSig: scriptSigHead || extranonce1 || extranonce2 || graffiti || scriptSigTail
     std::vector<uint8_t> script_sig;
     script_sig.insert(script_sig.end(), script_sig_head.begin(), script_sig_head.end());
-    script_sig.insert(script_sig.end(), session_extranonce1.begin(), session_extranonce1.end());
+    script_sig.insert(script_sig.end(), extranonce1.begin(), extranonce1.end());
     script_sig.insert(script_sig.end(), extranonce2.begin(), extranonce2.end());
     script_sig.insert(script_sig.end(), graffiti.begin(), graffiti.end());
     script_sig.insert(script_sig.end(), script_sig_tail.begin(), script_sig_tail.end());
@@ -373,14 +373,14 @@ std::vector<uint8_t> assemble_raw_block(
 
 std::array<uint8_t, 32> compute_validation_key(
     uint64_t job_id,
-    std::span<const uint8_t> session_extranonce1,
+    std::span<const uint8_t> extranonce1,
     std::span<const uint8_t> miner_vouts) {
 
     std::vector<uint8_t> data;
     for (int i = 0; i < 8; ++i) {
         data.push_back(static_cast<uint8_t>((job_id >> (8 * i)) & 0xff));
     }
-    data.insert(data.end(), session_extranonce1.begin(), session_extranonce1.end());
+    data.insert(data.end(), extranonce1.begin(), extranonce1.end());
     data.insert(data.end(), miner_vouts.begin(), miner_vouts.end());
 
     std::array<uint8_t, 32> out{};

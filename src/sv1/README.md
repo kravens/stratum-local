@@ -35,14 +35,14 @@ Bridges upstream `stratum-local` (Cap'n Proto framed TCP or UNIX socket) to down
 
 - **Upstream Connection:** Connects as a client to `stratum-locald` (default port `3332` or UNIX socket `unix:///run/stratum-local/stratum.sock`) using framed Cap'n Proto messages (`RegisterRequest`, `SetTarget`, `MiningJob`, `SubmitShare`, `ShareResponse`).
 - **Search-Space Partitioning (`PrefixSlicer`):**
-  - Allocates each connected downstream SV1 miner a session prefix via `PrefixSlicer` and sets `extranonce1 = sessionExtraNonce1`.
+  - Allocates each connected downstream SV1 miner a session prefix via `PrefixSlicer` and sets `extranonce1 = extraNonce1`.
   - Configures downstream `extranonce2_size` (default: 2 or 4) within the available budget.
 - **Downstream Translation:**
-  - `extranonce1` contains the assigned `sessionExtraNonce1` bytes.
+  - `extranonce1` contains the assigned `extraNonce1` bytes.
   - `extranonce2_size` is allocated to the miner for rolling.
   - On downstream `mining.submit`, the gateway maps the share to upstream `SubmitShare` with `extraNonce2 = extranonce2`.
 - **Coinbase Splicing (`CoinbaseSplitter`):**
-  - Converts upstream `MiningJob` block templates into SV1 `coinb1` and `coinb2` chunks (`scriptSigHead || sessionExtraNonce1 || extraNonce2 || graffiti || scriptSigTail`).
+  - Converts upstream `MiningJob` block templates into SV1 `coinb1` and `coinb2` chunks (`scriptSigHead || extraNonce1 || extraNonce2 || graffiti || scriptSigTail`).
 - **Share Translation & Status Codes:**
   - Converts incoming JSON-RPC `mining.submit` (containing miner nonce, extranonce2, ntime, version) into framed `SubmitShare` messages with `extraNonce2`.
   - Translates upstream `ShareResponse` status codes into SV1 JSON-RPC responses (`true` on accept, or error codes: stale = 21, duplicate = 22, low-difficulty = 23, other = 20).

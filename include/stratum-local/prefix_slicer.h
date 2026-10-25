@@ -10,14 +10,14 @@
 namespace stratum_local {
 
 struct SubAllocation {
-    std::vector<uint8_t> session_extranonce1;
+    std::vector<uint8_t> extranonce1;
     uint8_t extranonce2_len{4};
     uint32_t slot_id{0};
 };
 
 /**
  * Thread-safe hierarchical extranonce byte partitioner.
- * Allocates unique session-level extranonce prefixes (session_extranonce1)
+ * Allocates unique extranonce prefixes (extranonce1)
  * to downstream sessions, tracking the remaining rolling extranonce2_len budget.
  */
 class PrefixSlicer {

@@ -317,9 +317,9 @@ kj::Promise<void> StratumWsServer::acceptSession(kj::Own<kj::WebSocket> ws, Sess
     session->session_id = static_cast<uint32_t>(client_num);
     if (auto alloc = m_slicer.allocate()) {
         session->prefix_alloc = *alloc;
-        session->session_extranonce1 = alloc->session_extranonce1;
+        session->extranonce1 = alloc->extranonce1;
     } else {
-        session->session_extranonce1.clear();
+        session->extranonce1.clear();
     }
     session->type = type;
 
@@ -473,7 +473,7 @@ kj::Promise<void> StratumWsServer::handleRegister(
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
     resp.setServerAgent("stratum-locald/0.1.0");
     resp.setNetworkMagic(m_network_magic);
-    resp.setSessionExtraNonce1(capnp::Data::Reader(session->session_extranonce1.data(), session->session_extranonce1.size()));
+    resp.setExtraNonce1(capnp::Data::Reader(session->extranonce1.data(), session->extranonce1.size()));
     resp.setRejectReason("");
 
     auto flat = capnp::messageToFlatArray(msg);
@@ -522,7 +522,7 @@ kj::Promise<void> StratumWsServer::handleRegisterJson(
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
     resp.setServerAgent("stratum-locald/0.1.0");
     resp.setNetworkMagic(m_network_magic);
-    resp.setSessionExtraNonce1(capnp::Data::Reader(session->session_extranonce1.data(), session->session_extranonce1.size()));
+    resp.setExtraNonce1(capnp::Data::Reader(session->extranonce1.data(), session->extranonce1.size()));
     resp.setRejectReason("");
 
     kj::String base_json = m_json_transcoder.encodeMessage(root.asReader());

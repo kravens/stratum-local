@@ -45,7 +45,7 @@ This document provides a translation reference for developers implementing proxy
 | `status` | `RegisterStatus` | JSON-RPC error response | `OpenStandardMiningChannelSuccess` / `Error` | Handshake outcome (`accepted`, `unauthorized`, `rejected`). |
 | `serverAgent` | `Text` | Server response string | `SetupConnectionSuccess.flags` | Server banner (e.g. `"stratum-locald/0.1.0"`). |
 | `networkMagic` | `UInt32` | *None* (out-of-band network config) | *None* | 4-byte Bitcoin P2P message start in consensus wire order (`0xD9B4BEF9` = mainnet). |
-| `sessionExtraNonce1` | `Data` | Base prefix in `extranonce1` | `extranonce_prefix` | Unique session-level extranonce prefix (e.g. 1 to 4 bytes in consensus order). |
+| `extraNonce1` | `Data` | Base prefix in `extranonce1` | `extranonce_prefix` | Unique session-level extranonce prefix (e.g. 1 to 4 bytes in consensus order). |
 | `rejectReason` | `Text` | JSON-RPC error `message` | `error_code` string | Diagnostic string explaining rejection when `status != accepted`. |
 
 ---
@@ -68,7 +68,7 @@ Translators between Stratum Local and Stratum V1 map these rules directly to the
 | `coinbaseSequence` | `UInt32` | Sequence in `coinb2` (4 bytes LE) | Suffix sequence | Consensus `nSequence` field of the coinbase input (default `0xFFFFFFFF`). |
 | `templateVouts` | `Data` | Serialized outputs in `coinb2` | Serialized outputs | Mandatory consensus outputs concatenated verbatim (SegWit commitment, pool PPLNS outputs, fee cut). |
 | `coinbaseLockTime` | `UInt32` | Locktime in `coinb2` (4 bytes LE) | Suffix locktime | Consensus `nLockTime` field of the coinbase transaction (default `0`). |
-| `scriptSigTail` | `Data` | Head of `coinb2` scriptSig suffix | Tail of `coinbase_tx_prefix` | Optional trailing `scriptSig` bytes following `sessionExtraNonce1 || extraNonce2 || graffiti`. |
+| `scriptSigTail` | `Data` | Head of `coinb2` scriptSig suffix | Tail of `coinbase_tx_prefix` | Optional trailing `scriptSig` bytes following `extraNonce1 || extraNonce2 || graffiti`. |
 | `merklePath` | `Data` | `params[4]` (`merkle_branch` hex array) | `merkle_path` | Contiguous 32 × N byte buffer of intermediate transaction hashes in internal SHA256d order. |
 | `version` | `UInt32` | `params[5]` (`version` hex) in `mining.notify` | `version` | Base block header version (4 bytes, little-endian). |
 | `prevHash` | `Data` (32B LE) | `params[1]` (`prevhash` hex) in `mining.notify` | `prev_hash` (32 bytes) | Consensus wire order (LE). In SV1, pools transmit 8 32-bit big-endian words (see [Section 4.1](#41-byte-ordering--hash-reversal)). Governs consensus work invalidation. |
@@ -180,7 +180,7 @@ Where:
 #### Translating SV1 → Stratum Local (Mode B Upstream Bridge):
 When an intermediary bridge consumes an SV1 pool job and serves Stratum Local miners:
 1. **`scriptSigHead` Extraction:** The bridge parses `coinb1`, extracting transaction version, input sequence, scriptSig length, and initial scriptSig bytes. Combined with the pool's `extranonce1`, this forms `MiningJob.scriptSigHead`.
-2. **Extranonce Allocation:** The bridge uses its upstream `extranonce2` budget to partition `sessionExtraNonce1` via `PrefixSlicer` to downstream workers, allocating the remaining bytes as `extraNonce2Len`.
+2. **Extranonce Allocation:** The bridge uses its upstream `extranonce2` budget to partition `extraNonce1` via `PrefixSlicer` to downstream workers, allocating the remaining bytes as `extraNonce2Len`.
 3. **`scriptSigTail`:** Extracted from any trailing scriptSig bytes before the input sequence in `coinb2`.
 4. **`templateVouts`:** The bridge parses serialized outputs from `coinb2` (reading the varint output count and concatenating output bytes) and places them into `MiningJob.templateVouts`.
 5. **Autonomy Constraint:** Because SV1 pools fix all outputs, the bridge sets `unallocatedSats = 0`.

@@ -166,7 +166,7 @@ Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, i
     "status": "accepted",
     "serverAgent": "ready",
     "networkMagic": 3652501241,
-    "sessionExtraNonce1": "01020304",
+    "extraNonce1": "01020304",
     "rejectReason": "",
     "_meta": {
       "networkName": "mainnet",

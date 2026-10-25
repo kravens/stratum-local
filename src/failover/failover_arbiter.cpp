@@ -146,9 +146,9 @@ kj::Promise<void> FailoverArbiter::connectUpstream(size_t idx) {
                             return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
                         }
                         auto& u = *m_upstreams[idx];
-                        if (resp.hasSessionExtraNonce1()) {
-                            auto en1 = resp.getSessionExtraNonce1();
-                            u.session_extranonce1.assign(en1.begin(), en1.end());
+                        if (resp.hasExtraNonce1()) {
+                            auto en1 = resp.getExtraNonce1();
+                            u.extranonce1.assign(en1.begin(), en1.end());
                         }
                         uint32_t magic = resp.getNetworkMagic();
                         if (magic != m_config.magic) {
@@ -158,7 +158,7 @@ kj::Promise<void> FailoverArbiter::connectUpstream(size_t idx) {
                             return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
                         }
                         SL_LOG_INFO("[FAILOVER] Upstream[" << idx << "] registered! networkMagic=0x"
-                                    << std::hex << magic << " sessionExtraNonce1=" << to_hex(u.session_extranonce1) << std::dec);
+                                    << std::hex << magic << " extraNonce1=" << to_hex(u.extranonce1) << std::dec);
                     }
                     return kj::READY_NOW;
                 });

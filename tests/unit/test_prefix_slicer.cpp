@@ -64,15 +64,15 @@ static void test_variable_high_bit_slicer() {
     auto a0 = slicer.allocate();
     assert(a0.has_value());
     assert(a0->slot_id == 0);
-    assert(a0->session_extranonce1.size() == 1);
-    assert(a0->session_extranonce1[0] == 0x00);
+    assert(a0->extranonce1.size() == 1);
+    assert(a0->extranonce1[0] == 0x00);
     assert(a0->extranonce2_len == 7);
 
     auto a1 = slicer.allocate();
     assert(a1.has_value());
     assert(a1->slot_id == 1);
-    assert(a1->session_extranonce1.size() == 1);
-    assert(a1->session_extranonce1[0] == 0x01);
+    assert(a1->extranonce1.size() == 1);
+    assert(a1->extranonce1[0] == 0x01);
     assert(a1->extranonce2_len == 7);
 
     // Free a0 and verify recycling
@@ -80,7 +80,7 @@ static void test_variable_high_bit_slicer() {
     auto a_reused = slicer.allocate();
     assert(a_reused.has_value());
     assert(a_reused->slot_id == 0);
-    assert(a_reused->session_extranonce1[0] == 0x00);
+    assert(a_reused->extranonce1[0] == 0x00);
 }
 
 static void test_byte_slicer_allocation_and_recycling() {
@@ -92,15 +92,15 @@ static void test_byte_slicer_allocation_and_recycling() {
     auto a0 = slicer.allocate();
     assert(a0.has_value());
     assert(a0->slot_id == 0);
-    assert(a0->session_extranonce1.size() == 1);
-    assert(a0->session_extranonce1[0] == 0x00);
+    assert(a0->extranonce1.size() == 1);
+    assert(a0->extranonce1[0] == 0x00);
     assert(a0->extranonce2_len == 3);
 
     auto a1 = slicer.allocate();
     assert(a1.has_value());
     assert(a1->slot_id == 1);
-    assert(a1->session_extranonce1.size() == 1);
-    assert(a1->session_extranonce1[0] == 0x01);
+    assert(a1->extranonce1.size() == 1);
+    assert(a1->extranonce1[0] == 0x01);
     assert(a1->extranonce2_len == 3);
 
     // Release a0 and verify slot 0 is recycled first
@@ -110,7 +110,7 @@ static void test_byte_slicer_allocation_and_recycling() {
     auto a_reused = slicer.allocate();
     assert(a_reused.has_value());
     assert(a_reused->slot_id == 0);
-    assert(a_reused->session_extranonce1[0] == 0x00);
+    assert(a_reused->extranonce1[0] == 0x00);
     assert(slicer.active_count() == 2);
 }
 
@@ -124,14 +124,14 @@ static void test_byte_slicer_with_base_prefix() {
     assert(a0.has_value());
     assert(a0->slot_id == 0);
     std::vector<uint8_t> exp0 = {0xAA, 0xBB, 0x00};
-    assert(a0->session_extranonce1 == exp0);
+    assert(a0->extranonce1 == exp0);
     assert(a0->extranonce2_len == 3);
 
     auto a1 = slicer.allocate();
     assert(a1.has_value());
     assert(a1->slot_id == 1);
     std::vector<uint8_t> exp1 = {0xAA, 0xBB, 0x01};
-    assert(a1->session_extranonce1 == exp1);
+    assert(a1->extranonce1 == exp1);
     assert(a1->extranonce2_len == 3);
 }
 
@@ -144,14 +144,14 @@ static void test_byte_slicer_multi_byte_slots() {
     assert(a0.has_value());
     assert(a0->slot_id == 0);
     std::vector<uint8_t> exp0 = {0x00, 0x00, 0x00, 0x00};
-    assert(a0->session_extranonce1 == exp0);
+    assert(a0->extranonce1 == exp0);
     assert(a0->extranonce2_len == 4);
 
     auto a1 = slicer.allocate();
     assert(a1.has_value());
     assert(a1->slot_id == 1);
     std::vector<uint8_t> exp1 = {0x00, 0x00, 0x00, 0x01};
-    assert(a1->session_extranonce1 == exp1);
+    assert(a1->extranonce1 == exp1);
     assert(a1->extranonce2_len == 4);
 
     // 8-byte base extranonce2, 2-byte slot allocation, min child budget 4

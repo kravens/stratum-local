@@ -240,7 +240,7 @@ void test_bip_canonical_vectors() {
     // --- Inputs from Test Vector 2 (RegisterResponse) & Test Vector 3 (MiningJob) ---
     uint32_t coinbase_version = 2;
     std::vector<uint8_t> script_sig_head = from_hex("0320a107"); // BIP 34 height 840000 push
-    std::vector<uint8_t> session_extranonce1 = {0x01, 0x02, 0x03, 0x04}; // from TV2
+    std::vector<uint8_t> extranonce1 = {0x01, 0x02, 0x03, 0x04}; // from TV2
     std::vector<uint8_t> extranonce2 = {0x00, 0x00, 0x02, 0x01};        // from TV4 / TV5
     std::vector<uint8_t> script_sig_tail;                                // empty
     uint32_t coinbase_sequence = 0xFFFFFFFF;
@@ -275,7 +275,7 @@ void test_bip_canonical_vectors() {
         uint32_t nonce = 0x12345678;
 
         auto legacy_cb = assemble_legacy_coinbase(
-            coinbase_version, script_sig_head, session_extranonce1, extranonce2, graffiti, script_sig_tail,
+            coinbase_version, script_sig_head, extranonce1, extranonce2, graffiti, script_sig_tail,
             miner_vouts, miner_vout_count, template_vouts, template_vout_count,
             coinbase_sequence, coinbase_lock_time
         );
@@ -323,7 +323,7 @@ void test_bip_canonical_vectors() {
         uint32_t nonce = 0x12345679;
 
         auto legacy_cb = assemble_legacy_coinbase(
-            coinbase_version, script_sig_head, session_extranonce1, extranonce2, graffiti, script_sig_tail,
+            coinbase_version, script_sig_head, extranonce1, extranonce2, graffiti, script_sig_tail,
             miner_vouts, miner_vout_count, template_vouts, template_vout_count,
             coinbase_sequence, coinbase_lock_time
         );

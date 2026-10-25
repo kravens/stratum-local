@@ -69,7 +69,7 @@ def high_bit_encode_slot(slot: int) -> bytes:
 
 def assemble_legacy_coinbase(
     script_sig_head: bytes,
-    session_extranonce1: bytes,
+    extranonce1: bytes,
     extra_nonce2: bytes,
     graffiti: bytes,
     script_sig_tail: bytes,
@@ -96,7 +96,7 @@ def assemble_legacy_coinbase(
         template_bytes = template_vouts
         template_count = template_vout_count if template_vout_count is not None else (1 if len(template_bytes) > 0 else 0)
 
-    script_sig = script_sig_head + session_extranonce1 + extra_nonce2 + graffiti + script_sig_tail
+    script_sig = script_sig_head + extranonce1 + extra_nonce2 + graffiti + script_sig_tail
     tx = bytearray()
     tx += struct.pack("<I", coinbase_version)   # Version (LE)
     tx += write_compact_size(1)                 # Vin count = 1
@@ -127,6 +127,7 @@ class StratumLocalTcpClient:
         self.use_tls = use_tls
         self.sock: Optional[socket.socket] = None
         self.session_id: int = 0
+        self.extranonce1: bytes = b""
         self.session_extranonce1: bytes = b""
         self.extra_nonce2_len: int = 0
         self.target: bytes = b""
@@ -192,7 +193,8 @@ class StratumLocalTcpClient:
             server_agent = str(resp.serverAgent)
             reject_reason = str(resp.rejectReason)
             net_magic = resp.networkMagic
-            self.session_extranonce1 = bytes(resp.sessionExtraNonce1)
+            self.extranonce1 = bytes(resp.extraNonce1)
+            self.session_extranonce1 = self.extranonce1
             self.session_id = 0
 
         if status == 0 and req.nominalHashRate > 0:
@@ -212,7 +214,8 @@ class StratumLocalTcpClient:
             "reason": reject_reason,
             "rejectReason": reject_reason,
             "networkMagic": net_magic,
-            "sessionExtraNonce1": self.session_extranonce1,
+            "extraNonce1": self.extranonce1,
+            "sessionExtraNonce1": self.extranonce1,
             "initialTarget": self.target,
         }
 
@@ -399,7 +402,7 @@ class StratumLocalTcpClient:
 
         legacy_cb = assemble_legacy_coinbase(
             head,
-            self.session_extranonce1,
+            self.extranonce1,
             extra_nonce2,
             graffiti,
             tail,

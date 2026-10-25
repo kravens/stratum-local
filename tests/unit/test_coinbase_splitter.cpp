@@ -109,7 +109,7 @@ static void test_parse_mode_b() {
     expected_head.insert(expected_head.end(), pool_en1, pool_en1 + 4);
     assert(parsed_job.script_sig_head == expected_head);
 
-    // Now assemble from Stratum Local with session_extranonce1 + miner_en2
+    // Now assemble from Stratum Local with extranonce1 + miner_en2
     auto local_cb = assemble_legacy_coinbase(
         parsed_job.coinbase_version,
         parsed_job.script_sig_head,

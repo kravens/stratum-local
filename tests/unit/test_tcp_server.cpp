@@ -86,8 +86,8 @@ void test_tcp_server_lifecycle() {
         auto reg_resp = reg_msg_read.getRegisterResponse();
         assert(reg_resp.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
         assert(reg_resp.getServerAgent() == "stratum-locald/0.1.0");
-        assert(reg_resp.hasSessionExtraNonce1());
-        assert(reg_resp.getSessionExtraNonce1().size() >= 1);
+        assert(reg_resp.hasExtraNonce1());
+        assert(reg_resp.getExtraNonce1().size() >= 1);
         std::cout << "  [PASS] Received framed RegisterResponse: agent=" << reg_resp.getServerAgent().cStr() << std::endl;
 
         // 3. Client receives initial SetTarget immediately after RegisterResponse

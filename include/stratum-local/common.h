@@ -125,7 +125,7 @@ std::array<uint8_t, 32> fold_merkle_root(
 std::vector<uint8_t> assemble_legacy_coinbase(
     uint32_t coinbase_version,
     std::span<const uint8_t> script_sig_head,
-    std::span<const uint8_t> session_extranonce1,
+    std::span<const uint8_t> extranonce1,
     std::span<const uint8_t> extranonce2,
     std::span<const uint8_t> graffiti,
     std::span<const uint8_t> script_sig_tail,
@@ -142,7 +142,7 @@ std::vector<uint8_t> assemble_legacy_coinbase(
 std::vector<uint8_t> assemble_extended_coinbase(
     uint32_t coinbase_version,
     std::span<const uint8_t> script_sig_head,
-    std::span<const uint8_t> session_extranonce1,
+    std::span<const uint8_t> extranonce1,
     std::span<const uint8_t> extranonce2,
     std::span<const uint8_t> graffiti,
     std::span<const uint8_t> script_sig_tail,
@@ -176,11 +176,11 @@ std::vector<uint8_t> assemble_raw_block(
     size_t vtx1_offset);
 
 /**
- * Computes validation caching key: SHA256(jobId || session_extranonce1 || minerVouts) (BIP Section 5.1).
+ * Computes validation caching key: SHA256(jobId || extranonce1 || minerVouts) (BIP Section 5.1).
  */
 std::array<uint8_t, 32> compute_validation_key(
     uint64_t job_id,
-    std::span<const uint8_t> session_extranonce1,
+    std::span<const uint8_t> extranonce1,
     std::span<const uint8_t> miner_vouts);
 
 /**

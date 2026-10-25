@@ -120,9 +120,9 @@ kj::Promise<void> StratumServer::acceptSession(kj::Own<kj::AsyncIoStream> stream
     session->session_id = static_cast<uint32_t>(client_num);
     if (auto alloc = m_slicer.allocate()) {
         session->prefix_alloc = *alloc;
-        session->session_extranonce1 = alloc->session_extranonce1;
+        session->extranonce1 = alloc->extranonce1;
     } else {
-        session->session_extranonce1.clear();
+        session->extranonce1.clear();
     }
 
     std::array<uint8_t, 32> net_target;
@@ -372,7 +372,7 @@ kj::Promise<void> StratumServer::handleRegister(
         if (session->prefix_alloc.has_value()) {
             m_slicer.release(*session->prefix_alloc);
             session->prefix_alloc.reset();
-            session->session_extranonce1.clear();
+            session->extranonce1.clear();
         }
     }
 
@@ -394,7 +394,7 @@ kj::Promise<void> StratumServer::handleRegister(
 
     if (session->nominal_hash_rate > 0) {
         SL_LOG_INFO("[CLIENT REGISTER] conn=" << session->session_id
-                    << (session->prefix_alloc ? (" slot=" + std::to_string(session->prefix_alloc->slot_id) + " en1=" + to_hex(session->session_extranonce1)) : "")
+                    << (session->prefix_alloc ? (" slot=" + std::to_string(session->prefix_alloc->slot_id) + " en1=" + to_hex(session->extranonce1)) : "")
                     << " user=" << session->user_identity
                     << " nominal=" << format_hashrate(static_cast<double>(session->nominal_hash_rate))
                     << " agent=" << session->user_agent
@@ -414,7 +414,7 @@ kj::Promise<void> StratumServer::handleRegister(
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
     resp.setServerAgent("stratum-locald/0.1.0");
     resp.setNetworkMagic(m_network_magic);
-    resp.setSessionExtraNonce1(capnp::Data::Reader(session->session_extranonce1.data(), session->session_extranonce1.size()));
+    resp.setExtraNonce1(capnp::Data::Reader(session->extranonce1.data(), session->extranonce1.size()));
     resp.setRejectReason("");
 
     auto resp_words = capnp::messageToFlatArray(msg);
@@ -571,7 +571,7 @@ kj::Promise<void> StratumServer::handleSubmitShare(
         } else {
             auto val = validator->validateShare(
                 share,
-                session->session_extranonce1,
+                session->extranonce1,
                 session->target,
                 &session->vardiff_state,
                 vardiff,

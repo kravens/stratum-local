@@ -93,7 +93,7 @@ void StratumValidator::logShareReject(
 
 ValidatedShare StratumValidator::validateShare(
     const stratum::capnp::SubmitShare::Reader& share,
-    std::span<const uint8_t> session_extranonce1,
+    std::span<const uint8_t> extranonce1,
     const std::array<uint8_t, 32>& session_target,
     const VardiffSessionState* vardiff_state,
     const std::shared_ptr<VardiffEngine>& vardiff,
@@ -137,7 +137,7 @@ ValidatedShare StratumValidator::validateShare(
                       "len=" + std::to_string(graffiti.size()) + " budget=" + std::to_string(job.graffiti_budget));
     }
 
-    size_t script_sig_len = job.script_sig_head.size() + session_extranonce1.size() + en2.size() + graffiti.size() + job.script_sig_tail.size();
+    size_t script_sig_len = job.script_sig_head.size() + extranonce1.size() + en2.size() + graffiti.size() + job.script_sig_tail.size();
     if (script_sig_len > 100) {
         return reject(stratum::capnp::ShareStatus::REJECTED, "scriptsig-too-long",
                       "len=" + std::to_string(script_sig_len) + " max=100");
@@ -216,7 +216,7 @@ ValidatedShare StratumValidator::validateShare(
     auto legacy_cb = assemble_legacy_coinbase(
         job.coinbase_version,
         job.script_sig_head,
-        session_extranonce1,
+        extranonce1,
         en2,
         graffiti,
         job.script_sig_tail,
@@ -228,7 +228,7 @@ ValidatedShare StratumValidator::validateShare(
         job.coinbase_lock_time
     );
 
-    size_t miner_additions_bytes = session_extranonce1.size() + en2.size() + graffiti.size() + miner_vouts.size();
+    size_t miner_additions_bytes = extranonce1.size() + en2.size() + graffiti.size() + miner_vouts.size();
     size_t miner_additions_wu = miner_additions_bytes * 4;
     uint32_t effective_budget = job.coinbase_weight_budget;
     if (miner_additions_wu > effective_budget) {
@@ -306,7 +306,7 @@ ValidatedShare StratumValidator::validateShare(
     out.extended_cb = assemble_extended_coinbase(
         job.coinbase_version,
         job.script_sig_head,
-        session_extranonce1,
+        extranonce1,
         en2,
         graffiti,
         job.script_sig_tail,

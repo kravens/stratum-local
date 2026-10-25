@@ -134,7 +134,7 @@ std::optional<SubAllocation> PrefixSlicer::allocate(std::optional<uint8_t> min_c
     m_bitmap[word_idx] |= (1ULL << bit_idx);
     m_active_count++;
 
-    // Construct session_extranonce1
+    // Construct extranonce1
     std::vector<uint8_t> child_en1 = m_base_extranonce1;
     if (m_slot_bytes == 0) {
         auto enc = encode_slot(slot);
@@ -150,7 +150,7 @@ std::optional<SubAllocation> PrefixSlicer::allocate(std::optional<uint8_t> min_c
     uint8_t child_budget = m_base_extranonce2_len - slot_bytes;
 
     return SubAllocation{
-        .session_extranonce1 = std::move(child_en1),
+        .extranonce1 = std::move(child_en1),
         .extranonce2_len = child_budget,
         .slot_id = slot
     };
