@@ -456,9 +456,19 @@ bool handle_server_param(
         config.graffiti = val;
     } else if (key == "valcachesize") {
         config.val_cache_size = static_cast<size_t>(std::stoul(val));
-    } else if (key == "templateexpiry") {
-        uint32_t t = static_cast<uint32_t>(std::stoul(val));
-        if (t >= 10 && t <= 3600) config.template_expiry_seconds = t;
+    } else if (key == "templateinterval") {
+        try {
+            double ti = std::stod(val);
+            if (ti >= 5.0 && ti <= 300.0) {
+                config.template_interval_s = ti;
+            } else {
+                err_msg = "template-interval must be between 5.0 and 300.0 seconds: " + val;
+                return false;
+            }
+        } catch (...) {
+            err_msg = "invalid template-interval: " + val;
+            return false;
+        }
     } else if (key == "feethreshold") {
         try {
             int64_t ft = std::stoll(val);
@@ -834,6 +844,7 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                   << "  --graffiti <text>            Server graffiti text appended to scriptSig prefix\n"
                   << "  --workers <count>            Number of reactor worker threads (default: 1, 0 for auto)\n"
                   << "  --block-reserved-weight <wu> Coinbase weight reservation in WU (default: 8000, min: 2000)\n"
+                  << "  --template-interval <sec>    Cadence in seconds to refresh templates and reset miner watchdogs (default: 25.0s, expiry is 3x)\n"
                   << "  --fee-threshold <sats>       Mempool fee increase in sats to trigger template update (default: 50000, 0 to disable)\n\n"
                   << "Mining Difficulty & Policy:\n"
                   << "  --target-interval <sec>      Target share submission cadence for vardiff (default: 10.0s)\n"

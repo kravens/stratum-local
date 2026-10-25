@@ -149,7 +149,8 @@ int main(int argc, char* argv[]) {
             std::cout << "  UDP Multicast             : DISABLED" << std::endl;
         }
         std::cout << "  Bitcoin Core IPC          : " << config.socket_path << std::endl;
-        std::cout << "  Template Expiry Window    : " << config.template_expiry_seconds << "s (same-tip lifetime)" << std::endl;
+        std::cout << "  Template Interval         : " << config.template_interval_s << "s (watchdog & wait timeout)" << std::endl;
+        std::cout << "  Template Expiry Window    : " << config.template_expiry_seconds() << "s (3 intervals same-tip retention)" << std::endl;
         if (config.fee_threshold == std::numeric_limits<int64_t>::max()) {
             std::cout << "  Fee Threshold             : DISABLED (tip changes only)" << std::endl;
         } else {
@@ -245,6 +246,8 @@ int main(int argc, char* argv[]) {
 
     std::mutex sub_mutex;
     std::vector<SubmissionTask> pending_submissions;
+    std::atomic<const kj::Executor*> template_executor{nullptr};
+    std::atomic<stratum_local::MiningClient*> g_template_client{nullptr};
 
     std::mutex val_mutex;
     stratum_local::LruCache<std::string, stratum_local::ScriptValidationEntry> val_cache(config.val_cache_size);
@@ -332,6 +335,15 @@ int main(int argc, char* argv[]) {
                     now,
                     now
                 });
+            }
+            const auto* exec = template_executor.load();
+            auto* client = g_template_client.load();
+            if (exec && exec->isLive() && client) {
+                try {
+                    exec->executeAsync([client]() {
+                        client->interruptWait();
+                    }).detach([](kj::Exception&&) {});
+                } catch (...) {}
             }
             SL_LOG_INFO("[SHARE ACCEPTED] #" << static_cast<unsigned int>(share.getShareId())
                         << " worker=" << user_identity
@@ -610,6 +622,7 @@ int main(int argc, char* argv[]) {
     // 2. Dedicated Template Streamer & Winning Solution Relay IPC Thread (templateClient)
     std::thread templateThread([&]() {
         stratum_local::MiningClient templateClient(config.socket_path);
+        g_template_client.store(&templateClient);
         templateClient.setBlockReservedWeight(config.block_reserved_weight);
         uint32_t last_height = 0;
         std::array<uint8_t, 32> last_prev_hash{};
@@ -653,7 +666,7 @@ int main(int argc, char* argv[]) {
 
             auto keep_ids = shared_validator->upsertAndPruneJobs(
                 job,
-                std::chrono::seconds(config.template_expiry_seconds)
+                std::chrono::seconds(config.template_expiry_seconds())
             );
             for (const auto& s : active_solution_queue) {
                 keep_ids.insert(s.job_id);
@@ -701,6 +714,8 @@ int main(int argc, char* argv[]) {
             if (!templateClient.isConnected()) {
                 if (templateClient.connect()) {
                     SL_LOG_INFO("[IPC] Connected to Bitcoin Core!");
+                    auto t_exec = kj::getCurrentThreadExecutor().addRef();
+                    template_executor.store(t_exec.get());
                     auto job_opt = templateClient.createNewBlock();
                     if (job_opt) {
                         apply_server_policy(*job_opt);
@@ -840,17 +855,17 @@ int main(int argc, char* argv[]) {
             }
 
             // Stream new templates as blockchain tip advances or fees increase by >= fee_threshold sats
-            double wait_timeout = active_solution_queue.empty() ? 25.0 : 0.05;
+            double wait_timeout = active_solution_queue.empty() ? config.template_interval_s : 0.05;
             auto next_job = templateClient.waitNext(wait_timeout, config.fee_threshold);
             if (next_job) {
                 last_watchdog = std::chrono::steady_clock::now();
                 handle_new_template(*next_job, "fee-increase");
             } else if (templateClient.isConnected()) {
-                // If 25s elapsed without tip change or fee increase >= 50k sats:
+                // If template_interval_s elapsed without tip change or fee increase >= 50k sats:
                 // Pull a fresh block template to refresh timestamp and mempool, and broadcast.
                 // This keeps miner pipelines active and resets the 60s miner watchdog!
                 auto now = std::chrono::steady_clock::now();
-                if (now - last_watchdog >= std::chrono::seconds(25)) {
+                if (now - last_watchdog >= std::chrono::duration<double>(config.template_interval_s)) {
                     last_watchdog = now;
                     auto fresh_job = templateClient.createNewBlock();
                     if (fresh_job) {
@@ -859,6 +874,8 @@ int main(int argc, char* argv[]) {
                 }
             }
         }
+        template_executor.store(nullptr);
+        g_template_client.store(nullptr);
         templateClient.interruptWait();
         templateClient.disconnect();
     });

@@ -1289,6 +1289,50 @@ void test_unix_socket_config() {
     std::cout << "  [✓] test_unix_socket_config verified" << std::endl;
 }
 
+void test_template_interval_config() {
+    std::cout << "[TEST] Running test_template_interval_config..." << std::endl;
+
+    // 1. Default
+    {
+        stratum_local::ServerConfig config;
+        std::string err;
+        const char* argv[] = {"stratum-locald"};
+        assert(stratum_local::load_server_config(1, const_cast<char**>(argv), config, err));
+        assert(config.template_interval_s == 25.0);
+        assert(config.template_expiry_seconds() == 75);
+    }
+
+    // 2. CLI override: --template-interval
+    {
+        stratum_local::ServerConfig config;
+        std::string err;
+        const char* argv[] = {"stratum-locald", "--template-interval", "20.0"};
+        assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
+        assert(config.template_interval_s == 20.0);
+        assert(config.template_expiry_seconds() == 60);
+    }
+
+    // 3. INI file parsing: templateinterval=30
+    {
+        std::string test_conf = "/tmp/test_template_interval.conf";
+        std::ofstream f(test_conf);
+        f << "[server]\n"
+          << "templateinterval=30.0\n";
+        f.close();
+
+        stratum_local::ServerConfig config;
+        std::string err;
+        const char* argv[] = {"stratum-locald", "-c", test_conf.c_str()};
+        assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
+        assert(config.template_interval_s == 30.0);
+        assert(config.template_expiry_seconds() == 90);
+
+        std::filesystem::remove(test_conf);
+    }
+
+    std::cout << "  [✓] template_interval_s and derived 3x expiry window verified" << std::endl;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Running Stratum Local Config Unit Tests" << std::endl;
@@ -1310,6 +1354,7 @@ int main() {
     test_apply_server_policy_on_job();
     test_boolean_parsing();
     test_unix_socket_config();
+    test_template_interval_config();
 
     std::cout << "========================================" << std::endl;
     std::cout << " All Config Unit Tests PASSED!          " << std::endl;

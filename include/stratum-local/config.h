@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <optional>
 #include <memory>
+#include <cmath>
 
 namespace stratum_local {
 
@@ -50,7 +51,10 @@ struct ServerConfig {
     std::vector<PayoutRule> payouts;
     std::string config_file_path;
     LogLevel log_level = LogLevel::INFO;
-    uint32_t template_expiry_seconds = 60; // Max age in seconds to retain same-tip templates
+    double template_interval_s = 25.0; // Cadence in seconds to refresh block templates and reset miner watchdogs (default: 25.0s)
+    uint32_t template_expiry_seconds() const {
+        return static_cast<uint32_t>(std::ceil(template_interval_s * 3.0));
+    }
     int64_t fee_threshold = 50000; // Minimum mempool fee increase in sats to trigger new block template
     uint32_t workers = 1; // Number of SO_REUSEPORT worker reactor threads
     uint32_t block_reserved_weight = 8000; // Coinbase weight reservation in Weight Units

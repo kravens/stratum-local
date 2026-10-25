@@ -80,6 +80,12 @@ allowunallocated=0
 # Maximum number of consensus pre-validated payout scriptPubKeys to keep in LRU cache
 valcachesize=1000
 
+# Block template refresh cadence in seconds (default: 25.0, same-tip expiry retention window is 3x)
+# templateinterval=25.0
+
+# Minimum mempool fee increase in satoshis to trigger template update before interval elapses (default: 50000, 0 to disable)
+# feethreshold=50000
+
 # Optional server/farm graffiti string prepended to coinbase scriptSig (e.g. /MySovereignFarm/)
 # graffiti=/MySovereignFarm/
 
