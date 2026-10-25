@@ -840,7 +840,7 @@ int main(int argc, char* argv[]) {
             }
 
             // Stream new templates as blockchain tip advances or fees increase by >= fee_threshold sats
-            double wait_timeout = active_solution_queue.empty() ? 0.2 : 0.05;
+            double wait_timeout = active_solution_queue.empty() ? 25.0 : 0.05;
             auto next_job = templateClient.waitNext(wait_timeout, config.fee_threshold);
             if (next_job) {
                 last_watchdog = std::chrono::steady_clock::now();
