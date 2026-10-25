@@ -183,6 +183,59 @@ static void test_byte_combine() {
     assert(PrefixSlicer::combine(outer, {}) == outer);
 }
 
+static void test_bitmap_multi_word_allocation_and_recycling() {
+    PrefixSlicer slicer({}, 8, 4, 0);
+
+    // Allocate 150 slots (spans word 0: 0..63, word 1: 64..127, word 2: 128..149)
+    std::vector<SubAllocation> allocs;
+    allocs.reserve(150);
+    for (uint32_t i = 0; i < 150; ++i) {
+        auto a = slicer.allocate();
+        assert(a.has_value());
+        assert(a->slot_id == i);
+        allocs.push_back(*a);
+    }
+    assert(slicer.active_count() == 150);
+
+    // Release slot 70 (in word 1) and slot 5 (in word 0)
+    slicer.release(allocs[70]);
+    slicer.release(allocs[5]);
+    assert(slicer.active_count() == 148);
+
+    // Allocate next: must reclaim lowest slot first (slot 5)
+    auto r1 = slicer.allocate();
+    assert(r1.has_value());
+    assert(r1->slot_id == 5);
+
+    // Allocate next: must reclaim slot 70
+    auto r2 = slicer.allocate();
+    assert(r2.has_value());
+    assert(r2->slot_id == 70);
+
+    // Allocate next: must take slot 150
+    auto r3 = slicer.allocate();
+    assert(r3.has_value());
+    assert(r3->slot_id == 150);
+
+    // Release r1, r2, r3
+    slicer.release(*r1);
+    slicer.release(*r2);
+    slicer.release(*r3);
+
+    // Release all remaining
+    for (size_t i = 0; i < allocs.size(); ++i) {
+        if (i != 5 && i != 70) {
+            slicer.release(allocs[i]);
+        }
+    }
+    assert(slicer.active_count() == 0);
+
+    // After all freed, next slot must be slot 0 again
+    auto fresh = slicer.allocate();
+    assert(fresh.has_value());
+    assert(fresh->slot_id == 0);
+}
+
 int main() {
     std::cout << "[TEST] Running PrefixSlicer byte-level unit tests..." << std::endl;
     test_high_bit_slot_encode_decode();
@@ -192,6 +245,7 @@ int main() {
     test_byte_slicer_multi_byte_slots();
     test_byte_slicer_budget_exhaustion();
     test_byte_combine();
+    test_bitmap_multi_word_allocation_and_recycling();
     std::cout << "[PASS] All PrefixSlicer unit tests passed successfully!" << std::endl;
     return 0;
 }

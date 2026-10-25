@@ -84,8 +84,7 @@ private:
     uint8_t m_base_extranonce2_len{8};
     uint8_t m_min_child_budget{1};
     uint8_t m_slot_bytes{1};
-    uint32_t m_next_slot{0};
-    std::vector<uint32_t> m_free_slots;
+    std::vector<uint64_t> m_bitmap;
     size_t m_active_count{0};
 };
 

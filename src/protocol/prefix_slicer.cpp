@@ -24,8 +24,7 @@ void PrefixSlicer::set_base(
     m_base_extranonce2_len = base_extranonce2_len;
     m_min_child_budget = min_child_budget;
     m_slot_bytes = slot_bytes;
-    m_next_slot = 0;
-    m_free_slots.clear();
+    m_bitmap.clear();
     m_active_count = 0;
 }
 
@@ -97,30 +96,42 @@ std::optional<SubAllocation> PrefixSlicer::allocate(std::optional<uint8_t> min_c
     std::lock_guard<std::mutex> lock(m_mutex);
 
     uint8_t min_budget = min_child_budget_override.value_or(m_min_child_budget);
-    uint32_t slot = 0;
-    bool from_free = false;
-    if (!m_free_slots.empty()) {
-        slot = m_free_slots.front();
-        std::pop_heap(m_free_slots.begin(), m_free_slots.end(), std::greater<uint32_t>{});
-        m_free_slots.pop_back();
-        from_free = true;
-    } else {
-        slot = m_next_slot;
+
+    // Find the first free slot using variable-length 64-bit bitmask
+    uint32_t slot = UINT32_MAX;
+    for (size_t i = 0; i < m_bitmap.size(); ++i) {
+        if (m_bitmap[i] != ~0ULL) {
+            int bit = __builtin_ctzll(~m_bitmap[i]);
+            slot = static_cast<uint32_t>(i * 64 + static_cast<size_t>(bit));
+            break;
+        }
+    }
+    if (slot == UINT32_MAX) {
+        slot = static_cast<uint32_t>(m_bitmap.size() * 64);
     }
 
     uint8_t slot_bytes = (m_slot_bytes > 0) ? m_slot_bytes : slot_encoded_length(slot);
 
-    if (m_base_extranonce2_len < slot_bytes + min_budget) {
-        if (from_free) {
-            m_free_slots.push_back(slot);
-            std::push_heap(m_free_slots.begin(), m_free_slots.end(), std::greater<uint32_t>{});
+    // Fixed slot size overflow protection
+    if (m_slot_bytes > 0 && m_slot_bytes < 4) {
+        uint64_t max_fixed_slots = 1ULL << (8 * m_slot_bytes);
+        if (slot >= max_fixed_slots) {
+            return std::nullopt;
         }
+    }
+
+    // Budget check: ensure remaining extranonce2 length satisfies min_budget
+    if (m_base_extranonce2_len < slot_bytes + min_budget) {
         return std::nullopt;
     }
 
-    if (!from_free) {
-        m_next_slot++;
+    // Mark slot as allocated in bitmask
+    size_t word_idx = slot / 64;
+    int bit_idx = slot % 64;
+    if (word_idx >= m_bitmap.size()) {
+        m_bitmap.resize(word_idx + 1, 0ULL);
     }
+    m_bitmap[word_idx] |= (1ULL << bit_idx);
     m_active_count++;
 
     // Construct session_extranonce1
@@ -147,10 +158,19 @@ std::optional<SubAllocation> PrefixSlicer::allocate(std::optional<uint8_t> min_c
 
 void PrefixSlicer::release(const SubAllocation& alloc) {
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_free_slots.push_back(alloc.slot_id);
-    std::push_heap(m_free_slots.begin(), m_free_slots.end(), std::greater<uint32_t>{});
-    if (m_active_count > 0) {
-        m_active_count--;
+    uint32_t slot = alloc.slot_id;
+    size_t word_idx = slot / 64;
+    int bit_idx = slot % 64;
+    if (word_idx < m_bitmap.size()) {
+        if (m_bitmap[word_idx] & (1ULL << bit_idx)) {
+            m_bitmap[word_idx] &= ~(1ULL << bit_idx);
+            if (m_active_count > 0) {
+                m_active_count--;
+            }
+        }
+    }
+    while (m_bitmap.size() > 1 && m_bitmap.back() == 0ULL) {
+        m_bitmap.pop_back();
     }
 }
 
