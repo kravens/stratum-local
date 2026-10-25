@@ -61,7 +61,7 @@ def run_test():
         log_pass(f"stratum-locald listening on Direct Framed TCP port {TCP_PORT}")
 
         # Step 2: Concurrent Miners & Prefix Allocation
-        log_step(3, "Registering Concurrent Miners (Session ExtraNonce1 Allocation)")
+        log_step(3, "Registering Concurrent Miners (ExtraNonce1 Allocation)")
         miner_a = StratumLocalTcpClient(port=TCP_PORT)
         miner_a.connect()
         ack_a = miner_a.register(user_identity="worker_A", vendor="Bitaxe Ultra")
@@ -75,7 +75,7 @@ def run_test():
         assert len(ack_b["extraNonce1"]) > 0
 
         assert ack_a["extraNonce1"] != ack_b["extraNonce1"], "extraNonce1 must not collide!"
-        log_pass(f"Assigned non-overlapping session prefixes: Worker A={ack_a['extraNonce1'].hex()}, Worker B={ack_b['extraNonce1'].hex()}")
+        log_pass(f"Assigned non-overlapping extranonce1 prefixes: Worker A={ack_a['extraNonce1'].hex()}, Worker B={ack_b['extraNonce1'].hex()}")
 
         job1 = miner_a.recv_job()
         miner_b.recv_job() # drain initial job on miner B

@@ -45,7 +45,7 @@ This document provides a translation reference for developers implementing proxy
 | `status` | `RegisterStatus` | JSON-RPC error response | `OpenStandardMiningChannelSuccess` / `Error` | Handshake outcome (`accepted`, `unauthorized`, `rejected`). |
 | `serverAgent` | `Text` | Server response string | `SetupConnectionSuccess.flags` | Server banner (e.g. `"stratum-locald/0.1.0"`). |
 | `networkMagic` | `UInt32` | *None* (out-of-band network config) | *None* | 4-byte Bitcoin P2P message start in consensus wire order (`0xD9B4BEF9` = mainnet). |
-| `extraNonce1` | `Data` | Base prefix in `extranonce1` | `extranonce_prefix` | Unique session-level extranonce prefix (e.g. 1 to 4 bytes in consensus order). |
+| `extraNonce1` | `Data` | Base prefix in `extranonce1` | `extranonce_prefix` | Unique extranonce prefix assigned per session (e.g. 1 to 4 bytes in consensus order). |
 | `rejectReason` | `Text` | JSON-RPC error `message` | `error_code` string | Diagnostic string explaining rejection when `status != accepted`. |
 
 ---

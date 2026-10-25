@@ -35,7 +35,7 @@ Bridges upstream `stratum-local` (Cap'n Proto framed TCP or UNIX socket) to down
 
 - **Upstream Connection:** Connects as a client to `stratum-locald` (default port `3332` or UNIX socket `unix:///run/stratum-local/stratum.sock`) using framed Cap'n Proto messages (`RegisterRequest`, `SetTarget`, `MiningJob`, `SubmitShare`, `ShareResponse`).
 - **Search-Space Partitioning (`PrefixSlicer`):**
-  - Allocates each connected downstream SV1 miner a session prefix via `PrefixSlicer` and sets `extranonce1 = extraNonce1`.
+  - Allocates each connected downstream SV1 miner an extranonce prefix via `PrefixSlicer` and sets `extranonce1 = extraNonce1`.
   - Configures downstream `extranonce2_size` (default: 2 or 4) within the available budget.
 - **Downstream Translation:**
   - `extranonce1` contains the assigned `extraNonce1` bytes.
