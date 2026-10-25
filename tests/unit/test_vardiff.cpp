@@ -161,14 +161,14 @@ void test_vardiff_dampening_and_cooldown() {
 
     // 2. Cooldown enforcement:
     // Shares arrive every 3.0s (avg 3.0s < 5.0s low threshold, so it requests step-up, but > 2.5s so non-emergency)
-    // 4 shares in 12s: time_since_retarget is 12s < 15s cooldown -> blocked by steady-state cooldown!
+    // 4 shares in 12s: time_since_retarget is 12s < 30s cooldown -> blocked by steady-state cooldown!
     auto t_retarget = t0 + std::chrono::seconds(80);
     for (int i = 1; i <= 4; ++i) {
-        auto share_time = t_retarget + std::chrono::seconds(i * 3); // 12s total < 15s cooldown
+        auto share_time = t_retarget + std::chrono::seconds(i * 3); // 12s total < 30s cooldown
         retarget = engine.recordShare(session, net_target, share_time);
     }
     assert(!retarget.has_value()); // Must NOT retarget during cooldown!
-    std::cout << "  [✓] Verified 15s retarget cooldown blocked target flapping" << std::endl;
+    std::cout << "  [✓] Verified 30s retarget cooldown blocked target flapping" << std::endl;
 }
 
 void test_vardiff_deadband_stability() {
@@ -201,7 +201,7 @@ void test_grace_period_bip_section_8() {
     std::cout << "[TEST] Running test_grace_period_bip_section_8..." << std::endl;
 
     stratum_local::VardiffConfig config;
-    config.grace_period_s = 30; // 30s grace period
+    config.retarget_interval_s = 30.0;
     stratum_local::VardiffEngine engine(config);
 
     auto net_target = stratum_local::target_from_nbits(0x207fffff);
@@ -218,12 +218,7 @@ void test_grace_period_bip_section_8() {
     session.current_difficulty = 50.0;
     session.current_target = stratum_local::target_from_difficulty(50.0); // harder new target
 
-    // Synthesize a hash that meets diff 10 (old target) but DOES NOT meet diff 50 (new target)
-    // Between diff 10 and diff 50:
-    // target(50) < hash <= target(10)
     std::array<uint8_t, 32> share_hash = session.previous_target;
-    // slightly decrement to make it <= previous_target
-    // share_hash == session.previous_target satisfies diff 10 exactly!
 
     // Case 1: Share submitted at T+10s (within 30s grace window)
     auto time_t10 = now + std::chrono::seconds(10);
@@ -232,12 +227,11 @@ void test_grace_period_bip_section_8() {
 
     // Case 2: Share submitted at T+35s (after 30s grace window expires)
     auto time_t35 = now + std::chrono::seconds(35);
-    // Since net_target on regtest is easier, let's test against mainnet net_target (diff 100)
     auto mainnet_net_target = stratum_local::target_from_difficulty(100.0);
     bool accepted_after_grace = engine.checkShareTarget(session, share_hash, mainnet_net_target, time_t35);
     assert(!accepted_after_grace); // MUST BE REJECTED
 
-    std::cout << "  [✓] BIP Section 8 30-second target grace period verified" << std::endl;
+    std::cout << "  [✓] Unified retarget interval (cooldown & grace) 30-second target grace period verified" << std::endl;
 }
 
 void test_format_difficulty() {

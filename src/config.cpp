@@ -352,7 +352,10 @@ bool handle_common_param(
     } else if (key == "targetinterval") {
         try { vardiff.target_share_interval_s = std::stod(val); } catch (...) {}
         return true;
-    } else if (key == "vardifftrigger" || key == "triggerinterval" || key == "vardiffinterval") {
+    } else if (key == "retargetinterval") {
+        try { vardiff.retarget_interval_s = std::stod(val); } catch (...) {}
+        return true;
+    } else if (key == "vardifftrigger") {
         try { vardiff.vardiff_trigger_interval_s = std::stod(val); } catch (...) {}
         return true;
     } else if (key == "mindiff") {
@@ -496,7 +499,9 @@ bool handle_server_param(
         parse_bool_val(val, config.allow_unallocated);
     } else if (key == "targetinterval") {
         config.target_share_interval_s = std::stod(val);
-    } else if (key == "vardifftrigger" || key == "triggerinterval" || key == "vardiffinterval") {
+    } else if (key == "retargetinterval") {
+        config.retarget_interval_s = std::stod(val);
+    } else if (key == "vardifftrigger") {
         config.vardiff_trigger_interval_s = std::stod(val);
     } else if (key == "mindiff") {
         config.min_difficulty = std::stod(val);
@@ -832,6 +837,7 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                   << "  --fee-threshold <sats>       Mempool fee increase in sats to trigger template update (default: 50000, 0 to disable)\n\n"
                   << "Mining Difficulty & Policy:\n"
                   << "  --target-interval <sec>      Target share submission cadence for vardiff (default: 10.0s)\n"
+                  << "  --retarget-interval <sec>    Minimum interval between retargets and grace window for prior targets (default: 30.0s)\n"
                   << "  --vardiff-trigger <sec>      Silence interval before triggering vardiff step-down (default: 60.0s)\n"
                   << "  --min-diff <d>               Minimum allowed difficulty & valid PoW cutoff (default: 1.0)\n"
                   << "  --initial-diff <d>           Initial difficulty for miners without declared nominal hashrate (default: 1.0)\n"

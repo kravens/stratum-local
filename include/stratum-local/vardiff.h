@@ -51,9 +51,8 @@ struct VardiffConfig {
     size_t min_shares_for_retarget{4};      // Minimum shares in window before evaluating retarget
     double max_step_up{4.0};                // Maximum multiplier increase per retarget
     double max_step_down{0.25};             // Maximum multiplier decrease per retarget
-    uint32_t grace_period_s{30};            // Previous target grace period in seconds (BIP Section 8)
+    double retarget_interval_s{30.0};       // Minimum interval between retargets and grace window for in-flight shares (default: 30s)
     double dampening_factor{0.50};          // Dampening coefficient (0.0 to 1.0) to smooth adjustments
-    double min_retarget_interval_s{15.0};   // Minimum time in seconds between steady-state retargets
     double ema_window_s{180.0};             // Continuous EMA smoothing window (default 180s = 3 min)
     double vardiff_trigger_interval_s{60.0}; // Silence interval in seconds before triggering vardiff step-down (default: 60s)
 };

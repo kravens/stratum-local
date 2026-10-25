@@ -169,7 +169,7 @@ bool VardiffEngine::checkShareTarget(
         return true;
     }
 
-    // 2. Meets previous target (if within 30s grace period conforming to BIP Section 8)
+    // 2. Meets previous target within retarget interval grace window
     if (now < state.previous_target_expiry && check_target(header_hash, state.previous_target)) {
         return true;
     }
@@ -231,7 +231,7 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
     // Retarget cooldown check
     if (state.last_retarget_time != std::chrono::steady_clock::time_point{}) {
         double time_since_retarget = std::chrono::duration<double>(now - state.last_retarget_time).count();
-        if (!is_flood && time_since_retarget < m_config.min_retarget_interval_s) {
+        if (!is_flood && time_since_retarget < m_config.retarget_interval_s) {
             return std::nullopt;
         }
     }
@@ -269,7 +269,9 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
     }
 
     state.previous_target = state.current_target;
-    state.previous_target_expiry = now + std::chrono::seconds(m_config.grace_period_s);
+    state.previous_target_expiry = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+        std::chrono::duration<double>(m_config.retarget_interval_s));
+
     state.current_difficulty = new_diff;
     state.current_target = target_from_difficulty(new_diff, max_target);
 
@@ -355,7 +357,9 @@ RetargetResult VardiffEngine::evaluateDrought(
     state.dsps *= std::exp(-silence_since_last_event / ema_win);
 
     state.previous_target = state.current_target;
-    state.previous_target_expiry = now + std::chrono::seconds(m_config.grace_period_s);
+    state.previous_target_expiry = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+        std::chrono::duration<double>(m_config.retarget_interval_s));
+
     state.current_difficulty = new_diff;
     state.current_target = target_from_difficulty(new_diff, max_target);
 
