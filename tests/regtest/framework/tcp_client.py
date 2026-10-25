@@ -41,45 +41,36 @@ def write_compact_size(val: int) -> bytes:
     else:
         return b'\xff' + struct.pack("<Q", val)
 
-def leb4_bits(p: int) -> int:
-    """Returns consumed bit length (0..32, multiple of 4) of a 32-bit LEB4 prefix."""
-    p &= 0xFFFFFFFF
-    if p == 0:
-        return 0
-    tz = (p & -p).bit_length() - 1
-    return 32 - (tz // 4) * 4
+def high_bit_prefix_length(lead_byte: int) -> int:
+    """Returns the encoded byte length of a High-Bit prefix from its lead byte."""
+    if (lead_byte & 0x80) == 0x00:
+        return 1
+    elif (lead_byte & 0xC0) == 0x80:
+        return 2
+    elif (lead_byte & 0xE0) == 0xC0:
+        return 3
+    elif (lead_byte & 0xF0) == 0xE0:
+        return 4
+    return 0
 
-def leb4_budget(p: int) -> int:
-    """Returns rollable nonce budget bits (32 - leb4_bits(p))."""
-    return 32 - leb4_bits(p)
-
-def leb4_combine(a: int, b: int) -> int:
-    """Associative LEB4 prefix composition: A | (B >> bits(A))."""
-    a &= 0xFFFFFFFF
-    b &= 0xFFFFFFFF
-    if a == 0:
-        return b
-    if b == 0:
-        return a
-    shift = leb4_bits(a)
-    if shift + leb4_bits(b) > 32:
-        raise ValueError("LEB4 prefix overflow (> 32 bits)")
-    return (a | (b >> shift)) & 0xFFFFFFFF
-
-def leb4_make_worker_nonce(effective_prefix: int, local_counter: int) -> int:
-    """Constructs 32-bit workerNonce from effectivePrefix and local rolling counter."""
-    effective_prefix &= 0xFFFFFFFF
-    budget = leb4_budget(effective_prefix)
-    if budget >= 32:
-        return local_counter & 0xFFFFFFFF
-    if budget == 0:
-        return effective_prefix
-    mask = (1 << budget) - 1
-    return ((effective_prefix & ~mask) | (local_counter & mask)) & 0xFFFFFFFF
+def high_bit_encode_slot(slot: int) -> bytes:
+    """Encodes a slot ID into self-describing High-Bit prefix bytes."""
+    if slot < 128:
+        return bytes([slot & 0x7F])
+    elif slot < 16512:
+        s = slot - 128
+        return bytes([0x80 | ((s >> 8) & 0x3F), s & 0xFF])
+    elif slot < 2113664:
+        s = slot - 16512
+        return bytes([0xC0 | ((s >> 16) & 0x1F), (s >> 8) & 0xFF, s & 0xFF])
+    else:
+        s = slot - 2113664
+        return bytes([0xE0 | ((s >> 24) & 0x0F), (s >> 16) & 0xFF, (s >> 8) & 0xFF, s & 0xFF])
 
 def assemble_legacy_coinbase(
     script_sig_head: bytes,
-    worker_nonce: int,
+    session_extranonce1: bytes,
+    extra_nonce2: bytes,
     graffiti: bytes,
     script_sig_tail: bytes,
     miner_vouts: Union[bytes, List[bytes]],
@@ -105,7 +96,7 @@ def assemble_legacy_coinbase(
         template_bytes = template_vouts
         template_count = template_vout_count if template_vout_count is not None else (1 if len(template_bytes) > 0 else 0)
 
-    script_sig = script_sig_head + struct.pack("<I", worker_nonce & 0xFFFFFFFF) + graffiti + script_sig_tail
+    script_sig = script_sig_head + session_extranonce1 + extra_nonce2 + graffiti + script_sig_tail
     tx = bytearray()
     tx += struct.pack("<I", coinbase_version)   # Version (LE)
     tx += write_compact_size(1)                 # Vin count = 1
@@ -136,12 +127,11 @@ class StratumLocalTcpClient:
         self.use_tls = use_tls
         self.sock: Optional[socket.socket] = None
         self.session_id: int = 0
-        self.worker_prefix: int = 0
-        self.nonce_budget: int = 32
+        self.session_extranonce1: bytes = b""
+        self.extra_nonce2_len: int = 0
         self.target: bytes = b""
         self.target_int: int = 0
         self.last_unallocated_sats: int = 0
-        self.last_job_prefix: int = 0
 
     def connect(self):
         raw_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -202,8 +192,7 @@ class StratumLocalTcpClient:
             server_agent = str(resp.serverAgent)
             reject_reason = str(resp.rejectReason)
             net_magic = resp.networkMagic
-            self.worker_prefix = resp.workerPrefix
-            self.nonce_budget = leb4_budget(self.worker_prefix)
+            self.session_extranonce1 = bytes(resp.sessionExtraNonce1)
             self.session_id = 0
 
         if status == 0:
@@ -223,8 +212,7 @@ class StratumLocalTcpClient:
             "reason": reject_reason,
             "rejectReason": reject_reason,
             "networkMagic": net_magic,
-            "workerPrefix": self.worker_prefix,
-            "nonceBudget": self.nonce_budget,
+            "sessionExtraNonce1": self.session_extranonce1,
             "initialTarget": self.target,
         }
 
@@ -235,14 +223,14 @@ class StratumLocalTcpClient:
                 raise ValueError(f"Expected miningJob, got {which}")
             job = job_msg.miningJob
             self.last_unallocated_sats = job.unallocatedSats
-            self.last_job_prefix = job.jobPrefix
+            self.extra_nonce2_len = job.extraNonce2Len
             head = bytes(job.scriptSigHead)
             tail = bytes(job.scriptSigTail)
             ntime_val = job.ntime
             return {
                 "jobId": job.jobId,
                 "versionRollingMask": job.versionRollingMask,
-                "jobPrefix": job.jobPrefix,
+                "extraNonce2Len": job.extraNonce2Len,
                 "coinbaseVersion": job.coinbaseVersion,
                 "scriptSigHead": head,
                 "coinbaseSequence": job.coinbaseSequence,
@@ -265,11 +253,6 @@ class StratumLocalTcpClient:
                 "graffitiBudget": job.graffitiBudget,
             }
 
-    def compute_worker_nonce(self, local_counter: int = 1, job_prefix: Optional[int] = None) -> int:
-        jp = self.last_job_prefix if job_prefix is None else job_prefix
-        eff = leb4_combine(jp, self.worker_prefix)
-        return leb4_make_worker_nonce(eff, local_counter)
-
     def submit_share(
         self,
         share_id: int,
@@ -277,7 +260,7 @@ class StratumLocalTcpClient:
         nonce: int,
         ntime: int,
         version: int,
-        worker_nonce: Optional[int] = None,
+        extra_nonce2: Optional[bytes] = None,
         local_counter: int = 1,
         graffiti: bytes = b"",
         payout_outputs: Optional[List[bytes]] = None,
@@ -297,8 +280,12 @@ class StratumLocalTcpClient:
         elif miner_vout_count is None:
             miner_vout_count = 1 if len(miner_vouts) > 0 else 0
 
-        if worker_nonce is None:
-            worker_nonce = self.compute_worker_nonce(local_counter)
+        if extra_nonce2 is None:
+            en2_len = self.extra_nonce2_len
+            if en2_len == 0:
+                extra_nonce2 = b""
+            else:
+                extra_nonce2 = local_counter.to_bytes(en2_len, byteorder="big")
 
         msg = stratum_capnp.StratumMessage.new_message()
         sub = msg.init("submitShare")
@@ -308,7 +295,7 @@ class StratumLocalTcpClient:
         sub.ntime = ntime
         sub.version = version
         sub.minerVoutCount = miner_vout_count
-        sub.workerNonce = worker_nonce
+        sub.extraNonce2 = extra_nonce2
         if len(graffiti) > 0:
             sub.graffiti = graffiti
         if len(miner_vouts) > 0:
@@ -329,11 +316,11 @@ class StratumLocalTcpClient:
                 elif which == "miningJob":
                     job = resp_msg.miningJob
                     self.last_unallocated_sats = job.unallocatedSats
-                    self.last_job_prefix = job.jobPrefix
+                    self.extra_nonce2_len = job.extraNonce2Len
                     new_job_received = {
                         "jobId": job.jobId,
                         "versionRollingMask": job.versionRollingMask,
-                        "jobPrefix": job.jobPrefix,
+                        "extraNonce2Len": job.extraNonce2Len,
                         "coinbaseVersion": job.coinbaseVersion,
                         "scriptSigHead": bytes(job.scriptSigHead),
                         "coinbaseSequence": job.coinbaseSequence,
@@ -372,7 +359,7 @@ class StratumLocalTcpClient:
     def solve_job(
         self,
         job: Dict[str, Any],
-        worker_nonce: Optional[int] = None,
+        extra_nonce2: Optional[bytes] = None,
         local_counter: int = 1,
         graffiti: bytes = b"",
         payout_outputs: Optional[List[bytes]] = None,
@@ -395,8 +382,12 @@ class StratumLocalTcpClient:
         elif miner_vout_count is None:
             miner_vout_count = 1 if len(miner_vouts) > 0 else 0
 
-        if worker_nonce is None:
-            worker_nonce = self.compute_worker_nonce(local_counter, job.get("jobPrefix", 0))
+        if extra_nonce2 is None:
+            en2_len = job.get("extraNonce2Len", self.extra_nonce2_len)
+            if en2_len == 0:
+                extra_nonce2 = b""
+            else:
+                extra_nonce2 = local_counter.to_bytes(en2_len, byteorder="big")
 
         head = job["scriptSigHead"]
         tail = job.get("scriptSigTail", b"")
@@ -408,7 +399,8 @@ class StratumLocalTcpClient:
 
         legacy_cb = assemble_legacy_coinbase(
             head,
-            worker_nonce,
+            self.session_extranonce1,
+            extra_nonce2,
             graffiti,
             tail,
             miner_vouts,

@@ -32,7 +32,7 @@ struct Sv1DownstreamConfig {
     Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3333")};
     std::string upstream{"127.0.0.1:3332"};
     std::string listen{"0.0.0.0:3333"};
-    uint8_t extranonce2_size{2}; // 2 bytes (default for 32-bit workerNonce slicing) or 4 bytes
+    uint8_t extranonce2_size{2}; // 2 bytes (default for downstream SV1) or 4 bytes
     double initial_difficulty{1.0};
     VardiffConfig vardiff;
     uint32_t inactivity_timeout_seconds{180};

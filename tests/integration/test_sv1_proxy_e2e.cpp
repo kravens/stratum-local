@@ -539,7 +539,7 @@ void test_sv1_chained_8byte_mode_a_e2e() {
     auto pool_stream = pool_receiver->accept().wait(waitScope);
     std::string pool_buf;
 
-    // Pool handshake with bridge: 4B extranonce1="01020304", extranonce2_size=8 (4B workerNonce + 4B graffitiBudget)
+    // Pool handshake with bridge: 4B extranonce1="01020304", extranonce2_size=8 (downstream allocation budget)
     std::string sub_line = readLine(*pool_stream, pool_buf).wait(waitScope);
     assert(sub_line.find("mining.subscribe") != std::string::npos);
     writeLine(*pool_stream, R"({"id": 1, "result": [[["mining.set_difficulty", "1"], ["mining.notify", "2"]], "01020304", 8], "error": null})").wait(waitScope);

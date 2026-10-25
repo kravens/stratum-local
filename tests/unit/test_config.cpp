@@ -947,7 +947,7 @@ void test_apply_server_policy_on_job() {
         assert(std::memcmp(job.template_vouts.data() + payout_len, op_return_txout.data(), op_return_txout.size()) == 0);
 
         // 1c. Graffiti budget & coinbase weight budget deducted
-        // script_sig_head (4 + 14 = 18 bytes) + 4B workerNonce = 22 bytes; 100 - 22 = 78 >= 32, so budget stays 32
+        // script_sig_head (4 + 14 = 18 bytes) + 4B extranonce budget = 22 bytes; 100 - 22 = 78 >= 32, so budget stays 32
         assert(job.graffiti_budget == 32);
         assert(job.coinbase_weight_budget < initial_weight_budget);
     }

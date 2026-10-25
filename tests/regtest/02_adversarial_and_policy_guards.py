@@ -61,21 +61,21 @@ def run_test():
         log_pass(f"stratum-locald listening on Direct Framed TCP port {TCP_PORT}")
 
         # Step 2: Concurrent Miners & Prefix Allocation
-        log_step(3, "Registering Concurrent Miners (LEB4 Prefix Allocation)")
+        log_step(3, "Registering Concurrent Miners (Session ExtraNonce1 Allocation)")
         miner_a = StratumLocalTcpClient(port=TCP_PORT)
         miner_a.connect()
         ack_a = miner_a.register(user_identity="worker_A", vendor="Bitaxe Ultra")
         assert ack_a["status"] == 0
-        assert ack_a["workerPrefix"] != 0
+        assert len(ack_a["sessionExtraNonce1"]) > 0
 
         miner_b = StratumLocalTcpClient(port=TCP_PORT)
         miner_b.connect()
         ack_b = miner_b.register(user_identity="worker_B", vendor="Bitaxe Supra")
         assert ack_b["status"] == 0
-        assert ack_b["workerPrefix"] != 0
+        assert len(ack_b["sessionExtraNonce1"]) > 0
 
-        assert ack_a["workerPrefix"] != ack_b["workerPrefix"], "LEB4 workerPrefixes must not collide!"
-        log_pass(f"Assigned non-overlapping LEB4 prefixes: Worker A=0x{ack_a['workerPrefix']:08x}, Worker B=0x{ack_b['workerPrefix']:08x}")
+        assert ack_a["sessionExtraNonce1"] != ack_b["sessionExtraNonce1"], "sessionExtraNonce1 must not collide!"
+        log_pass(f"Assigned non-overlapping session prefixes: Worker A={ack_a['sessionExtraNonce1'].hex()}, Worker B={ack_b['sessionExtraNonce1'].hex()}")
 
         job1 = miner_a.recv_job()
         miner_b.recv_job() # drain initial job on miner B
@@ -93,8 +93,8 @@ def run_test():
             graffiti=oversized_graffiti
         )
         assert ack_ss["status"] == SHARE_STATUS_REJECTED, f"Expected REJECTED (2), got {ack_ss['status']}"
-        assert ack_ss["reason"] == "scriptsig-too-long"
-        log_pass("Verified policy guard: Oversized graffiti/scriptSig rejected with REJECTED (scriptsig-too-long)!")
+        assert ack_ss["reason"] in ("scriptsig-too-long", "graffiti-budget-exceeded")
+        log_pass("Verified policy guard: Oversized graffiti/scriptSig rejected with REJECTED (graffiti-budget-exceeded / scriptsig-too-long)!")
 
         # Step 4: Adversarial Test 2 - BIP 320 Version Mask Violation
         log_step(5, "Adversarial Test 2: BIP 320 Version Mask Violation Guard")
@@ -212,7 +212,8 @@ def run_test():
         net_target_int = target_from_nbits(job1["nbits"])
         legacy_cb_test = assemble_legacy_coinbase(
             job1["scriptSigHead"],
-            miner_a.compute_worker_nonce(1, job1["jobPrefix"]),
+            miner_a.session_extranonce1,
+            b"\x00" * job1["extraNonce2Len"],
             b"",
             job1["scriptSigTail"],
             [build_p2wpkh_payout(job1["unallocatedSats"])],
@@ -243,6 +244,7 @@ def run_test():
             nonce=bad_nonce,
             ntime=job1["minNtime"],
             version=job1["version"],
+            extra_nonce2=b"\x00" * job1["extraNonce2Len"],
             local_counter=1
         )
         assert ack_diff["status"] == SHARE_STATUS_REJECTED, f"Expected REJECTED (2), got {ack_diff['status']}"

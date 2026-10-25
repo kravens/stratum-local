@@ -45,31 +45,30 @@ This document provides a translation reference for developers implementing proxy
 | `status` | `RegisterStatus` | JSON-RPC error response | `OpenStandardMiningChannelSuccess` / `Error` | Handshake outcome (`accepted`, `unauthorized`, `rejected`). |
 | `serverAgent` | `Text` | Server response string | `SetupConnectionSuccess.flags` | Server banner (e.g. `"stratum-locald/0.1.0"`). |
 | `networkMagic` | `UInt32` | *None* (out-of-band network config) | *None* | 4-byte Bitcoin P2P message start in consensus wire order (`0xD9B4BEF9` = mainnet). |
-| `workerPrefix` | `UInt32` | Base prefix in `extranonce1` | `extranonce_prefix` | Base prefix bitmask assigned to worker or downstream proxy tier (nonce bit-budget is self-encoded via trailing zeros/bits). |
+| `sessionExtraNonce1` | `Data` | Base prefix in `extranonce1` | `extranonce_prefix` | Unique session-level extranonce prefix (e.g. 1 to 4 bytes in consensus order). |
 | `rejectReason` | `Text` | JSON-RPC error `message` | `error_code` string | Diagnostic string explaining rejection when `status != accepted`. |
 
 ---
 
 ### 3.2 Work Distribution (`MiningJob`)
 
-Work invalidation is governed by Bitcoin consensus (`prevHash`) and upstream routing (`jobPrefix`):
+Work invalidation is governed by Bitcoin consensus (`prevHash`):
 * **New Tip (`prevHash` changes):** When a new block is mined on the network, the companion daemon receives a new template with a different `prevHash`. The miner MUST drop its ASIC pipeline and switch immediately; older jobs referencing the prior tip are consensus-invalid and rejected with `ShareStatus.stale` (`"stale-prevhash"`).
-* **Upstream Route / Partition Change (`jobPrefix` changes):** When an upstream failover, reconnect, or splitter target switch occurs, `jobPrefix` changes (even if `prevHash` is identical). The miner MUST drop its ASIC pipeline and abandon in-flight work immediately; older jobs carry an obsolete `effectivePrefix` and will be rejected or misrouted upstream.
-* **Template Refresh (same `prevHash` and `jobPrefix`):** When mempool transactions or fee distributions change within the same upstream session, the daemon broadcasts a refreshed template sharing the active `prevHash` and `jobPrefix`. Existing jobs remain valid; miners may finish rolling nonces or transition smoothly without discarding valid work.
+* **Template Refresh (same `prevHash`):** When mempool transactions or fee distributions change within the same upstream session, the daemon broadcasts a refreshed template sharing the active `prevHash`. Existing jobs remain valid; miners may finish rolling nonces or transition smoothly without discarding valid work.
 
-Translators between Stratum Local and Stratum V1 map these rules directly to the legacy `clean_jobs` flag: `clean_jobs = true` whenever either `prevHash` or `jobPrefix` changes, and `false` during in-tip template refreshes.
+Translators between Stratum Local and Stratum V1 map these rules directly to the legacy `clean_jobs` flag: `clean_jobs = true` whenever `prevHash` changes, and `false` during in-tip template refreshes.
 
 | Stratum Local Field | Type | Stratum V1 Equivalent | Stratum V2 Equivalent | Conversion / Semantic Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | `jobId` | `UInt32` | `params[0]` (`job_id` string) in `mining.notify` | `NewExtendedMiningJob.job_id` | Monotonic job sequence ID. Translators to SV1 convert between integer and hex string. |
 | `versionRollingMask` | `UInt32` | `version_rolling.mask` in `mining.configure` | `version_rolling_allowed_bits` | Permitted version roll bits (default `0x1fffe000` for BIP 320 Overt AsicBoost). |
-| `jobPrefix` | `UInt32` | *None* | *None* | Self-describing 1-based Nibble-LEB4 upstream path prefix (`0` = root). |
+| `extraNonce2Len` | `UInt8` | `extranonce2_size` in `mining.subscribe` response | *None* | Rolling byte length available for `SubmitShare.extraNonce2`. |
 | `coinbaseVersion` | `UInt32` | Transaction version in `coinb1` (4 bytes LE) | Prefix version | Coinbase transaction version (default `2`). |
-| `scriptSigHead` | `Data` | Head of `coinb1` | Head of `coinbase_tx_prefix` | Mandatory BIP 34 block height push + optional server/fleet graffiti (see [Section 4.3](#43-coinbase-splitting--reconstruction)). |
+| `scriptSigHead` | `Data` | Head of `coinb1` | Head of `coinbase_tx_prefix` | Mandatory BIP 34 block height push + optional server/fleet extranonce prefix (see [Section 4.3](#43-coinbase-splitting--reconstruction)). |
 | `coinbaseSequence` | `UInt32` | Sequence in `coinb2` (4 bytes LE) | Suffix sequence | Consensus `nSequence` field of the coinbase input (default `0xFFFFFFFF`). |
 | `templateVouts` | `Data` | Serialized outputs in `coinb2` | Serialized outputs | Mandatory consensus outputs concatenated verbatim (SegWit commitment, pool PPLNS outputs, fee cut). |
 | `coinbaseLockTime` | `UInt32` | Locktime in `coinb2` (4 bytes LE) | Suffix locktime | Consensus `nLockTime` field of the coinbase transaction (default `0`). |
-| `scriptSigTail` | `Data` | Head of `coinb2` scriptSig suffix | Tail of `coinbase_tx_prefix` | Optional trailing `scriptSig` bytes following `workerNonce || graffiti`. |
+| `scriptSigTail` | `Data` | Head of `coinb2` scriptSig suffix | Tail of `coinbase_tx_prefix` | Optional trailing `scriptSig` bytes following `sessionExtraNonce1 || extraNonce2 || graffiti`. |
 | `merklePath` | `Data` | `params[4]` (`merkle_branch` hex array) | `merkle_path` | Contiguous 32 × N byte buffer of intermediate transaction hashes in internal SHA256d order. |
 | `version` | `UInt32` | `params[5]` (`version` hex) in `mining.notify` | `version` | Base block header version (4 bytes, little-endian). |
 | `prevHash` | `Data` (32B LE) | `params[1]` (`prevhash` hex) in `mining.notify` | `prev_hash` (32 bytes) | Consensus wire order (LE). In SV1, pools transmit 8 32-bit big-endian words (see [Section 4.1](#41-byte-ordering--hash-reversal)). Governs consensus work invalidation. |
@@ -79,7 +78,7 @@ Translators between Stratum Local and Stratum V1 map these rules directly to the
 | `totalSats` | `UInt64` | `coinbasevalue` in GBT RPC | `total_reward` | Total candidate block reward (subsidy + fees). |
 | `unallocatedSats` | `UInt64` | *None* (SV1 templates are closed) | *None* (SV2 JDP allocates separately) | Satoshi budget available for miner's `minerVouts`. If `0`, server manages all payouts in `templateVouts`. |
 | `txCount` | `UInt16` | *None* | `tx_count` (in JDP) | Total transaction count included in candidate block. |
-| `coinbaseWeightBudget` | `UInt32` | *None* | *None* | Remaining BIP 141 Weight Units (WU) available for miner additions (`(4 + len(graffiti) + len(minerVouts)) * 4 <= coinbaseWeightBudget`). |
+| `coinbaseWeightBudget` | `UInt32` | *None* | *None* | Remaining BIP 141 Weight Units (WU) available for miner additions (`(len(extraNonce2) + len(graffiti) + len(minerVouts)) * 4 <= coinbaseWeightBudget`). |
 | `templateVoutCount` | `UInt16` | Output count in `coinb2` | Output count | Number of outputs serialized in `templateVouts`. |
 | `graffitiBudget` | `UInt8` | *None* | *None* | Byte headroom available for `SubmitShare.graffiti` (`0` = disabled). |
 
@@ -91,7 +90,7 @@ Translators between Stratum Local and Stratum V1 map these rules directly to the
 | :--- | :--- | :--- | :--- | :--- |
 | `shareId` | `UInt8` | JSON-RPC `id` | `sequence_number` | Correlation ID echoed in `ShareResponse.shareId`. |
 | `jobId` | `UInt32` | `params[1]` (`job_id`) in `mining.submit` | `job_id` | References `MiningJob.jobId`. |
-| `workerNonce` | `UInt32` | `extranonce1` + `extranonce2` | `extranonce` | 32-bit unique search-space partition (`workerPrefix | localCounter`) serialized as `0x04 || LEB4(workerNonce)`. |
+| `extraNonce2` | `Data` | `extranonce2` | `extranonce` | Rolling extranonce byte sequence searched by miner (exact length `job.extraNonce2Len`). |
 | `nonce` | `UInt32` | `params[4]` (`nonce` hex) in `mining.submit` | `nonce` | 32-bit golden nonce discovered by ASIC (little-endian). |
 | `ntime` | `UInt32` | `params[3]` (`ntime` hex) in `mining.submit` | `ntime` | Block header timestamp used (little-endian). |
 | `version` | `UInt32` | `params[5]` (`version_bits` hex) in `mining.submit` | `version` | Full 32-bit header version conforming to `versionRollingMask`. |
@@ -181,7 +180,7 @@ Where:
 #### Translating SV1 → Stratum Local (Mode B Upstream Bridge):
 When an intermediary bridge consumes an SV1 pool job and serves Stratum Local miners:
 1. **`scriptSigHead` Extraction:** The bridge parses `coinb1`, extracting transaction version, input sequence, scriptSig length, and initial scriptSig bytes. Combined with the pool's `extranonce1`, this forms `MiningJob.scriptSigHead`.
-2. **`workerNonce` Allocation:** The miner's 32-bit `workerNonce` (4 bytes LE) maps directly to the SV1 pool's `extranonce2` field.
+2. **Extranonce Allocation:** The bridge uses its upstream `extranonce2` budget to partition `sessionExtraNonce1` via `PrefixSlicer` to downstream workers, allocating the remaining bytes as `extraNonce2Len`.
 3. **`scriptSigTail`:** Extracted from any trailing scriptSig bytes before the input sequence in `coinb2`.
 4. **`templateVouts`:** The bridge parses serialized outputs from `coinb2` (reading the varint output count and concatenating output bytes) and places them into `MiningJob.templateVouts`.
 5. **Autonomy Constraint:** Because SV1 pools fix all outputs, the bridge sets `unallocatedSats = 0`.
@@ -202,7 +201,7 @@ When an intermediary bridge consumes an SV1 pool job and serves Stratum Local mi
 | :--- | :--- | :--- | :--- |
 | `"low-difficulty"` / `"pow-failure"` | Error `23` (`"Low difficulty share"`) | `"difficulty-too-low"` | Share PoW does not satisfy worker's target. |
 | `"duplicate"` | Error `22` (`"Duplicate share"`) | `"duplicate-share"` | Exact nonce and rolled slice already recorded. |
-| `"invalid-worker-prefix"` | Error `20` (`"Other/Unknown"`) | `"invalid-coinbase"` | Nonce prefix violates assigned LEB4 partition. |
+| `"invalid-extranonce2-length"` | Error `20` (`"Other/Unknown"`) | `"invalid-coinbase"` | Length of extraNonce2 does not match job.extraNonce2Len. |
 | `"invalid-version-mask"` | Rejection (`"Invalid version bits"`) | `"invalid-version"` | Version roll modifies bits outside `versionRollingMask`. |
 | `"time-too-old"` / `"time-too-new"` | Error `20` / Rejection | `"invalid-time"` | Header timestamp is older than template `ntime` or exceeds forward clock skew. |
 | Other `reason` codes | Error `20` (`"Other/Unknown"`) | Generic error string | Unspecified daemon or upstream validation failure. |

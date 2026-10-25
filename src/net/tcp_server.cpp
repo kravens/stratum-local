@@ -351,19 +351,17 @@ kj::Promise<void> StratumServer::handleRegister(
     auto resp_words = capnp::messageToFlatArray(msg);
     auto resp_bytes = resp_words.asBytes();
 
-    // 2. Construct initial SetTarget frame ONLY for mining clients (nominal_hash_rate > 0).
-    // Observers and non-mining peers have no ASIC hardware and do not perform proof-of-work.
-    std::vector<uint8_t> target_bytes_vec;
-    if (session->nominal_hash_rate > 0) {
-        capnp::MallocMessageBuilder target_msg;
-        auto target_root = target_msg.initRoot<stratum::capnp::StratumMessage>();
-        auto set_target = target_root.initSetTarget();
-        set_target.setTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
+    // 2. Construct initial SetTarget frame.
+    // Per BIP Stratum Local Section 2.1 & 4.3, immediately following an accepted RegisterResponse,
+    // the server MUST emit an initial SetTarget message establishing the session starting target.
+    capnp::MallocMessageBuilder target_msg;
+    auto target_root = target_msg.initRoot<stratum::capnp::StratumMessage>();
+    auto set_target = target_root.initSetTarget();
+    set_target.setTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
 
-        auto target_words = capnp::messageToFlatArray(target_msg);
-        auto target_bytes = target_words.asBytes();
-        target_bytes_vec.assign(target_bytes.begin(), target_bytes.end());
-    }
+    auto target_words = capnp::messageToFlatArray(target_msg);
+    auto target_bytes = target_words.asBytes();
+    std::vector<uint8_t> target_bytes_vec(target_bytes.begin(), target_bytes.end());
 
     // 3. Deliver cached candidate template immediately upon registration
     // Coalesce RegisterResponse, optional SetTarget, and MiningJob frames into a single TCP write

@@ -16,7 +16,7 @@ A naive on-chain pool design might set `MiningJob.unallocatedSats = 0` so the po
 
 1. **Byte-Identical `MiningJob` Broadcasts Preserved**:
    - Every worker connected to `stratum-pool` receives the exact same serialized `MiningJob` frame (`templateVouts = V_pool || T_up`, `unallocatedSats = 546`), preserving zero-copy TCP fan-out and UDP multicast compatibility.
-   - Upstream path differentiation uses `MiningJob.jobPrefix = Combine(in_job.jobPrefix, pool_upstream_workerPrefix)` while downstream miners receive session-local LEB4 `workerPrefix` assignments.
+   - Disjoint extranonce search spaces are assigned per session via `RegisterResponse.sessionExtraNonce1` using `PrefixSlicer`.
 
 2. **PoW-Committed `scriptPubKey` Discovery from Share #1**:
    - Because `MiningJob.unallocatedSats >= 546` on every job, standard autonomous Stratum Local miners automatically construct `SubmitShare.minerVouts` claiming `unallocatedSats` to their configured `scriptPubKey`(s) on **every single share**.

@@ -44,7 +44,6 @@ private:
         uint8_t len_buf[4]{};
 
         std::vector<uint8_t> session_extranonce1;
-        uint32_t worker_prefix{0};
 
         std::array<uint8_t, 32> last_prev_hash{};
         uint32_t last_height{0};

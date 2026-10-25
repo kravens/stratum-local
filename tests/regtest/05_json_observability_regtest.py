@@ -167,7 +167,7 @@ def run_test():
         assert "registerResponse" in reg_resp_json, f"Expected registerResponse, got: {reg_resp_raw}"
         r_resp = reg_resp_json["registerResponse"]
         assert r_resp.get("status") == "accepted"
-        assert r_resp.get("workerPrefix") is not None
+        assert r_resp.get("sessionExtraNonce1") is not None
         log_pass(f"JSON WebSocket: registerResponse received (serverAgent={r_resp.get('serverAgent')})")
 
         # 5.2b Receive initial setTarget JSON

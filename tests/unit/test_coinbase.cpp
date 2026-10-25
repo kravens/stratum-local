@@ -240,8 +240,9 @@ void test_bip_canonical_vectors() {
     // --- Inputs from Test Vector 2 (RegisterResponse) & Test Vector 3 (MiningJob) ---
     uint32_t coinbase_version = 2;
     std::vector<uint8_t> script_sig_head = from_hex("0320a107"); // BIP 34 height 840000 push
-    std::vector<uint8_t> extranonce = {0x01, 0x02, 0x03, 0x04};  // 01 02 03 04 LE
-    std::vector<uint8_t> script_sig_tail;                        // empty
+    std::vector<uint8_t> session_extranonce1 = {0x01, 0x02, 0x03, 0x04}; // from TV2
+    std::vector<uint8_t> extranonce2 = {0x00, 0x00, 0x02, 0x01};        // from TV4 / TV5
+    std::vector<uint8_t> script_sig_tail;                                // empty
     uint32_t coinbase_sequence = 0xFFFFFFFF;
     uint32_t coinbase_lock_time = 0;
 
@@ -274,38 +275,38 @@ void test_bip_canonical_vectors() {
         uint32_t nonce = 0x12345678;
 
         auto legacy_cb = assemble_legacy_coinbase(
-            coinbase_version, script_sig_head, {}, extranonce, graffiti, script_sig_tail,
+            coinbase_version, script_sig_head, session_extranonce1, extranonce2, graffiti, script_sig_tail,
             miner_vouts, miner_vout_count, template_vouts, template_vout_count,
             coinbase_sequence, coinbase_lock_time
         );
-        assert(legacy_cb.size() == 106);
+        assert(legacy_cb.size() == 110);
 
         std::string expected_cb_hex =
             "0200000001000000000000000000000000000000000000000000000000000000"
-            "0000000000ffffffff080320a10701020304ffffffff01000000000000000026"
-            "6a24aa21a9ed0000000000000000000000000000000000000000000000000000"
-            "00000000000000000000";
+            "0000000000ffffffff0c0320a1070102030400000201ffffffff010000000000"
+            "000000266a24aa21a9ed00000000000000000000000000000000000000000000"
+            "0000000000000000000000000000";
         assert(to_hex(legacy_cb) == expected_cb_hex);
 
         // Leaf 0 = SHA256d(legacy_cb)
         auto leaf0 = sha256d(legacy_cb);
-        assert(to_hex(leaf0) == "c880f0e5dac68f0f73e15c2b5c3842b7edd799e9dd5cea17aace2872f2b14a2e");
+        assert(to_hex(leaf0) == "641143571b664ca85bffad0dcfd3284e915c58ba2e5fbfd2952c323971da4a72");
 
         // Merkle root fold
         auto root = fold_merkle_root(leaf0, merkle_path);
-        assert(to_hex(root) == "5dc283d28b1c551aab77e670c9efdc1bb6453c9bb57d2275d35d9f24e400f1d1");
+        assert(to_hex(root) == "ae80ac13ee0de483b2927262519c827b4b2acb45afddf2959e087cd133a47754");
 
         // Candidate 80-byte header
         auto header = assemble_block_header(version, prev_hash, root, ntime, nbits, nonce);
         std::string expected_header_hex =
             "00200020ab948491071265ad552351d0ad625745668da54b0172010000000000"
-            "000000005dc283d28b1c551aab77e670c9efdc1bb6453c9bb57d2275d35d9f24"
-            "e400f1d10af15365978a051778563412";
+            "00000000ae80ac13ee0de483b2927262519c827b4b2acb45afddf2959e087cd1"
+            "33a477540af15365978a051778563412";
         assert(to_hex(header) == expected_header_hex);
 
         // Header PoW Hash
         auto pow_hash = sha256d(header);
-        assert(to_hex(pow_hash) == "7b1e9f0808487d46e91b69162c478d22256f9ab3db6bb3eb23e65f401410baff");
+        assert(to_hex(pow_hash) == "c40b7dbe75184d84d651954f394b4e4d59536295fbebe7bc51566b8c0f383c35");
 
         std::cout << "  [PASS] Section 8.1 Delegated Mode Derivation verified exactly." << std::endl;
     }
@@ -322,39 +323,39 @@ void test_bip_canonical_vectors() {
         uint32_t nonce = 0x12345679;
 
         auto legacy_cb = assemble_legacy_coinbase(
-            coinbase_version, script_sig_head, {}, extranonce, graffiti, script_sig_tail,
+            coinbase_version, script_sig_head, session_extranonce1, extranonce2, graffiti, script_sig_tail,
             miner_vouts, miner_vout_count, template_vouts, template_vout_count,
             coinbase_sequence, coinbase_lock_time
         );
-        assert(legacy_cb.size() == 145);
+        assert(legacy_cb.size() == 149);
 
         std::string expected_cb_hex =
             "0200000001000000000000000000000000000000000000000000000000000000"
-            "0000000000ffffffff0d0320a107010203046178653031ffffffff02a04f9b15"
-            "000000001976a914111111111111111111111111111111111111111188ac0000"
-            "000000000000266a24aa21a9ed00000000000000000000000000000000000000"
-            "0000000000000000000000000000000000";
+            "0000000000ffffffff110320a10701020304000002016178653031ffffffff02"
+            "a04f9b15000000001976a9141111111111111111111111111111111111111111"
+            "88ac0000000000000000266a24aa21a9ed000000000000000000000000000000"
+            "000000000000000000000000000000000000000000";
         assert(to_hex(legacy_cb) == expected_cb_hex);
 
         // Leaf 0 = SHA256d(legacy_cb)
         auto leaf0 = sha256d(legacy_cb);
-        assert(to_hex(leaf0) == "d2a6b6f614c578d9a142949a8a3c259c82325dcb03fba7f992bef21378156bf7");
+        assert(to_hex(leaf0) == "9393d245fb23be3cb99c74db5db814fb08e28b457dc3d0cb9527212e6172103e");
 
         // Merkle root fold
         auto root = fold_merkle_root(leaf0, merkle_path);
-        assert(to_hex(root) == "9abbeb3486f4d07fe1983c0587ce2a70d7902ecf6daca5bed2c732406f19062d");
+        assert(to_hex(root) == "d1785c1a68298016ad7ea625375ce40af52d0305d85fee6f15b51003652e2144");
 
         // Candidate 80-byte header
         auto header = assemble_block_header(version, prev_hash, root, ntime, nbits, nonce);
         std::string expected_header_hex =
             "00200020ab948491071265ad552351d0ad625745668da54b0172010000000000"
-            "000000009abbeb3486f4d07fe1983c0587ce2a70d7902ecf6daca5bed2c73240"
-            "6f19062d0af15365978a051779563412";
+            "00000000d1785c1a68298016ad7ea625375ce40af52d0305d85fee6f15b51003"
+            "652e21440af15365978a051779563412";
         assert(to_hex(header) == expected_header_hex);
 
         // Header PoW Hash
         auto pow_hash = sha256d(header);
-        assert(to_hex(pow_hash) == "9f46036e87c7f63138cb261a051130464a6627b2c0e81a5dadf127f59751a9de");
+        assert(to_hex(pow_hash) == "c229f10fbd5cf8cb78a03495a7051c74d624811946abf6df203a713f2a512be0");
 
         std::cout << "  [PASS] Section 8.2 Autonomous / Solo Mode Derivation verified exactly." << std::endl;
     }

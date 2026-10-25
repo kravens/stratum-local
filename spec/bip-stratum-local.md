@@ -38,7 +38,7 @@ Stratum Local is designed primarily for local area networks and mining daemons, 
 ### Goals
 
 1. **Direct Memory Access & Zero Allocation:** Enable constrained microcontrollers to parse and validate mining messages directly within fixed receive buffers using unpacked binary serialization (Cap'n Proto), eliminating runtime memory allocation, string conversions, and deserialization overhead.
-2. **Broadcast-Identical Jobs & Low-Latency Distribution:** Decouple search-space allocation (`workerPrefix`) from job payloads so that `MiningJob` messages are identical across all clients. This enables single-datagram UDP multicast or parallel unicast distribution, eliminating per-worker Merkle recomputations and slashing template propagation latency during chain tip transitions.
+2. **Broadcast-Identical Jobs & Low-Latency Distribution:** Decouple search-space allocation (`sessionExtraNonce1`) from job payloads so that `MiningJob` messages are 100% identical across all clients. This enables single-datagram UDP multicast or parallel unicast distribution, eliminating per-worker Merkle recomputations and slashing template propagation latency during chain tip transitions.
 3. **Granular Template Customization:** Support custom miner payouts, vanity scriptSig tagging, and soft-fork version voting alongside zero-configuration pooled fleets over a single connection and port, governed entirely by explicit server budgets rather than secondary negotiation subprotocols.
 4. **Mining IPC Integration:** Interface mining hardware directly with Bitcoin Core's multiprocess Mining IPC (`interfaces::Mining`) through a modular daemon, insulating mining firmware from internal node revisions while eliminating the bandwidth of raw mempool transaction vectors.
 5. **Composable Pipeline Architecture:** Provide a modular message bus where intermediate proxy stages (such as farm aggregators, splitters, fee injectors, and pool coordinators) can be nested or chained arbitrarily using associative prefix routing and deterministic coinbase output concatenation without per-stage job reconstruction.
@@ -100,11 +100,11 @@ struct RegisterRequest {
 }
 
 struct RegisterResponse {
-    status            @0 :RegisterStatus;
-    serverAgent       @1 :Text;     # Server software/version banner (BIP 14 format recommended, e.g. "stratum-locald/0.1.0")
-    networkMagic      @2 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
-    workerPrefix      @3 :UInt32;   # Session-local LEB4 single-hop partition prefix (see §4.2)
-    rejectReason      @4 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
+    status             @0 :RegisterStatus;
+    serverAgent        @1 :Text;     # Server software/version banner (BIP 14 format recommended, e.g. "stratum-locald/0.1.0")
+    networkMagic       @2 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
+    sessionExtraNonce1 @3 :Data;     # Unique session-level extranonce prefix (e.g. 1 to 4 bytes in consensus order)
+    rejectReason       @4 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
 }
 
 enum RegisterStatus {
@@ -118,11 +118,11 @@ struct MiningJob {
     # --- 1. Job Control & Dispatch ---
     jobId                 @0 :UInt32;      # Monotonic job sequence ID
     versionRollingMask    @1 :UInt32;      # Allowed rollable version bits (BIP 320 Overt AsicBoost + voting)
-    jobPrefix             @2 :UInt32;      # Self-describing 1-based Nibble-LEB4 upstream path prefix (0 = root)
+    extraNonce2Len        @2 :UInt8;       # Rolling byte length available for SubmitShare.extraNonce2
 
     # --- 2. Candidate Coinbase Assembly Envelope (Leaf 0) ---
     coinbaseVersion       @3 :UInt32;      # Coinbase transaction nVersion in consensus wire order (LE; e.g. 2)
-    scriptSigHead         @4 :Data;        # Mandatory BIP 34 block height push + optional server/fleet graffiti
+    scriptSigHead         @4 :Data;        # Mandatory BIP 34 block height push + pool/route extranonce prefixes
     coinbaseSequence      @5 :UInt32;      # Coinbase input nSequence in consensus wire order (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
     templateVoutCount     @6 :UInt16;      # Number of serialized TxOuts in templateVouts
     templateVouts         @7 :Data;        # Mandatory consensus outputs serialized verbatim as contiguous TxOuts
@@ -149,7 +149,7 @@ struct MiningJob {
                                            # If > 0: miner specifies minerVouts up to this budget
     txCount               @18 :UInt16;     # Total transactions included in candidate block
     coinbaseWeightBudget  @19 :UInt32;     # Remaining BIP 141 Weight Units (WU) available for miner additions
-                                           # (Invariant: (4 + len(graffiti) + len(minerVouts)) * 4 <= coinbaseWeightBudget)
+                                           # (Invariant: (len(extraNonce2) + len(graffiti) + len(minerVouts)) * 4 <= coinbaseWeightBudget)
     graffitiBudget        @20 :UInt8;      # Byte headroom available for SubmitShare.graffiti (0 = disabled)
 }
 
@@ -164,7 +164,7 @@ struct SubmitShare {
     version           @4 :UInt32;   # Full 32-bit candidate header version (conforming to versionRollingMask, LE)
 
     # Miner Coinbase Solution
-    workerNonce       @5 :UInt32;   # Fixed 4-byte LE worker rolling slot: (effectivePrefix & ~mask) | (counter & mask)
+    extraNonce2       @5 :Data;     # Miner's rolling extranonce bytes (length == job.extraNonce2Len)
     graffiti          @6 :Data;     # Miner's optional vanity text (empty if graffitiBudget == 0)
     minerVoutCount    @7 :UInt16;   # Number of serialized TxOuts in minerVouts (0 if minerVouts is empty)
     minerVouts        @8 :Data;     # Serialized Bitcoin TxOuts paying the miner
@@ -202,7 +202,7 @@ To prevent inter-platform inconsistencies and byte-swapping errors, all numerica
 
 * **Numerical Scalar Fields (`UInt8`, `UInt16`, `UInt32`, `UInt64`):** Serialized in little-endian byte order per Cap'n Proto unpacked segment rules.
 * **Block Header Consensus Fields (`version`, `nbits`, `ntime`, `nonce`):** Serialized in standard 32-bit little-endian byte order matching the 80-byte Bitcoin block header wire serialization.
-* **`workerNonce` (4 bytes):** Encoded as a 32-bit unsigned integer in little-endian byte order. When concatenated into the candidate coinbase `scriptSig`, it MUST be encoded as exactly 4 bytes in little-endian order (`encode_le32(workerNonce)`).
+* **`sessionExtraNonce1` and `extraNonce2` (`Data`):** Serialized as raw byte arrays in consensus wire order. In the candidate coinbase `scriptSig`, they are concatenated directly without byte reversal: `scriptSigHead || sessionExtraNonce1 || extraNonce2 || graffiti || scriptSigTail`.
 * **`prevHash` (32 bytes):** Encoded in Bitcoin consensus internal byte order (little-endian byte array, matching the raw digest output of `SHA256d` and bytes 4..35 of the 80-byte block header). `prevHash` MUST be exactly 32 bytes in length; receivers MUST reject jobs where `len(prevHash) != 32`.
 * **`target` (32 bytes):** Encoded in 256-bit little-endian byte order. `target` MUST be exactly 32 bytes in length; receivers MUST reject `SetTarget` messages where `len(target) != 32`. A proof-of-work share satisfies difficulty if and only if:
   `SHA256d(header) ≤ target`
@@ -217,12 +217,12 @@ The server MUST ensure that:
 Downstream miners MAY verify that `totalSats ≥ unallocatedSats`. When `unallocatedSats = 0` (server-allocated payouts, such as pooled mining), the server allocates the entire candidate reward across template outputs. Intermediary proxies and pools MAY prepend coordination fee or payout `TxOut`s to `templateVouts` (incrementing `templateVoutCount` and reducing `unallocatedSats` by the added output values; see [Section 2.5](#2-5-composable-server-chaining-multi-tier-roles)) without recomputing `merklePath` or the BIP 141 witness commitment.
 
 ##### Coinbase Weight Budget Invariant
-The server calculates and transmits `MiningJob.coinbaseWeightBudget`: the remaining BIP 141 Weight Units (WU) available for miner-supplied coinbase additions (the 4-byte `workerNonce`, `graffiti`, and optional `minerVouts`), computed as the node template's remaining reserved weight minus the base coinbase weight already consumed by the server:
+The server calculates and transmits `MiningJob.coinbaseWeightBudget`: the remaining BIP 141 Weight Units (WU) available for miner-supplied coinbase additions (the rolling `extraNonce2`, `graffiti`, and optional `minerVouts`), computed as the node template's remaining reserved weight minus the base coinbase weight already consumed by the server:
 `coinbaseWeightBudget = blockReservedWeight - Weight(BaseCoinbaseTx)`
-where `blockReservedWeight` is the total weight allocated for the coinbase transaction in the node's block template.
+where `blockReservedWeight` is the total weight allocated for the coinbase transaction in the node's block template (with `sessionExtraNonce1` already included in `BaseCoinbaseTx`).
 
 For any candidate coinbase transaction constructed by the downstream miner, additions MUST satisfy:
-`(4 + len(graffiti) + len(minerVouts)) × 4 ≤ coinbaseWeightBudget`
+`(len(extraNonce2) + len(graffiti) + len(minerVouts)) × 4 ≤ coinbaseWeightBudget`
 This is the budgeted allowance for those specific miner blobs given a fixed base coinbase, not a full BIP 141 weight recompute on device. Clients MUST verify this invariant before hashing. If candidate additions exceed `coinbaseWeightBudget`, the client MUST reject the job rather than altering or dropping payout outputs or graffiti. If a submitted share exceeds `coinbaseWeightBudget`, the server MUST reject the share with `ShareStatus.rejected` (`reason = "coinbase-weight-exceeded"`).
 
 ##### Vout Serialization and Ordering (`minerVouts`, `templateVouts`)
@@ -233,11 +233,11 @@ The number of serialized outputs is given by `MiningJob.templateVoutCount` and `
 ##### Mandatory Field Invariants
 Mandatory consensus fields (`scriptSigHead`, `templateVouts`, `prevHash`, `target`) MUST NOT be null or empty. `merklePath` MAY be null or empty only for coinbase-only blocks where `txCount == 1`. (Fixed-width requirements for `prevHash` and `target` are defined in [Section 1.1](#1-1-normative-byte-order-and-cryptographic-encodings)).
 
-##### Search-Space Partitioning (LEB4 Overview)
-Stratum Local partitions the 32-bit `workerNonce` search space across workers using **Self-Describing 1-Based Nibble-LEB4 (`LEB4`)** prefixes (detailed in [Section 4.2](#4-2-leb4-partitioning-jobprefix-multi-hop-composition)). Rather than mutating coinbase outputs or recomputing Merkle roots per worker, disjoint search spaces are assigned via nibble (4-bit) prefixes allocated in the most-significant bits of the 4-byte `workerNonce`:
-* **Single-Hop Prefix (`workerPrefix`):** Upon registration, the server assigns each connected worker a single-hop LEB4 prefix in `RegisterResponse.workerPrefix` (occupying 4 to 16 bits). Senders MUST ensure and receivers MUST verify that this prefix is a valid single-hop encoding.
-* **Nonce Budget:** The remaining least-significant bits form the worker's local rollable nonce space: `nonceBudget = 32 - bits(workerPrefix)`.
-* **Multi-Hop Composition (`jobPrefix`):** Intermediate proxies and splitters concatenate upstream paths with downstream worker prefixes via `Combine(jobPrefix, workerPrefix)` without mutating candidate template bodies.
+##### Search-Space Partitioning Overview
+Stratum Local partitions worker search spaces using decoupled, byte-aligned extranonce slices (detailed in [Section 4.2](#4-2-variable-length-extranonce-partitioning--high-bit-prefix-slicing)):
+* **Session Extranonce Prefix (`sessionExtraNonce1`):** Upon registration, the server assigns each connected worker an opaque, unique byte prefix in `RegisterResponse.sessionExtraNonce1` generated via `PrefixSlicer` (typically 1 to 4 bytes).
+* **Extranonce2 Budget (`extraNonce2Len`):** The server broadcasts `extraNonce2Len` in `MiningJob` (e.g., 4 bytes). The worker rolls `extraNonce2` locally over the full $256^{\text{extraNonce2Len}}$ space.
+* **Zero-Copy Broadcast Invariant:** Because `MiningJob` contains only `extraNonce2Len` (identical for all workers) and per-worker state is isolated to `sessionExtraNonce1` at registration, `MiningJob` broadcasts are 100% byte-identical across all workers, proxies, and splitters.
 
 ##### Maximum Message and Frame Size Bound
 Every serialized `StratumMessage` envelope and transport frame MUST NOT exceed **16 KiB** (16,384 bytes; `MAX_FRAME_SIZE`). Implementations reading length-prefixed streams (Direct Framed TCP and Unix IPC) MUST reject frames and close the connection if the 4-byte length prefix `L` exceeds 16 KiB, preventing buffer allocation exhaustion before deserialization. This single bound ensures constrained microcontrollers can statically allocate receive buffers with an absolute worst-case ceiling (see [Appendix B.1](#b-1-static-buffer-sizing-guidelines)).
@@ -246,7 +246,7 @@ Every serialized `StratumMessage` envelope and transport frame MUST NOT exceed *
 
 ### 2. Protocol Operations & Lifecycle
 
-Stratum Local coordinates work distribution, share submission, and search-space partitioning across miners and proxies. Proof-of-work search space is partitioned using LEB4 prefixes in `workerNonce`, enabling byte-identical job distribution without per-worker coinbase mutations.
+Stratum Local coordinates work distribution, share submission, and search-space partitioning across miners and proxies. Proof-of-work search space is partitioned using decoupled `sessionExtraNonce1` prefixes and rolling `extraNonce2` bytes, enabling byte-identical job distribution without per-worker coinbase mutations.
 
 ```
 Miner (Client)                Mining Daemon (Server)           Bitcoin Core (Node)
@@ -255,11 +255,11 @@ Miner (Client)                Mining Daemon (Server)           Bitcoin Core (Nod
       |--- 1. RegisterRequest --------->|                               |
       |       (nominalHashRate)         |                               |
       |<-- 2. RegisterResponse ---------|                               |
-      |    (workerPrefix LEB4)          |                               |
+      |    (sessionExtraNonce1)         |                               |
       |<-- 3. SetTarget (initial) ------|                               |
       |<-- 4. MiningJob (cached job) ---|                               |
       |                                 |                               |
-      |    [Hash & roll workerNonce]    |                               |
+      |    [Roll extraNonce2]           |                               |
       |                                 |                               |
       |--- 5. SubmitShare ------------->|                               |
       |                                 |--- checkBlock(no-PoW) ------->| (new coinbase shape)
@@ -280,56 +280,49 @@ Miner (Client)                Mining Daemon (Server)           Bitcoin Core (Nod
      - `rejected`: Generic or policy rejection; the miner inspects `rejectReason` and MUST disconnect or back off before reconnecting.
    * `serverAgent`: Server software/version banner (e.g. `"stratum-locald/0.1.0"`).
    * `rejectReason`: Diagnostic explanation if `status != accepted` (empty on `accepted`).
-   * `workerPrefix`: When `status == accepted`, establishes the worker's session-local LEB4 single-hop partition prefix ([Section 4.2](#4-2-leb4-partitioning-jobprefix-multi-hop-composition)). Rollable budget is derived: `nonceBudget = 32 - bits(workerPrefix)`. Clients MUST reject the session if `workerPrefix` fails `leb4_is_valid_hop`. When `status != accepted`, clients MUST NOT read or assume validity of `workerPrefix`.
+   * `sessionExtraNonce1`: When `status == accepted`, establishes the worker's session extranonce prefix ([Section 4.2](#4-2-variable-length-extranonce-partitioning--high-bit-prefix-slicing)). When `status != accepted`, clients MUST NOT read or assume validity of `sessionExtraNonce1`.
    * `networkMagic`: 4-byte Bitcoin P2P message start in consensus wire order (e.g., `0xD9B4BEF9` for mainnet, `0x283F161C` for testnet4, `0x40CF030A` for signet, `0xDAB5BFFA` for regtest). Clients MUST verify that `networkMagic` matches their configured chain.
 3. **Initial Target & Job Dispatch:** Immediately following an `accepted` `RegisterResponse`, the server MUST transmit an initial `SetTarget` message (derived from `nominalHashRate` to target standard 10–20 second share intervals when `nominalHashRate > 0`, or set to the server's configured starting target, defaulting to standard Difficulty 1.0 / `diff1`, clamped to the active network target if network difficulty < 1.0 when `nominalHashRate == 0`), followed by the active cached `MiningJob` (if available) as separate length-prefixed frames so the client can begin hashing immediately without waiting for the next node template update. Clients MUST wait until both `SetTarget` and `MiningJob` have been received before beginning hashing.
 
 ##### Registration Lifecycle
-The client MUST transmit `RegisterRequest` exactly once per transport connection immediately after establishing the link. Clients MUST NOT transmit `RegisterRequest` mid-session. If registration fails or the client needs to re-negotiate worker identity, credentials, or target capabilities, it MUST disconnect and establish a new session. (See [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for the canonical data packing of `status`, `workerPrefix`, and `networkMagic`).
+The client MUST transmit `RegisterRequest` exactly once per transport connection immediately after establishing the link. Clients MUST NOT transmit `RegisterRequest` mid-session. If registration fails or the client needs to re-negotiate worker identity, credentials, or target capabilities, it MUST disconnect and establish a new session. (See [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for the canonical data packing of `status`, `sessionExtraNonce1`, and `networkMagic`).
 
 ##### Agent Formatting (BIP 14)
 In line with Bitcoin P2P's `subver` convention ([BIP 14](https://github.com/bitcoin/bips/blob/master/bip-0014.mediawiki)), implementations SHOULD format `userAgent` and `serverAgent` strings using standard slash-delimited naming (`Name/Version (Comments)`), e.g., `"ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)"` or `"stratum-locald/0.1.0"`. Receivers MUST NOT reject connections solely due to unstructured or non-conforming agent strings.
 
 #### 2.2 Job Distribution
-Servers MUST construct `MiningJob` messages that do not embed per-client state. **Broadcast invariant:** All workers intended to share one multicast/unicast job fan-out MUST receive byte-identical `MiningJob` messages. Path differentiation MUST use `jobPrefix` (and session `workerPrefix`), not per-client job bodies. A proportional splitter (e.g. 60/40 across two upstream pools) emits two job streams (or time-slices jobs across the two upstreams), each carrying its respective upstream's `jobPrefix`.
-
-Root job producers (e.g., node daemons, standalone pools, or root bridges) MUST set `MiningJob.jobPrefix = 0`. Any intermediate proxy forwarding a job from an upstream connection that assigned the proxy prefix `P_u` MUST set:
-`out_job.jobPrefix = Combine(in_job.jobPrefix, P_u)`
-A server MUST NOT fold individual downstream workers' `workerPrefix` values into `jobPrefix`; doing so would require per-worker job synthesis and violate the broadcast invariant. Instead, `jobPrefix` carries only the common upstream path, and each downstream miner combines `jobPrefix` with its session `workerPrefix` locally on device.
-
-Clients MUST recompute `effectivePrefix` and `mask` on every `MiningJob`. Caching a fixed mask at registration time is non-compliant because `jobPrefix` changes dynamically on upstream failover, upstream reconnect, or splitter job rotation ([Section 4.2](#4-2-leb4-partitioning-jobprefix-multi-hop-composition)).
+Servers MUST construct `MiningJob` messages that do not embed per-client state. **Broadcast invariant:** All workers intended to share one multicast/unicast job fan-out MUST receive byte-identical `MiningJob` messages. `MiningJob` carries only common template consensus fields and the rolling extranonce budget length `extraNonce2Len`. Per-worker search-space isolation is maintained entirely through the session-level `sessionExtraNonce1` assigned during the registration handshake.
 
 Following the initial registration dispatch (Step 3 in [Section 2.1](#2-1-registration-handshake)), servers broadcast updated `MiningJob` messages whenever the chain tip advances, mempool transaction fees increase, or the active template is refreshed.
 
 ##### Work Invalidation & Job Switching Policy
-Work invalidation and job switching are governed by three normative rules:
+Work invalidation and job switching are governed by two normative rules:
 
 * **New Chain Tip (`prevHash` Differs):** Clients MUST abandon active work immediately when `MiningJob.prevHash` differs from the job currently being hashed. A new `prevHash` signals a new block on the network, rendering all prior work consensus-invalid. Servers MUST reject any subsequent shares referencing jobs built upon superseded `prevHash` values with `ShareStatus.stale` (`reason = "stale-prevhash"`).
-* **Upstream Route / Partition Change (`jobPrefix` Differs):** Clients MUST abandon active work immediately when `MiningJob.jobPrefix` differs from the job currently being hashed, even if `prevHash` is unchanged. A changed `jobPrefix` signals an upstream failover, session reconnect, or splitter target rotation; shares generated under the superseded `jobPrefix` carry an obsolete `effectivePrefix` and will be rejected upstream.
-* **In-Tip Template Refresh (`prevHash` and `jobPrefix` Unchanged, `jobId` Increases):** When `prevHash` and `jobPrefix` are unchanged but `jobId` increases, clients SHOULD switch to the new job promptly; they MAY finish the current nonce range if the hardware cannot preempt cleanly. Prior jobs referencing the active session remain consensus-valid, and servers MUST continue to accept and validate shares built on recent, unexpired jobs referencing the active chain tip.
+* **In-Tip Template Refresh (`prevHash` Unchanged, `jobId` Increases):** When `prevHash` is unchanged but `jobId` increases, clients SHOULD switch to the new job promptly; they MAY finish the current nonce range if the hardware cannot preempt cleanly. Prior jobs referencing the active session remain consensus-valid, and servers MUST continue to accept and validate shares built on recent, unexpired jobs referencing the active chain tip.
 
 ##### Timestamp Policy (ntime)
 Block header timestamps are measured in seconds since Unix epoch (1970-01-01T00:00:00Z UTC) and are governed by the following normative rules:
 * **Server Baseline:** Servers MUST set `MiningJob.ntime` to `max(MTP + 1 s, network-adjusted time)` in seconds when building the job - where Median Time Past (MTP) is the median timestamp of the preceding 11 blocks (BIP 113) and network-adjusted time is the node's peer-adjusted consensus clock - rather than raw `MTP + 1 s` when adjusted time is ahead. Note: Bitcoin consensus requires `block.nTime > MTP`; with discrete 1-second integer resolution, the consensus lower bound is strictly `MTP + 1 s` (not 1 hour / 3600 seconds).
-* **Client Handling:** Clients MUST set `SubmitShare.ntime >= job.ntime` (in seconds) and MUST NOT advance `ntime` faster than elapsed wall-clock time. Synthetic `ntime` rolling is forbidden; additional search space MUST use `workerNonce` (bounded by the remaining rollable bits under `effectivePrefix`) and/or version bits under `versionRollingMask`. Clients without local clocks or NTP synchronization copy `job.ntime` directly into the candidate header without alteration.
+* **Client Handling:** Clients MUST set `SubmitShare.ntime >= job.ntime` (in seconds) and MUST NOT advance `ntime` faster than elapsed wall-clock time. Synthetic `ntime` rolling is forbidden; additional search space MUST use `extraNonce2` (rolling across $256^{\text{extraNonce2Len}}$ slots) and/or version bits under `versionRollingMask`. Clients without local clocks or NTP synchronization copy `job.ntime` directly into the candidate header without alteration.
 * **Server Validation:** Servers MUST reject with `ShareStatus.rejected` (`reason = "time-too-old"` if `share.ntime < job.ntime`, or `reason = "time-too-new"` if `share.ntime > adjustedTime + 7200`, where 7,200 seconds (2 hours) matches Bitcoin consensus `MAX_FUTURE_BLOCK_TIME` clock drift limit).
 
 ##### Candidate Preparation (Pre-Hashing)
 Prior to loading work into the hashing engine, the miner establishes its candidate coinbase additions and derives the candidate Merkle root ([Section 3.1](#3-1-candidate-legacy-coinbase-miner-hashing-merkle-root-derivation)):
-* **Search Space Partitioning:** The miner recomputes `effectivePrefix = Combine(job.jobPrefix, session.workerPrefix)` and derives the roll mask: `mask = (1 << (32 - bits(effectivePrefix))) - 1`. The rolling `workerNonce` MUST satisfy `(workerNonce & ~mask) == effectivePrefix`.
+* **Search Space Partitioning:** The miner concatenates its assigned `sessionExtraNonce1` with local rolling `extraNonce2` bytes (of length `job.extraNonce2Len`).
 * **Vanity Graffiti:** If `graffitiBudget == 0`, `graffiti` MUST be empty (`[]`). If `graffitiBudget > 0`, the miner MAY attach vanity text with `len(graffiti) ≤ graffitiBudget`.
 * **Custom Payout Outputs:** If `unallocatedSats == 0` (server-allocated payouts), `minerVouts` MUST be empty (`minerVoutCount = 0`). If `unallocatedSats > 0` (miner-allocated payouts), the miner constructs custom payout `TxOut`s satisfying `∑ minerVouts[j].nValue ≤ unallocatedSats`.
-* **Coinbase Weight Ceiling:** Miner additions MUST satisfy `(4 + len(graffiti) + len(minerVouts)) × 4 ≤ coinbaseWeightBudget`.
+* **Coinbase Weight Ceiling:** Miner additions MUST satisfy `(len(extraNonce2) + len(graffiti) + len(minerVouts)) × 4 ≤ coinbaseWeightBudget`.
 The miner serializes the candidate legacy coinbase transaction, computes its txid, folds it with `merklePath` to derive the Merkle root, and loads the 80-byte block header into the hashing engine.
 
 <a id="23-share-submission"></a>
 #### 2.3 Share Submission & Server Validation
 When the ASIC discovers a header meeting the session difficulty target (`SHA256d(header) ≤ target`):
-1. **Share Submission:** The miner submits `SubmitShare` containing the winning header fields (`nonce`, `ntime`, `version`, `minerVoutCount`) alongside the candidate coinbase components (`workerNonce`, `graffiti`, `minerVouts`) committed in the Merkle root.
+1. **Share Submission:** The miner submits `SubmitShare` containing the winning header fields (`nonce`, `ntime`, `version`, `minerVoutCount`) alongside the candidate coinbase components (`extraNonce2`, `graffiti`, `minerVouts`) committed in the Merkle root.
 2. **Server Verification:** The server verifies that:
    * `share.ntime` satisfies the timestamp policy ([Section 2.2](#timestamp-policy-ntime)) with `share.ntime >= job.ntime` and `share.ntime <= adjustedTime + 7200`.
    * Rolled version bits conform to `job.versionRollingMask` (`(version ⊕ job.version) & ~versionRollingMask == 0`).
-   * `(workerNonce & ~mask) == effectivePrefix` (mismatches are rejected with `ShareStatus.rejected`, `reason = "invalid-worker-prefix"`).
+   * `len(share.extraNonce2) == job.extraNonce2Len` (mismatches are rejected with `ShareStatus.rejected`, `reason = "invalid-extranonce2-length"`).
    * `minerVouts` and `graffiti` respect `unallocatedSats`, `graffitiBudget`, and `coinbaseWeightBudget`.
    * The reconstructed coinbase → Merkle root → 80-byte block header hash satisfies `SHA256d(header) ≤ session.target`.
 3. **Server Acknowledgment:** The server responds with `ShareResponse`:
@@ -363,11 +356,11 @@ Bitcoin Core ──(IPC)──> Template Provider ──(Stratum Local)──> P
 ```
 
 An intermediary server connects upstream as a client (`nominalHashRate = 0`; [Section 5](#5-share-difficulty-management-vardiff)) and serves downstream clients:
-* **Downstream Registration:** It assigns each downstream client a distinct LEB4 single-hop `workerPrefix` under its own upstream path and rewrites forwarded jobs with `out_job.jobPrefix = Combine(in_job.jobPrefix, prefix_assigned_to_this_proxy_by_upstream)` ([Section 4.2](#4-2-leb4-partitioning-jobprefix-multi-hop-composition)).
-* **Downstream Jobs (`MiningJob`):** It MAY prepend fee or pool payout `TxOut`s `V_mid` ahead of `V_up` in `templateVouts` (`templateVouts_down = V_mid || V_up`, keeping the BIP 141 witness commitment last and reducing `unallocatedSats` and `coinbaseWeightBudget` accordingly; [Section 1.2](#1-2-wire-precision-and-field-invariants)). Optional trailing bytes in `scriptSigTail` (such as pool identifiers or translated legacy extranonce suffixes) are passed through to downstream jobs.
-* **Upstream (`SubmitShare`):** When forwarding a share that meets the upstream target ([Section 2.3](#2-3-share-submission)), the 4-byte `workerNonce` and `graffiti` are passed directly upstream without translation, while the intermediary folds its local additions into the upstream submission (`minerVouts_up = minerVouts_down || V_mid`), allowing the upstream node daemon to reconstruct the exact coinbase hashed by the leaf miner without awareness of the downstream topology.
-* **Legacy Stratum V1 Bridging:** The four-part `scriptSig` split (`scriptSigHead || workerNonce || graffiti || scriptSigTail`) and explicit `coinbaseVersion` enable bidirectional translation between Stratum Local and legacy Stratum V1 protocols. Detailed bridging mechanics, extranonce mapping, and ASIC gateway modes are documented in the companion translation guide ([`translation-reference.md`](../docs/translation-reference.md)) and the proxy reference implementation ([`src/sv1/README.md`](../src/sv1/README.md)).
-* **Horizontal Scaling & Facility Segmentation:** Rather than stacking deep proxy tiers that progressively consume the 32-bit LEB4 prefix budget, large facilities (mega-farms) SHOULD scale horizontally across physical or logical network boundaries (VLANs, containers, or buildings). In solo or private node deployments, operators SHOULD run dedicated `stratum-locald` instances per VLAN or pod connecting concurrently to Bitcoin Core's multiprocess Mining IPC; each daemon acts as a root job producer (`jobPrefix = 0`), granting every subnet the full 32-bit rollable nonce space and scoping UDP multicast broadcasts to the local L2 broadcast domain. In pooled mining, running independent proxy sessions per pod (e.g., `farm.pod01`, `farm.pod02`) preserves shallow proxy depth ($\le 2$ hops) and guarantees large rollable nonce budgets ($16\text{–}20\text{ bits}$) for downstream ASICs.
+* **Downstream Registration:** It partitions its upstream extranonce allocation among downstream clients using `PrefixSlicer` ([Section 4.2](#4-2-variable-length-extranonce-partitioning--high-bit-prefix-slicing)), assigning each downstream client a distinct `sessionExtraNonce1` (`base_extranonce1 || local_prefix_bytes`).
+* **Downstream Jobs (`MiningJob`):** It sets `extraNonce2Len` to the remaining downstream budget and MAY prepend fee or pool payout `TxOut`s `V_mid` ahead of `V_up` in `templateVouts` (`templateVouts_down = V_mid || V_up`, keeping the BIP 141 witness commitment last and reducing `unallocatedSats` and `coinbaseWeightBudget` accordingly; [Section 1.2](#1-2-wire-precision-and-field-invariants)). Optional trailing bytes in `scriptSigTail` (such as pool identifiers or translated legacy extranonce suffixes) are passed through to downstream jobs.
+* **Upstream (`SubmitShare`):** When forwarding a share that meets the upstream target ([Section 2.3](#2-3-share-submission)), the miner's rolling `extraNonce2` and `graffiti` are passed directly upstream without translation, while the intermediary folds its local additions into the upstream submission (`minerVouts_up = minerVouts_down || V_mid`), allowing the upstream node daemon to reconstruct the exact coinbase hashed by the leaf miner without awareness of the downstream topology.
+* **Legacy Stratum V1 Bridging:** The four-part `scriptSig` split (`scriptSigHead || sessionExtraNonce1 || extraNonce2 || graffiti || scriptSigTail`) and explicit `coinbaseVersion` enable bidirectional translation between Stratum Local and legacy Stratum V1 protocols. Detailed bridging mechanics, extranonce mapping, and ASIC gateway modes are documented in the companion translation guide ([`translation-reference.md`](../docs/translation-reference.md)) and the proxy reference implementation ([`src/sv1/README.md`](../src/sv1/README.md)).
+* **Horizontal Scaling & Facility Segmentation:** Extranonce prefix slicing (`PrefixSlicer`) with High-Bit self-describing variable lengths allows facility hierarchies to scale horizontally across physical or logical network boundaries (VLANs, containers, or buildings). In solo or private node deployments, operators SHOULD run dedicated `stratum-locald` instances per VLAN or pod connecting concurrently to Bitcoin Core's multiprocess Mining IPC; each daemon acts as a root job producer, granting every subnet the full rollable extranonce space and scoping UDP multicast broadcasts to the local L2 broadcast domain. In pooled mining, running independent proxy sessions per pod (e.g., `farm.pod01`, `farm.pod02`) preserves shallow proxy depth ($\le 2$ hops) and guarantees large rollable nonce budgets ($\ge 4$ bytes) for downstream ASICs.
 
 Collocated intermediary components operating on the same physical host, container namespace, or pod MAY communicate over local Unix domain stream sockets (`stratum-local+unix://`; [Appendix A.3](#a-3-optional-local-inter-process-communication-unix-domain-sockets-stratum-localunix)) to avoid loopback TCP overhead and port exposure.
 
@@ -385,9 +378,10 @@ To compute the coinbase transaction ID (`hash_0 = txid`) committed to Leaf 0 of 
 [1 byte:  vin count = 1]
   [32 bytes: prevout hash = 0x00...00]
   [4 bytes:  prevout index = 0xFFFFFFFF]
-  [CompactSize: scriptSig length = len(scriptSigHead) + 4 + len(graffiti) + len(scriptSigTail)]
-    [Data:   scriptSigHead (BIP 34 height + optional server graffiti)]
-    [4 bytes: workerNonce (LE: (effectivePrefix & ~mask) | (local_counter & mask))]
+  [CompactSize: scriptSig length = len(scriptSigHead) + len(sessionExtraNonce1) + len(extraNonce2) + len(graffiti) + len(scriptSigTail)]
+    [Data:   scriptSigHead (BIP 34 height + optional server/route prefix)]
+    [Data:   sessionExtraNonce1 (session extranonce prefix assigned in RegisterResponse)]
+    [Data:   extraNonce2 (miner rolling extranonce bytes, len == extraNonce2Len)]
     [Data:   graffiti (miner vanity text; empty if graffitiBudget == 0)]
     [Data:   scriptSigTail (optional trailing bytes, empty if omitted)]
   [4 bytes:  nSequence = coinbaseSequence (LE)]
@@ -417,7 +411,7 @@ When a winning share meeting the network target is submitted via `SubmitShare`, 
   [32 bytes: prevout hash = 0x00...00]
   [4 bytes:  prevout index = 0xFFFFFFFF]
   [CompactSize: scriptSig length]
-    [scriptSigHead || encode_le32(workerNonce) || graffiti || scriptSigTail]
+    [scriptSigHead || sessionExtraNonce1 || extraNonce2 || graffiti || scriptSigTail]
   [4 bytes:  nSequence = coinbaseSequence (LE)]
 [CompactSize: vout count = minerVoutCount + templateVoutCount]
   [TxOuts:   minerVouts || templateVouts]
@@ -427,7 +421,7 @@ When a winning share meeting the network target is submitted via `SubmitShare`, 
 [4 bytes: nLockTime = coinbaseLockTime (LE)]
 ```
 
-The server populates the BIP 141 witness reserved value directly from the node's block template (retained in its local template cache). Downstream miners only transmit `workerNonce`, `graffiti`, `minerVoutCount`, and `minerVouts`, leaving witness assembly entirely to the server.
+The server populates the BIP 141 witness reserved value directly from the node's block template (retained in its local template cache). Downstream miners only transmit `extraNonce2`, `graffiti`, `minerVoutCount`, and `minerVouts`, leaving witness assembly entirely to the server.
 
 * **Consensus Invariant Preservation:** Because `nVersion`, `nSequence`, and `nLockTime` are hashed into the legacy transaction serialization that determines the Leaf 0 `txid` and block header `hashMerkleRoot`, the server MUST construct the final block coinbase using the exact `coinbaseVersion`, `coinbaseSequence`, and `coinbaseLockTime` values provided in the corresponding `MiningJob`. The server MUST NOT alter version, sequence, or locktime values post-solve, as any discrepancy mutates `txid` and causes the node to reject the block with `bad-txnmrklroot`. Similarly, server-side pre-validation (`checkBlock(checkPow=false)`) MUST evaluate the exact coinbase shape defined by the job so that the template cache remains valid.
 
@@ -467,87 +461,71 @@ The candidate 80-byte Bitcoin block header is assembled by direct copy of fields
 
 #### 4.1 Wire Invariants
 1. The client constructs the candidate coinbase `scriptSig` by deterministic byte concatenation:
-   `scriptSig = scriptSigHead || encode_le32(workerNonce) || graffiti || scriptSigTail`
-2. `scriptSigHead` MUST begin with a complete, self-contained BIP 34 height push. The remaining elements (`workerNonce`, `graffiti`, and `scriptSigTail`) are concatenated as raw byte slices without requiring script push opcodes.
+   `scriptSig = scriptSigHead || sessionExtraNonce1 || extraNonce2 || graffiti || scriptSigTail`
+2. `scriptSigHead` MUST begin with a complete, self-contained BIP 34 height push. The remaining elements (`sessionExtraNonce1`, `extraNonce2`, `graffiti`, and `scriptSigTail`) are concatenated as raw byte slices without requiring script push opcodes.
 3. Total `scriptSig` length MUST NOT exceed 100 bytes (BIP 34 consensus standardness limit):
-   `len(scriptSigHead) + 4 + len(graffiti) + len(scriptSigTail) ≤ 100`
+   `len(scriptSigHead) + len(sessionExtraNonce1) + len(extraNonce2) + len(graffiti) + len(scriptSigTail) ≤ 100`
    Servers enforce this ceiling when emitting `MiningJob` by bounding `graffitiBudget`:
-   `graffitiBudget ≤ max(0, 100 - len(scriptSigHead) - 4 - len(scriptSigTail))`
+   `graffitiBudget ≤ max(0, 100 - len(scriptSigHead) - len(sessionExtraNonce1) - len(extraNonce2) - len(scriptSigTail))`
 
-#### 4.2 LEB4 Partitioning, `jobPrefix` & Multi-Hop Composition
+#### 4.2 Variable-Length Extranonce Partitioning & High-Bit Prefix Slicing
 
-The fixed 4-byte `workerNonce` slot is partitioned with **Self-Describing 1-Based Nibble-LEB4 (`LEB4`)**. Prefixes are subdivided from the most-significant nibble (bits [31:28]) toward the least-significant nibble (bits [3:0]) in 4-bit steps:
+Stratum Local partitions search space across connected workers and downstream proxy tiers by allocating unique session extranonce prefixes (`sessionExtraNonce1`) during registration via `PrefixSlicer`. The remaining rollable extranonce budget is communicated to the worker in `MiningJob.extraNonce2Len`.
 
-* **Continuation nibble (`MSB = 1`):** `0x8..0xF` (8 values). More nibbles follow for this hop's slot ID.
-* **Terminating nibble (`MSB = 0`, non-zero):** `0x1..0x7` (7 values). Final nibble of this hop's slot ID.
-* **Unallocated rolling nibble (`0x0`):** Strictly reserved for unallocated trailing nonce space. No allocated prefix nibble is ever `0x0`.
+##### High-Bit Self-Describing Slot Encoding
+To allocate slot IDs dynamically without fixed-width partition constraints or pre-configured capacity ceilings, `PrefixSlicer` encodes slot numbers into self-describing, prefix-free High-Bit byte sequences (UTF-8 style). The length of the prefix is determined entirely by the most significant bits of the lead byte:
 
-**Tier capacities** (`leb4_encode_slot(slot_id)`, 0-based):
+| Tier | Lead Bits | Encoded Length | Slot Range | Capacity | Rollable Floor (8B Base) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **0** | `0xxxxxxx` | 1 byte | $0 \dots 127$ | 128 | 7 bytes ($2^{56}$) |
+| **1** | `10xxxxxx` | 2 bytes | $128 \dots 16,511$ | 16,384 | 6 bytes ($2^{48}$) |
+| **2** | `110xxxxx` | 3 bytes | $16,512 \dots 2,113,663$ | 2,097,152 | 5 bytes ($2^{40}$) |
+| **3** | `1110xxxx` | 4 bytes | $2,113,664 \dots 270,549,119$ | 268,435,456 | 4 bytes ($2^{32}$) |
 
-| Tier | Nibbles (`k`) | Slots | Example range | Rollable bits |
-| :--- | :--- | :--- | :--- | :--- |
-| 0 | 1 (4 bits) | 0..6 (7) | `0x10000000..0x70000000` | 28 |
-| 1 | 2 (8 bits) | 7..62 (56) | `[0x8..0xF][0x1..0x7]000000` | 24 |
-| 2 | 3 (12 bits) | 63..510 (448) | … | 20 |
-| `t` | `k = t + 1` | 8^t × 7 | up to 8 nibbles / 32 bits | 32 - 4k |
+Lead bytes with high nibble `0xF0..0xFF` are reserved.
 
-**Slot Encoding Formulation:**
-To encode a 0-based index `slot_id` into a single-hop prefix `P = leb4_encode_slot(slot_id)`:
-1. Identify tier `t ≥ 0` where cumulative capacity before tier `t` satisfies `S_t = 8^t - 1 ≤ slot_id < 8^{t+1} - 1`.
-2. With tier offset `r = slot_id - S_t`, the prefix comprises `k = t + 1` nibbles left-aligned in the 32-bit word:
-   * The terminating nibble at position `k` is `(r % 7) + 1 ∈ [0x1..0x7]`.
-   * The preceding `t` continuation nibbles encode `floor(r / 7)` in base 8 (`0x8 + d` for each octal digit `d ∈ [0..7]` from least-significant to most-significant continuation nibble).
-   * All remaining `8 - k` trailing nibbles are `0x0`.
+##### Slot Encoding Formulation
+To encode a 0-based integer `slot` into High-Bit prefix bytes:
+* **Tier 0 ($0 \le \text{slot} < 128$):**
+  $\text{byte}_0 = \text{slot} \ \& \ \text{0x7F}$
+* **Tier 1 ($128 \le \text{slot} < 16,512$):**
+  $s = \text{slot} - 128$
+  $\text{byte}_0 = \text{0x80} \mid ((s \gg 8) \ \& \ \text{0x3F})$
+  $\text{byte}_1 = s \ \& \ \text{0xFF}$
+* **Tier 2 ($16,512 \le \text{slot} < 2,113,664$):**
+  $s = \text{slot} - 16,512$
+  $\text{byte}_0 = \text{0xC0} \mid ((s \gg 16) \ \& \ \text{0x1F})$
+  $\text{byte}_1 = (s \gg 8) \ \& \ \text{0xFF}$
+  $\text{byte}_2 = s \ \& \ \text{0xFF}$
+* **Tier 3 ($2,113,664 \le \text{slot} < 270,549,120$):**
+  $s = \text{slot} - 2,113,664$
+  $\text{byte}_0 = \text{0xE0} \mid ((s \gg 24) \ \& \ \text{0x0F})$
+  $\text{byte}_1 = (s \gg 16) \ \& \ \text{0xFF}$
+  $\text{byte}_2 = (s \gg 8) \ \& \ \text{0xFF}$
+  $\text{byte}_3 = s \ \& \ \text{0xFF}$
 
-Because allocated nibbles are non-zero and trailing unallocated nibbles are `0x0`, any prefix `P` is self-describing:
-`bits(P) = (P == 0) ? 0 : (32 - floor(ctz(P) / 4) × 4),   budget(P) = 32 - bits(P)`
+##### Prefix-Freedom and Collision Immunity
+Because the lead bits (`0`, `10`, `110`, `1110`) strictly define the byte length of the prefix:
+1. **No Prefix is a Prefix of Another:** For any two distinct valid slot encodings $A$ and $B$, $A$ is never a prefix of $B$. This guarantees that direct byte concatenation $\text{sessionExtraNonce1} \parallel \text{extraNonce2}$ never produces identical candidate coinbase byte sequences across workers, even when workers roll all zeros or variable lengths.
+2. **Industrial ASIC Compatibility Floor:** Under standard Stratum V1 upstream pools providing an 8-byte extranonce allocation, Tier 3 allows up to 268 million concurrent sessions while consuming at most 4 bytes of extranonce. This leaves a guaranteed $8 - 4 = 4$ bytes for `extraNonce2`, preserving the mandatory 4-byte rolling extranonce floor required by industrial ASIC controllers (Antminer, Whatsminer, Avalon).
+3. **Hierarchical Routing & Associative Chaining:** When multi-hop proxies or splitters are chained, downstream allocations concatenate outer and inner prefixes:
+   $\text{sessionExtraNonce1}_{\text{down}} = \text{sessionExtraNonce1}_{\text{up}} \parallel \text{PrefixSlicer::encode\_slot}(\text{slot})$
+   The rolling budget is decremented accordingly: $\text{extraNonce2Len}_{\text{down}} = \text{extraNonce2Len}_{\text{up}} - \text{len}(\text{prefix})$.
 
-##### Validity Predicates
+##### Opaque Worker Consumption
+Miners do not need to parse or decode `sessionExtraNonce1`. The assigned bytes are treated as an opaque byte slice received in `RegisterResponse.sessionExtraNonce1` and copied directly into the candidate coinbase buffer at offset `len(scriptSigHead)`.
 
-1. **`leb4_is_valid_path(P)`** (applies to `MiningJob.jobPrefix` and `effectivePrefix`):
-   * `P == 0` is valid (`bits = 0`).
-   * Scanning nibbles from MSB to LSB: once a `0x0` nibble appears, all lower nibbles MUST be `0x0` (no zero gaps).
-   * The lowest-significance non-zero nibble MUST be a terminator in `0x1..0x7`.
-   * In a multi-hop path, a terminator from hop `k` MAY be followed by a continuation from hop `k+1` (e.g. `0x38100000`).
+##### Validation & Rejection
+On `SubmitShare`, the server verifies:
+`len(share.extraNonce2) == job.extraNonce2Len`
+If `len(share.extraNonce2) != job.extraNonce2Len`, the server MUST reject the share with `ShareStatus.rejected` (`reason = "invalid-extranonce2-length"`).
 
-2. **`leb4_is_valid_hop(P)`** (applies to `RegisterResponse.workerPrefix`):
-   * MUST be non-zero (`P != 0`), satisfy `leb4_is_valid_path(P)`, and every non-zero nibble *above* the final terminator MUST be a continuation (`0x8..0xF`).
-
-##### Associative Composition
-
-`Combine(A, B) = A | (B >> bits(A))`
-
-`Combine` is associative when `∑ bits(P_i) ≤ 32`. Worked example:
-
-* `P_1 = leb4_encode_slot(2) = 0x30000000` (4 bits)
-* `P_2 = leb4_encode_slot(7) = 0x81000000` (8 bits)
-* `P_3 = leb4_encode_slot(4) = 0x50000000` (4 bits)
-* `P_4 = leb4_encode_slot(1) = 0x20000000` (4 bits)
-* `Combine(P_1, P_2) = 0x38100000`; then `0x38150000`; then **`0x38152000`** (20 bits, budget 12)
-
-##### Effective Prefix on Each Job
-
-At registration the server assigns session-local `workerPrefix` (constant for the connection). On each `MiningJob`:
-
-```c
-effectivePrefix = Combine(job.jobPrefix, session.workerPrefix);
-budget          = 32 - bits(effectivePrefix);
-mask            = (budget >= 32) ? 0xFFFFFFFF : ((1U << budget) - 1);
-workerNonce     = (effectivePrefix & ~mask) | (localCounter & mask);
-```
-
-**Overflow and rejection:**
-
-* Invalid `workerPrefix` on `RegisterResponse` → client MUST abort the session.
-* `MiningJob` with `!leb4_is_valid_path(jobPrefix)` or `bits(jobPrefix) + bits(session.workerPrefix) > 32` → client/proxy MUST drop the job.
-* On `SubmitShare`, if `(workerNonce & ~mask) != effectivePrefix`, server MUST reject with `ShareStatus.rejected` (`reason = "invalid-worker-prefix"`).
-
-Comprehensive test vectors for single-hop slot encoding across tiers, multi-hop composition chains, and path validation predicates are provided in [`bip-stratum-local/test-vectors.md`](bip-stratum-local/test-vectors.md#9-leb4-search-space-partitioning-vectors).
+Comprehensive test vectors for High-Bit slot encoding across tiers, multi-hop composition chains, and prefix-free verification are provided in [`bip-stratum-local/test-vectors.md`](bip-stratum-local/test-vectors.md#9-high-bit-extranonce-partitioning-vectors).
 
 #### 4.3 Resource Budgets
 Every candidate block template specifies three independent resource budget fields in `MiningJob` to bound downstream miner additions:
 1. **`unallocatedSats` (`UInt64`, `MiningJob`):** Satoshis available for `SubmitShare.minerVouts`. If 0 (server-allocated payouts), `minerVouts` MUST be empty (`minerVoutCount = 0`). If > 0 (miner-allocated payouts), the miner claims block subsidy and fees up to this budget.
-2. **`coinbaseWeightBudget` (`UInt32`, `MiningJob`):** BIP 141 Weight Units (WU) available for miner additions (`(4 + len(graffiti) + len(minerVouts)) × 4 ≤ coinbaseWeightBudget`).
+2. **`coinbaseWeightBudget` (`UInt32`, `MiningJob`):** BIP 141 Weight Units (WU) available for miner additions (`(len(extraNonce2) + len(graffiti) + len(minerVouts)) × 4 ≤ coinbaseWeightBudget`).
 3. **`graffitiBudget` (`UInt8`, `MiningJob`):** Byte headroom available for `SubmitShare.graffiti`. If 0 (strict pools or zero-vanity policy), `graffiti` MUST be empty (`[]`). If > 0, miners MAY append custom vanity text up to `graffitiBudget`.
 
 ---
@@ -573,26 +551,24 @@ Direct Framed TCP (`stratum-local://`) avoids the framing overhead of HTTP hands
 Stratum Local defines its own schema (`stratum.capnp`) rather than exposing Bitcoin Core's internal `mining.capnp` directly. This decouples hardware firmware from internal node IPC revisions across Bitcoin Core releases, while avoiding the transfer of full mempool transaction vectors over mining links.
 
 ### 3. Client-Independent Jobs and UDP Multicast for Local Farms
-Partitioning worker search spaces at registration via `RegisterResponse.workerPrefix` keeps `MiningJob` messages free of per-worker state. Transmitting template updates sequentially over large numbers of unicast TCP connections introduces propagation delay during chain tip updates; multicasting the shared `MiningJob` datagram delivers templates to farm subnets simultaneously, minimizing stale work.
+Partitioning worker search spaces at registration via `RegisterResponse.sessionExtraNonce1` keeps `MiningJob` messages free of per-worker state. Transmitting template updates sequentially over large numbers of unicast TCP connections introduces propagation delay during chain tip updates; multicasting the shared `MiningJob` datagram delivers templates to farm subnets simultaneously, minimizing stale work.
 
 ### 4. Public Network Operation
 While optimized for local networks and mining daemons, Stratum Local MAY be used across public networks by encapsulating connections in TLS (`stratum-local+tls://`) on port `4332`, providing confidentiality and authentication without protocol-level changes. Because Stratum Local cleanly decouples message framing from transport encryption, implementations do not need to embed TLS libraries (such as OpenSSL or mbedTLS) directly; WAN deployments can terminate TLS via standard external reverse proxies (e.g., HAProxy, stunnel, Caddy, or VPN tunnels) forwarding to the plaintext daemon. To avoid reliance on centralized Certificate Authorities or heavyweight X.509 parsing on embedded hardware, future revisions may define native, CA-free authenticated transport bindings, for example a single-connection BIP-324 (secp256k1 ElligatorSwift) stream wrapper as optional wire schemes.
 
 ### 5. Consensus Pre-Validation and Caching
-When miner customization is permitted (`unallocatedSats > 0` or `graffitiBudget > 0`), a misconfigured client could construct malformed `minerVouts` or violate coinbase weight or scriptSig rules. By invoking Bitcoin Core's non-PoW validation interface (`checkBlock(checkPow = false)`) on the first share introducing a new coinbase shape and caching the result (e.g., keyed by `(jobId, workerNonce, minerVouts)` or simply `jobId` when `unallocatedSats == 0` and `len(graffiti) == 0`), a mining daemon can reject consensus-invalid coinbases immediately while avoiding repeated node IPC calls on subsequent shares. Detailed server pipeline, caching, and IPC resilience patterns are documented in the reference implementation (`server-implementation.md`).
+When miner customization is permitted (`unallocatedSats > 0` or `graffitiBudget > 0`), a misconfigured client could construct malformed `minerVouts` or violate coinbase weight or scriptSig rules. By invoking Bitcoin Core's non-PoW validation interface (`checkBlock(checkPow = false)`) on the first share introducing a new coinbase shape and caching the result (e.g., keyed by `(jobId, extraNonce2, minerVouts)` or simply `jobId` when `unallocatedSats == 0` and `len(graffiti) == 0`), a mining daemon can reject consensus-invalid coinbases immediately while avoiding repeated node IPC calls on subsequent shares. Detailed server pipeline, caching, and IPC resilience patterns are documented in the reference implementation (`server-implementation.md`).
 
 ### 6. Composable Server Chaining and Non-Custodial Fee Injection
-Under BIP 141, the coinbase transaction `wtxid` is defined as 32 zero bytes, so modifying coinbase outputs does not alter the witness root (`witnessRoot`). Furthermore, because the coinbase transaction sits at Leaf 0 of the block Merkle tree, modifying coinbase outputs changes `hash_0` while leaving all sibling branch hashes in `merklePath` invariant. Combined with associative framing of `scriptSig` and `TxOut` buffers ([Section 2.5](#2-5-composable-server-chaining-multi-tier-roles)), intermediary servers, pools, and farm proxies can be chained over the same protocol to subdivide `workerPrefix` partitions or inject coordination fee outputs by prepending serialized `TxOut`s to `templateVouts` (incrementing `templateVoutCount` and subtracting the fee value from `unallocatedSats`).
+Under BIP 141, the coinbase transaction `wtxid` is defined as 32 zero bytes, so modifying coinbase outputs does not alter the witness root (`witnessRoot`). Furthermore, because the coinbase transaction sits at Leaf 0 of the block Merkle tree, modifying coinbase outputs changes `hash_0` while leaving all sibling branch hashes in `merklePath` invariant. Combined with associative framing of `scriptSig` and `TxOut` buffers ([Section 2.5](#2-5-composable-server-chaining-multi-tier-roles)), intermediary servers, pools, and farm proxies can be chained over the same protocol to subdivide `sessionExtraNonce1` partitions or inject coordination fee outputs by prepending serialized `TxOut`s to `templateVouts` (incrementing `templateVoutCount` and subtracting the fee value from `unallocatedSats`).
 
-### 7. Self-Describing LEB4 Search-Space Partitioning
+### 7. Decoupled Byte-Aligned Extranonce Partitioning & High-Bit Slicing
 Legacy protocols partition work by mutating an `extranonce` inside the candidate coinbase `scriptSig`. Because the coinbase transaction resides at Leaf 0 of the block Merkle tree, mutating `scriptSig` alters the coinbase transaction hash (`hash_0 = txid`), forcing servers to recompute the entire Merkle root and serialize unique, per-client jobs. This per-worker serialization creates a severe CPU and bandwidth bottleneck during chain tip updates and prevents broadcast distribution (such as single-datagram UDP multicast).
 
-Stratum Local solves this by moving search-space partitioning entirely into the 4-byte `workerNonce` field of the block header. Fixed-width slicing (such as static 8-bit or 16-bit masks) is rejected because it either caps farm topologies at 256 endpoints or starves small miners by restricting their roll space to 65,536 nonces.
-
-Self-describing 1-based nibble LEB4 was chosen because:
-1. **Fine-Grained Nibble Hierarchy:** 4-bit steps scale naturally across deployment tiers (16, 256, 4,096, …), enabling proxies to allocate compact prefixes that preserve 20 to 28 bits of rolling space for downstream hashing chips.
-2. **Zero Wire and Memory Overhead:** Because allocated nibbles are non-zero and terminating nibbles are bounded (`0x1..0x7`), any prefix is self-describing. Its bit-depth and corresponding roll mask are derived in a single CPU clock cycle via trailing-zero count intrinsics (`__builtin_ctz`) without extra length or mask fields on the wire.
-3. **Associative Multi-Hop Composition:** The prefix composition operator `Combine(A, B) = A | (B >> bits(A))` is associative, allowing intermediary splitters, proxies, and pool aggregators to be chained arbitrarily while preserving a single, byte-identical `MiningJob` template across the entire network fan-out.
+Stratum Local solves this by completely decoupling job distribution from worker search-space allocation:
+1. **Zero-Copy Broadcast Identicality:** `MiningJob` messages specify only `extraNonce2Len` (the rolling budget), making job frames 100% byte-identical across all workers, proxies, and splitters.
+2. **Session Extranonce Prefix (`sessionExtraNonce1`):** Workers receive their unique prefix once at registration via `RegisterResponse.sessionExtraNonce1`. The miner treats this as an opaque byte slice, inserting it directly into the candidate coinbase `scriptSig` ahead of its local rolling `extraNonce2`.
+3. **High-Bit Prefix Encoding:** `PrefixSlicer` encodes dynamic worker slots using self-describing High-Bit prefix coding (UTF-8 style). This provides strict prefix-freedom (preventing search-space overlap without pre-configuring fixed slice widths), preserves big-endian routing, and guarantees at least 4 rolling bytes for `extraNonce2` under standard 8-byte upstream pool allocations, preserving full compatibility with industrial ASICs.
 
 ---
 
@@ -616,7 +592,7 @@ The following auxiliary files accompany this specification:
 
 ## Test Vectors
 
-Normative wire test vectors for all protocol messages (including 4-byte big-endian length prefix transport framing, Cap'n Proto single-segment stream headers, root pointers, struct data words, and annotated deconstructed byte arrays), together with end-to-end coinbase assembly, Merkle root folding, 80-byte block header hashing, and LEB4 search-space partitioning vectors, are provided in [`bip-stratum-local/test-vectors.md`](bip-stratum-local/test-vectors.md).
+Normative wire test vectors for all protocol messages (including 4-byte big-endian length prefix transport framing, Cap'n Proto single-segment stream headers, root pointers, struct data words, and annotated deconstructed byte arrays), together with end-to-end coinbase assembly, Merkle root folding, 80-byte block header hashing, and High-Bit extranonce partitioning vectors, are provided in [`bip-stratum-local/test-vectors.md`](bip-stratum-local/test-vectors.md).
 
 ---
 
@@ -725,7 +701,7 @@ A 2,048-byte receive buffer provides over 1.5× headroom above typical productio
 
 ### B.2 Minimal Field Set for Server-Allocated Payouts (Zero Customization)
 
-When operating with server-allocated payouts (`unallocatedSats == 0`; [Section 4.3](#4-3-resource-budgets)), an embedded microcontroller only needs the consensus and coinbase assembly fields defined in [Section 3.1](#3-1-candidate-legacy-coinbase-miner-hashing-merkle-root-derivation) and [Section 3.5](#3-5-candidate-80-byte-block-header-assembly) (`jobId`, `versionRollingMask`, `jobPrefix`, `coinbaseVersion`, `scriptSigHead`, `coinbaseSequence`, `templateVouts`, `templateVoutCount`, `coinbaseLockTime`, `scriptSigTail`, `merklePath`, `version`, `prevHash`, `ntime`, `nbits`, `unallocatedSats`, `coinbaseWeightBudget`, and `graffitiBudget`):
+When operating with server-allocated payouts (`unallocatedSats == 0`; [Section 4.3](#4-3-resource-budgets)), an embedded microcontroller only needs the consensus and coinbase assembly fields defined in [Section 3.1](#3-1-candidate-legacy-coinbase-miner-hashing-merkle-root-derivation) and [Section 3.5](#3-5-candidate-80-byte-block-header-assembly) (`jobId`, `versionRollingMask`, `extraNonce2Len`, `coinbaseVersion`, `scriptSigHead`, `coinbaseSequence`, `templateVouts`, `templateVoutCount`, `coinbaseLockTime`, `scriptSigTail`, `merklePath`, `version`, `prevHash`, `ntime`, `nbits`, `unallocatedSats`, `coinbaseWeightBudget`, and `graffitiBudget`):
 * **Opaque Output Pass-Through:** `templateVouts` is concatenated directly into the legacy coinbase `vout` section (`voutCount = templateVoutCount`, `minerVoutCount = 0`; [Section 3.1](#3-1-candidate-legacy-coinbase-miner-hashing-merkle-root-derivation)) without parsing individual `TxOut` records or witness stacks.
 * **Ignorable Telemetry Fields:** Constrained headless clients without local displays or reward-splitting logic MAY skip `height` (already committed inside `scriptSigHead`), `totalSats`, and `txCount` without parsing.
 
@@ -764,10 +740,10 @@ The `StratumMessage` struct body begins at Word 1:
 
 #### 4. Field Access and Struct Traversal (Informative)
 
-Implementers MUST consult the canonical schema and the normative test vectors ([Test Vectors](#test-vectors)) as the authoritative reference for wire packing - specifically [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for `RegisterResponse` scalar packing (`status`, `workerPrefix`, and `networkMagic`) and [Test Vector 3](bip-stratum-local/test-vectors.md#3-miningjob) for `MiningJob` (`dataWordCount = 9`).
+Implementers MUST consult the canonical schema and the normative test vectors ([Test Vectors](#test-vectors)) as the authoritative reference for wire packing - specifically [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for `RegisterResponse` wire packing (`dataWordCount = 1`, `pointerCount = 3`) and [Test Vector 3](bip-stratum-local/test-vectors.md#3-miningjob) for `MiningJob` (`dataWordCount = 8`, `pointerCount = 5`).
 
 An embedded decoder traverses unpacked structs using standard Cap'n Proto pointer arithmetic:
-* **Scalar Fields:** Scalar fields reside in the struct's data section (e.g., `D = 9` data words / 72 bytes for `MiningJob`). Because `stratum.capnp` defines only zero defaults ([Section 1](#1-message-encoding-wire-schema)), constrained C firmware can read little-endian integers directly from fixed byte offsets (e.g., `*(const uint32_t*)(data + offset)`) without XOR decoding passes or runtime libraries.
+* **Scalar Fields:** Scalar fields reside in the struct's data section (e.g., `D = 8` data words / 64 bytes for `MiningJob`). Because `stratum.capnp` defines only zero defaults ([Section 1](#1-message-encoding-wire-schema)), constrained C firmware can read little-endian integers directly from fixed byte offsets (e.g., `*(const uint32_t*)(data + offset)`) without XOR decoding passes or runtime libraries.
 * **Pointer Section:** References to variable-length elements (`scriptSigHead`, `templateVouts`, `merklePath`, `prevHash`, `scriptSigTail`) reside in the pointer section immediately following the data words (`ptr_base = struct_word + D`). A struct pointer at word index `W` targeting offset `A` resolves to `target_word = W + 1 + A`.
 * **Blob Data Lengths:** For 1-byte element list pointers (`Data`), bits 35..63 indicate the byte length `N`, enabling instant wire-level validation (such as asserting `N = 32` for `prevHash` or `N % 32 == 0` for `merklePath`) before dereferencing payload bytes.
 
@@ -776,28 +752,26 @@ An embedded decoder traverses unpacked structs using standard Cap'n Proto pointe
 <a id="appendix-c"></a>
 ## Appendix C: Glossary
 
-* **`coinbaseWeightBudget`:** The remaining BIP 141 Weight Units (WU) allocated by the server for miner-supplied coinbase additions (the 4-byte `workerNonce`, `graffiti`, and optional `minerVouts`), computed as the node template's remaining reserved weight minus the base coinbase weight consumed by the server.
-* **`Combine`:** The associative LEB4 prefix composition operator: `Combine(A, B) = A | (B >> bits(A))`.
+* **`coinbaseWeightBudget`:** The remaining BIP 141 Weight Units (WU) allocated by the server for miner-supplied coinbase additions (the rolling `extraNonce2`, `graffiti`, and optional `minerVouts`), computed as the node template's remaining reserved weight minus the base coinbase weight consumed by the server.
 * **Consensus Pre-Validation:** Validating candidate block consensus integrity (via Bitcoin Core's `checkBlock(checkPow = false)` interface) on the first share introducing a new coinbase shape before a block is solved.
-* **`effectivePrefix`:** Combined multi-hop LEB4 partition prefix (`Combine(job.jobPrefix, session.workerPrefix)`) assigned to the worker for a given job.
-* **`graffiti`:** Optional miner-supplied vanity or identification byte slice submitted in `SubmitShare.graffiti`, inserted between `workerNonce` and `scriptSigTail` in the candidate coinbase `scriptSig`.
+* **`extraNonce2`:** Miner's rolling extranonce byte sequence of length `extraNonce2Len` submitted in `SubmitShare.extraNonce2`.
+* **`extraNonce2Len`:** Rolling byte length allocated by the server in `MiningJob` available for `SubmitShare.extraNonce2`.
+* **`graffiti`:** Optional miner-supplied vanity or identification byte slice submitted in `SubmitShare.graffiti`, inserted between `extraNonce2` and `scriptSigTail` in the candidate coinbase `scriptSig`.
 * **`graffitiBudget`:** Byte headroom allocated by the server in `MiningJob` available for optional miner vanity text in `SubmitShare.graffiti`.
 * **Granular Template Customization:** Protocol design where candidate block attributes (payout outputs, vanity graffiti, version bits) are independently adjusted by the miner within explicit server-defined budgets (`unallocatedSats`, `graffitiBudget`, `versionRollingMask`) without separate protocol modes.
-* **`jobPrefix`:** Multi-hop LEB4 path prefix in `MiningJob` (0 at root producers); rewritten by proxies via `Combine` without per-client job bodies.
-* **LEB4:** Self-describing 1-based nibble prefix code for hierarchical partition of the 32-bit `workerNonce` space.
 * **`merklePath`:** Contiguous byte buffer of 32-byte intermediate SHA256d branch hashes in `MiningJob`, folded with candidate coinbase hash `hash_0` to derive the block header's `merkleRoot`.
 * **Miner-Allocated Payouts:** Configuration where `unallocatedSats > 0`, permitting the downstream miner to construct custom coinbase payout outputs in `SubmitShare.minerVouts` (historically termed "autonomous" or "solo" mining).
 * **`minerVouts`:** Contiguous byte buffer of serialized Bitcoin `TxOut`s constructed by the miner in `SubmitShare` paying custom miner payout addresses from the `unallocatedSats` allocation.
-* **`scriptSig`:** The candidate coinbase transaction input script, assembled strictly by deterministic concatenation: `scriptSigHead || encode_le32(workerNonce) || graffiti || scriptSigTail`. Total length MUST NOT exceed 100 bytes (BIP 34).
+* **`PrefixSlicer`:** The self-describing, prefix-free High-Bit extranonce partitioner allocating disjoint `sessionExtraNonce1` prefixes to downstream workers and proxies.
+* **`scriptSig`:** The candidate coinbase transaction input script, assembled strictly by deterministic concatenation: `scriptSigHead || sessionExtraNonce1 || extraNonce2 || graffiti || scriptSigTail`. Total length MUST NOT exceed 100 bytes (BIP 34).
 * **`scriptSigHead`:** Server-controlled leading bytes of the candidate coinbase input `scriptSig`, containing the mandatory BIP 34 block height push and optional server/fleet banner.
-* **`scriptSigTail`:** Optional trailing bytes of the candidate coinbase input `scriptSig` following `workerNonce` and `graffiti` (empty when omitted).
+* **`scriptSigTail`:** Optional trailing bytes of the candidate coinbase input `scriptSig` following `sessionExtraNonce1`, `extraNonce2`, and `graffiti` (empty when omitted).
+* **`sessionExtraNonce1`:** Opaque, unique session-level extranonce prefix assigned to the worker in `RegisterResponse.sessionExtraNonce1`, inserted ahead of `extraNonce2` in the candidate coinbase `scriptSig`.
 * **Server-Allocated Payouts:** Configuration where `unallocatedSats == 0`, meaning the server pre-allocates all candidate block outputs in `MiningJob.templateVouts` and `SubmitShare.minerVouts` MUST be empty (historically termed "delegated" or "pooled" mining).
 * **`templateVouts`:** Contiguous byte buffer of serialized Bitcoin `TxOut`s provided by the server in `MiningJob` representing mandatory candidate block outputs (such as the BIP 141 SegWit commitment, pool fees, and server payouts).
 * **`totalSats`:** Total candidate block reward in satoshis (subsidy + transaction fees = `coinbasevalue`).
 * **`unallocatedSats`:** The remaining satoshis allocated by the server in `MiningJob` available for custom miner payout outputs in `SubmitShare.minerVouts`.
 * **`versionRollingMask`:** 32-bit mask in `MiningJob` designating which block header version bits the miner is permitted to roll in `SubmitShare.version` (BIP 320 Overt AsicBoost and optional soft-fork voting).
-* **`workerNonce`:** Fixed 4-byte little-endian worker rolling slot: `(effectivePrefix & ~mask) | (counter & mask)` submitted in `SubmitShare`.
-* **`workerPrefix`:** Session-local LEB4 single-hop partition assigned in `RegisterResponse`, establishing disjoint search space within the 4-byte `workerNonce`.
 
 ---
 
@@ -812,7 +786,26 @@ When `status == accepted`, `reason` MUST be empty (`""`). When `status == stale`
 | `stale` | `"stale-job"` | Job Freshness | Job ID is unknown, evicted, or expired on the server. |
 | `rejected` | `"hashrate-exceeds-pool-cap"` | Session & Search Space | Worker hashrate abnormally exceeds configured account ceiling. |
 | `rejected` | `"invalid-session"` | Session & Search Space | Share received on an unauthenticated or invalid session. |
-| `rejected` | `"invalid-worker-prefix"` | Session & Search Space | `workerNonce` violates assigned LEB4 prefix (`(workerNonce & ~mask) != effectivePrefix`). |
+| `rejected` | `"invalid-extranonce2-length"` | Session & Search Space | Length of `SubmitShare.extraNonce2` does not match `MiningJob.extraNonce2Len`. |
+| `rejected` | `"duplicate"` | Proof-of-Work | Winning header hash has already been submitted and accepted on the active tip. |
+| `rejected` | `"low-difficulty"` | Proof-of-Work | Candidate header hash does not satisfy session target (`SHA256d(header) > target`). |
+| `rejected` | `"pow-failure"` | Proof-of-Work | Candidate header hash fails minimum sanity cutoff difficulty. |
+| `rejected` | `"invalid-version-mask"` | Header Policy | Version bits modified outside allowed `MiningJob.versionRollingMask`. |
+| `rejected` | `"time-too-new"` | Header Policy | `SubmitShare.ntime > adjustedTime + 7200` (exceeds 2-hour consensus clock drift limit). |
+| `rejected` | `"time-too-old"` | Header Policy | `SubmitShare.ntime < MiningJob.ntime`. |
+| `rejected` | `"coinbase-weight-exceeded"` | Coinbase & Budgets | Miner additions exceed `coinbaseWeightBudget` or total coinbase exceeds block reservation. |
+| `rejected` | `"graffiti-budget-exceeded"` | Coinbase & Budgets | `len(graffiti)` exceeds `MiningJob.graffitiBudget`. |
+| `rejected` | `"malformed-payout-output"` | Coinbase & Budgets | Serialized `minerVouts` buffer truncated or contains invalid `TxOut` length. |
+| `rejected` | `"malformed-payout-script"` | Coinbase & Budgets | CompactSize or `scriptPubKey` encoding in `minerVouts` is invalid. |
+| `rejected` | `"payout-output-size-mismatch"` | Coinbase & Budgets | Serialized `minerVouts` byte length does not match parsed `minerVoutCount` outputs. |
+| `rejected` | `"reward-overclaim"` | Coinbase & Budgets | Sum of miner output values exceeds `MiningJob.unallocatedSats`. |
+| `rejected` | `"script0-prohibited"` | Coinbase & Budgets | Output `scriptPubKey` has zero length (unspendable/burn). |
+| `rejected` | `"scriptsig-too-long"` | Coinbase & Budgets | Candidate coinbase `scriptSig` exceeds maximum consensus length (100 bytes). |
+| `rejected` | `"unallocated-funds-prohibited"` | Coinbase & Budgets | Miner claimed less than `unallocatedSats` on a server enforcing full payout allocation. |
+| `rejected` | `"unexpected-miner-vouts"` | Coinbase & Budgets | `minerVoutCount == 0` but `minerVouts` buffer is non-empty. |
+| `rejected` | `"consensus-invalid"` | Consensus & Upstream Relay | Candidate block fails consensus pre-validation (`checkBlock(checkPow = false)`). |
+| `rejected` | `"upstream-disconnected"` | Consensus & Upstream Relay | Upstream pool connection lost while forwarding share. |
+| `rejected` | `"upstream-write-failed"` | Consensus & Upstream Relay | Socket write failure while forwarding share upstream. |
 | `rejected` | `"duplicate"` | Proof-of-Work | Winning header hash has already been submitted and accepted on the active tip. |
 | `rejected` | `"low-difficulty"` | Proof-of-Work | Candidate header hash does not satisfy session target (`SHA256d(header) > target`). |
 | `rejected` | `"pow-failure"` | Proof-of-Work | Candidate header hash fails minimum sanity cutoff difficulty. |

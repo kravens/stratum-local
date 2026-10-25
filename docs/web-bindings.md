@@ -115,7 +115,7 @@ Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, i
   "miningJob": {
     "jobId": 101,
     "versionRollingMask": 536862720,
-    "jobPrefix": 0,
+    "extraNonce2Len": 4,
     "coinbaseVersion": 2,
     "scriptSigHead": "0320d10c",
     "coinbaseSequence": 4294967295,
@@ -166,7 +166,7 @@ Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, i
     "status": "accepted",
     "serverAgent": "ready",
     "networkMagic": 3652501241,
-    "workerPrefix": 33554432,
+    "sessionExtraNonce1": "01020304",
     "rejectReason": "",
     "_meta": {
       "networkName": "mainnet",

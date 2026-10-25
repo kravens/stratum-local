@@ -256,7 +256,7 @@ target_link_libraries(stratum_core PUBLIC
     PkgConfig::CAPNP
 )
 
-# 3b. Protocol & Share Validation Engine (Validator, LEB4 Slicer, Vardiff, Codecs)
+# 3b. Protocol & Share Validation Engine (Validator, Prefix Slicer, Vardiff, Codecs)
 add_library(stratum_protocol STATIC
     src/protocol/validator.cpp
     src/protocol/prefix_slicer.cpp

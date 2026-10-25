@@ -92,7 +92,7 @@ def main():
     job_body = {
         "jobId": 1,
         "versionRollingMask": version_mask,
-        "jobPrefix": 0,
+        "extraNonce2Len": 4,
         "coinbaseVersion": 2,
         "scriptSigHead": bip34_height_script(gbt["height"]),
         "coinbaseSequence": 4294967295,

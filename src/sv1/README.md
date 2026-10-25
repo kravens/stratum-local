@@ -34,20 +34,17 @@ The Stratum V1 integration is divided into two specialized standalone daemons:
 Bridges upstream `stratum-local` (Cap'n Proto framed TCP or UNIX socket) to downstream legacy SV1 ASIC hardware (Antminer, Whatsminer, Avalon, Bitaxe, ESP32) using line-delimited JSON-RPC.
 
 - **Upstream Connection:** Connects as a client to `stratum-locald` (default port `3332` or UNIX socket `unix:///run/stratum-local/stratum.sock`) using framed Cap'n Proto messages (`RegisterRequest`, `SetTarget`, `MiningJob`, `SubmitShare`, `ShareResponse`).
-- **Hierarchical Nonce Partitioning & LEB4 Mapping:**
-  - Allocates each connected downstream SV1 miner a local LEB4 `workerPrefix` and computes per-job `effectivePrefix = Combine(job.jobPrefix, session.workerPrefix)`.
-- **Downstream Translation Modes:**
-  - **Standard (`graffitiBudget >= 4`, required for industrial ASICs):**
-    - `extranonce1` is the 4-octet **little-endian** encoding of `effectivePrefix` (matching `workerNonce` wire order).
-    - `extranonce2_size = min(graffitiBudget, 8)` (typically 4).
-    - The gateway supports `mining.extranonce.subscribe` and emits `mining.set_extranonce` **before** the `mining.notify` that introduces a new `effectivePrefix` or size (failover, reconnect, splitter rotation).
-    - On downstream `mining.submit`, the gateway maps the share to upstream `SubmitShare` with `workerNonce = effectivePrefix` (held constant by the ASIC) and `graffiti = extranonce2` (the rolling slot searched by the ASIC).
-  - **Compact (`graffitiBudget == 0`):**
-    - Fallback only for flexible firmware: splits the 4-byte `workerNonce` on whole-byte boundaries between `extranonce1` and `extranonce2`. Not suitable for industrial controllers that require `extranonce2_size >= 4` with a non-empty `extranonce1`.
+- **Search-Space Partitioning (`PrefixSlicer`):**
+  - Allocates each connected downstream SV1 miner a session prefix via `PrefixSlicer` and sets `extranonce1 = sessionExtraNonce1`.
+  - Configures downstream `extranonce2_size` (default: 2 or 4) within the available budget.
+- **Downstream Translation:**
+  - `extranonce1` contains the assigned `sessionExtraNonce1` bytes.
+  - `extranonce2_size` is allocated to the miner for rolling.
+  - On downstream `mining.submit`, the gateway maps the share to upstream `SubmitShare` with `extraNonce2 = extranonce2`.
 - **Coinbase Splicing (`CoinbaseSplitter`):**
-  - Converts upstream `MiningJob` block templates into SV1 `coinb1` and `coinb2` chunks (`scriptSigHead || workerNonce || graffiti || scriptSigTail`).
+  - Converts upstream `MiningJob` block templates into SV1 `coinb1` and `coinb2` chunks (`scriptSigHead || sessionExtraNonce1 || extraNonce2 || graffiti || scriptSigTail`).
 - **Share Translation & Status Codes:**
-  - Converts incoming JSON-RPC `mining.submit` (containing miner nonce, extranonce2, ntime, version) into framed `SubmitShare` messages with assembled `workerNonce`.
+  - Converts incoming JSON-RPC `mining.submit` (containing miner nonce, extranonce2, ntime, version) into framed `SubmitShare` messages with `extraNonce2`.
   - Translates upstream `ShareResponse` status codes into SV1 JSON-RPC responses (`true` on accept, or error codes: stale = 21, duplicate = 22, low-difficulty = 23, other = 20).
 
 ### 2. Upstream Pool Bridge (`stratum-sv1-bridge`)
@@ -56,12 +53,11 @@ Bridges upstream legacy Stratum V1 pools (e.g. Braiins Pool, Antpool, F2Pool, pu
 - **Upstream Connection:** Connects as an SV1 client to an external mining pool (e.g. port `3333`) via line-delimited JSON-RPC, performs `mining.subscribe` and `mining.authorize`.
 - **Coinbase Reconstruction (`CoinbaseSplitter`):**
   - Ingests `mining.notify` broadcasts containing `coinb1` and `coinb2`.
-  - Extracts `coinbaseVersion`, `scriptSigHead` (including upstream `extranonce1`), `scriptSigTail`, `coinbaseSequence`, `templateVouts`, and `coinbaseLockTime` from `coinb1`/`coinb2`. Sets `jobPrefix = 0`.
+  - Extracts `coinbaseVersion`, `scriptSigHead` (including upstream `extranonce1`), `scriptSigTail`, `coinbaseSequence`, `templateVouts`, and `coinbaseLockTime` from `coinb1`/`coinb2`. Sets `extraNonce2Len` from upstream `extranonce2_size`.
   - Reconstructs canonical `MiningJob` structures and broadcasts them downstream.
 - **Nonce & Budget Allocation:**
-  - When upstream `extranonce2_size >= 4`, the first 4 bytes of upstream `extranonce2` map to the 32-bit `workerNonce` path and the remaining `extranonce2_size - 4` bytes set `graffitiBudget`.
-  - On `SubmitShare`, the bridge reconstructs upstream `extranonce2` as little-endian `workerNonce` concatenated with `graffiti`.
-  - **Dual-SV1 Industrial Topologies:** For setups where downstream ASICs require `extranonce2_size >= 4` and a non-empty `extranonce1`, the upstream pool MUST provide `extranonce2_size >= 8` so `graffitiBudget >= 4`. Upstream pools offering only `extranonce2_size = 4` remain usable for native Stratum Local clients.
+  - Uses upstream `extranonce2_size` to partition extranonce search space across downstream miners via `PrefixSlicer`.
+  - On `SubmitShare`, the bridge maps downstream `extraNonce2` directly into upstream `mining.submit`.
 - **Downstream Server:**
   - Runs an embedded `StratumTcpServer` delivering framed `MiningJob` templates and `SetTarget` to connected `stratum-local` miners.
 - **Share Translation & Submission:**
@@ -82,8 +78,6 @@ stratum-sv1-gateway [options]
 - `--upstream <endpoint>`: Upstream `stratum-locald` endpoint (TCP host:port or `unix:///...`; default: `127.0.0.1:3332`).
 - `--listen <endpoint>`: Downstream listener endpoint for SV1 ASICs (TCP host:port or `unix:///...`; default: `0.0.0.0:3333`).
 - `--extranonce2-size <bytes>`: Extranonce2 length in bytes (`2` or `4`, default: `2`).
-  - `2`: Standard 2B `extranonce1` + 2B `extranonce2` = 4B `workerNonce`.
-  - `4`: 4B `workerNonce` as `extranonce1`, 4B `graffiti` as `extranonce2`.
 - `--initial-diff <val>`: Initial difficulty (default: `1.0`).
 - `--magic <hex|dec>`: 4-byte Bitcoin network magic (default: `0xD9B4BEF9`).
 - `--loglevel <level>`: Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`).

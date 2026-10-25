@@ -41,7 +41,7 @@ static void test_split_and_assemble_mode_a() {
     assert(!split.coinb1.empty());
     assert(!split.coinb2.empty());
 
-    // 2-byte extranonce1 + 2-byte extranonce2 = 4-byte workerNonce
+    // 2-byte extranonce1 + 2-byte extranonce2 = 4-byte extranonce
     const uint8_t en1[2] = {0x12, 0x34};
     const uint8_t en2[2] = {0x56, 0x78};
 

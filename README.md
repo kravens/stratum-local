@@ -37,7 +37,7 @@ Building this repository (`cmake --build build`) produces the following componen
 * **Accountless On-Chain PPLNS Pooling (`stratum-pool`):** Leaves a ≥ 546-sat `unallocatedSats` finder reservation on synthesized jobs so miners automatically include PoW-committed payout `scriptPubKey`s in `SubmitShare.minerVouts` on every share without misusing `RegisterRequest.userIdentity`, while preserving byte-identical `MiningJob` broadcasts and associative coinbase output composition (`V_miner || V_pool || T_up`).
 * **Consensus Pre-Validation:** Leverages Bitcoin Core's `Mining.checkBlock(checkPow = false)` IPC interface to validate custom coinbase constructions, BIP 34 height commitments, and BIP 141 SegWit commitments on lower-difficulty shares before a block is solved.
 * **Non-Custodial Fee & Output Injection:** Intermediary proxies and pools can inject mandatory fee payouts with O(1) computational complexity (0 SHA-256 hashes, 0 Merkle recalculations).
-* **Self-Describing Multi-Hop Nonce Partitioning (`LEB4` + `jobPrefix`):** 1-based Nibble-LEB4 encoding with associative `Combine(jobPrefix, workerPrefix)` guarantees disjoint extranonce search spaces across multi-hop proxy trees, failovers, and splitters while keeping `MiningJob` messages 100% broadcast-identical.
+* **Decoupled Search-Space Partitioning (`sessionExtraNonce1` + `extraNonce2`):** Self-describing High-Bit prefix slicing (`PrefixSlicer`) assigns disjoint worker partitions at registration (`RegisterResponse.sessionExtraNonce1`) while keeping `MiningJob` messages 100% broadcast-identical across multi-hop proxy trees, failovers, and splitters.
 * **Single MTU Efficiency:** All candidate mining jobs fit within ~800–850 bytes (≤ 58% of standard 1,448-byte TCP MSS), preventing network fragmentation and Wi-Fi packet assembly jitter.
 
 ---
@@ -70,7 +70,7 @@ stratum-local/
 │   ├── failover/              # stratum-failover (upstream failover & template arbiter)
 │   ├── splitter/              # stratum-splitter (dynamic hashrate splitter & fleet router)
 │   ├── sv1/                   # stratum-sv1-gateway & stratum-sv1-bridge (Stratum V1 ASIC gateway & pool bridge)
-│   ├── protocol/              # Wire & validation logic (validator, LEB4 slicer, vardiff, codecs)
+│   ├── protocol/              # Wire & validation logic (validator, prefix slicer, vardiff, codecs)
 │   ├── net/                   # Direct Framed TCP server, endpoints, UDP multicast, HTTP/WS
 │   ├── ipc/                   # Bitcoin Core multiprocess IPC client (interfaces::Mining)
 │   ├── crypto/                # Vendored Bitcoin Core SIMD SHA-256 (AVX2, SSE4.1, SHA-NI)
