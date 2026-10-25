@@ -291,11 +291,14 @@ int main(int argc, char* argv[]) {
         // 2. Evaluate Vardiff retarget for logging & response
         std::optional<std::array<uint8_t, 32>> new_target_opt;
         if (shared_vardiff) {
+            double old_diff = session->vardiff_state.current_difficulty;
             new_target_opt = shared_vardiff->recordShare(session->vardiff_state, val.net_target);
             if (new_target_opt.has_value()) {
                 session->target = *new_target_opt;
-                SL_LOG_DEBUG("[VARDIFF] Worker " << user_identity << " (session " << session->session_id
-                             << ") retargeted to diff " << stratum_local::format_difficulty(session->vardiff_state.current_difficulty));
+                SL_LOG_INFO("[VARDIFF] conn=" << session->session_id
+                            << " worker=" << (user_identity.empty() ? "unknown" : user_identity)
+                            << " retarget: diff " << stratum_local::format_difficulty(old_diff)
+                            << " -> " << stratum_local::format_difficulty(session->vardiff_state.current_difficulty));
             }
         }
 

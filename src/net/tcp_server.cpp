@@ -236,13 +236,15 @@ kj::Promise<void> StratumServer::handleConnection(kj::Own<kj::AsyncIoStream> str
                             drought_interval_s = static_cast<double>(inactivity_sec);
                         }
 
+                        double old_diff = session->vardiff_state.current_difficulty;
                         auto res = vardiff->evaluateDrought(session->vardiff_state, max_target, std::chrono::steady_clock::now(), drought_interval_s);
 
                         if (res.action == RetargetAction::UPDATE_TARGET) {
                             session->target = res.new_target;
-                            SL_LOG_INFO("[VARDIFF LIFELINE] conn=" << session_id
+                            SL_LOG_INFO("[VARDIFF] conn=" << session_id
                                         << " worker=" << (session->user_identity.empty() ? "unknown" : session->user_identity)
-                                        << " drought step-down to diff=" << format_difficulty(res.new_difficulty));
+                                        << " retarget: diff " << format_difficulty(old_diff)
+                                        << " -> " << format_difficulty(res.new_difficulty));
 
                             ::capnp::MallocMessageBuilder msg;
                             auto root = msg.initRoot<stratum::capnp::StratumMessage>();
@@ -499,11 +501,14 @@ kj::Promise<void> StratumServer::handleSubmitShare(
         // Only evaluate if the callback did not already update vardiff_state directly
         if (result.status == stratum::capnp::ShareStatus::ACCEPTED) {
             if (session->vardiff_state.total_shares_accepted == prev_accepted && !result.new_target.has_value()) {
+                double old_diff = session->vardiff_state.current_difficulty;
                 result.new_target = vardiff->recordShare(session->vardiff_state, net_target);
                 if (result.new_target.has_value()) {
                     session->target = *result.new_target;
-                    SL_LOG_DEBUG("[VARDIFF] Worker " << session->user_identity << " (session " << session->session_id
-                                 << ") retargeted to diff " << format_difficulty(session->vardiff_state.current_difficulty));
+                    SL_LOG_INFO("[VARDIFF] conn=" << session->session_id
+                                << " worker=" << (session->user_identity.empty() ? "unknown" : session->user_identity)
+                                << " retarget: diff " << format_difficulty(old_diff)
+                                << " -> " << format_difficulty(session->vardiff_state.current_difficulty));
                 }
             }
         } else {
