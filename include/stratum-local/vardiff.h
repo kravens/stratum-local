@@ -55,6 +55,19 @@ struct VardiffConfig {
     double dampening_factor{0.50};          // Dampening coefficient (0.0 to 1.0) to smooth adjustments
     double min_retarget_interval_s{15.0};   // Minimum time in seconds between steady-state retargets
     double ema_window_s{180.0};             // Continuous EMA smoothing window (default 180s = 3 min)
+    double drought_multiplier{3.0};         // Multiplier of target interval before triggering drought step-down (default: 3x)
+};
+
+enum class RetargetAction {
+    NONE,           // Inside deadband or drought threshold not reached
+    UPDATE_TARGET,  // Step-up or step-down: send SetTarget lifeline
+    FLOOR_TIMEOUT   // Already at min_difficulty floor and silence persisted: disconnect
+};
+
+struct RetargetResult {
+    RetargetAction action{RetargetAction::NONE};
+    std::array<uint8_t, 32> new_target{};
+    double new_difficulty{0.0};
 };
 
 struct VardiffSessionState {
@@ -69,6 +82,7 @@ struct VardiffSessionState {
     std::chrono::steady_clock::time_point window_start{};
     std::chrono::steady_clock::time_point last_share_time{};
     std::chrono::steady_clock::time_point last_retarget_time{};
+    bool at_min_diff_drought{false};        // Flagged if silence persists at min_difficulty floor
 
     // Window share counter
     size_t window_shares{0};
@@ -107,6 +121,13 @@ public:
         VardiffSessionState& state,
         const std::array<uint8_t, 32>& max_target,
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+
+    // Evaluate silence / drought on worker sessions and step down difficulty (or detect floor timeout)
+    RetargetResult evaluateDrought(
+        VardiffSessionState& state,
+        const std::array<uint8_t, 32>& max_target,
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now(),
+        double drought_threshold_override = 0.0);
 
     // Record rejected share for hardware integrity tracking
     void recordRejectedShare(VardiffSessionState& state);

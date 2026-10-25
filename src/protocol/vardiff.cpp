@@ -115,6 +115,7 @@ VardiffSessionState VardiffEngine::initSession(
     state.session_start = now;
     state.window_start = now;
     state.last_share_time = now;
+    state.at_min_diff_drought = false;
     state.last_retarget_time = std::chrono::steady_clock::time_point{};
 
     double net_diff = difficulty_from_target(max_target);
@@ -194,6 +195,7 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
     double dt = std::chrono::duration<double>(now - state.last_share_time).count();
     if (dt <= 0.0) dt = 0.001;
     state.last_share_time = now;
+    state.at_min_diff_drought = false;
 
     // ckpool-style continuous exponential decay of diff-shares per second (EMA window)
     double ema_win = (m_config.ema_window_s > 0.0) ? m_config.ema_window_s : 180.0;
@@ -276,6 +278,89 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
     state.window_start = now;
     state.last_retarget_time = now;
     return state.current_target;
+}
+
+RetargetResult VardiffEngine::evaluateDrought(
+    VardiffSessionState& state,
+    const std::array<uint8_t, 32>& max_target,
+    std::chrono::steady_clock::time_point now,
+    double drought_threshold_override) {
+
+    // 1. Enrollment check: Observers with 0 shares are completely exempt
+    if (state.nominal_hashrate == 0 && state.total_shares_accepted == 0) {
+        return {RetargetAction::NONE, state.current_target, state.current_difficulty};
+    }
+
+    if (m_config.target_share_interval_s <= 0.0) {
+        return {RetargetAction::NONE, state.current_target, state.current_difficulty};
+    }
+
+    double drought_threshold = (drought_threshold_override > 0.0)
+        ? drought_threshold_override
+        : m_config.target_share_interval_s * (m_config.drought_multiplier > 0.0 ? m_config.drought_multiplier : 3.0);
+
+    auto last_event = std::max(state.last_share_time, state.last_retarget_time);
+    double silence_since_last_event = std::chrono::duration<double>(now - last_event).count();
+
+    if (silence_since_last_event < drought_threshold * 0.95) {
+        return {RetargetAction::NONE, state.current_target, state.current_difficulty};
+    }
+
+    double net_diff = difficulty_from_target(max_target);
+    double effective_min_diff = (net_diff < 1.0 && net_diff > 0.0)
+        ? std::min(m_config.min_difficulty, net_diff)
+        : m_config.min_difficulty;
+
+    // 2. Floor detection: If already at or below floor and silence persisted for a drought interval, declare dead
+    if (state.current_difficulty <= effective_min_diff * 1.001) {
+        if (state.at_min_diff_drought) {
+            return {RetargetAction::FLOOR_TIMEOUT, state.current_target, state.current_difficulty};
+        }
+        state.at_min_diff_drought = true;
+        state.last_retarget_time = now;
+        return {RetargetAction::NONE, state.current_target, state.current_difficulty};
+    }
+
+    // 3. Vardiff Drought Step-Down Calculation:
+    // Symmetrical to flood ramp-up (which uses max_step_up), drought uses max_step_down.
+    double factor = m_config.max_step_down;
+    if (factor <= 0.0 || factor >= 1.0) {
+        factor = 0.25;
+    }
+
+    double new_diff = state.current_difficulty * factor;
+    if (new_diff < effective_min_diff) {
+        new_diff = effective_min_diff;
+    }
+
+    if (new_diff >= state.current_difficulty) {
+        if (state.at_min_diff_drought) {
+            return {RetargetAction::FLOOR_TIMEOUT, state.current_target, state.current_difficulty};
+        }
+        state.at_min_diff_drought = true;
+        state.last_retarget_time = now;
+        return {RetargetAction::NONE, state.current_target, state.current_difficulty};
+    }
+
+    // Decay continuous EMA dsps during drought
+    double ema_win = (m_config.ema_window_s > 0.0) ? m_config.ema_window_s : 180.0;
+    state.dsps *= std::exp(-silence_since_last_event / ema_win);
+
+    state.previous_target = state.current_target;
+    state.previous_target_expiry = now + std::chrono::seconds(m_config.grace_period_s);
+    state.current_difficulty = new_diff;
+    state.current_target = target_from_difficulty(new_diff, max_target);
+
+    state.window_shares = 0;
+    state.shares_since_diff_change = 0;
+    state.window_start = now;
+    state.last_retarget_time = now;
+
+    if (new_diff <= effective_min_diff * 1.001) {
+        state.at_min_diff_drought = true;
+    }
+
+    return {RetargetAction::UPDATE_TARGET, state.current_target, state.current_difficulty};
 }
 
 void VardiffEngine::recordRejectedShare(VardiffSessionState& state) {

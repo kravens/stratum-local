@@ -342,6 +342,10 @@ void test_tcp_server_zero_hashrate_inactivity_exemption() {
     auto& timer = io_context.provider->getTimer();
 
     stratum_local::StratumTcpServer server(3335);
+    server.setNetworkTarget(stratum_local::target_from_difficulty(1.0));
+    stratum_local::VardiffConfig vcfg;
+    vcfg.min_difficulty = 1.0;
+    server.setVardiffEngine(std::make_shared<stratum_local::VardiffEngine>(vcfg));
     server.setTimer(&timer);
     server.setInactivityTimeout(1); // 1-second timeout
 
@@ -394,13 +398,25 @@ void test_tcp_server_zero_hashrate_inactivity_exemption() {
 
     assert(server.activeClientCount() == 2);
 
-    // Wait 1.5 seconds (exceeding the 1-second timeout)
+    // 1. Miner (pipeB) receives a Vardiff lifeline SetTarget frame after 1s of silence
+    uint8_t lifeline_len_buf[4];
+    readExact(*pipeB.ends[1], lifeline_len_buf, 4).wait(waitScope);
+    uint32_t lifeline_len = ntohl(*reinterpret_cast<uint32_t*>(lifeline_len_buf));
+    assert(lifeline_len > 0);
+    auto lifeline_words = kj::heapArray<capnp::word>(lifeline_len / sizeof(capnp::word));
+    readExact(*pipeB.ends[1], reinterpret_cast<uint8_t*>(lifeline_words.begin()), lifeline_len).wait(waitScope);
+    capnp::FlatArrayMessageReader lifeline_reader(lifeline_words);
+    auto lifeline_msg = lifeline_reader.getRoot<stratum::capnp::StratumMessage>();
+    assert(lifeline_msg.isSetTarget());
+    std::cout << "  [PASS] Miner received Vardiff lifeline SetTarget on drought." << std::endl;
+
+    // 2. Silence persists for another interval at minimum difficulty floor: miner disconnects!
     timer.afterDelay(1500 * kj::MILLISECONDS).wait(waitScope);
 
-    // Miner (pipeB) should be timed out and disconnected
+    // Miner (pipeB) should be timed out and disconnected at diff floor
     // Observer (pipeA, nominalHashRate == 0) should remain connected!
     assert(server.activeClientCount() == 1);
-    std::cout << "  [PASS] Observer with nominalHashRate=0 remained connected; miner with hashrate timed out." << std::endl;
+    std::cout << "  [PASS] Observer with nominalHashRate=0 remained connected; miner timed out at diff floor." << std::endl;
 }
 
 void test_unix_domain_socket_session() {

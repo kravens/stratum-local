@@ -168,29 +168,47 @@ kj::Promise<void> StratumServer::handleConnection(kj::Own<kj::AsyncIoStream> str
         uint8_t len_buf[4];
 
         kj::Promise<void> loop() {
-            // 1. Read 4-byte big-endian length prefix with inactivity / handshake timeout.
+            // 1. Read 4-byte big-endian length prefix with inactivity / drought / handshake timeout.
             // Before registration: 30s handshake timeout protects against Slowloris / unauthenticated hangs.
             // After registration:
-            //   - Physical ASICs (nominal_hash_rate > 0) enforce inactivity timeout (default: 180s) to reclaim dead miner state.
-            //   - Non-mining clients (nominal_hash_rate == 0, e.g. observers, proxies, concentrators) do not submit shares
-            //     and are maintained by OS-level TCP keepalives (SO_KEEPALIVE) without timing out on idle reads.
+            //   - Active miners (nominal_hash_rate > 0 || total_shares_accepted > 0) enforce Vardiff drought timeout.
+            //     If silence persists, difficulty is stepped down (SetTarget lifeline) to rescue struggling miners.
+            //     Only when silence persists at the minimum difficulty floor is the worker disconnected.
+            //   - Passive observers (nominal_hash_rate == 0 && total_shares_accepted == 0) are exempt from timeouts
+            //     and maintained by OS TCP keepalives (SO_KEEPALIVE) without timing out on idle reads.
             auto timer = server->getTimer();
             auto inactivity_sec = server->getInactivityTimeout();
+            bool is_miner = session->registered &&
+                            (session->nominal_hash_rate > 0 || session->vardiff_state.total_shares_accepted > 0);
+
             bool apply_timeout = false;
             kj::Duration timeout = 30 * kj::SECONDS;
 
             if (!session->registered) {
                 apply_timeout = true;
                 timeout = 30 * kj::SECONDS;
-            } else if (session->nominal_hash_rate > 0 && inactivity_sec > 0) {
-                apply_timeout = true;
-                timeout = inactivity_sec * kj::SECONDS;
+            } else if (is_miner) {
+                double drought_interval_s = 0.0;
+                if (auto vardiff = server->getVardiffEngine()) {
+                    auto vcfg = vardiff->getConfig();
+                    if (vcfg.target_share_interval_s > 0.0) {
+                        drought_interval_s = vcfg.target_share_interval_s * (vcfg.drought_multiplier > 0.0 ? vcfg.drought_multiplier : 3.0);
+                    }
+                }
+                if (inactivity_sec > 0 && (drought_interval_s <= 0.0 || inactivity_sec < drought_interval_s)) {
+                    drought_interval_s = static_cast<double>(inactivity_sec);
+                }
+                if (drought_interval_s > 0.0) {
+                    apply_timeout = true;
+                    timeout = static_cast<uint64_t>(drought_interval_s * 1000.0) * kj::MILLISECONDS;
+                }
             }
 
             auto readLenPromise = readExact(*stream, len_buf, 4);
             auto waitPromise = (timer != nullptr && apply_timeout) ? timer->timeoutAfter(timeout, kj::mv(readLenPromise)) : kj::mv(readLenPromise);
 
             return waitPromise.then([this]() mutable -> kj::Promise<void> {
+                session->vardiff_state.at_min_diff_drought = false;
                 uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
                 if (length == 0 || length > MAX_FRAME_SIZE || length % sizeof(capnp::word) != 0) {
                     return KJ_EXCEPTION(FAILED, "Invalid frame length");
@@ -206,6 +224,50 @@ kj::Promise<void> StratumServer::handleConnection(kj::Own<kj::AsyncIoStream> str
                         return loop();
                     });
                 });
+            }).catch_([this](kj::Exception&& e) -> kj::Promise<void> {
+                if (e.getType() == kj::Exception::Type::OVERLOADED && session->registered) {
+                    auto vardiff = server->getVardiffEngine();
+                    if (vardiff && vardiff->getConfig().target_share_interval_s > 0.0) {
+                        auto max_target = server->getNetworkTarget();
+                        double drought_interval_s = 30.0;
+                        auto vcfg = vardiff->getConfig();
+                        drought_interval_s = vcfg.target_share_interval_s * (vcfg.drought_multiplier > 0.0 ? vcfg.drought_multiplier : 3.0);
+                        auto inactivity_sec = server->getInactivityTimeout();
+                        if (inactivity_sec > 0 && inactivity_sec < drought_interval_s) {
+                            drought_interval_s = static_cast<double>(inactivity_sec);
+                        }
+
+                        auto res = vardiff->evaluateDrought(session->vardiff_state, max_target, std::chrono::steady_clock::now(), drought_interval_s);
+
+                        if (res.action == RetargetAction::UPDATE_TARGET) {
+                            session->target = res.new_target;
+                            SL_LOG_INFO("[VARDIFF LIFELINE] conn=" << session_id
+                                        << " worker=" << (session->user_identity.empty() ? "unknown" : session->user_identity)
+                                        << " drought step-down to diff=" << format_difficulty(res.new_difficulty));
+
+                            ::capnp::MallocMessageBuilder msg;
+                            auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+                            auto set_target = root.initSetTarget();
+                            set_target.setTarget(capnp::Data::Reader(res.new_target.data(), res.new_target.size()));
+
+                            return server->writeFrame(*stream, msg).then([this]() {
+                                return loop();
+                            });
+                        } else if (res.action == RetargetAction::FLOOR_TIMEOUT) {
+                            SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id
+                                        << " worker=" << (session->user_identity.empty() ? "unknown" : session->user_identity)
+                                        << " dead: timed out at minimum difficulty floor");
+                            return KJ_EXCEPTION(DISCONNECTED, "Worker dead: timed out at minimum difficulty floor");
+                        }
+                    } else {
+                        SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id
+                                    << " worker=" << (session->user_identity.empty() ? "unknown" : session->user_identity)
+                                    << " inactivity timeout exceeded");
+                        return KJ_EXCEPTION(DISCONNECTED, "Worker dead: inactivity timeout exceeded");
+                    }
+                    return loop();
+                }
+                return kj::cp(e);
             });
         }
     };
