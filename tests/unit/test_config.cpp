@@ -733,6 +733,7 @@ void test_common_service_config() {
         f << "# Shared common settings\n"
           << "[common]\n"
           << "targetinterval = 8.5\n"
+          << "vardifftrigger = 45.0\n"
           << "mindiff = 0.5\n"
           << "maxdiff = 500000.0\n"
           << "initialdiff = 2.0\n"
@@ -755,6 +756,7 @@ void test_common_service_config() {
         const char* argv[] = {"stratum-failover", "-c", common_conf.c_str()};
         assert(stratum_local::load_failover_config(3, const_cast<char**>(argv), cfg, err));
         assert(cfg.vardiff.target_share_interval_s == 8.5);
+        assert(cfg.vardiff.vardiff_trigger_interval_s == 45.0);
         assert(cfg.vardiff.min_difficulty == 0.5);
         assert(cfg.vardiff.max_difficulty == 500000.0);
         assert(cfg.vardiff.initial_difficulty == 2.0);
@@ -766,6 +768,7 @@ void test_common_service_config() {
         const char* cli_argv[] = {
             "stratum-failover", "-c", common_conf.c_str(),
             "--target-interval", "15.0",
+            "--vardiff-trigger", "90.0",
             "--min-diff", "4.0",
             "--max-diff", "100000.0",
             "--initial-diff", "8.0",
@@ -773,8 +776,9 @@ void test_common_service_config() {
             "--hashrate", "2000000000000",
             "--user-agent", "cli-agent/2.0"
         };
-        assert(stratum_local::load_failover_config(17, const_cast<char**>(cli_argv), cfg, err));
+        assert(stratum_local::load_failover_config(19, const_cast<char**>(cli_argv), cfg, err));
         assert(cfg.vardiff.target_share_interval_s == 15.0);
+        assert(cfg.vardiff.vardiff_trigger_interval_s == 90.0);
         assert(cfg.vardiff.min_difficulty == 4.0);
         assert(cfg.vardiff.max_difficulty == 100000.0);
         assert(cfg.vardiff.initial_difficulty == 8.0);
@@ -865,20 +869,23 @@ void test_common_service_config() {
         const char* argv[] = {"stratum-locald", "-c", common_conf.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), cfg, err));
         assert(cfg.target_share_interval_s == 8.5);
+        assert(cfg.vardiff_trigger_interval_s == 45.0);
         assert(cfg.min_difficulty == 0.5);
         assert(cfg.max_difficulty == 500000.0);
         assert(cfg.initial_difficulty.has_value() && *cfg.initial_difficulty == 2.0);
         assert(cfg.inactivity_timeout_seconds == 120);
 
-        // CLI override with -initial-diff
+        // CLI override with -initial-diff and -vardiff-trigger
         const char* cli_argv[] = {
             "stratum-locald", "-c", common_conf.c_str(),
             "-initial-diff", "4.0",
-            "-target-interval", "12.5"
+            "-target-interval", "12.5",
+            "-vardiff-trigger", "75.0"
         };
-        assert(stratum_local::load_server_config(7, const_cast<char**>(cli_argv), cfg, err));
+        assert(stratum_local::load_server_config(9, const_cast<char**>(cli_argv), cfg, err));
         assert(cfg.initial_difficulty.has_value() && *cfg.initial_difficulty == 4.0);
         assert(cfg.target_share_interval_s == 12.5);
+        assert(cfg.vardiff_trigger_interval_s == 75.0);
     }
 
     std::filesystem::remove(common_conf);

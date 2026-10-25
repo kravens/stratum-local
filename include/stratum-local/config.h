@@ -57,6 +57,7 @@ struct ServerConfig {
 
     // Mining Difficulty & Hashrate Policy
     double target_share_interval_s = 10.0;
+    double vardiff_trigger_interval_s = 60.0;
     double min_difficulty = 1.0;
     std::optional<double> initial_difficulty;
     uint64_t max_hashrate = 0; // 0 = unlimited

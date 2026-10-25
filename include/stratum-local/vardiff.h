@@ -55,7 +55,7 @@ struct VardiffConfig {
     double dampening_factor{0.50};          // Dampening coefficient (0.0 to 1.0) to smooth adjustments
     double min_retarget_interval_s{15.0};   // Minimum time in seconds between steady-state retargets
     double ema_window_s{180.0};             // Continuous EMA smoothing window (default 180s = 3 min)
-    double drought_multiplier{3.0};         // Multiplier of target interval before triggering drought step-down (default: 3x)
+    double vardiff_trigger_interval_s{60.0}; // Silence interval in seconds before triggering vardiff step-down (default: 60s)
 };
 
 enum class RetargetAction {

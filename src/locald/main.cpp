@@ -162,6 +162,7 @@ int main(int argc, char* argv[]) {
         std::cout << "  Coinbase Reserved Weight  : " << config.block_reserved_weight << " WU" << std::endl;
         std::cout << "  Min Difficulty (PoW cutoff): " << stratum_local::format_difficulty(config.min_difficulty) << std::endl;
         std::cout << "  Target Share Interval     : " << config.target_share_interval_s << "s" << std::endl;
+        std::cout << "  Vardiff Trigger Interval  : " << config.vardiff_trigger_interval_s << "s" << std::endl;
         if (config.initial_difficulty.has_value()) {
             std::cout << "  Initial Difficulty        : " << stratum_local::format_difficulty(*config.initial_difficulty) << std::endl;
         }
@@ -197,6 +198,7 @@ int main(int argc, char* argv[]) {
 
     stratum_local::VardiffConfig vardiff_cfg;
     vardiff_cfg.target_share_interval_s = config.target_share_interval_s;
+    vardiff_cfg.vardiff_trigger_interval_s = config.vardiff_trigger_interval_s;
     vardiff_cfg.min_difficulty = config.min_difficulty;
     if (config.initial_difficulty.has_value()) {
         vardiff_cfg.initial_difficulty = *config.initial_difficulty;

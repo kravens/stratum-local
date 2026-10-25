@@ -297,7 +297,7 @@ RetargetResult VardiffEngine::evaluateDrought(
 
     double drought_threshold = (drought_threshold_override > 0.0)
         ? drought_threshold_override
-        : m_config.target_share_interval_s * (m_config.drought_multiplier > 0.0 ? m_config.drought_multiplier : 3.0);
+        : (m_config.vardiff_trigger_interval_s > 0.0 ? m_config.vardiff_trigger_interval_s : 60.0);
 
     auto last_event = std::max(state.last_share_time, state.last_retarget_time);
     double silence_since_last_event = std::chrono::duration<double>(now - last_event).count();
@@ -321,11 +321,19 @@ RetargetResult VardiffEngine::evaluateDrought(
         return {RetargetAction::NONE, state.current_target, state.current_difficulty};
     }
 
-    // 3. Vardiff Drought Step-Down Calculation:
-    // Symmetrical to flood ramp-up (which uses max_step_up), drought uses max_step_down.
-    double factor = m_config.max_step_down;
-    if (factor <= 0.0 || factor >= 1.0) {
-        factor = 0.25;
+    // 3. Vardiff Drought Step-Down Calculation using the original unified vardiff formula:
+    // With 0 shares in the drought window, effective interval is silence_since_last_event.
+    double target_interval = (m_config.target_share_interval_s > 0.0) ? m_config.target_share_interval_s : 10.0;
+    double raw_factor = std::clamp(target_interval / silence_since_last_event, 0.0, 1.0);
+    double factor = raw_factor;
+    if (m_config.dampening_factor > 0.0 && m_config.dampening_factor < 1.0) {
+        factor = 1.0 + m_config.dampening_factor * (raw_factor - 1.0);
+    }
+    if (m_config.max_step_down > 0.0 && factor < m_config.max_step_down) {
+        factor = m_config.max_step_down;
+    }
+    if (factor > 1.0) {
+        factor = 1.0;
     }
 
     double new_diff = state.current_difficulty * factor;

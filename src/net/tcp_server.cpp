@@ -192,7 +192,7 @@ kj::Promise<void> StratumServer::handleConnection(kj::Own<kj::AsyncIoStream> str
                 if (auto vardiff = server->getVardiffEngine()) {
                     auto vcfg = vardiff->getConfig();
                     if (vcfg.target_share_interval_s > 0.0) {
-                        drought_interval_s = vcfg.target_share_interval_s * (vcfg.drought_multiplier > 0.0 ? vcfg.drought_multiplier : 3.0);
+                        drought_interval_s = (vcfg.vardiff_trigger_interval_s > 0.0) ? vcfg.vardiff_trigger_interval_s : 60.0;
                     }
                 }
                 if (inactivity_sec > 0 && (drought_interval_s <= 0.0 || inactivity_sec < drought_interval_s)) {
@@ -229,9 +229,8 @@ kj::Promise<void> StratumServer::handleConnection(kj::Own<kj::AsyncIoStream> str
                     auto vardiff = server->getVardiffEngine();
                     if (vardiff && vardiff->getConfig().target_share_interval_s > 0.0) {
                         auto max_target = server->getNetworkTarget();
-                        double drought_interval_s = 30.0;
                         auto vcfg = vardiff->getConfig();
-                        drought_interval_s = vcfg.target_share_interval_s * (vcfg.drought_multiplier > 0.0 ? vcfg.drought_multiplier : 3.0);
+                        double drought_interval_s = (vcfg.vardiff_trigger_interval_s > 0.0) ? vcfg.vardiff_trigger_interval_s : 60.0;
                         auto inactivity_sec = server->getInactivityTimeout();
                         if (inactivity_sec > 0 && inactivity_sec < drought_interval_s) {
                             drought_interval_s = static_cast<double>(inactivity_sec);

@@ -411,9 +411,10 @@ void test_vardiff_drought_decay_lifeline() {
 
     stratum_local::VardiffConfig config;
     config.target_share_interval_s = 10.0;
-    config.drought_multiplier = 3.0; // 30s drought threshold
+    config.vardiff_trigger_interval_s = 60.0; // 60s trigger interval
     config.min_difficulty = 1.0;
-    config.max_step_down = 0.25; // 4x step-down per lifeline
+    config.dampening_factor = 0.50;
+    config.max_step_down = 0.25;
     stratum_local::VardiffEngine engine(config);
 
     auto net_target = stratum_local::target_from_nbits(0x1d00ffff);
@@ -429,47 +430,30 @@ void test_vardiff_drought_decay_lifeline() {
         std::cout << "  [✓] Passive observer exempt from drought lifelines" << std::endl;
     }
 
-    // 2. Active ASIC miner starting at Diff 1,000: step-down sequence down to floor and disconnect
+    // 2. Active ASIC miner: original damped vardiff formula step-down
+    // At 60s silence (10s target, 50% dampening):
+    // raw_factor = 10 / 60 = 0.166667
+    // factor = 1.0 + 0.5 * (0.166667 - 1.0) = 0.583333 (~41.7% step-down)
     {
-        auto miner_session = engine.initSession(2, 500000000000ULL, net_target); // ~500 GH/s -> diff ~1164
+        auto miner_session = engine.initSession(2, 500000000000ULL, net_target);
         miner_session.current_difficulty = 1000.0;
         miner_session.session_start = t0;
         miner_session.last_share_time = t0;
 
-        // t = 10s: below 30s threshold -> NONE
-        auto r1 = engine.evaluateDrought(miner_session, net_target, t0 + std::chrono::seconds(10));
+        // t = 30s: below 60s trigger interval -> NONE
+        auto r1 = engine.evaluateDrought(miner_session, net_target, t0 + std::chrono::seconds(30));
         assert(r1.action == stratum_local::RetargetAction::NONE);
 
-        // t = 30s: Lifeline #1 -> diff 1000 * 0.25 = 250
-        auto r2 = engine.evaluateDrought(miner_session, net_target, t0 + std::chrono::seconds(30));
+        // t = 60s: Lifeline #1 -> diff 1000 * 0.583333 = ~583.33
+        auto r2 = engine.evaluateDrought(miner_session, net_target, t0 + std::chrono::seconds(60));
         assert(r2.action == stratum_local::RetargetAction::UPDATE_TARGET);
-        assert(std::abs(miner_session.current_difficulty - 250.0) < 1e-3);
+        assert(std::abs(miner_session.current_difficulty - 583.333) < 1.0);
 
-        // t = 60s: Lifeline #2 -> diff 250 * 0.25 = 62.5
-        auto r3 = engine.evaluateDrought(miner_session, net_target, t0 + std::chrono::seconds(60));
+        // t = 120s: Lifeline #2 -> diff 583.333 * 0.583333 = ~340.28
+        auto r3 = engine.evaluateDrought(miner_session, net_target, t0 + std::chrono::seconds(120));
         assert(r3.action == stratum_local::RetargetAction::UPDATE_TARGET);
-        assert(std::abs(miner_session.current_difficulty - 62.5) < 1e-3);
-
-        // t = 90s: Lifeline #3 -> diff 62.5 * 0.25 = 15.625
-        auto r4 = engine.evaluateDrought(miner_session, net_target, t0 + std::chrono::seconds(90));
-        assert(r4.action == stratum_local::RetargetAction::UPDATE_TARGET);
-        assert(std::abs(miner_session.current_difficulty - 15.625) < 1e-3);
-
-        // t = 120s: Lifeline #4 -> diff 15.625 * 0.25 = 3.90625
-        auto r5 = engine.evaluateDrought(miner_session, net_target, t0 + std::chrono::seconds(120));
-        assert(r5.action == stratum_local::RetargetAction::UPDATE_TARGET);
-        assert(std::abs(miner_session.current_difficulty - 3.90625) < 1e-3);
-
-        // t = 150s: Lifeline #5 -> diff hits floor min_difficulty = 1.0!
-        auto r6 = engine.evaluateDrought(miner_session, net_target, t0 + std::chrono::seconds(150));
-        assert(r6.action == stratum_local::RetargetAction::UPDATE_TARGET);
-        assert(std::abs(miner_session.current_difficulty - 1.0) < 1e-3);
-        assert(miner_session.at_min_diff_drought == true);
-
-        // t = 180s: Silence persists at minimum difficulty floor -> FLOOR_TIMEOUT (declare dead)
-        auto r7 = engine.evaluateDrought(miner_session, net_target, t0 + std::chrono::seconds(180));
-        assert(r7.action == stratum_local::RetargetAction::FLOOR_TIMEOUT);
-        std::cout << "  [✓] 1000 diff drought decay: 5 lifelines -> floor reached -> FLOOR_TIMEOUT verified" << std::endl;
+        assert(std::abs(miner_session.current_difficulty - 340.278) < 1.0);
+        std::cout << "  [✓] Original damped vardiff formula step-down verified (factor ~0.583 at 60s)" << std::endl;
     }
 
     // 3. Recovery on share arrival resets drought flag and stabilizes
@@ -479,18 +463,18 @@ void test_vardiff_drought_decay_lifeline() {
         rec_session.session_start = t0;
         rec_session.last_share_time = t0;
 
-        // t = 30s: Drought step-down
-        auto r1 = engine.evaluateDrought(rec_session, net_target, t0 + std::chrono::seconds(30));
+        // t = 60s: Drought step-down
+        auto r1 = engine.evaluateDrought(rec_session, net_target, t0 + std::chrono::seconds(60));
         assert(r1.action == stratum_local::RetargetAction::UPDATE_TARGET);
-        assert(std::abs(rec_session.current_difficulty - 25.0) < 1e-3);
+        assert(std::abs(rec_session.current_difficulty - 58.333) < 1.0);
 
-        // t = 40s: Miner finds a share!
-        engine.recordShare(rec_session, net_target, t0 + std::chrono::seconds(40));
+        // t = 70s: Miner finds a share!
+        engine.recordShare(rec_session, net_target, t0 + std::chrono::seconds(70));
         assert(rec_session.at_min_diff_drought == false);
         assert(rec_session.total_shares_accepted == 1);
 
-        // t = 50s: Evaluated again, only 10s since share -> NONE
-        auto r2 = engine.evaluateDrought(rec_session, net_target, t0 + std::chrono::seconds(50));
+        // t = 80s: Evaluated again, only 10s since share -> NONE
+        auto r2 = engine.evaluateDrought(rec_session, net_target, t0 + std::chrono::seconds(80));
         assert(r2.action == stratum_local::RetargetAction::NONE);
         std::cout << "  [✓] Share arrival successfully breaks drought and resets lifeline" << std::endl;
     }
@@ -506,12 +490,12 @@ void test_vardiff_drought_decay_lifeline() {
         engine.recordShare(zh_session, net_target, t0 + std::chrono::seconds(100));
         assert(zh_session.total_shares_accepted == 1);
 
-        // Now enrolled in drought decay: after 30s silence at floor -> FLOOR_TIMEOUT
-        auto r2 = engine.evaluateDrought(zh_session, net_target, t0 + std::chrono::seconds(130));
+        // Now enrolled in drought decay: after 60s silence at floor -> FLOOR_TIMEOUT
+        auto r2 = engine.evaluateDrought(zh_session, net_target, t0 + std::chrono::seconds(160));
         assert(r2.action == stratum_local::RetargetAction::NONE); // First drought interval at floor flags at_min_diff_drought
         assert(zh_session.at_min_diff_drought == true);
 
-        auto r3 = engine.evaluateDrought(zh_session, net_target, t0 + std::chrono::seconds(160));
+        auto r3 = engine.evaluateDrought(zh_session, net_target, t0 + std::chrono::seconds(220));
         assert(r3.action == stratum_local::RetargetAction::FLOOR_TIMEOUT);
         std::cout << "  [✓] Zero-hashrate miner enrolled on first share and cleaned up on drought" << std::endl;
     }

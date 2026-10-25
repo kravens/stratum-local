@@ -344,6 +344,8 @@ void test_tcp_server_zero_hashrate_inactivity_exemption() {
     stratum_local::StratumTcpServer server(3335);
     server.setNetworkTarget(stratum_local::target_from_difficulty(1.0));
     stratum_local::VardiffConfig vcfg;
+    vcfg.target_share_interval_s = 0.2;
+    vcfg.vardiff_trigger_interval_s = 1.0;
     vcfg.min_difficulty = 1.0;
     server.setVardiffEngine(std::make_shared<stratum_local::VardiffEngine>(vcfg));
     server.setTimer(&timer);
@@ -394,7 +396,7 @@ void test_tcp_server_zero_hashrate_inactivity_exemption() {
     };
 
     register_client(*pipeA.ends[1], 0, "observer-01");
-    register_client(*pipeB.ends[1], 1000000000ULL, "miner-01");
+    register_client(*pipeB.ends[1], 25000000000ULL, "miner-01");
 
     assert(server.activeClientCount() == 2);
 
