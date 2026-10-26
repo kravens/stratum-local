@@ -255,7 +255,7 @@ Miner (Client)                Mining Daemon (Server)           Bitcoin Core (Nod
       |--- 1. RegisterRequest --------->|                               |
       |       (nominalHashRate)         |                               |
       |<-- 2. RegisterResponse ---------|                               |
-      |    (extraNonce1)         |                               |
+      |       (extraNonce1)             |                               |
       |<-- 3. SetTarget (if nominal >0)-|                               |
       |<-- 4. MiningJob (cached job) ---|                               |
       |                                 |                               |
