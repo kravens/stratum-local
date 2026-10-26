@@ -408,6 +408,9 @@ void FailoverArbiter::evaluateSwitchOnJob(
     }
 
     if (should_switch) {
+        if (idx != current_active) {
+            SL_LOG_INFO("[FAILOVER] Switched active upstream to[" << idx << "]: " << m_upstreams[idx]->endpoint.to_string());
+        }
         m_active_upstream_idx.store(idx);
         m_active_prev_hash = u.last_prev_hash;
         m_active_reward_sats = u.last_reward_sats;
