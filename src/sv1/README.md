@@ -74,7 +74,7 @@ stratum-sv1-gateway [options]
 ```
 
 #### Options:
-- `-c, -conf, --conf, --config <path>`: Path to configuration file (default search: `./stratum-sv1-gateway.conf`, `~/.stratum-local/stratum-sv1-gateway.conf`, `/etc/stratum-local/stratum-sv1-gateway.conf`, or `[sv1-gateway]` in `stratum-local.conf`).
+- `-c, --config <path>`: Path to configuration file (default search: `./stratum-sv1-gateway.conf`, `~/.stratum-local/stratum-sv1-gateway.conf`, `/etc/stratum-local/stratum-sv1-gateway.conf`, or `[sv1-gateway]` in `stratum-local.conf`).
 - `--upstream <endpoint>`: Upstream `stratum-locald` endpoint (TCP host:port or `unix:///...`; default: `127.0.0.1:3332`).
 - `--listen <endpoint>`: Downstream listener endpoint for SV1 ASICs (TCP host:port or `unix:///...`; default: `0.0.0.0:3333`).
 - `--extranonce2-size <bytes>`: Extranonce2 length in bytes (`2` or `4`, default: `2`).
@@ -98,8 +98,8 @@ stratum-sv1-bridge [options]
 ```
 
 #### Options:
-- `-c, -conf, --conf, --config <path>`: Path to configuration file (default search: `./stratum-sv1-bridge.conf`, `~/.stratum-local/stratum-sv1-bridge.conf`, `/etc/stratum-local/stratum-sv1-bridge.conf`, or `[sv1-bridge]` in `stratum-local.conf`).
-- `--pool, --upstream <endpoint>`: Upstream legacy SV1 pool endpoint (default: `127.0.0.1:3333`).
+- `-c, --config <path>`: Path to configuration file (default search: `./stratum-sv1-bridge.conf`, `~/.stratum-local/stratum-sv1-bridge.conf`, `/etc/stratum-local/stratum-sv1-bridge.conf`, or `[sv1-bridge]` in `stratum-local.conf`).
+- `--pool <endpoint>`: Upstream legacy SV1 pool endpoint (default: `127.0.0.1:3333`).
 - `--listen <endpoint>`: Downstream listener endpoint for Stratum Local miners (TCP host:port or `unix:///...`; default: `0.0.0.0:3332`).
 - `--user <username>`: SV1 pool username/worker (default: `proxy_worker`).
 - `--pass <password>`: SV1 pool worker password (default: `x`).

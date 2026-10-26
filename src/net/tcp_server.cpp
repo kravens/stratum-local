@@ -34,8 +34,8 @@ kj::Promise<void> readExact(kj::AsyncInputStream& stream, uint8_t* buffer, size_
 
 StratumServer::StratumServer(uint16_t port)
     : m_port(port), m_vardiff(std::make_shared<VardiffEngine>()) {
-    // Default network target (regtest/fallback)
-    m_network_target = target_from_nbits(0x207fffff);
+    // Default network target (diff 1.0 fallback)
+    m_network_target = target_from_difficulty(1.0);
 }
 
 StratumServer::~StratumServer() = default;
@@ -136,7 +136,7 @@ kj::Promise<void> StratumServer::acceptSession(kj::Own<kj::AsyncIoStream> stream
         session->vardiff_state = vardiff->initSession(session->session_id, 0.0f, net_target);
         session->target = session->vardiff_state.current_target;
     } else {
-        session->target = target_from_nbits(0x207fffff);
+        session->target = target_from_difficulty(1.0);
     }
 
     uint32_t sid = session->session_id;
@@ -383,7 +383,7 @@ kj::Promise<void> StratumServer::handleRegister(
         net_target = m_network_target;
         vardiff = m_vardiff;
     }
-    if (vardiff && session->nominal_hash_rate > 0) {
+    if (vardiff) {
         session->vardiff_state = vardiff->initSession(session->session_id, session->nominal_hash_rate, net_target);
         session->target = session->vardiff_state.current_target;
     }
@@ -401,9 +401,11 @@ kj::Promise<void> StratumServer::handleRegister(
                     << " initial_diff=" << format_difficulty(vardiff ? session->vardiff_state.current_difficulty : 1.0));
     } else {
         SL_LOG_INFO("[CLIENT REGISTER] conn=" << session->session_id
+                    << (session->prefix_alloc ? (" slot=" + std::to_string(session->prefix_alloc->slot_id) + " en1=" + to_hex(session->extranonce1)) : "")
                     << " user=" << session->user_identity
-                    << " (non-mining observer)"
-                    << " agent=" << session->user_agent);
+                    << " (dynamic/proxy)"
+                    << " agent=" << session->user_agent
+                    << " initial_diff=" << format_difficulty(vardiff ? session->vardiff_state.current_difficulty : 1.0));
     }
 
     // 1. Construct RegisterResponse conforming to bip-stratum-local

@@ -70,6 +70,7 @@ HashrateSplitter::HashrateSplitter(kj::AsyncIoContext& context, SplitterConfig c
     });
 
     m_downstream_server->setNetworkMagic(m_config.magic);
+    m_downstream_server->slicer().set_base({}, 8, 1, 1);
 }
 
 HashrateSplitter::~HashrateSplitter() {
@@ -231,16 +232,56 @@ kj::Promise<void> HashrateSplitter::upstreamReadLoop(size_t idx) {
     });
 }
 
-void HashrateSplitter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessageReader& reader, kj::ArrayPtr<const uint8_t> raw_bytes) {
+void HashrateSplitter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessageReader& reader, kj::ArrayPtr<const uint8_t> /*raw_bytes*/) {
     auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
 
     if (msg.isMiningJob()) {
-        if (raw_bytes.size() > MAX_FRAME_SIZE) {
-            SL_LOG_ERROR("[SPLITTER] Refusing to forward MiningJob: payload exceeds 16 KiB ceiling (" << raw_bytes.size() << " bytes)");
+        auto job = msg.getMiningJob();
+        auto& u = *m_upstreams[idx];
+        m_downstream_server->setNetworkTarget(target_from_nbits(job.getNbits()));
+
+        std::vector<uint8_t> downstream_head;
+        if (job.hasScriptSigHead()) {
+            auto head = job.getScriptSigHead();
+            downstream_head.assign(head.begin(), head.end());
+        }
+        if (!u.extranonce1.empty()) {
+            downstream_head.insert(downstream_head.end(), u.extranonce1.begin(), u.extranonce1.end());
+        }
+        uint8_t downstream_en2_len = (job.getExtraNonce2Len() > 1) ? static_cast<uint8_t>(job.getExtraNonce2Len() - 1) : 1;
+
+        ::capnp::MallocMessageBuilder out_msg;
+        auto root = out_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto out_job = root.initMiningJob();
+        out_job.setJobId(job.getJobId());
+        out_job.setVersionRollingMask(job.getVersionRollingMask());
+        out_job.setExtraNonce2Len(downstream_en2_len);
+        out_job.setCoinbaseVersion(job.getCoinbaseVersion());
+        out_job.setScriptSigHead(capnp::Data::Reader(downstream_head.data(), downstream_head.size()));
+        out_job.setCoinbaseSequence(job.getCoinbaseSequence());
+        if (job.hasTemplateVouts()) out_job.setTemplateVouts(job.getTemplateVouts());
+        out_job.setCoinbaseLockTime(job.getCoinbaseLockTime());
+        if (job.hasScriptSigTail()) out_job.setScriptSigTail(job.getScriptSigTail());
+        if (job.hasMerklePath()) out_job.setMerklePath(job.getMerklePath());
+        out_job.setVersion(job.getVersion());
+        if (job.hasPrevHash()) out_job.setPrevHash(job.getPrevHash());
+        out_job.setNtime(job.getNtime());
+        out_job.setNbits(job.getNbits());
+        out_job.setHeight(job.getHeight());
+        out_job.setTotalSats(job.getTotalSats());
+        out_job.setUnallocatedSats(job.getUnallocatedSats());
+        out_job.setTxCount(job.getTxCount());
+        out_job.setCoinbaseWeightBudget(job.getCoinbaseWeightBudget());
+        out_job.setTemplateVoutCount(job.getTemplateVoutCount());
+        out_job.setGraffitiBudget(job.getGraffitiBudget());
+
+        auto words = capnp::messageToFlatArray(out_msg);
+        auto bytes = words.asBytes();
+        if (bytes.size() > MAX_FRAME_SIZE) {
+            SL_LOG_ERROR("[SPLITTER] Refusing to forward MiningJob: payload exceeds 16 KiB ceiling (" << bytes.size() << " bytes)");
             return;
         }
-        auto& u = *m_upstreams[idx];
-        u.current_job.assign(raw_bytes.begin(), raw_bytes.end());
+        u.current_job.assign(bytes.begin(), bytes.end());
 
         // Broadcast specifically to sessions mapped to this upstream
         m_downstream_server->broadcastToFilter(u.current_job, [this, idx](const ClientSession& s) {
@@ -457,9 +498,17 @@ kj::Promise<StratumTcpServer::ShareResult> HashrateSplitter::handleDownstreamSha
     auto fwd_share = root.initSubmitShare();
     fwd_share.setShareId(u_share_id);
     fwd_share.setJobId(share.getJobId());
-    if (share.hasExtraNonce2()) {
-        fwd_share.setExtraNonce2(share.getExtraNonce2());
+
+    std::vector<uint8_t> fwd_en2;
+    if (session && !session->extranonce1.empty()) {
+        fwd_en2.insert(fwd_en2.end(), session->extranonce1.begin(), session->extranonce1.end());
     }
+    if (share.hasExtraNonce2()) {
+        auto s_en2 = share.getExtraNonce2();
+        fwd_en2.insert(fwd_en2.end(), s_en2.begin(), s_en2.end());
+    }
+    fwd_share.setExtraNonce2(capnp::Data::Reader(fwd_en2.data(), fwd_en2.size()));
+
     fwd_share.setNonce(share.getNonce());
     fwd_share.setNtime(share.getNtime());
     fwd_share.setVersion(share.getVersion());

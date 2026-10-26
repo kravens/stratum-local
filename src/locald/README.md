@@ -60,7 +60,7 @@ stratum-locald [options]
 
 | Flag | Argument | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `-c, -conf, --config` | `<path>` | *(search path)* | Path to configuration file (`stratum-local.conf`). |
+| `-c, --config` | `<path>` | *(search path)* | Path to configuration file (`stratum-local.conf`). |
 | `--magic` | `<hex\|dec>` | `0xD9B4BEF9` | 4-byte Bitcoin P2P network magic (mainnet: `0xD9B4BEF9`, regtest: `0xDAB5BFFA`). |
 | `--bind` | `<address>` | `0.0.0.0` | IP address to bind listeners. |
 | `--port` | `<port>` | `3332` | Direct Framed TCP listener port. |
@@ -82,7 +82,7 @@ stratum-locald [options]
 | `--max-hashrate` | `<rate>` | `0` (unlimited) | Maximum allowed worker hashrate cap (e.g. `5TH`, `500GH`). |
 | `--max-diff` | `<diff>` | `1e15` | Maximum allowed difficulty ceiling in vardiff. |
 | `--timeout` | `<sec>` | `180` | Worker inactivity timeout in seconds. |
-| `--mcast` / `--no-mcast` | *(none)* | `disabled` | Toggle UDP multicast job distribution. |
+| `--mcast` | *(none)* | `disabled` | Enable UDP multicast job distribution (use `--no-mcast` to disable). |
 | `--mcast-group` | `<ip[:port]>` | `239.255.33.32:3332` | Multicast group IP and optional port. |
 | `--mcast-ttl` | `<ttl>` | `1` | Multicast datagram time-to-live. |
 | `--loglevel` | `<level>` | `info` | Logging level (`trace`, `debug`, `info`, `warn`, `error`, `off`). |

@@ -42,7 +42,7 @@ Configuration files use **Bitcoin Core INI-style syntax**:
 ### Search Hierarchy
 When launched without an explicit path, each daemon searches for its configuration in the following order (first match wins):
 1. **Command-Line Arguments**: Command-line flags always take the highest precedence.
-2. **Explicit Flag**: `-c <path>`, `-conf <path>`, `--conf <path>`, or `--config <path>`.
+2. **Explicit Flag**: `-c, --config <path>`.
 3. **Current Directory**: `./stratum-<component>.conf` or `./stratum-local.conf`.
 4. **User Home Directory**: `~/.stratum-local/stratum-<component>.conf` or `~/.stratum-local/stratum-local.conf`.
 5. **System Directory**: `/etc/stratum-local/stratum-<component>.conf` or `/etc/stratum-local/stratum-local.conf`.
@@ -72,8 +72,8 @@ Options specified under `[common]` apply as defaults across all companion servic
 | `hashrate` | `--hashrate <rate>` | String/Uint64 | `0` (auto) | Nominal hashrate in H/s (e.g. `5TH`, `500GH`, `1000000000000`). |
 | `user_agent` | `--user-agent <str>` | String | *(service banner)* | Custom upstream client User-Agent string. |
 | `loglevel` | `--loglevel <level>` | String | `info` | Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`, `off`). |
-| `verbose` / `v` | `-v, --verbose` | Boolean | `false` | Verbose logging (alias for `--loglevel debug`). |
-| `quiet` / `q` | `-q, --quiet` | Boolean | `false` | Quiet logging (alias for `--loglevel warn`). |
+| `verbose` | `-v, --verbose` | Boolean | `false` | Verbose logging (alias for `--loglevel debug`). |
+| `quiet` | `-q, --quiet` | Boolean | `false` | Quiet logging (alias for `--loglevel warn`). |
 
 ---
 
@@ -127,10 +127,10 @@ Section header: `[observer]`.
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `upstream` | `-u, --upstream <endpoint>` | `127.0.0.1:3332` | Upstream `stratum-locald` endpoint (TCP host:port or `unix:///...`). |
-| `listen` / `bind`, `port` | `-bind <ip>`, `-port <port>` | `0.0.0.0:8080` | Bind address and HTTP / WebSocket port. |
-| `acceptshares` | `-accept-shares` | `false` | Accept shares over WebSocket (default: broadcast-only). |
-| `allowedorigins` | `-allowed-origins <list>` | *(empty)* | Comma-separated allowed HTTP origins for CSWSH protection. |
-| `loglevel` | `--log-level <level>` | `info` | Log verbosity (`debug`, `info`, `warn`, `error`). |
+| `bind`, `port` (or `listen`) | `--bind <ip>`, `--port <port>` | `0.0.0.0:8080` | Bind address and HTTP / WebSocket port. |
+| `acceptshares` | `--accept-shares` | `false` | Accept shares over WebSocket (default: broadcast-only). |
+| `allowedorigins` | `--allowed-origins <list>` | *(empty)* | Comma-separated allowed HTTP origins for CSWSH protection. |
+| `loglevel` | `--loglevel <level>` | `info` | Log verbosity (`debug`, `info`, `warn`, `error`). |
 
 ---
 
@@ -156,7 +156,7 @@ Section header: `[sv1-bridge]`.
 
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `pool` / `upstream` | `--pool, --upstream <uri>` | `127.0.0.1:3333` | Upstream legacy SV1 pool endpoint (e.g. `stratum+tcp://pool:3333`). |
+| `pool` | `--pool <uri>` | `127.0.0.1:3333` | Upstream legacy SV1 pool endpoint (e.g. `stratum+tcp://pool:3333`). |
 | `listen` | `--listen <endpoint>` | `0.0.0.0:3332` | Downstream listener for Stratum Local miners. |
 | `user` | `--user <username>` | `proxy_worker` | Upstream pool username / worker identifier. |
 | `pass` | `--pass <password>` | `x` | Upstream pool worker password. |
@@ -174,7 +174,7 @@ Section header: `[failover]`.
 | `listen` | `-l, --listen <uri>` | `tcp://0.0.0.0:3332` | Downstream listener endpoint (`tcp://` or `unix://`). |
 | `upstream` | `-u, --upstream <uri>` | *(repeatable)* | Upstream endpoints in priority order (`tcp://` or `unix://`). |
 | `policy` | `-p, --policy <policy>` | `hot` | Arbitration policy: `hot`, `cold`, `race-to-tip`, or `highest-reward`. |
-| `loglevel` | `--log-level <level>` | `info` | Log verbosity. |
+| `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
 **Policy Descriptions:**
 * `hot`: Maintains active connections with all upstreams. Fails over immediately with zero reconnection delay.
@@ -194,7 +194,7 @@ Section header: `[splitter]`.
 | `listen` | `-l, --listen <uri>` | `tcp://0.0.0.0:3332` | Downstream listener endpoint (`tcp://` or `unix://`). |
 | `route` | `-r, --route <spec>` | *(repeatable)* | Target route. Formats: `weight:<pct>=<uri>`, `tag:<id>=<uri>`, or `<uri>`. |
 | `fallback` | *(INI only)* | `true` | Fall back to default route if worker tag does not match any rule. |
-| `loglevel` | `--log-level <level>` | `info` | Log verbosity. |
+| `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
 **Route Syntax:**
 * `weight:70=tcp://node-a.local:3332`: 70% proportional hashrate allocation.
@@ -215,7 +215,7 @@ Section header: `[pool]`.
 | `fee_address` | `--fee-address <addr>` | *(none)* | Bitcoin address for pool fee output (Bech32/Bech32m/Base58). |
 | `fallback_address` | `--fallback-address <addr>`| *(none)* | Optional payout address for 100% coinbase reward on cold start. |
 | `window_diff` | `--window-diff <diff>` | `10000.0` | Sliding window cumulative difficulty capacity $N$. |
-| `loglevel` | `--log-level <level>` | `info` | Log verbosity. |
+| `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
 ---
 
@@ -250,8 +250,9 @@ Section header: `[pool]`.
 | **`stratum-locald`** | `[server]` | `mcastgroup` | `--mcast-group` | `239.255.33.32:3332` | Multicast group & port |
 | **`stratum-locald`** | `[server]` | `mcastttl` | `--mcast-ttl` | `1` | Multicast TTL |
 | **`stratum-observer`**| `[observer]` | `upstream` | `-u, --upstream` | `127.0.0.1:3332` | Upstream target |
-| **`stratum-observer`**| `[observer]` | `listen` | `-bind`, `-port` | `0.0.0.0:8080` | Web & telemetry listener |
-| **`stratum-observer`**| `[observer]` | `allowedorigins`| `-allowed-origins` | *(empty)* | CSWSH allowed origins |
+| **`stratum-observer`**| `[observer]` | `bind`, `port` | `--bind`, `--port` | `0.0.0.0:8080` | Web & telemetry listener |
+| **`stratum-observer`**| `[observer]` | `acceptshares` | `--accept-shares` | `false` | Accept WS share submissions |
+| **`stratum-observer`**| `[observer]` | `allowedorigins`| `--allowed-origins` | *(empty)* | CSWSH allowed origins |
 | **`stratum-sv1-gateway`**| `[sv1-gateway]` | `upstream` | `--upstream` | `127.0.0.1:3332` | Upstream target |
 | **`stratum-sv1-gateway`**| `[sv1-gateway]` | `listen` | `--listen` | `0.0.0.0:3333` | Downstream SV1 listener |
 | **`stratum-sv1-gateway`**| `[sv1-gateway]` | `extranonce2size`| `--extranonce2-size` | `2` | Extranonce2 byte size |

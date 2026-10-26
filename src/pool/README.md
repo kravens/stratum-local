@@ -75,7 +75,7 @@ stratum-pool \
 
 | Option | Default | Description |
 | :--- | :--- | :--- |
-| `-c, -conf, --config <path>` | *(search path)* | Path to configuration file (`stratum-pool.conf` or `[pool]` in `stratum-local.conf`). |
+| `-c, --config <path>` | *(search path)* | Path to configuration file (`stratum-pool.conf` or `[pool]` in `stratum-local.conf`). |
 | `-u, --upstream <uri>` | `tcp://127.0.0.1:3332` | Upstream `stratum-locald` or proxy endpoint (`tcp://` or `unix://`). |
 | `-l, --listen <uri>` | `tcp://0.0.0.0:3333` | Downstream listen endpoint for miners and proxies. |
 | `--fee <percent>` | `0.0` | Pool fee percentage deducted from `available_sats`. |
@@ -83,4 +83,4 @@ stratum-pool \
 | `--fallback-address <addr>` | *(none)* | Optional fallback address when the PPLNS window is empty. |
 | `--window-diff <diff>` | `10000.0` | Sliding window cumulative difficulty capacity (N). |
 | `--magic <hex\|dec>` | `0xD9B4BEF9` | 4-byte Bitcoin network magic. |
-| `--loglevel, --log-level <level>` | `INFO` | Log verbosity (`DEBUG`, `INFO`, `WARN`, `ERROR`). |
+| `--loglevel <level>` | `INFO` | Log verbosity (`DEBUG`, `INFO`, `WARN`, `ERROR`). |

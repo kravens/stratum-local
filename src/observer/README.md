@@ -45,13 +45,13 @@ stratum-observer [options]
 ```
 
 ### Options:
-- `-c, -conf, --conf, --config <path>`: Path to configuration file (default search: `./stratum-observer.conf`, `~/.stratum-local/stratum-observer.conf`, `/etc/stratum-local/stratum-observer.conf`, or `[observer]` in `stratum-local.conf`).
+- `-c, --config <path>`: Path to configuration file (default search: `./stratum-observer.conf`, `~/.stratum-local/stratum-observer.conf`, `/etc/stratum-local/stratum-observer.conf`, or `[observer]` in `stratum-local.conf`).
 - `-u, --upstream <endpoint>`: Upstream `stratum-locald` endpoint as `host[:port]` or `unix:///path` (default: `127.0.0.1:3332`).
-- `-port, --port <port>`: HTTP / WebSocket listening port (default: `8080`).
-- `-bind, --bind <ip>`: Bind address for HTTP / WebSocket server (default: `0.0.0.0`).
-- `-accept-shares, --accept-shares`: Accept mining share submissions over WebSocket (default: false, broadcast-only).
-- `-allowed-origins, --allowed-origins <origins>`: Comma-separated list of allowed HTTP origins for WebSocket connections.
-- `--loglevel, --log-level <level>`: Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`, default: `info`).
+- `--port <port>`: HTTP / WebSocket listening port (default: `8080`).
+- `--bind <ip>`: Bind address for HTTP / WebSocket server (default: `0.0.0.0`).
+- `--accept-shares`: Accept mining share submissions over WebSocket (default: false, broadcast-only).
+- `--allowed-origins <origins>`: Comma-separated list of allowed HTTP origins for WebSocket connections.
+- `--loglevel <level>`: Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`, default: `info`).
 - `-v, --verbose`: Verbose logging (alias for `--loglevel debug`).
 - `-q, --quiet`: Quiet logging (alias for `--loglevel warn`).
 - `-h, --help`: Display help and options.

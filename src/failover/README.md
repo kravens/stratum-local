@@ -46,14 +46,14 @@ stratum-failover [options]
 ```
 
 ### Options:
-- `-c, -conf, --conf, --config <path>`: Path to configuration file (default search: `./stratum-failover.conf`, `~/.stratum-local/stratum-failover.conf`, `/etc/stratum-local/stratum-failover.conf`, or `[failover]` in `stratum-local.conf`).
+- `-c, --config <path>`: Path to configuration file (default search: `./stratum-failover.conf`, `~/.stratum-local/stratum-failover.conf`, `/etc/stratum-local/stratum-failover.conf`, or `[failover]` in `stratum-local.conf`).
 - `-u, --upstream <uri>`: Upstream endpoint (can be specified multiple times in priority order).
 - `-l, --listen <uri>`: Downstream miner listening endpoint (default: `tcp://0.0.0.0:3332`).
 - `-p, --policy <policy>`: Arbitration policy: `hot`, `cold`, `race-to-tip`, or `highest-reward` (default: `hot`).
 - `--magic <hex|dec>`: 4-byte Bitcoin network magic (default: `0xD9B4BEF9`).
 - `--user-agent <string>`: Upstream client user agent string.
 - `--timeout <sec>`: Client inactivity timeout in seconds (default: `180s`).
-- `--loglevel, --log-level <level>`: Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`, default: `info`).
+- `--loglevel <level>`: Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`, default: `info`).
 - `-v, --verbose`: Verbose logging (alias for `--loglevel debug`).
 - `-q, --quiet`: Quiet logging (alias for `--loglevel warn`).
 - `-h, --help`: Display help and options.

@@ -47,7 +47,7 @@ stratum-splitter [options]
 ```
 
 ### Options:
-- `-c, -conf, --conf, --config <path>`: Path to configuration file (default search: `./stratum-splitter.conf`, `~/.stratum-local/stratum-splitter.conf`, `/etc/stratum-local/stratum-splitter.conf`, or `[splitter]` in `stratum-local.conf`).
+- `-c, --config <path>`: Path to configuration file (default search: `./stratum-splitter.conf`, `~/.stratum-local/stratum-splitter.conf`, `/etc/stratum-local/stratum-splitter.conf`, or `[splitter]` in `stratum-local.conf`).
 - `-r, --route <spec>`: Define route upstream. Can be specified multiple times.
   - Weighted format: `weight:<val>=<uri>` (e.g. `weight:70=tcp://127.0.0.1:3332`)
   - Tag-based format: `tag:<name>=<uri>` (e.g. `tag:solo=tcp://127.0.0.1:3332`)
@@ -55,7 +55,7 @@ stratum-splitter [options]
 - `-l, --listen <uri>`: Downstream miner listening endpoint (default: `tcp://0.0.0.0:3332`).
 - `--magic <hex|dec>`: 4-byte Bitcoin network magic (default: `0xD9B4BEF9`).
 - `--timeout <sec>`: Client inactivity timeout in seconds (default: `180s`).
-- `--loglevel, --log-level <level>`: Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`, default: `info`).
+- `--loglevel <level>`: Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`, default: `info`).
 - `-v, --verbose`: Verbose logging (alias for `--loglevel debug`).
 - `-q, --quiet`: Quiet logging (alias for `--loglevel warn`).
 - `-h, --help`: Display help and options.

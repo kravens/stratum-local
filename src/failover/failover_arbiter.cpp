@@ -56,6 +56,7 @@ FailoverArbiter::FailoverArbiter(kj::AsyncIoContext& context, FailoverConfig con
     });
 
     m_downstream_server->setNetworkMagic(m_config.magic);
+    m_downstream_server->slicer().set_base({}, 8, 1, 1);
 }
 
 FailoverArbiter::~FailoverArbiter() {
@@ -280,9 +281,18 @@ void FailoverArbiter::broadcastJob(size_t idx, const UpstreamState::CachedJob& j
 
     out_job.setJobId(virt_id);
     out_job.setVersionRollingMask(job.version_rolling_mask);
-    out_job.setExtraNonce2Len(job.extranonce2_len);
+
+    uint8_t downstream_en2_len = (job.extranonce2_len > 1) ? static_cast<uint8_t>(job.extranonce2_len - 1) : 1;
+    out_job.setExtraNonce2Len(downstream_en2_len);
     out_job.setCoinbaseVersion(job.coinbase_version);
-    out_job.setScriptSigHead(capnp::Data::Reader(job.script_sig_head.data(), job.script_sig_head.size()));
+
+    std::vector<uint8_t> downstream_head = job.script_sig_head;
+    const auto& u = *m_upstreams[idx];
+    if (!u.extranonce1.empty()) {
+        downstream_head.insert(downstream_head.end(), u.extranonce1.begin(), u.extranonce1.end());
+    }
+    out_job.setScriptSigHead(capnp::Data::Reader(downstream_head.data(), downstream_head.size()));
+
     out_job.setCoinbaseSequence(job.coinbase_sequence);
     out_job.setTemplateVouts(capnp::Data::Reader(job.template_vouts.data(), job.template_vouts.size()));
     out_job.setCoinbaseLockTime(job.coinbase_lock_time);
@@ -402,6 +412,7 @@ void FailoverArbiter::evaluateSwitchOnJob(
         m_active_prev_hash = u.last_prev_hash;
         m_active_reward_sats = u.last_reward_sats;
 
+        m_downstream_server->setNetworkTarget(target_from_nbits(u.cached_job.nbits));
         broadcastJob(idx, u.cached_job);
     }
 }
@@ -504,9 +515,17 @@ kj::Promise<StratumTcpServer::ShareResult> FailoverArbiter::handleDownstreamShar
     auto fwd_share = root.initSubmitShare();
     fwd_share.setShareId(u_share_id);
     fwd_share.setJobId(map.real_job_id);
-    if (share.hasExtraNonce2()) {
-        fwd_share.setExtraNonce2(share.getExtraNonce2());
+
+    std::vector<uint8_t> fwd_en2;
+    if (session && !session->extranonce1.empty()) {
+        fwd_en2.insert(fwd_en2.end(), session->extranonce1.begin(), session->extranonce1.end());
     }
+    if (share.hasExtraNonce2()) {
+        auto s_en2 = share.getExtraNonce2();
+        fwd_en2.insert(fwd_en2.end(), s_en2.begin(), s_en2.end());
+    }
+    fwd_share.setExtraNonce2(capnp::Data::Reader(fwd_en2.data(), fwd_en2.size()));
+
     fwd_share.setNonce(share.getNonce());
     fwd_share.setNtime(share.getNtime());
     fwd_share.setVersion(share.getVersion());
