@@ -1,0 +1,357 @@
+# Stratum Local: Deployment Topologies & Network Architectures
+
+This document details common network topologies, routing patterns, and deployment architectures for **Stratum Local** and its companion suite (`stratum-locald`, `stratum-observer`, `stratum-sv1-gateway`, `stratum-sv1-bridge`, `stratum-failover`, `stratum-splitter`, and `stratum-pool`).
+
+---
+
+## Table of Contents
+1. [Core Design Principles](#1-core-design-principles)
+2. [Topology 1: Sovereign Solo Mining (Bitaxe / ESP32 / ASIC)](#topology-1-sovereign-solo-mining-bitaxe--esp32--asic)
+3. [Topology 2: Legacy SV1 ASIC Fleet Integration](#topology-2-legacy-sv1-asic-fleet-integration)
+4. [Topology 3: Multi-Node High-Availability Failover](#topology-3-multi-node-high-availability-failover)
+5. [Topology 4: Hybrid Failover (Local Node → External SV1 Mining Pools)](#topology-4-hybrid-failover-local-node--external-sv1-mining-pools)
+6. [Topology 5: Proportional Hashrate Splitting & Identity Routing](#topology-5-proportional-hashrate-splitting--identity-routing)
+7. [Topology 6: Accountless On-Chain PPLNS Micro-Pool](#topology-6-accountless-on-chain-pplns-micro-pool)
+8. [Topology 7: Enterprise Farm Architecture (Full Suite Integration)](#topology-7-enterprise-farm-architecture-full-suite-integration)
+
+---
+
+## 1. Core Design Principles
+
+Stratum Local's companion suite is designed around modularity, zero-copy wire efficiency, and UNIX composition:
+* **Separation of Concerns**: The core mining loop (`stratum-locald`) is decoupled from WebSocket translation, dashboard traffic, failover logic, and fleet routing.
+* **Low-Latency UNIX Sockets**: Co-located companion daemons communicate over local UNIX domain sockets (`unix:///run/stratum-local/stratum.sock`) with zero loopback TCP network stack overhead.
+* **Associative Concatenation**: Coinbase outputs compose deterministically across proxy tiers (`V_miner || V_pool || T_up`), allowing leaf miners to hash candidate coinbases that upstream nodes reconstruct without post-PoW modification.
+* **Identical Broadcasts**: Search space partitioning occurs via `PrefixSlicer` during registration (`RegisterResponse.extraNonce1`), ensuring downstream `MiningJob` broadcasts remain 100% byte-identical across multi-hop topologies.
+
+---
+
+## Topology 1: Sovereign Solo Mining (Bitaxe / ESP32 / ASIC)
+
+The canonical solo mining setup. Autonomous local miners connect directly to `stratum-locald`, which interfaces with Bitcoin Core's multiprocess IPC (`interfaces::Mining`). `stratum-observer` provides browser dashboards and Prometheus metrics without touching the mining port.
+
+```
+ ┌──────────────────────┐             ┌─────────────────────┐             ┌─────────────────────┐
+ │  Bitcoin Core Node   │  Cap'n IPC  │   stratum-locald    │ Framed TCP  │ Autonomous Miners   │
+ │  (bitcoin-node)      │ ──────────> │   (Mining Reactor)  │ ──────────> │ (Bitaxe, ESP32,     │
+ │  interfaces::Mining  │ <────────── │   Port 3332         │ <────────── │  ASIC Controllers)  │
+ └──────────────────────┘             └──────────┬──────────┘             └─────────────────────┘
+                                                 │
+                                                 │ unix:///run/stratum-local/stratum.sock
+                                                 ▼
+                                      ┌─────────────────────┐             ┌─────────────────────┐
+                                      │  stratum-observer   │   HTTP/WS   │ Web Dashboards /    │
+                                      │  Telemetry Gateway  │ ──────────> │ Prometheus Grafana  │
+                                      │  Port 8080          │ <────────── │ Scrapers            │
+                                      └─────────────────────┘             └─────────────────────┘
+```
+
+### Configuration (`stratum-local.conf`):
+```ini
+[server]
+bind=0.0.0.0
+port=3332
+ipcsocket=/run/bitcoind/mining.sock
+listensocket=/run/stratum-local/stratum.sock
+payout=bc1qxxxxxxmycoldstorageaddress...:100%
+allowunallocated=0
+graffiti=/SovereignSolo/
+templateinterval=25.0
+feethreshold=50000
+
+[observer]
+upstream=unix:///run/stratum-local/stratum.sock
+listen=0.0.0.0:8080
+```
+
+---
+
+## Topology 2: Legacy SV1 ASIC Fleet Integration
+
+Integrate legacy Stratum V1 ASIC hardware (Antminer S19/S21, Whatsminer, Avalon) with a self-hosted Bitcoin Core node. `stratum-sv1-gateway` converts line-delimited JSON-RPC from ASICs into high-efficiency Stratum Local binary streams over a local UNIX socket.
+
+```
+ ┌──────────────────────┐             ┌─────────────────────┐             ┌────────────────────┐
+ │  stratum-locald      │  Cap'n IPC  │ stratum-sv1-gateway │  SV1 TCP    │ Stock SV1 ASICs    │
+ │  (Core Mining Node)  │ ──────────> │ (ASIC Gateway)      │ ──────────> │ (Antminer, Avalon, │
+ │  UNIX Socket         │ <────────── │ Port 3333           │ <────────── │  Whatsminer)       │
+ └──────────────────────┘             └─────────────────────┘             └────────────────────┘
+```
+
+### Configuration (`stratum-local.conf`):
+```ini
+[server]
+listensocket=/run/stratum-local/stratum.sock
+ipcsocket=/run/bitcoind/mining.sock
+payout=bc1qxxxxxx...:100%
+
+[sv1-gateway]
+upstream=unix:///run/stratum-local/stratum.sock
+listen=0.0.0.0:3333
+extranonce2size=4
+initial_diff=2048.0
+loglevel=info
+```
+
+---
+
+## Topology 3: Multi-Node High-Availability Failover
+
+Ensure continuous mining even during node maintenance, reindexing, or network outages. Miners connect to `stratum-failover` on port `3332`. The arbiter prioritizes a local Bitcoin Core node, failing over seamlessly to a LAN secondary node, and finally to an off-site remote node over native TLS (`stratum-local+tls://` on port `4332`).
+
+```
+ ┌──────────────────────┐             ┌────────────────────┐             ┌─────────────────────┐
+ │  Downstream Miners   │  Framed TCP │  stratum-failover  │   Cap'n     │  Primary Node       │
+ │  (Bitaxe, ASICs)     │ ──────────> │  (:3332)           │ ──────────> │  (Local UNIX Socket)│
+ └──────────────────────┘             └─────────┬──────────┘             └─────────────────────┘
+                                                │
+                                                │ Priority 2: Secondary LAN Node (TCP)
+                                                ├──────────────────────> ┌─────────────────────┐
+                                                │                        │  node2.lan:3332     │
+                                                │                        └─────────────────────┘
+                                                │
+                                                │ Priority 3: Offsite Disaster Recovery (TLS)
+                                                └──────────────────────> ┌─────────────────────┐
+                                                                         │  backup.site:4332   │
+                                                                         └─────────────────────┘
+```
+
+### Configuration (`stratum-local.conf`):
+```ini
+[server]
+listensocket=/run/stratum-local/stratum.sock
+ipcsocket=/run/bitcoind/mining.sock
+payout=bc1qxxxxxx...:100%
+
+[failover]
+listen=tcp://0.0.0.0:3332
+policy=hot
+
+# Priority order
+upstream=unix:///run/stratum-local/stratum.sock
+upstream=tcp://node2.lan:3332
+upstream=stratum-local+tls://backup.site:4332
+```
+
+---
+
+## Topology 4: Hybrid Failover (Local Node → External SV1 Mining Pools)
+
+Maintain self-sovereign solo mining as primary, but automatically fail over to external legacy Stratum V1 mining pools (e.g. Braiins Pool, Ocean, CKPool) if the local Bitcoin Core node loses peer connectivity or falls behind on sync.
+
+`stratum-sv1-bridge` acts as an upstream client connecting to external SV1 pools and exposes a local Stratum Local endpoint consumed by `stratum-failover`:
+
+```
+ ┌──────────────────────┐             ┌────────────────────┐             ┌─────────────────────┐
+ │  Downstream Miners   │  Framed TCP │  stratum-failover  │   Cap'n     │  Local stratum-locald
+ │  (Bitaxe, ASICs)     │ ──────────> │  (:3332)           │ ──────────> │  (unix:///run/.../stratum.sock)
+ └──────────────────────┘             └─────────┬──────────┘             └─────────────────────┘
+                                                │
+                                                │ Cap'n (Priority 2: Backup Pool)
+                                                ▼
+                                      ┌────────────────────┐     SV1     ┌─────────────────────┐
+                                      │ stratum-sv1-bridge │ ──────────> │ Braiins Pool        │
+                                      │ (Braiins Instance) │   JSON-RPC  │ (pool.braiins.com)  │
+                                      └────────────────────┘             └─────────────────────┘
+                                                │
+                                                │ Cap'n (Priority 3: Fallback Pool)
+                                                ▼
+                                      ┌────────────────────┐     SV1     ┌─────────────────────┐
+                                      │ stratum-sv1-bridge │ ──────────> │ Solo CKPool         │
+                                      │ (CKPool Instance)  │   JSON-RPC  │ (solo.ckpool.org)   │
+                                      └────────────────────┘             └─────────────────────┘
+```
+
+### Configuration (`stratum-local.conf`):
+```ini
+# 1. Local Bitcoin Core companion daemon
+[server]
+listensocket=/run/stratum-local/stratum.sock
+ipcsocket=/run/bitcoind/mining.sock
+payout=bc1qxxxxxx...:100%
+
+# 2. Upstream Bridge to Primary SV1 Pool
+[sv1-bridge]
+pool=stratum+tcp://pool.braiins.com:3333
+listen=unix:///run/stratum-local/bridge-braiins.sock
+user=myuser.worker1
+pass=x
+
+# 3. High-Availability Failover Arbiter
+[failover]
+listen=tcp://0.0.0.0:3332
+policy=hot
+
+# Priority 1: Local Bitcoin Core solo daemon (0% fee, full sovereignty)
+upstream=unix:///run/stratum-local/stratum.sock
+
+# Priority 2: Primary SV1 Pool via local bridge socket
+upstream=unix:///run/stratum-local/bridge-braiins.sock
+
+# Priority 3: Fallback SV1 Pool (separate bridge instance)
+upstream=unix:///run/stratum-local/bridge-ckpool.sock
+```
+
+---
+
+## Topology 5: Proportional Hashrate Splitting & Identity Routing
+
+Divide a single local mining farm across multiple targets without changing hardware configurations on individual mining devices.
+
+### A. Proportional Weighted Split (e.g. 70% Solo, 30% Pool)
+`stratum-splitter` balances incoming miner connections probabilistically to maintain the aggregate target ratio:
+
+```ini
+[splitter]
+listen=tcp://0.0.0.0:3332
+route=weight:70=unix:///run/stratum-local/stratum.sock
+route=weight:30=unix:///run/stratum-local/bridge-braiins.sock
+```
+
+### B. Worker Tag Routing (e.g. `solo.*` vs `ocean.*`)
+Miners declare their identity during `RegisterRequest` (e.g. username `solo.rig01` or `ocean.rig02`). `stratum-splitter` inspects the prefix and directs the connection to the designated target:
+
+```ini
+[splitter]
+listen=tcp://0.0.0.0:3332
+route=tag:solo=unix:///run/stratum-local/stratum.sock
+route=tag:ocean=unix:///run/stratum-local/bridge-ocean.sock
+fallback=1
+```
+
+---
+
+## Topology 6: Accountless On-Chain PPLNS Micro-Pool
+
+Coordinate a non-custodial local micro-pool with friends, family, or hosting clients using native Stratum Local primitives. Payouts are calculated on a sliding difficulty window (`window_diff`) and settled directly inside candidate block coinbase outputs.
+
+```
+ ┌──────────────────────┐             ┌─────────────────────┐             ┌─────────────────────┐
+ │  Local Bitcoin Core  │  Cap'n IPC  │    stratum-pool     │ Framed TCP  │ Contributing Miners │
+ │  Node (stratum-locald│ ──────────> │  (PPLNS Coordinator)│ ──────────> │ (SubmitShare with   │
+ │  UNIX Socket         │ <────────── │  Port 3333          │ <────────── │  minerVouts)        │
+ └──────────────────────┘             └─────────────────────┘             └─────────────────────┘
+```
+
+### Features:
+* **Accountless**: Contributors do not register accounts. Payout `scriptPubKey`s are discovered automatically from `SubmitShare.minerVouts` starting at share #1.
+* **Coinbase Output Sorting**: Outputs are arranged deterministically: contributor outputs (sorted descending by reward), pool fee output, upstream node outputs, and BIP 141 SegWit commitment.
+* **Dust Conservation**: Contributor slices below 546 satoshis are retained in the window until they cross the dust threshold, and remainders are strictly conserved.
+
+### Configuration (`stratum-local.conf`):
+```ini
+[server]
+listensocket=/run/stratum-local/stratum.sock
+ipcsocket=/run/bitcoind/mining.sock
+# Server leaves unallocated sats for the pool coordinator
+allowunallocated=1
+
+[pool]
+upstream=unix:///run/stratum-local/stratum.sock
+listen=tcp://0.0.0.0:3333
+fee=1.0
+fee_address=bc1qfeerewardaddressxxxx...
+fallback_address=bc1qoperatorcoldstoragexxxx...
+window_diff=100000.0
+
+[common]
+min_diff=16.0
+target_interval=10.0
+```
+
+---
+
+## Topology 7: Enterprise Farm Architecture (Full Suite Integration)
+
+A comprehensive enterprise deployment combining legacy SV1 ASICs, modern Stratum Local miners, multi-node failover, proportional splitting, and observability:
+
+```
+                                  Downstream Mining Fleet
+                    ┌────────────────────────┬────────────────────────┐
+                    │ Stock SV1 ASICs        │ Stratum Local Miners   │
+                    │ (Antminer, Whatsminer) │ (Bitaxe, ESP32, etc.)  │
+                    └───────────┬────────────┘────────────┬───────────┘
+                                │ JSON-RPC                │ Framed TCP (:3332)
+                                ▼                         ▼
+                    ┌────────────────────────┐            │
+                    │  stratum-sv1-gateway   │            │
+                    │  Port 3333             │            │
+                    └───────────┬────────────┘            │
+                                │ Cap'n                   │
+                                └────────────┬────────────┘
+                                             ▼
+                                ┌────────────────────────┐
+                                │    stratum-splitter    │ (70% Solo / 30% Pool)
+                                └──────┬──────────┬──────┘
+                                       │          │
+                 70% Solo Hashrate     │          │ 30% Pool Hashrate
+                                       ▼          ▼
+            ┌─────────────────────────────┐    ┌─────────────────────────────┐
+            │      stratum-failover       │    │     stratum-sv1-bridge      │
+            │  (Policy: Hot Standby)      │    │  (Braiins Pool Upstream)    │
+            └──────┬───────────────┬──────┘    └─────────────────────────────┘
+                   │               │
+      Primary Link │               │ Secondary Backup Link
+                   ▼               ▼
+      ┌─────────────────────┐   ┌─────────────────────┐
+      │  Local Bitcoin Node │   │  Remote Backup Node │
+      │  (stratum-locald)   │   │  (stratum-locald)   │
+      └──────────┬──────────┘   └─────────────────────┘
+                 │
+                 │ Telemetry Feed
+                 ▼
+      ┌─────────────────────┐
+      │  stratum-observer   │
+      │  Port 8080          │ ───> Dashboards, REST, & Prometheus
+      └─────────────────────┘
+```
+
+### Combined Unified Configuration (`/etc/stratum-local/stratum-local.conf`):
+```ini
+# --- 1. Shared Tuning ---
+[common]
+target_interval=10.0
+min_diff=4.0
+timeout=180
+loglevel=info
+
+# --- 2. Core Solo Mining Daemon ---
+[server]
+listensocket=/run/stratum-local/stratum.sock
+ipcsocket=/run/bitcoind/mining.sock
+payout=bc1qcoldstorage...:100%
+templateinterval=25.0
+feethreshold=50000
+
+# --- 3. Downstream SV1 ASIC Gateway ---
+[sv1-gateway]
+upstream=tcp://127.0.0.1:3332
+listen=0.0.0.0:3333
+extranonce2size=4
+initial_diff=2048.0
+
+# --- 4. Fleet Router & Hashrate Splitter ---
+[splitter]
+listen=tcp://0.0.0.0:3332
+route=weight:70=tcp://127.0.0.1:3334
+route=weight:30=unix:///run/stratum-local/bridge-braiins.sock
+
+# --- 5. High-Availability Failover Arbiter ---
+[failover]
+listen=tcp://127.0.0.1:3334
+policy=hot
+upstream=unix:///run/stratum-local/stratum.sock
+upstream=stratum-local+tls://backup-node.example.com:4332
+
+# --- 6. Upstream Pool Bridge ---
+[sv1-bridge]
+pool=stratum+tcp://pool.braiins.com:3333
+listen=unix:///run/stratum-local/bridge-braiins.sock
+user=farm_worker.shared
+pass=x
+
+# --- 7. Farm Observability Gateway ---
+[observer]
+upstream=tcp://0.0.0.0:3332
+listen=0.0.0.0:8080
+```

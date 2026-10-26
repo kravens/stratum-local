@@ -14,7 +14,7 @@ Building this repository (`cmake --build build`) produces the following componen
 
 | Binary | Source Location | Role | Description |
 | :--- | :--- | :--- | :--- |
-| **`stratum-locald`** | [`src/locald/`](src/locald/main.cpp) | Core Daemon | Reference Bitcoin Core companion mining daemon. Interfaces node IPC (`createNewBlock` / `submitSolution`), serves Direct Framed TCP on port `3332`, performs consensus pre-validation (`checkBlock`), and broadcasts UDP Multicast templates. |
+| **`stratum-locald`** | [`src/locald/`](src/locald/README.md) | Core Daemon | Reference Bitcoin Core companion mining daemon. Interfaces node IPC (`createNewBlock` / `submitSolution`), serves Direct Framed TCP on port `3332`, performs consensus pre-validation (`checkBlock`), and broadcasts UDP Multicast templates. |
 | **`stratum-observer`** | [`src/observer/`](src/observer/README.md) | Web & Observability | Telemetry, Prometheus, and WebSocket gateway (formerly `ws-proxy`). Serves binary WebSockets (`/ws/capnp`), real-time JSON event streams (`/ws/json`), REST polling (`/job.json`), status telemetry (`/status`), and Prometheus metrics (`/metrics`). |
 | **`stratum-sv1-gateway`** | [`src/sv1/`](src/sv1/README.md) | ASIC Gateway | Downstream Stratum V1 gateway. Translates legacy SV1 ASIC hardware (Antminer, Whatsminer, Avalon) into high-efficiency Stratum Local binary streams. |
 | **`stratum-sv1-bridge`** | [`src/sv1/`](src/sv1/README.md) | Pool Bridge | Upstream Stratum V1 bridge. Connects native Stratum Local miners to external legacy SV1 mining pools. |
@@ -115,15 +115,29 @@ python3 tests/regtest/01_solo_mining_regtest.py
 
 ---
 
+## Configuration
+
+All components share a unified Bitcoin Core INI-style configuration file format (`key=value`) and command-line interface with hierarchical search order (`CLI args` > `-c <path>` > `./stratum-local.conf` > `~/.stratum-local/stratum-local.conf` > `/etc/stratum-local/stratum-local.conf`).
+
+* **Comprehensive Configuration Guide:** [docs/configuration.md](docs/configuration.md)
+* **Deployment Topologies & Architectures:** [docs/topologies.md](docs/topologies.md)
+* **Master Configuration Template:** [config/stratum-local.conf.example](config/stratum-local.conf.example)
+
+---
+
 ## Documentation & Specification
 
 * **Protocol Specification:** [bip-stratum-local.md](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md)
-* **Proxy Suite Guide:** [src/proxies/README.md](src/proxies/README.md)
-* **Stratum V1 Proxy:** [src/proxies/sv1/README.md](src/proxies/sv1/README.md)
-* **WebSocket Proxy:** [src/proxies/ws/README.md](src/proxies/ws/README.md)
-* **Failover Arbiter:** [src/proxies/failover/README.md](src/proxies/failover/README.md)
-* **Hashrate Splitter:** [src/proxies/splitter/README.md](src/proxies/splitter/README.md)
-* **PPLNS Micro-Pool (`stratum-pool`):** [src/mining/README.md](src/mining/README.md)
+* **Configuration Guide:** [docs/configuration.md](docs/configuration.md)
+* **Deployment Topologies:** [docs/topologies.md](docs/topologies.md)
+* **Core Mining Daemon:** [src/locald/README.md](src/locald/README.md)
+* **Observability & Web Gateway:** [src/observer/README.md](src/observer/README.md)
+* **Stratum V1 Gateway & Bridge:** [src/sv1/README.md](src/sv1/README.md)
+* **Failover Arbiter:** [src/failover/README.md](src/failover/README.md)
+* **Hashrate Splitter:** [src/splitter/README.md](src/splitter/README.md)
+* **PPLNS Micro-Pool (`stratum-pool`):** [src/pool/README.md](src/pool/README.md)
+* **Protocol Translation Reference:** [docs/translation-reference.md](docs/translation-reference.md)
+* **Web & Browser Bindings:** [docs/web-bindings.md](docs/web-bindings.md)
 * **Upstream Bitcoin Core IPC:** [interfaces::Mining](https://github.com/bitcoin/bitcoin/blob/master/src/ipc/capnp/mining.capnp)
 
 ---
