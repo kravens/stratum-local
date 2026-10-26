@@ -179,7 +179,7 @@ kj::Promise<void> StratumServer::handleConnection(kj::Own<kj::AsyncIoStream> str
             auto timer = server->getTimer();
             auto inactivity_sec = server->getInactivityTimeout();
             bool is_miner = session->registered &&
-                            (session->nominal_hash_rate > 0 || session->vardiff_state.total_shares_accepted > 0);
+                            (session->nominal_hash_rate > 0 || (session->vardiff_state.total_shares_accepted > 0 && !session->vardiff_state.is_proxy));
 
             bool apply_timeout = false;
             kj::Duration timeout = 30 * kj::SECONDS;
@@ -503,14 +503,19 @@ kj::Promise<void> StratumServer::handleSubmitShare(
         // Only evaluate if the callback did not already update vardiff_state directly
         if (result.status == stratum::capnp::ShareStatus::ACCEPTED) {
             if (session->vardiff_state.total_shares_accepted == prev_accepted && !result.new_target.has_value()) {
-                double old_diff = session->vardiff_state.current_difficulty;
-                result.new_target = vardiff->recordShare(session->vardiff_state, net_target);
-                if (result.new_target.has_value()) {
-                    session->target = *result.new_target;
-                    SL_LOG_INFO("[VARDIFF] conn=" << session->session_id
-                                << " worker=" << (session->user_identity.empty() ? "unknown" : session->user_identity)
-                                << " retarget: diff " << format_difficulty(old_diff)
-                                << " -> " << format_difficulty(session->vardiff_state.current_difficulty));
+                if (session->nominal_hash_rate > 0) {
+                    double old_diff = session->vardiff_state.current_difficulty;
+                    result.new_target = vardiff->recordShare(session->vardiff_state, net_target);
+                    if (result.new_target.has_value()) {
+                        session->target = *result.new_target;
+                        SL_LOG_INFO("[VARDIFF] conn=" << session->session_id
+                                    << " worker=" << (session->user_identity.empty() ? "unknown" : session->user_identity)
+                                    << " retarget: diff " << format_difficulty(old_diff)
+                                    << " -> " << format_difficulty(session->vardiff_state.current_difficulty));
+                    }
+                } else {
+                    double eff_diff = (result.validated_diff > 0.0) ? result.validated_diff : session->vardiff_state.current_difficulty;
+                    vardiff->recordProxyShare(session->vardiff_state, eff_diff);
                 }
             }
         } else {
@@ -590,7 +595,7 @@ kj::Promise<void> StratumServer::handleSubmitShare(
                 } else if (m_share_callback) {
                     result = m_share_callback(share, session);
                 } else {
-                    result = {val.status, val.reason, val.meets_network, std::nullopt};
+                    result = {val.status, val.reason, val.meets_network, std::nullopt, val.share_diff};
                 }
 
                 if (result.status != stratum::capnp::ShareStatus::ACCEPTED) {
@@ -717,7 +722,7 @@ StratumServer::MiningStats StratumServer::getMiningStats() const {
         if (!session->registered) {
             continue;
         }
-        if (session->nominal_hash_rate > 0) {
+        if (session->nominal_hash_rate > 0 || session->vardiff_state.total_shares_accepted > 0) {
             stats.active_miners++;
             if (m_vardiff) {
                 stats.estimated_hashrate_h_s += m_vardiff->getEstimatedHashrate(session->vardiff_state);

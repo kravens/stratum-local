@@ -97,6 +97,7 @@ public:
         std::string reason{""};
         bool block_found{false};
         std::optional<std::array<uint8_t, 32>> new_target{std::nullopt};
+        double validated_diff{0.0};
     };
 
     using ShareCallback = std::function<ShareResult(const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<ClientSession> session)>;

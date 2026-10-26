@@ -495,6 +495,44 @@ void test_vardiff_drought_decay_lifeline() {
     }
 }
 
+void test_proxy_aggregator_vardiff() {
+    std::cout << "[TEST] Running test_proxy_aggregator_vardiff..." << std::endl;
+    stratum_local::VardiffEngine engine;
+    auto net_target = stratum_local::target_from_difficulty(100.0);
+
+    // Aggregator proxy registers with nominal_hashrate = 0
+    auto session = engine.initSession(10, 0, net_target);
+    assert(session.current_difficulty == 1.0);
+    assert(session.is_proxy == false);
+
+    auto t0 = std::chrono::steady_clock::now();
+
+    // Downstream miners submit shares with varying difficulties (e.g. 725, 832, 1024, 2048)
+    engine.recordProxyShare(session, 725.0, t0);
+    assert(session.is_proxy == true);
+    assert(session.total_shares_accepted == 1);
+    assert(session.total_difficulty_accepted == 725.0);
+    assert(session.current_difficulty == 1.0); // Proxy floor target remains unchanged
+
+    engine.recordProxyShare(session, 832.0, t0 + std::chrono::milliseconds(500));
+    engine.recordProxyShare(session, 1024.0, t0 + std::chrono::milliseconds(1000));
+    engine.recordProxyShare(session, 2048.0, t0 + std::chrono::milliseconds(1500));
+
+    assert(session.total_shares_accepted == 4);
+    assert(session.total_difficulty_accepted == 4629.0);
+    assert(session.current_difficulty == 1.0); // Never retargeted to high difficulty!
+
+    // Verify hashrate estimation from dsps
+    double est_rate = engine.getEstimatedHashrate(session);
+    assert(est_rate > 0.0);
+
+    // Verify proxy is exempt from drought timeouts
+    auto drought_res = engine.evaluateDrought(session, net_target, t0 + std::chrono::seconds(300));
+    assert(drought_res.action == stratum_local::RetargetAction::NONE);
+
+    std::cout << "  [✓] Proxy aggregator maintains floor difficulty and updates aggregate hashrate" << std::endl;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Running Stratum Local Vardiff Unit Tests" << std::endl;
@@ -514,6 +552,7 @@ int main() {
     test_micro_miner_pool_vardiff();
     test_high_hashrate_pool_vardiff();
     test_vardiff_drought_decay_lifeline();
+    test_proxy_aggregator_vardiff();
 
     std::cout << "========================================" << std::endl;
     std::cout << " 🎉 ALL VARDIFF UNIT TESTS PASSED!" << std::endl;

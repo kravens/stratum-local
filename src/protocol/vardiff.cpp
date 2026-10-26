@@ -282,14 +282,40 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
     return state.current_target;
 }
 
+void VardiffEngine::recordProxyShare(
+    VardiffSessionState& state,
+    double share_diff,
+    std::chrono::steady_clock::time_point now) {
+
+    state.is_proxy = true;
+    state.total_shares_accepted++;
+    state.total_difficulty_accepted += share_diff;
+    state.window_shares++;
+    state.shares_since_diff_change++;
+
+    double dt = std::chrono::duration<double>(now - state.last_share_time).count();
+    if (dt <= 0.0) dt = 0.001;
+    state.last_share_time = now;
+    state.at_min_diff_drought = false;
+
+    // EMA window for proxy share difficulty rate
+    double ema_win = (m_config.ema_window_s > 0.0) ? m_config.ema_window_s : 180.0;
+    double dexp = dt / ema_win;
+    if (dexp > 36.0) dexp = 36.0;
+    double fprop = 1.0 - 1.0 / std::exp(dexp);
+    double ftotal = 1.0 + fprop;
+    state.dsps += (share_diff / dt * fprop);
+    state.dsps /= ftotal;
+}
+
 RetargetResult VardiffEngine::evaluateDrought(
     VardiffSessionState& state,
     const std::array<uint8_t, 32>& max_target,
     std::chrono::steady_clock::time_point now,
     double drought_threshold_override) {
 
-    // 1. Enrollment check: Observers with 0 shares are completely exempt
-    if (state.nominal_hashrate == 0 && state.total_shares_accepted == 0) {
+    // 1. Enrollment check: Observers with 0 shares or proxy aggregators are completely exempt
+    if (state.is_proxy || (state.nominal_hashrate == 0 && state.total_shares_accepted == 0)) {
         return {RetargetAction::NONE, state.current_target, state.current_difficulty};
     }
 

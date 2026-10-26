@@ -95,6 +95,7 @@ struct VardiffSessionState {
     uint64_t total_shares_accepted{0};
     uint64_t total_shares_rejected{0};
     double total_difficulty_accepted{0.0};
+    bool is_proxy{false};
 };
 
 class VardiffEngine {
@@ -119,6 +120,13 @@ public:
     std::optional<std::array<uint8_t, 32>> recordShare(
         VardiffSessionState& state,
         const std::array<uint8_t, 32>& max_target,
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+
+    // Record accepted share from an aggregator proxy (nominal_hash_rate == 0).
+    // Updates hashrate estimation without retargeting the proxy session's floor target.
+    void recordProxyShare(
+        VardiffSessionState& state,
+        double share_diff,
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
 
     // Evaluate silence / drought on worker sessions and step down difficulty (or detect floor timeout)

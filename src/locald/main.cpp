@@ -296,14 +296,18 @@ int main(int argc, char* argv[]) {
         // 2. Evaluate Vardiff retarget for logging & response
         std::optional<std::array<uint8_t, 32>> new_target_opt;
         if (shared_vardiff) {
-            double old_diff = session->vardiff_state.current_difficulty;
-            new_target_opt = shared_vardiff->recordShare(session->vardiff_state, val.net_target);
-            if (new_target_opt.has_value()) {
-                session->target = *new_target_opt;
-                SL_LOG_INFO("[VARDIFF] conn=" << session->session_id
-                            << " worker=" << (user_identity.empty() ? "unknown" : user_identity)
-                            << " retarget: diff " << stratum_local::format_difficulty(old_diff)
-                            << " -> " << stratum_local::format_difficulty(session->vardiff_state.current_difficulty));
+            if (session->nominal_hash_rate > 0) {
+                double old_diff = session->vardiff_state.current_difficulty;
+                new_target_opt = shared_vardiff->recordShare(session->vardiff_state, val.net_target);
+                if (new_target_opt.has_value()) {
+                    session->target = *new_target_opt;
+                    SL_LOG_INFO("[VARDIFF] conn=" << session->session_id
+                                << " worker=" << (user_identity.empty() ? "unknown" : user_identity)
+                                << " retarget: diff " << stratum_local::format_difficulty(old_diff)
+                                << " -> " << stratum_local::format_difficulty(session->vardiff_state.current_difficulty));
+                }
+            } else {
+                shared_vardiff->recordProxyShare(session->vardiff_state, val.share_diff);
             }
         }
 
@@ -353,7 +357,7 @@ int main(int argc, char* argv[]) {
                         << " share_diff=" << stratum_local::format_difficulty(val.share_diff)
                         << stats_str
                         << " [MEETS NETWORK TARGET: QUEUED FOR RELAY]");
-            return {stratum::capnp::ShareStatus::ACCEPTED, "", true, new_target_opt};
+            return {stratum::capnp::ShareStatus::ACCEPTED, "", true, new_target_opt, val.share_diff};
         }
 
         SL_LOG_DEBUG("[SHARE ACCEPTED] #" << static_cast<unsigned int>(share.getShareId())
@@ -364,7 +368,7 @@ int main(int argc, char* argv[]) {
                      << " share_diff=" << stratum_local::format_difficulty(val.share_diff)
                      << stats_str);
 
-        return {stratum::capnp::ShareStatus::ACCEPTED, "", false, new_target_opt};
+        return {stratum::capnp::ShareStatus::ACCEPTED, "", false, new_target_opt, val.share_diff};
     };
 
     uint32_t num_workers = config.workers;
