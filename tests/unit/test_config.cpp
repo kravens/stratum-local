@@ -1334,6 +1334,9 @@ void test_template_interval_config() {
 }
 
 int main() {
+    // Isolate unit tests from host user's ~/.stratum-local configuration files
+    ::setenv("HOME", "/tmp/stratum_local_test_nonexistent_home", 1);
+
     std::cout << "========================================" << std::endl;
     std::cout << " Running Stratum Local Config Unit Tests" << std::endl;
     std::cout << "========================================" << std::endl;
