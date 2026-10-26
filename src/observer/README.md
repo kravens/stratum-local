@@ -46,13 +46,14 @@ stratum-observer [options]
 
 ### Options:
 - `-c, -conf, --conf, --config <path>`: Path to configuration file (default search: `./stratum-observer.conf`, `~/.stratum-local/stratum-observer.conf`, `/etc/stratum-local/stratum-observer.conf`, or `[observer]` in `stratum-local.conf`).
-- `-u, --upstream <host[:port]>`: Hostname or IP and optional port of upstream `stratum-locald` (default: `127.0.0.1:3332`).
-- `-p, --upstream-port <port>`: Port of upstream `stratum-locald` (default: `3332`).
+- `-u, --upstream <endpoint>`: Upstream `stratum-locald` endpoint as `host[:port]` or `unix:///path` (default: `127.0.0.1:3332`).
 - `-port, --port <port>`: HTTP / WebSocket listening port (default: `8080`).
 - `-bind, --bind <ip>`: Bind address for HTTP / WebSocket server (default: `0.0.0.0`).
 - `-accept-shares, --accept-shares`: Accept mining share submissions over WebSocket (default: false, broadcast-only).
 - `-allowed-origins, --allowed-origins <origins>`: Comma-separated list of allowed HTTP origins for WebSocket connections.
-- `--log-level <level>`: Logging verbosity (`debug`, `info`, `warn`, `error`, default: `info`).
+- `--loglevel, --log-level <level>`: Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`, default: `info`).
+- `-v, --verbose`: Verbose logging (alias for `--loglevel debug`).
+- `-q, --quiet`: Quiet logging (alias for `--loglevel warn`).
 - `-h, --help`: Display help and options.
 
 ### Examples:
@@ -60,16 +61,22 @@ stratum-observer [options]
 #### 1. Standard Dashboard Gateway:
 Connects to local `stratum-locald` on port 3332 and serves web frontends on port 8080:
 ```bash
-./build/stratum-observer --upstream 127.0.0.1 --upstream-port 3332 --port 8080
+./build/stratum-observer --upstream 127.0.0.1:3332 --port 8080
 ```
 
-#### 2. Public Frontend with Origin Restriction:
+#### 2. Local UNIX Domain Socket Connection:
+Connects to local `stratum-locald` via UNIX domain socket for zero TCP overhead:
+```bash
+./build/stratum-observer --upstream unix:///run/stratum-local/stratum.sock --port 8080
+```
+
+#### 3. Public Frontend with Origin Restriction:
 Serves browser clients on port 80, restricting WebSockets to trusted domains:
 ```bash
-./build/stratum-observer --upstream 10.0.0.5 --upstream-port 3332 --port 80 --allowed-origins "https://miner.mydomain.com,https://dash.mydomain.com"
+./build/stratum-observer --upstream 10.0.0.5:3332 --port 80 --allowed-origins "https://miner.mydomain.com,https://dash.mydomain.com"
 ```
 
-#### 3. Production Deployment with TLS (HTTPS / WSS):
+#### 4. Production Deployment with TLS (HTTPS / WSS):
 `stratum-observer` serves cleartext HTTP/WebSockets on its configured port (default `8080`), avoiding runtime SSL library dependencies. In production environments exposed across public networks, TLS is terminated by an external reverse proxy (e.g., Caddy, nginx, or Cloudflare):
 
 ```nginx

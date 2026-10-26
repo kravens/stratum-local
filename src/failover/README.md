@@ -50,7 +50,12 @@ stratum-failover [options]
 - `-u, --upstream <uri>`: Upstream endpoint (can be specified multiple times in priority order).
 - `-l, --listen <uri>`: Downstream miner listening endpoint (default: `tcp://0.0.0.0:3332`).
 - `-p, --policy <policy>`: Arbitration policy: `hot`, `cold`, `race-to-tip`, or `highest-reward` (default: `hot`).
-- `--log-level <level>`: Logging verbosity (`DEBUG`, `INFO`, `WARN`, `ERROR`, default: `INFO`).
+- `--magic <hex|dec>`: 4-byte Bitcoin network magic (default: `0xD9B4BEF9`).
+- `--user-agent <string>`: Upstream client user agent string.
+- `--timeout <sec>`: Client inactivity timeout in seconds (default: `180s`).
+- `--loglevel, --log-level <level>`: Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`, default: `info`).
+- `-v, --verbose`: Verbose logging (alias for `--loglevel debug`).
+- `-q, --quiet`: Quiet logging (alias for `--loglevel warn`).
 - `-h, --help`: Display help and options.
 
 ### Examples:

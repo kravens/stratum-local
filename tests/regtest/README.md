@@ -92,7 +92,7 @@ Isolated port ranges ensure zero conflicts with live mainnet, testnet, or backgr
 | **Bitcoin Core P2P** | `19444` | TCP Bitcoin P2P | Regtest peer network |
 | **Bitcoin Core IPC** | `mining.sock` | UNIX Domain Socket | Native `interfaces::Mining` Cap'n Proto IPC |
 | **stratum-locald TCP** | `13332` | Framed TCP | Primary Stratum Local client port (regtest) |
-| **stratum-locald HTTP/WS** | `18080` | HTTP / WebSocket | Companion observability & JSON mining stream |
+| **stratum-observer HTTP/WS** | `18080` | HTTP / WebSocket | Companion observability & JSON mining stream |
 | **Proxy ROUTER / Control** | `17555` | TCP / Socket | Downstream client registration & submit endpoint |
 | **Proxy Multicast / PUB** | `17556` | UDP / Stream | Downstream candidate template streaming endpoint |
 | **Legacy SV1 Gateway** | `17333` | TCP JSON-RPC | Downstream legacy ASIC client gateway |
