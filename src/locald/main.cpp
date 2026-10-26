@@ -938,6 +938,18 @@ int main(int argc, char* argv[]) {
     if (valThread.joinable()) {
         valThread.join();
     }
+
+    // Wake templateThread out of its Bitcoin Core waitNext() IPC immediately
+    const auto* exec = template_executor.load();
+    auto* client = g_template_client.load();
+    if (exec && exec->isLive() && client) {
+        try {
+            exec->executeAsync([client]() {
+                client->interruptWait();
+            }).detach([](kj::Exception&&) {});
+        } catch (...) {}
+    }
+
     if (templateThread.joinable()) {
         templateThread.join();
     }
