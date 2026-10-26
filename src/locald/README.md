@@ -14,18 +14,19 @@ It bridges Bitcoin Core v32+ (and v31.1) multiprocess Cap'n Proto IPC (`interfac
  ┌──────────────────────┐             ┌─────────────────────┐             ┌─────────────────────┐
  │  Bitcoin Core Node   │  Cap'n IPC  │   stratum-locald    │ Framed TCP  │ Autonomous Miners   │
  │  (bitcoin-node)      │ ──────────> │   (Mining Reactor)  │ ──────────> │ (Bitaxe, ESP32,     │
- │  interfaces::Mining  │ <────────── │                     │ <────────── │  ASIC Controllers)  │
+ │  interfaces::Mining  │ <────────── │   Port 3332         │ <────────── │  ASIC Controllers)  │
  └──────────────────────┘             └──────────┬──────────┘             └─────────────────────┘
                                                  │
                                                  ├──────────────────────> UDP Multicast Farm LAN
                                                  │                        (239.255.33.32:3332)
                                                  │
-                                                 ├──────────────────────> Local UNIX Domain Socket
-                                                 │                        (/run/stratum-local/stratum.sock)
-                                                 │
-                                                 └──────────────────────> HTTP / WebSockets
-                                                                          (:8080 JSON / REST / Prometheus)
+                                                 └──────────────────────> Local UNIX Domain Socket
+                                                                          (/run/stratum-local/stratum.sock)
+                                                                          (Consumed by stratum-observer,
+                                                                           stratum-sv1-gateway, etc.)
 ```
+
+Observability, browser WebSockets, Prometheus metrics, and REST polling are decoupled from `stratum-locald` into the companion daemon [stratum-observer](../observer/README.md), ensuring that web traffic and dashboard scrapers cannot block or add latency to hardware mining loops.
 
 ---
 
@@ -44,8 +45,8 @@ It bridges Bitcoin Core v32+ (and v31.1) multiprocess Cap'n Proto IPC (`interfac
    - Supports 100% full solo block rewards to cold storage, basis points (`<N>bps`), parts per million (`<N>ppm`), floating percentage splits (`<N>%`), or fixed amounts (`<N>sat`) with automatic dust threshold enforcement.
 6. **UDP Multicast Job Distribution (`stratum-local+mcast://`)**:
    - Fits entire candidate block templates into a single ~800–850 byte datagram for $O(1)$ distribution across dense local mining farms without network fragmentation.
-7. **Integrated Observability**:
-   - Embedded HTTP server on port `8080` delivering REST candidate templates (`/job.json`), status telemetry (`/status`), and Prometheus metrics (`/metrics`).
+7. **Zero HTTP/SSL Overhead (Decoupled Telemetry)**:
+   - Eliminates web servers and runtime SSL dependencies from the mining daemon. Telemetry, Prometheus `/metrics`, and WebSockets are served out-of-band by the companion `stratum-observer` daemon over the local UNIX domain socket.
 
 ---
 
@@ -84,9 +85,6 @@ stratum-locald [options]
 | `--mcast` / `--no-mcast` | *(none)* | `disabled` | Toggle UDP multicast job distribution. |
 | `--mcast-group` | `<ip[:port]>` | `239.255.33.32:3332` | Multicast group IP and optional port. |
 | `--mcast-ttl` | `<ttl>` | `1` | Multicast datagram time-to-live. |
-| `--http-port` | `<port>` | `8080` | Built-in HTTP / WebSocket observability port (`0` to disable). |
-| `--accept-shares` | *(none)* | `false` | Accept share submissions via WebSocket. |
-| `--allowed-origins` | `<list>` | *(none)* | Comma-separated list of allowed HTTP origins for CSWSH protection. |
 | `--loglevel` | `<level>` | `info` | Logging level (`trace`, `debug`, `info`, `warn`, `error`, `off`). |
 | `-v, --verbose` | *(none)* | `false` | Verbose logging (alias for `--loglevel debug`). |
 | `-q, --quiet` | *(none)* | `false` | Quiet logging (alias for `--loglevel warn`). |

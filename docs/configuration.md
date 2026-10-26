@@ -114,10 +114,8 @@ Section header: `[server]` (or top-level directives).
 * `mcastgroup=<ip[:port]>` (CLI: `--mcast-group`): Multicast group IP and port (default: `239.255.33.32:3332`).
 * `mcastttl=<ttl>` (CLI: `--mcast-ttl`): Multicast time-to-live datagram hop count (default: `1`).
 
-#### HTTP / WebSocket Telemetry (BIP Appendix C)
-* `httpport=<port>` (CLI: `--http-port`): Embedded HTTP / WebSocket observability port (default: `8080`, `0` to disable).
-* `acceptshares=<0|1>` (CLI: `--accept-shares`, `--no-accept-shares`): Accept share submissions via WebSocket (default: `0`).
-* `allowedorigins=<list>` (CLI: `--allowed-origins`): Comma-separated list of allowed origins for CSWSH protection.
+> [!NOTE]
+> HTTP, REST polling (`/job.json`, `/status`), Prometheus metrics (`/metrics`), and WebSocket streaming (`/ws/capnp`, `/ws/json`) are handled exclusively by the companion gateway daemon [stratum-observer](#32-observability-gateway-stratum-observer), keeping `stratum-locald` free of web server dependencies.
 
 ---
 
@@ -251,8 +249,6 @@ Section header: `[pool]`.
 | **`stratum-locald`** | `[server]` | `mcast` | `--mcast` | `0` (false) | Multicast broadcast toggle |
 | **`stratum-locald`** | `[server]` | `mcastgroup` | `--mcast-group` | `239.255.33.32:3332` | Multicast group & port |
 | **`stratum-locald`** | `[server]` | `mcastttl` | `--mcast-ttl` | `1` | Multicast TTL |
-| **`stratum-locald`** | `[server]` | `httpport` | `--http-port` | `8080` | Observability HTTP port |
-| **`stratum-locald`** | `[server]` | `acceptshares` | `--accept-shares` | `0` (false) | WebSocket share submission |
 | **`stratum-observer`**| `[observer]` | `upstream` | `-u, --upstream` | `127.0.0.1:3332` | Upstream target |
 | **`stratum-observer`**| `[observer]` | `listen` | `-bind`, `-port` | `0.0.0.0:8080` | Web & telemetry listener |
 | **`stratum-observer`**| `[observer]` | `allowedorigins`| `-allowed-origins` | *(empty)* | CSWSH allowed origins |
