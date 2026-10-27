@@ -583,12 +583,14 @@ void test_mining_telemetry_ticker() {
     assert(ticker_line.find("1.0 shares/s") != std::string::npos);
     assert(ticker_line.find("tip=973406") != std::string::npos);
 
-    // 2. Test MiningTickerTracker with windowed difficulty
+    // 2. Test MiningTickerTracker with continuous EMA hashrate and idle suppression
     stratum_local::MiningTickerTracker tracker(std::chrono::seconds(60));
     // Immediately after init, maybeTick returns false (interval not elapsed)
     assert(!tracker.maybeTick(1, 1, 1e12, 10, 0, 973406, 1000.0, t0 + std::chrono::seconds(10)));
     // After 60s, it ticks and succeeds
     assert(tracker.maybeTick(1, 1, 1e12, 70, 0, 973406, 7000.0, t0 + std::chrono::seconds(70)));
+    // Idle component (0 hashrate and 0 share delta) skips ticker line entirely
+    assert(!tracker.maybeTick(0, 0, 0.0, 70, 0, 973406, 7000.0, t0 + std::chrono::seconds(140)));
 
     std::cout << "  [✓] Verified format_mining_ticker and MiningTickerTracker telemetry" << std::endl;
 }

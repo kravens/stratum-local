@@ -477,29 +477,24 @@ public:
         m_last_shares_accepted = total_shares_accepted;
         m_last_shares_rejected = total_shares_rejected;
 
-        double diff_delta = (total_difficulty_accepted >= m_last_difficulty_accepted)
-            ? (total_difficulty_accepted - m_last_difficulty_accepted) : 0.0;
-        m_last_difficulty_accepted = total_difficulty_accepted;
+        (void)total_difficulty_accepted;
 
-        if (active_miners > 0 || active_observers > 0 || acc_delta > 0 || rej_delta > 0) {
-            double shares_per_sec = static_cast<double>(acc_delta) / (elapsed_s > 0.0 ? elapsed_s : 1.0);
-            uint64_t total_delta = acc_delta + rej_delta;
-            double rej_pct = (total_delta > 0)
-                ? (static_cast<double>(rej_delta) * 100.0 / static_cast<double>(total_delta))
-                : 0.0;
-
-            double effective_hashrate = total_hashrate_h_s;
-            if (diff_delta > 0.0 && elapsed_s > 0.0) {
-                effective_hashrate = (diff_delta * 4294967296.0) / elapsed_s;
-            }
-
-            std::string line = format_mining_ticker(
-                active_miners, active_observers, effective_hashrate,
-                shares_per_sec, rej_pct, tip_height, m_prefix);
-            SL_LOG_INFO(line);
-            return true;
+        // Skip ticker line entirely if idle (no hashrate and no active share submissions)
+        if (total_hashrate_h_s <= 0.0 && acc_delta == 0 && rej_delta == 0) {
+            return false;
         }
-        return false;
+
+        double shares_per_sec = static_cast<double>(acc_delta) / (elapsed_s > 0.0 ? elapsed_s : 1.0);
+        uint64_t total_delta = acc_delta + rej_delta;
+        double rej_pct = (total_delta > 0)
+            ? (static_cast<double>(rej_delta) * 100.0 / static_cast<double>(total_delta))
+            : 0.0;
+
+        std::string line = format_mining_ticker(
+            active_miners, active_observers, total_hashrate_h_s,
+            shares_per_sec, rej_pct, tip_height, m_prefix);
+        SL_LOG_INFO(line);
+        return true;
     }
 
 private:
