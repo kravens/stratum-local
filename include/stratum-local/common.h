@@ -21,6 +21,12 @@ namespace stratum_local {
 // 4-byte big-endian framing constants (BIP Section 1.2, Appendix A.1, & Security Considerations)
 constexpr size_t MAX_FRAME_SIZE = 16 * 1024; // 16 KiB maximum frame and message ceiling
 
+// Worst-case miner extranonce width (session prefix + ASIC counter). The job's
+// graffitiBudget is a global, broadcast-identical bound computed from this width.
+constexpr size_t MAX_MINER_EXTRANONCE_LEN = 16;
+constexpr size_t MAX_USER_IDENTITY_LEN = 64;
+constexpr size_t MAX_USER_AGENT_LEN = 128;
+
 // ==============================================================================
 // 1. LEB128 (7-Bit Continuation Varint) Encoding & Decoding
 // ==============================================================================

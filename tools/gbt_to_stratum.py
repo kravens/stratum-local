@@ -87,7 +87,7 @@ def main():
     prev_hash_wire = bytes.fromhex(gbt["previousblockhash"])[::-1].hex()
     nbits = int(gbt["bits"], 16)
     version = gbt["version"]
-    version_mask = 0x1FFFE000  # BIP 320 Overt AsicBoost
+    version_mask = 0x1FFFFFE0  # BIP 323 version rolling
 
     job_body = {
         "jobId": 1,

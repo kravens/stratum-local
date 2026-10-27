@@ -261,11 +261,6 @@ void apply_server_policy(const ServerConfig& config, MiningJobData& job) {
             config.graffiti.begin(),
             config.graffiti.end()
         );
-        size_t fixed_sig_len = job.script_sig_head.size() + 4 + job.script_sig_tail.size();
-        size_t max_headroom = (fixed_sig_len < 100) ? (100 - fixed_sig_len) : 0;
-        if (max_headroom < job.graffiti_budget) {
-            job.graffiti_budget = static_cast<uint8_t>(max_headroom);
-        }
     }
     if (!config.payouts.empty()) {
         ServerPayoutPlan plan;
@@ -287,6 +282,22 @@ void apply_server_policy(const ServerConfig& config, MiningJobData& job) {
             SL_LOG_ERROR("[PAYOUT ERROR] " << err);
         }
     }
+
+    // Graffiti budget is a global bound for the broadcast-identical job. Reserve
+    // the worst-case minerExtranonce width rather than the prefix of one session.
+    if (job.script_sig_len > 0) {
+        job.graffiti_budget = 0;
+    } else {
+        size_t fixed_sig_len = job.script_sig_head.size()
+                             + MAX_MINER_EXTRANONCE_LEN
+                             + job.template_graffiti.size()
+                             + job.script_sig_tail.size();
+        size_t max_headroom = (fixed_sig_len < 100) ? (100 - fixed_sig_len) : 0;
+        if (max_headroom < job.graffiti_budget) {
+            job.graffiti_budget = static_cast<uint8_t>(max_headroom);
+        }
+    }
+
     if (!config.graffiti.empty() || !config.payouts.empty()) {
         auto base_cb = assemble_legacy_coinbase(
             job.coinbase_version,

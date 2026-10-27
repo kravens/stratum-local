@@ -11,7 +11,7 @@ namespace stratum_local {
 
 struct MiningJobData {
     uint32_t job_id{0};
-    uint32_t version_rolling_mask{0x1fffe000};
+    uint32_t version_rolling_mask{0x1fffffe0};
     std::chrono::steady_clock::time_point created_at{std::chrono::steady_clock::now()};
     uint32_t coinbase_version{2};
     uint32_t coinbase_sequence{0xFFFFFFFF};

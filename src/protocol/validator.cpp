@@ -124,9 +124,20 @@ ValidatedShare StratumValidator::validateShare(
     }
     const auto& job = out.job;
 
+    // A job must declare 0 (Open Mode) or a consensus-valid exact length (2..100).
+    if (job.script_sig_len == 1 || job.script_sig_len > 100) {
+        return reject(stratum::capnp::ShareStatus::REJECTED, "invalid-scriptsig-length",
+                      "job.scriptSigLen=" + std::to_string(job.script_sig_len) + " (must be 0 or 2..100)");
+    }
+
     // 2. Miner Extranonce & Miner Graffiti Bounds
     auto en_capnp = share.getMinerExtranonce();
     std::span<const uint8_t> miner_extranonce(reinterpret_cast<const uint8_t*>(en_capnp.begin()), en_capnp.size());
+
+    if (miner_extranonce.empty() || miner_extranonce.size() > MAX_MINER_EXTRANONCE_LEN) {
+        return reject(stratum::capnp::ShareStatus::REJECTED, "invalid-extranonce-prefix",
+                      "len=" + std::to_string(miner_extranonce.size()) + " (must be 1..16)");
+    }
 
     // Verify session extranonce prefix (ensures search space partition)
     if (!extranonce1.empty()) {
@@ -163,7 +174,7 @@ ValidatedShare StratumValidator::validateShare(
         }
     }
 
-    uint32_t version_mask = (job.version_rolling_mask != 0) ? job.version_rolling_mask : 0x1fffe000;
+    uint32_t version_mask = (job.version_rolling_mask != 0) ? job.version_rolling_mask : 0x1fffffe0;
     if (((share.getVersion() ^ job.version) & ~version_mask) != 0) {
         return reject(stratum::capnp::ShareStatus::REJECTED, "invalid-version-mask");
     }

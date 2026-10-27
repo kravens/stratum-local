@@ -173,6 +173,45 @@ int main(int argc, char* argv[]) {
         unallocated_reward = job.getUnallocatedSats();
         cb_weight_budget = job.getCoinbaseWeightBudget();
 
+        // A miner that builds custom payouts must verify the reward split before hashing.
+        uint64_t total_sats = job.getTotalSats();
+        auto template_vouts = job.getTemplateVouts();
+        uint16_t template_vout_count = job.getTemplateVoutCount();
+        uint64_t template_sum = 0;
+        size_t offset = 0;
+        bool parse_ok = true;
+        for (uint16_t i = 0; i < template_vout_count; ++i) {
+            if (offset + 8 > template_vouts.size()) { parse_ok = false; break; }
+            uint64_t value = 0;
+            for (size_t b = 0; b < 8; ++b) {
+                value |= static_cast<uint64_t>(template_vouts[offset + b]) << (8 * b);
+            }
+            offset += 8;
+
+            uint64_t spk_len = 0;
+            size_t cs_len = 0;
+            std::span<const uint8_t> remaining(
+                reinterpret_cast<const uint8_t*>(template_vouts.begin()) + offset,
+                template_vouts.size() - offset);
+            if (!stratum_local::read_compact_size(remaining, spk_len, cs_len)) {
+                parse_ok = false;
+                break;
+            }
+            offset += cs_len;
+            if (offset + spk_len > template_vouts.size()) { parse_ok = false; break; }
+            offset += spk_len;
+            template_sum += value;
+        }
+        if (!parse_ok || offset != template_vouts.size() ||
+            unallocated_reward > total_sats ||
+            unallocated_reward + template_sum != total_sats) {
+            std::cerr << "[MINER ERROR] MiningJob reward invariant violated "
+                      << "(unallocatedSats=" << unallocated_reward
+                      << " + templateVouts=" << template_sum
+                      << " != totalSats=" << total_sats << "); refusing to hash" << std::endl;
+            return 1;
+        }
+
         std::cout << "[MINER] Received MiningJob: job_id=" << job_id
                   << " height=" << job.getHeight()
                   << " merkle_branches=" << (job.getMerklePath().size() / 32)

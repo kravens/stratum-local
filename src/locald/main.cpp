@@ -64,7 +64,7 @@ std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
 
     // --- 1. Job Control & Dispatch ---
     mjob.setJobId(job.job_id);
-    mjob.setVersionRollingMask(0x1fffe000);
+    mjob.setVersionRollingMask(0x1fffffe0);
 
     // --- 2. Candidate Coinbase Assembly Envelope (Leaf 0) ---
     mjob.setCoinbaseVersion(job.coinbase_version);
