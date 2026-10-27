@@ -191,7 +191,11 @@ int main(int argc, char* argv[]) {
         submit.setNtime(ntime);
         submit.setVersion(version);
 
-        std::vector<uint8_t> miner_extranonce = {0x01, 0x02, 0x03, 0x04};
+        std::vector<uint8_t> miner_extranonce = extranonce1;
+        miner_extranonce.push_back(0x01);
+        miner_extranonce.push_back(0x02);
+        miner_extranonce.push_back(0x03);
+        miner_extranonce.push_back(0x04);
         submit.setMinerExtranonce(capnp::Data::Reader(miner_extranonce.data(), miner_extranonce.size()));
         submit.setMinerGraffiti(kj::arrayPtr(static_cast<const capnp::byte*>(nullptr), 0));
 

@@ -221,7 +221,7 @@ void test_failover_hot_standby_e2e() {
         assert(msg.getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
         assert(primary_share_received);
         assert(primary_received_en.size() == 4);
-        assert(primary_received_en[0] == 0x00); // Failover allocated prefix forwarded in minerExtranonce
+        assert(primary_received_en[0] == 0x00); // Failover allocated downstream prefix
         assert(primary_received_en[1] == 0x11);
         assert(primary_received_en[2] == 0x22);
         assert(primary_received_en[3] == 0x33);

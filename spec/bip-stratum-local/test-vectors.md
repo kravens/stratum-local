@@ -175,10 +175,10 @@ bbbbbbbbab948491071265ad552351d0ad625745668da54b0172010000000000
 | Word  4 |  32.. 39 | `0x0000006500000053` | `53 00 00 00 65 00 00 00` | **SubmitShare Data Word 0**: `shareId = 83` (uint8, byte 0), padding (byte 1), `minerVoutCount = 0` (uint16, bytes 2..3), `jobId = 101` (uint32, bytes 4..7) |
 | Word  5 |  40.. 47 | `0x6553f10a12345678` | `78 56 34 12 0a f1 53 65` | **SubmitShare Data Word 1**: `nonce = 0x12345678` (bytes 0..3), `ntime = 1700000010` (bytes 4..7) |
 | Word  6 |  48.. 55 | `0x0000000020002000` | `00 20 00 20 00 00 00 00` | **SubmitShare Data Word 2**: `version = 0x20002000` (bytes 0..3), padding (bytes 4..7) |
-| Word  7 |  56.. 63 | `0x0000002200000009` | `09 00 00 00 22 00 00 00` | **extraNonce2 Pointer**: List(1-byte, Data, len=4), offset=2 (Word 10) |
-| Word  8 |  64.. 71 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **graffiti Pointer**: null pointer (empty when graffiti omitted) |
+| Word  7 |  56.. 63 | `0x0000002200000009` | `09 00 00 00 22 00 00 00` | **minerExtranonce Pointer**: List(1-byte, Data, len=4), offset=2 (Word 10) |
+| Word  8 |  64.. 71 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **minerGraffiti Pointer**: null pointer (empty when minerGraffiti omitted) |
 | Word  9 |  72.. 79 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **minerVouts Pointer**: null pointer (omitted when `minerVoutCount == 0`) |
-| Word 10 |  80.. 87 | `0x0000000001020000` | `00 00 02 01 00 00 00 00` | **extraNonce2 Data**: `0x00 0x00 0x02 0x01` padded to 8 bytes |
+| Word 10 |  80.. 87 | `0x0000000001020000` | `00 00 02 01 00 00 00 00` | **minerExtranonce Data**: `0x00 0x00 0x02 0x01` padded to 8 bytes |
 
 ---
 ## 5. SubmitShare (Decentralized / Solo Mode - With minerVouts and graffiti)
@@ -209,11 +209,11 @@ bbbbbbbbab948491071265ad552351d0ad625745668da54b0172010000000000
 | Word  4 |  32.. 39 | `0x0000006500010054` | `54 00 01 00 65 00 00 00` | **SubmitShare Data Word 0**: `shareId = 84` (uint8, byte 0), padding (byte 1), `minerVoutCount = 1` (uint16, bytes 2..3), `jobId = 101` (uint32, bytes 4..7) |
 | Word  5 |  40.. 47 | `0x6553f10a12345679` | `79 56 34 12 0a f1 53 65` | **SubmitShare Data Word 1**: `nonce = 0x12345679` (bytes 0..3), `ntime = 1700000010` (bytes 4..7) |
 | Word  6 |  48.. 55 | `0x0000000020002000` | `00 20 00 20 00 00 00 00` | **SubmitShare Data Word 2**: `version = 0x20002000` (bytes 0..3), padding (bytes 4..7) |
-| Word  7 |  56.. 63 | `0x0000002200000009` | `09 00 00 00 22 00 00 00` | **extraNonce2 Pointer**: List(1-byte, Data, len=4), offset=2 (Word 10) |
-| Word  8 |  64.. 71 | `0x0000002a00000009` | `09 00 00 00 2a 00 00 00` | **graffiti Pointer**: List(1-byte, Data, len=5), offset=2 (Word 11) |
+| Word  7 |  56.. 63 | `0x0000002200000009` | `09 00 00 00 22 00 00 00` | **minerExtranonce Pointer**: List(1-byte, Data, len=4), offset=2 (Word 10) |
+| Word  8 |  64.. 71 | `0x0000002a00000009` | `09 00 00 00 2a 00 00 00` | **minerGraffiti Pointer**: List(1-byte, Data, len=5), offset=2 (Word 11) |
 | Word  9 |  72.. 79 | `0x0000011200000009` | `09 00 00 00 12 01 00 00` | **minerVouts Pointer**: List(1-byte, Data, len=34), offset=2 (Word 12) |
-| Word 10 |  80.. 87 | `0x0000000001020000` | `00 00 02 01 00 00 00 00` | **extraNonce2 Data**: `0x00 0x00 0x02 0x01` padded to 8 bytes |
-| Word 11 |  88.. 95 | `0x0000003130657861` | `61 78 65 30 31 00 00 00` | **graffiti Data**: `"axe01"` (`0x61 0x78 0x65 0x30 0x31`) padded to 8 bytes |
+| Word 10 |  80.. 87 | `0x0000000001020000` | `00 00 02 01 00 00 00 00` | **minerExtranonce Data**: `0x00 0x00 0x02 0x01` padded to 8 bytes |
+| Word 11 |  88.. 95 | `0x0000003130657861` | `61 78 65 30 31 00 00 00` | **minerGraffiti Data**: `"axe01"` (`0x61 0x78 0x65 0x30 0x31`) padded to 8 bytes |
 | Word 12 |  96..103 | `0x00000000159b4fa0` | `a0 4f 9b 15 00 00 00 00` | **minerVouts TxOut (bytes 0..7)**: `362500000 sats` (3.625 BTC = 3.125 BTC subsidy + 0.5 BTC fees, `0x159b4fa0` in LE) |
 | Word 13 | 104..111 | `0x1111111114a97619` | `19 76 a9 14 11 11 11 11` | **minerVouts TxOut (bytes 8..15)**: `0x19` (script len=25) + `0x76a914` (OP_DUP OP_HASH160 20B) |
 | Word 14 | 112..119 | `0x1111111111111111` | `11 11 11 11 11 11 11 11` | **minerVouts TxOut (bytes 16..23)**: 20-byte pubkey hash bytes |
@@ -302,10 +302,10 @@ This section provides end-to-end cryptographic test vectors combining the sessio
 
 ### 8.1 Delegated Mode Derivation (TV2 + TV3 + TV4, Empty `graffiti` and `minerVouts`)
 
-When `graffiti` is omitted, `minerVouts` is empty (`minerVoutCount = 0`, `voutCount = 0 + 1 = 1`), and `nonce = 0x12345678` (`78563412` LE):
+When `minerGraffiti` is omitted, `minerVouts` is empty (`minerVoutCount = 0`, `voutCount = 0 + 1 = 1`), and `nonce = 0x12345678` (`78563412` LE):
 
 Assembled `scriptSig` (12 bytes, `0x0c`):
-`scriptSig = scriptSigHead || minerExtranonce || graffiti || scriptSigTail = 0320a1070102030400000201`
+`scriptSig = scriptSigHead || minerExtranonce || templateGraffiti || minerGraffiti || scriptSigTail = 0320a1070102030400000201`
 
 #### 1. Candidate Legacy Coinbase Transaction (110 bytes)
 ```hex
@@ -347,12 +347,12 @@ Assembled `scriptSig` (12 bytes, `0x0c`):
 
 ---
 
-### 8.2 Autonomous / Solo Mode Derivation (TV2 + TV3 + TV5, With `minerVouts` & `graffiti`)
+### 8.2 Autonomous / Solo Mode Derivation (TV2 + TV3 + TV5, With `minerVouts` & `minerGraffiti`)
 
-When `graffiti` is populated (`"axe01"` = `0x6178653031`, 5 bytes), `minerVouts` is populated (`minerVoutCount = 1`, `voutCount = 1 + 1 = 2`, claiming `362,500,000 sats` to P2PKH `76a91411...1188ac`), and `nonce = 0x12345679` (`79563412` LE):
+When `minerGraffiti` is populated (`"axe01"` = `0x6178653031`, 5 bytes), `minerVouts` is populated (`minerVoutCount = 1`, `voutCount = 1 + 1 = 2`, claiming `362,500,000 sats` to P2PKH `76a91411...1188ac`), and `nonce = 0x12345679` (`79563412` LE):
 
 Assembled `scriptSig` (17 bytes, `0x11`):
-`scriptSig = scriptSigHead || minerExtranonce || graffiti || scriptSigTail = 0320a10701020304000002016178653031`
+`scriptSig = scriptSigHead || minerExtranonce || templateGraffiti || minerGraffiti || scriptSigTail = 0320a10701020304000002016178653031`
 
 #### 1. Candidate Legacy Coinbase Transaction (149 bytes)
 ```hex
@@ -368,7 +368,7 @@ a04f9b15000000001976a9141111111111111111111111111111111111111111
 | `0..36` | 37 | `02000000...00` | Identical version, vin, and `prevout` as Section 8.1 |
 | `37..40` | 4 | `ffffffff` | Coinbase `prevout.n = 0xFFFFFFFF` |
 | `41` | 1 | `11` | `scriptSig` CompactSize length (`17` bytes) |
-| `42..58` | 17 | `0320a10701020304000002016178653031` | `scriptSigHead` \|\| `minerExtranonce` \|\| `graffiti` |
+| `42..58` | 17 | `0320a10701020304000002016178653031` | `scriptSigHead` \|\| `minerExtranonce` \|\| `minerGraffiti` |
 | `59..62` | 4 | `ffffffff` | `coinbaseSequence = 0xFFFFFFFF` (LE) |
 | `63` | 1 | `02` | `voutCount = 2` (`minerVoutCount (1) + templateVoutCount (1)`) |
 | `64..97` | 34 | `a04f9b15000000001976a91411...1188ac` | `minerVouts` (362,500,000 sats to P2PKH script, placed before `templateVouts`) |

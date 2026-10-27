@@ -466,12 +466,7 @@ kj::Promise<void> Sv1DownstreamGateway::processClientLine(std::shared_ptr<Sv1Ses
         }
 
         auto en2_bytes = from_hex(msg.params[2]);
-        std::vector<uint8_t> miner_en;
-        if (session->extranonce1.size() > m_extranonce1.size()) {
-            miner_en.insert(miner_en.end(),
-                            session->extranonce1.begin() + static_cast<std::ptrdiff_t>(m_extranonce1.size()),
-                            session->extranonce1.end());
-        }
+        std::vector<uint8_t> miner_en = session->extranonce1;
         miner_en.insert(miner_en.end(), en2_bytes.begin(), en2_bytes.end());
 
         uint32_t ntime = static_cast<uint32_t>(std::strtoul(msg.params[3].c_str(), &end, 16));

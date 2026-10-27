@@ -65,7 +65,7 @@ public:
 
     // Execute the 6-layer protocol share validation pipeline:
     //   1. Job Lookup & Tip Freshness
-    //   2. Header & Bounds (extraNonce2 length, graffiti/scriptSig budget, BIP 320 mask, nTime)
+    //   2. Header & Bounds (minerExtranonce prefix & scriptSig bounds, minerGraffiti budget, BIP 320 mask, nTime)
     //   3. Payout Structural & Budget Checks
     //   4. Coinbase & Merkle Root Reconstruction + BIP 141 Weight Checks
     //   5. 80-Byte Block Header & SHA-256d Target Check (+ Pool Hashrate Cap)

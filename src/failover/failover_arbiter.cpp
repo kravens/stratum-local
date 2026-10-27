@@ -640,6 +640,13 @@ kj::Promise<StratumTcpServer::ShareResult> FailoverArbiter::handleDownstreamShar
     }
 
     // Construct forwarded SubmitShare with real_job_id and u_share_id
+    // Upstream recombination: prepend upstream sessionExtranonce (u.extranonce1) which was appended to downstream scriptSigHead
+    std::vector<uint8_t> fwd_miner_en;
+    if (!m_upstreams[u_idx]->extranonce1.empty()) {
+        fwd_miner_en.insert(fwd_miner_en.end(), m_upstreams[u_idx]->extranonce1.begin(), m_upstreams[u_idx]->extranonce1.end());
+    }
+    fwd_miner_en.insert(fwd_miner_en.end(), full_miner_en.begin(), full_miner_en.end());
+
     ::capnp::MallocMessageBuilder fwd_msg;
     auto root = fwd_msg.initRoot<stratum::capnp::StratumMessage>();
     auto fwd_share = root.initSubmitShare();

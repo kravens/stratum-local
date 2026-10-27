@@ -514,10 +514,17 @@ kj::Promise<StratumTcpServer::ShareResult> HashrateSplitter::handleDownstreamSha
         full_miner_en.assign(m_en.begin(), m_en.end());
     }
 
+    // Upstream recombination: prepend upstream sessionExtranonce (u.extranonce1) which was appended to downstream scriptSigHead
+    std::vector<uint8_t> fwd_miner_en;
+    if (!m_upstreams[u_idx]->extranonce1.empty()) {
+        fwd_miner_en.insert(fwd_miner_en.end(), m_upstreams[u_idx]->extranonce1.begin(), m_upstreams[u_idx]->extranonce1.end());
+    }
+    fwd_miner_en.insert(fwd_miner_en.end(), full_miner_en.begin(), full_miner_en.end());
+
     fwd_share.setNonce(share.getNonce());
     fwd_share.setNtime(share.getNtime());
     fwd_share.setVersion(share.getVersion());
-    fwd_share.setMinerExtranonce(capnp::Data::Reader(full_miner_en.data(), full_miner_en.size()));
+    fwd_share.setMinerExtranonce(capnp::Data::Reader(fwd_miner_en.data(), fwd_miner_en.size()));
     fwd_share.setMinerGraffiti(share.getMinerGraffiti());
     if (share.hasMinerVouts()) {
         fwd_share.setMinerVouts(share.getMinerVouts());
