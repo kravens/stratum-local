@@ -572,6 +572,27 @@ void test_vardiff_rapid_flood_damping_and_hashrate_stability() {
     std::cout << "  [✓] Verified flood retarget cooldown and in-flight share crediting" << std::endl;
 }
 
+void test_mining_telemetry_ticker() {
+    std::cout << "[TEST] Running test_mining_telemetry_ticker..." << std::endl;
+    auto t0 = std::chrono::steady_clock::now();
+
+    // 1. Test format_mining_ticker
+    std::string ticker_line = stratum_local::format_mining_ticker(1, 1, 1e12, 1.0, 0.0, 973406);
+    assert(ticker_line.find("[MINING] 1 miner (1 observer) online") != std::string::npos);
+    assert(ticker_line.find("1.00 TH/s") != std::string::npos);
+    assert(ticker_line.find("1.0 shares/s") != std::string::npos);
+    assert(ticker_line.find("tip=973406") != std::string::npos);
+
+    // 2. Test MiningTickerTracker with windowed difficulty
+    stratum_local::MiningTickerTracker tracker(std::chrono::seconds(60));
+    // Immediately after init, maybeTick returns false (interval not elapsed)
+    assert(!tracker.maybeTick(1, 1, 1e12, 10, 0, 973406, 1000.0, t0 + std::chrono::seconds(10)));
+    // After 60s, it ticks and succeeds
+    assert(tracker.maybeTick(1, 1, 1e12, 70, 0, 973406, 7000.0, t0 + std::chrono::seconds(70)));
+
+    std::cout << "  [✓] Verified format_mining_ticker and MiningTickerTracker telemetry" << std::endl;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Running Stratum Local Vardiff Unit Tests" << std::endl;
@@ -593,6 +614,7 @@ int main() {
     test_vardiff_drought_decay_lifeline();
     test_proxy_aggregator_vardiff();
     test_vardiff_rapid_flood_damping_and_hashrate_stability();
+    test_mining_telemetry_ticker();
 
     std::cout << "========================================" << std::endl;
     std::cout << " 🎉 ALL VARDIFF UNIT TESTS PASSED!" << std::endl;

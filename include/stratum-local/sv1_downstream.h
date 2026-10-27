@@ -127,6 +127,14 @@ private:
     uint64_t m_next_session_id{1};
     std::unordered_map<uint64_t, std::shared_ptr<Sv1Session>> m_sessions;
 
+    // Telemetry & Ticker
+    std::atomic<uint64_t> m_total_shares_accepted{0};
+    std::atomic<uint64_t> m_total_shares_rejected{0};
+    std::atomic<uint32_t> m_tip_height{0};
+    double m_total_difficulty_accepted{0.0};
+    MiningTickerTracker m_ticker;
+    kj::Promise<void> startPeriodicMiningTicker();
+
     // Pending shares correlation: share_id -> PendingShare
     std::mutex m_shares_mutex;
     uint8_t m_next_share_id{1};

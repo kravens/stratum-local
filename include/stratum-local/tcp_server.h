@@ -88,10 +88,30 @@ public:
     uint64_t getMaxHashrate() const { return m_max_hashrate; }
 
     // Async timer for socket inactivity / handshake timeouts
-    void setTimer(kj::Timer* timer) { m_timer = timer; }
+    void setTimer(kj::Timer* timer);
     kj::Timer* getTimer() const { return m_timer; }
     void setInactivityTimeout(uint32_t seconds) { m_inactivity_timeout_seconds = seconds; }
     uint32_t getInactivityTimeout() const { return m_inactivity_timeout_seconds; }
+
+    // Periodic mining telemetry ticker
+    void enablePeriodicMiningTicker(std::chrono::seconds interval = std::chrono::seconds(60), std::string prefix = "MINING");
+    void disablePeriodicMiningTicker();
+    bool maybeTickMining(uint32_t tip_height = 0);
+
+    void setTipHeight(uint32_t height) { m_tip_height.store(height, std::memory_order_relaxed); }
+    uint32_t getTipHeight() const { return m_tip_height.load(std::memory_order_relaxed); }
+    void recordAcceptedShare(double diff = 1.0) {
+        m_total_shares_accepted.fetch_add(1, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_total_difficulty_accepted += diff;
+    }
+    void recordRejectedShare() { m_total_shares_rejected.fetch_add(1, std::memory_order_relaxed); }
+    uint64_t totalSharesAccepted() const { return m_total_shares_accepted.load(std::memory_order_relaxed); }
+    uint64_t totalSharesRejected() const { return m_total_shares_rejected.load(std::memory_order_relaxed); }
+    double totalDifficultyAccepted() const {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_total_difficulty_accepted;
+    }
 
     // Thread-safe broadcast queuing and processing on the event loop thread
     void queueBroadcast(std::vector<uint8_t> serialized_job);
@@ -132,6 +152,10 @@ public:
         size_t active_miners{0};
         size_t active_observers{0};
         double estimated_hashrate_h_s{0.0};
+        uint64_t total_shares_accepted{0};
+        uint64_t total_shares_rejected{0};
+        double total_difficulty_accepted{0.0};
+        uint32_t tip_height{0};
     };
     MiningStats getMiningStats() const;
     std::string generatePrometheusMetrics() const;
@@ -170,6 +194,14 @@ private:
     uint64_t m_max_hashrate{0};
     kj::Timer* m_timer{nullptr};
     uint32_t m_inactivity_timeout_seconds{180};
+
+    std::atomic<uint64_t> m_total_shares_accepted{0};
+    std::atomic<uint64_t> m_total_shares_rejected{0};
+    double m_total_difficulty_accepted{0.0};
+    std::atomic<uint32_t> m_tip_height{0};
+    std::atomic<bool> m_ticker_enabled{false};
+    MiningTickerTracker m_ticker;
+    void startPeriodicTickerLoop();
 
     // Message dispatch
     kj::Promise<void> dispatchMessage(

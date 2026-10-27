@@ -26,6 +26,7 @@ kj::Promise<void> Sv1UpstreamBridge::start() {
     auto listen_ep = m_config.effective_listen_endpoint();
     m_tcp_server = std::make_unique<StratumTcpServer>(listen_ep.port);
     m_tcp_server->setTimer(&m_context.provider->getTimer());
+    m_tcp_server->enablePeriodicMiningTicker();
 
     m_tcp_server->setAsyncShareCallback(
         [this](const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<ClientSession> session) {
@@ -162,6 +163,7 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                 if (msg.result_bool) {
                     sr.status = stratum::capnp::ShareStatus::ACCEPTED;
                     sr.reason = "";
+                    m_tcp_server->recordAcceptedShare();
                 } else {
                     if (msg.has_error && (msg.error_code == 21 || msg.error_msg.find("stale") != std::string::npos)) {
                         sr.status = stratum::capnp::ShareStatus::STALE;
@@ -169,6 +171,7 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                         sr.status = stratum::capnp::ShareStatus::REJECTED;
                     }
                     sr.reason = msg.has_error ? msg.error_msg : "pool-rejected";
+                    m_tcp_server->recordRejectedShare();
                 }
                 ps.fulfiller->fulfill(std::move(sr));
             }

@@ -47,6 +47,7 @@ StratumPool::StratumPool(kj::AsyncIoContext& context, PoolConfig config)
 
     m_downstream_server = std::make_unique<StratumTcpServer>(m_config.listen_endpoint.port);
     m_downstream_server->setTimer(&m_context.provider->getTimer());
+    m_downstream_server->enablePeriodicMiningTicker();
     m_downstream_server->setVardiffEngine(std::make_shared<VardiffEngine>(vcfg));
     m_downstream_server->setInactivityTimeout(m_config.inactivity_timeout_seconds);
 
@@ -386,11 +387,13 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
     // Record share in PPLNS ledger directly from the miner's PoW-committed SubmitShare.minerVouts
     bool recorded = m_ledger.recordShareFromVouts(miner_vouts, miner_vout_count, diff);
     if (!recorded) {
+        m_downstream_server->recordRejectedShare();
         StratumTcpServer::ShareResult res;
         res.status = stratum::capnp::ShareStatus::REJECTED;
         res.reason = "missing-or-invalid-miner-vouts";
         return kj::Promise<StratumTcpServer::ShareResult>(res);
     }
+    m_downstream_server->recordAcceptedShare(diff);
 
     // Check if the share also satisfies the upstream target (or block nbits target) and forward upstream
     bool block_found = false;
@@ -490,6 +493,7 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
                 res.status = stratum::capnp::ShareStatus::ACCEPTED;
                 res.reason = "";
                 res.block_found = block_found;
+                res.validated_diff = diff;
 
                 return writeFrame(*m_upstream_stream, up_msg).then([res]() {
                     return res;
@@ -502,6 +506,7 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
     res.status = stratum::capnp::ShareStatus::ACCEPTED;
     res.reason = "";
     res.block_found = block_found;
+    res.validated_diff = diff;
 
     return kj::Promise<StratumTcpServer::ShareResult>(res);
 }

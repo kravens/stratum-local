@@ -49,8 +49,10 @@ Sv1DownstreamGateway::Sv1DownstreamGateway(
       m_current_diff(m_config.initial_difficulty) {}
 
 kj::Promise<void> Sv1DownstreamGateway::start() {
-    // 1. Connect upstream to stratum-locald
-    // 2. Concurrently listen downstream for SV1 ASICs
+    // 1. Start periodic telemetry ticker
+    // 2. Connect upstream to stratum-locald
+    // 3. Concurrently listen downstream for SV1 ASICs
+    startPeriodicMiningTicker().detach([](kj::Exception&&) {});
     return connectUpstream().then([this]() {
         return listenDownstream();
     });
@@ -248,6 +250,7 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
 
         SL_LOG_INFO("[GATEWAY] New MiningJob: height=" << jd.height << " id=" << jd.job_id
                     << " clean=" << (notify.clean_jobs ? "true" : "false"));
+        m_tip_height.store(jd.height, std::memory_order_relaxed);
         broadcastNotify(notify);
 
     } else if (msg.isSetTarget()) {
@@ -289,6 +292,13 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
             }
             if (sess) {
                 bool accepted = (sr.getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
+                if (accepted) {
+                    m_total_shares_accepted.fetch_add(1, std::memory_order_relaxed);
+                    std::lock_guard<std::mutex> lock(m_sessions_mutex);
+                    m_total_difficulty_accepted += sess->difficulty;
+                } else {
+                    m_total_shares_rejected.fetch_add(1, std::memory_order_relaxed);
+                }
                 int err_code = 0;
                 if (!accepted) {
                     if (sr.getStatus() == stratum::capnp::ShareStatus::STALE) {
@@ -535,6 +545,40 @@ void Sv1DownstreamGateway::broadcastDifficulty(double diff) {
             sendToClient(*session, msg).detach([](kj::Exception&&) {});
         }
     }
+}
+
+kj::Promise<void> Sv1DownstreamGateway::startPeriodicMiningTicker() {
+    return m_context.provider->getTimer().afterDelay(60 * kj::SECONDS).then([this]() -> kj::Promise<void> {
+        if (!m_running.load()) return kj::READY_NOW;
+
+        size_t active_miners = 0;
+        size_t active_observers = 0;
+        double total_hashrate = 0.0;
+        double total_diff = 0.0;
+        {
+            std::lock_guard<std::mutex> lock(m_sessions_mutex);
+            for (const auto& [sid, session] : m_sessions) {
+                if (session->authorized) {
+                    active_miners++;
+                    total_hashrate += (session->difficulty * 4294967296.0) / 10.0;
+                } else {
+                    active_observers++;
+                }
+            }
+            total_diff = m_total_difficulty_accepted;
+        }
+
+        m_ticker.maybeTick(
+            active_miners,
+            active_observers,
+            total_hashrate,
+            m_total_shares_accepted.load(std::memory_order_relaxed),
+            m_total_shares_rejected.load(std::memory_order_relaxed),
+            m_tip_height.load(std::memory_order_relaxed),
+            total_diff);
+
+        return startPeriodicMiningTicker();
+    });
 }
 
 } // namespace stratum_local

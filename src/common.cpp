@@ -806,5 +806,29 @@ bool parse_hashrate(std::string_view str, uint64_t& out_h_s, std::string& err_ms
     }
 }
 
+std::string format_mining_ticker(
+    size_t active_miners,
+    size_t active_observers,
+    double total_hashrate_h_s,
+    double shares_per_sec,
+    double reject_pct,
+    uint32_t tip_height,
+    std::string_view prefix) {
+
+    std::ostringstream oss;
+    oss << "[" << prefix << "] " << active_miners << (active_miners == 1 ? " miner" : " miners");
+    if (active_observers > 0) {
+        oss << " (" << active_observers << (active_observers == 1 ? " observer" : " observers") << ")";
+    }
+    oss << " online | "
+        << format_hashrate(total_hashrate_h_s) << " | "
+        << std::fixed << std::setprecision(1) << shares_per_sec << " shares/s ("
+        << std::setprecision(2) << reject_pct << "% rejects)";
+    if (tip_height > 0) {
+        oss << " | tip=" << tip_height;
+    }
+    return oss.str();
+}
+
 } // namespace stratum_local
 

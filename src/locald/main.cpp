@@ -306,7 +306,7 @@ int main(int argc, char* argv[]) {
         std::optional<std::array<uint8_t, 32>> new_target_opt;
         if (shared_vardiff) {
             double old_diff = session->vardiff_state.current_difficulty;
-            new_target_opt = shared_vardiff->recordShare(session->vardiff_state, val.net_target);
+            new_target_opt = shared_vardiff->recordShare(session->vardiff_state, val.net_target, std::chrono::steady_clock::now(), val.target_diff);
             if (new_target_opt.has_value()) {
                 session->target = *new_target_opt;
                 SL_LOG_INFO("[VARDIFF] conn=" << session->session_id
@@ -362,7 +362,7 @@ int main(int argc, char* argv[]) {
                         << " share_diff=" << stratum_local::format_difficulty(val.share_diff)
                         << stats_str
                         << " [MEETS NETWORK TARGET: QUEUED FOR RELAY]");
-            return {stratum::capnp::ShareStatus::ACCEPTED, "", true, new_target_opt, val.share_diff};
+            return {stratum::capnp::ShareStatus::ACCEPTED, "", true, new_target_opt, val.target_diff};
         }
 
         SL_LOG_DEBUG("[SHARE ACCEPTED] #" << static_cast<unsigned int>(share.getShareId())
@@ -373,7 +373,7 @@ int main(int argc, char* argv[]) {
                      << " share_diff=" << stratum_local::format_difficulty(val.share_diff)
                      << stats_str);
 
-        return {stratum::capnp::ShareStatus::ACCEPTED, "", false, new_target_opt, val.share_diff};
+        return {stratum::capnp::ShareStatus::ACCEPTED, "", false, new_target_opt, val.target_diff};
     };
 
     uint32_t num_workers = config.workers;
@@ -893,50 +893,33 @@ int main(int argc, char* argv[]) {
         templateClient.disconnect();
     });
 
-    auto last_mining_ticker = std::chrono::steady_clock::now();
-    uint64_t last_shares_accepted_count = 0;
-    uint64_t last_shares_rejected_count = 0;
+    stratum_local::MiningTickerTracker mining_ticker(std::chrono::seconds(60));
 
     while (g_running.load()) {
-        auto now_tick = std::chrono::steady_clock::now();
-        if (now_tick - last_mining_ticker >= std::chrono::seconds(60)) {
-            double elapsed_s = std::chrono::duration<double>(now_tick - last_mining_ticker).count();
-            last_mining_ticker = now_tick;
-
-            size_t total_miners = 0;
-            size_t total_observers = 0;
-            double total_hashrate = 0.0;
-            for (const auto& worker : workers) {
-                auto w_stats = worker->server->getMiningStats();
-                total_miners += w_stats.active_miners;
-                total_observers += w_stats.active_observers;
-                total_hashrate += w_stats.estimated_hashrate_h_s;
-            }
-
-            if (total_miners > 0 || total_observers > 0) {
-                uint64_t cur_acc = shared_validator->totalSharesAccepted();
-                uint64_t cur_rej = shared_validator->totalSharesRejected();
-                uint64_t acc_delta = (cur_acc >= last_shares_accepted_count) ? (cur_acc - last_shares_accepted_count) : 0;
-                uint64_t rej_delta = (cur_rej >= last_shares_rejected_count) ? (cur_rej - last_shares_rejected_count) : 0;
-                last_shares_accepted_count = cur_acc;
-                last_shares_rejected_count = cur_rej;
-
-                double shares_per_sec = static_cast<double>(acc_delta) / (elapsed_s > 0 ? elapsed_s : 1.0);
-                uint64_t total_delta = acc_delta + rej_delta;
-                double rej_pct = (total_delta > 0) ? (static_cast<double>(rej_delta) * 100.0 / static_cast<double>(total_delta)) : 0.0;
-
-                std::ostringstream oss;
-                oss << "[MINING] " << total_miners << (total_miners == 1 ? " miner" : " miners");
-                if (total_observers > 0) {
-                    oss << " (" << total_observers << (total_observers == 1 ? " observer" : " observers") << ")";
-                }
-                oss << " online | "
-                    << stratum_local::format_hashrate(total_hashrate) << " | "
-                    << std::fixed << std::setprecision(1) << shares_per_sec << " shares/s ("
-                    << std::setprecision(2) << rej_pct << "% rejects) | tip=" << g_last_tip_height.load(std::memory_order_relaxed);
-                SL_LOG_INFO(oss.str());
-            }
+        size_t total_miners = 0;
+        size_t total_observers = 0;
+        double total_hashrate = 0.0;
+        double total_diff = 0.0;
+        for (const auto& worker : workers) {
+            auto w_stats = worker->server->getMiningStats();
+            total_miners += w_stats.active_miners;
+            total_observers += w_stats.active_observers;
+            total_hashrate += w_stats.estimated_hashrate_h_s;
+            total_diff += w_stats.total_difficulty_accepted;
         }
+
+        uint64_t cur_acc = shared_validator->totalSharesAccepted();
+        uint64_t cur_rej = shared_validator->totalSharesRejected();
+        uint32_t tip = g_last_tip_height.load(std::memory_order_relaxed);
+
+        mining_ticker.maybeTick(
+            total_miners,
+            total_observers,
+            total_hashrate,
+            cur_acc,
+            cur_rej,
+            tip,
+            total_diff);
 
         // Drive the event loop via epoll_wait: wakes up immediately in microseconds
         // when any socket I/O arrives, or after at most 10ms if completely idle.

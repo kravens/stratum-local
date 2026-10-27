@@ -48,6 +48,7 @@ FailoverArbiter::FailoverArbiter(kj::AsyncIoContext& context, FailoverConfig con
 
     m_downstream_server = std::make_unique<StratumTcpServer>(m_config.listen_endpoint.port);
     m_downstream_server->setTimer(&m_context.provider->getTimer());
+    m_downstream_server->enablePeriodicMiningTicker();
     m_downstream_server->setVardiffEngine(std::make_shared<VardiffEngine>(m_config.vardiff));
     m_downstream_server->setInactivityTimeout(m_config.inactivity_timeout_seconds);
     m_downstream_server->setAsyncShareCallback([this](
@@ -262,6 +263,11 @@ void FailoverArbiter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessageR
             res.status = sr.getStatus();
             res.block_found = sr.getBlockFound();
             res.reason = sr.getReason().cStr();
+            if (res.status == stratum::capnp::ShareStatus::ACCEPTED) {
+                m_downstream_server->recordAcceptedShare();
+            } else {
+                m_downstream_server->recordRejectedShare();
+            }
             req.fulfiller->fulfill(std::move(res));
         }
     }
@@ -655,7 +661,7 @@ kj::Promise<StratumTcpServer::ShareResult> FailoverArbiter::handleDownstreamShar
     fwd_share.setNonce(share.getNonce());
     fwd_share.setNtime(share.getNtime());
     fwd_share.setVersion(share.getVersion());
-    fwd_share.setMinerExtranonce(capnp::Data::Reader(full_miner_en.data(), full_miner_en.size()));
+    fwd_share.setMinerExtranonce(capnp::Data::Reader(fwd_miner_en.data(), fwd_miner_en.size()));
     fwd_share.setMinerGraffiti(share.getMinerGraffiti());
     if (share.hasMinerVouts()) {
         fwd_share.setMinerVouts(share.getMinerVouts());

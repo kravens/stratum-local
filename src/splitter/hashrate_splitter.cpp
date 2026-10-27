@@ -48,6 +48,7 @@ HashrateSplitter::HashrateSplitter(kj::AsyncIoContext& context, SplitterConfig c
 
     m_downstream_server = std::make_unique<StratumTcpServer>(m_config.listen_endpoint.port);
     m_downstream_server->setTimer(&m_context.provider->getTimer());
+    m_downstream_server->enablePeriodicMiningTicker();
     m_downstream_server->setVardiffEngine(std::make_shared<VardiffEngine>(m_config.vardiff));
     m_downstream_server->setInactivityTimeout(m_config.inactivity_timeout_seconds);
 
@@ -320,6 +321,11 @@ void HashrateSplitter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessage
             res.status = sr.getStatus();
             res.block_found = sr.getBlockFound();
             res.reason = sr.getReason().cStr();
+            if (res.status == stratum::capnp::ShareStatus::ACCEPTED) {
+                m_downstream_server->recordAcceptedShare();
+            } else {
+                m_downstream_server->recordRejectedShare();
+            }
             req.fulfiller->fulfill(std::move(res));
         }
     }

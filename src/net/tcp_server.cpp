@@ -70,6 +70,48 @@ std::shared_ptr<StratumValidator> StratumServer::getValidator() const {
     return m_validator;
 }
 
+void StratumServer::setTimer(kj::Timer* timer) {
+    m_timer = timer;
+    if (m_ticker_enabled.load()) {
+        startPeriodicTickerLoop();
+    }
+}
+
+void StratumServer::enablePeriodicMiningTicker(std::chrono::seconds interval, std::string prefix) {
+    m_ticker.setInterval(interval);
+    m_ticker.setPrefix(std::move(prefix));
+    m_ticker_enabled.store(true);
+    startPeriodicTickerLoop();
+}
+
+void StratumServer::disablePeriodicMiningTicker() {
+    m_ticker_enabled.store(false);
+}
+
+void StratumServer::startPeriodicTickerLoop() {
+    if (!m_timer || !m_ticker_enabled.load()) {
+        return;
+    }
+    m_timer->afterDelay(60 * kj::SECONDS).then([this]() {
+        if (!m_ticker_enabled.load()) return;
+        maybeTickMining();
+        startPeriodicTickerLoop();
+    }).detach([](kj::Exception&&) {});
+}
+
+bool StratumServer::maybeTickMining(uint32_t tip_height) {
+    auto stats = getMiningStats();
+    uint32_t tip = tip_height > 0 ? tip_height : stats.tip_height;
+    return m_ticker.maybeTick(
+        stats.active_miners,
+        stats.active_observers,
+        stats.estimated_hashrate_h_s,
+        stats.total_shares_accepted,
+        stats.total_shares_rejected,
+        tip,
+        stats.total_difficulty_accepted);
+}
+
 kj::Promise<void> StratumServer::writeFrame(kj::AsyncOutputStream& stream, const void* data, size_t size) {
     uint32_t len_be = htonl(static_cast<uint32_t>(size));
     auto buffer = kj::heapArray<uint8_t>(4 + size);
@@ -502,9 +544,11 @@ kj::Promise<void> StratumServer::handleSubmitShare(
 
         // Only evaluate if the callback did not already update vardiff_state directly
         if (result.status == stratum::capnp::ShareStatus::ACCEPTED) {
+            double share_diff = result.validated_diff > 0.0 ? result.validated_diff : session->vardiff_state.current_difficulty;
+            recordAcceptedShare(share_diff);
             if (session->vardiff_state.total_shares_accepted == prev_accepted && !result.new_target.has_value()) {
                 double old_diff = session->vardiff_state.current_difficulty;
-                result.new_target = vardiff->recordShare(session->vardiff_state, net_target);
+                result.new_target = vardiff->recordShare(session->vardiff_state, net_target, std::chrono::steady_clock::now(), share_diff);
                 if (result.new_target.has_value()) {
                     session->target = *result.new_target;
                     SL_LOG_INFO("[VARDIFF] conn=" << session->session_id
@@ -514,6 +558,7 @@ kj::Promise<void> StratumServer::handleSubmitShare(
                 }
             }
         } else {
+            recordRejectedShare();
             if (session->vardiff_state.total_shares_rejected == prev_rejected) {
                 vardiff->recordRejectedShare(session->vardiff_state);
             }
@@ -588,10 +633,16 @@ kj::Promise<void> StratumServer::handleSubmitShare(
                 validated_net_target = val.net_target;
                 if (m_validated_share_callback) {
                     result = m_validated_share_callback(share, session, val);
+                    if (result.validated_diff == 0.0) {
+                        result.validated_diff = val.target_diff;
+                    }
                 } else if (m_share_callback) {
                     result = m_share_callback(share, session);
+                    if (result.validated_diff == 0.0) {
+                        result.validated_diff = val.target_diff;
+                    }
                 } else {
-                    result = {val.status, val.reason, val.meets_network, std::nullopt, val.share_diff};
+                    result = {val.status, val.reason, val.meets_network, std::nullopt, val.target_diff};
                 }
 
                 if (result.status != stratum::capnp::ShareStatus::ACCEPTED) {
@@ -647,6 +698,21 @@ void StratumServer::setCurrentJob(std::vector<uint8_t> job_bytes) {
         SL_LOG_ERROR("Refusing to set MiningJob: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
         return;
     }
+    try {
+        if (job_bytes.size() >= sizeof(capnp::word) && job_bytes.size() % sizeof(capnp::word) == 0) {
+            auto words = kj::ArrayPtr<const capnp::word>(
+                reinterpret_cast<const capnp::word*>(job_bytes.data()),
+                job_bytes.size() / sizeof(capnp::word));
+            ::capnp::FlatArrayMessageReader reader(words);
+            auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+            if (msg.isMiningJob()) {
+                uint32_t height = msg.getMiningJob().getHeight();
+                if (height > 0) {
+                    m_tip_height.store(height, std::memory_order_relaxed);
+                }
+            }
+        }
+    } catch (...) {}
     std::lock_guard<std::mutex> lock(m_mutex);
     m_current_job = std::move(job_bytes);
 }
@@ -661,6 +727,21 @@ void StratumServer::queueBroadcast(std::vector<uint8_t> job_bytes) {
         SL_LOG_ERROR("Refusing to broadcast MiningJob: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
         return;
     }
+    try {
+        if (job_bytes.size() >= sizeof(capnp::word) && job_bytes.size() % sizeof(capnp::word) == 0) {
+            auto words = kj::ArrayPtr<const capnp::word>(
+                reinterpret_cast<const capnp::word*>(job_bytes.data()),
+                job_bytes.size() / sizeof(capnp::word));
+            ::capnp::FlatArrayMessageReader reader(words);
+            auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+            if (msg.isMiningJob()) {
+                uint32_t height = msg.getMiningJob().getHeight();
+                if (height > 0) {
+                    m_tip_height.store(height, std::memory_order_relaxed);
+                }
+            }
+        }
+    } catch (...) {}
     std::lock_guard<std::mutex> lock(m_mutex);
     m_current_job = job_bytes;
     m_pending_broadcasts.push_back(std::move(job_bytes));
@@ -713,6 +794,7 @@ size_t StratumServer::activeClientCount() const {
 StratumServer::MiningStats StratumServer::getMiningStats() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     MiningStats stats;
+    auto now = std::chrono::steady_clock::now();
     for (const auto& [sid, session] : m_sessions) {
         (void)sid;
         if (!session->registered) {
@@ -721,7 +803,7 @@ StratumServer::MiningStats StratumServer::getMiningStats() const {
         if (session->nominal_hash_rate > 0 || session->vardiff_state.total_shares_accepted > 0) {
             stats.active_miners++;
             if (m_vardiff) {
-                stats.estimated_hashrate_h_s += m_vardiff->getEstimatedHashrate(session->vardiff_state);
+                stats.estimated_hashrate_h_s += m_vardiff->getEstimatedHashrate(session->vardiff_state, now);
             } else {
                 stats.estimated_hashrate_h_s += static_cast<double>(session->nominal_hash_rate);
             }
@@ -730,6 +812,10 @@ StratumServer::MiningStats StratumServer::getMiningStats() const {
         }
     }
     stats.active_workers = stats.active_miners + stats.active_observers;
+    stats.total_shares_accepted = m_total_shares_accepted.load(std::memory_order_relaxed);
+    stats.total_shares_rejected = m_total_shares_rejected.load(std::memory_order_relaxed);
+    stats.total_difficulty_accepted = m_total_difficulty_accepted;
+    stats.tip_height = m_tip_height.load(std::memory_order_relaxed);
     return stats;
 }
 
@@ -829,6 +915,7 @@ void StratumServer::broadcastToFilter(
 }
 
 void StratumServer::disconnectAllSessions() {
+    m_ticker_enabled.store(false);
     std::lock_guard<std::mutex> lock(m_mutex);
     for (auto& [id, sess] : m_sessions) {
         if (sess && sess->stream) {

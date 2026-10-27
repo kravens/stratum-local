@@ -10,6 +10,9 @@
 #include <optional>
 #include <list>
 #include <unordered_map>
+#include <chrono>
+#include <iomanip>
+#include <sstream>
 
 #include "stratum-local/logging.h"
 
@@ -412,6 +415,95 @@ inline bool parse_magic(const std::string& str, uint32_t& magic_out) {
 
     return false;
 }
+
+/**
+ * Formats a standardized mining telemetry log line:
+ * "[MINING] 1 miner (1 observer) online | 1.00 TH/s | 1.0 shares/s (0.00% rejects) | tip=973406"
+ */
+std::string format_mining_ticker(
+    size_t active_miners,
+    size_t active_observers,
+    double total_hashrate_h_s,
+    double shares_per_sec,
+    double reject_pct,
+    uint32_t tip_height = 0,
+    std::string_view prefix = "MINING");
+
+/**
+ * State tracker for periodic mining telemetry logging.
+ * Any component receiving mining shares (stratum-locald, stratum-pool, stratum-failover,
+ * stratum-splitter, stratum-sv1-gateway, stratum-sv1-bridge) uses this to emit
+ * uniform mining status updates.
+ */
+class MiningTickerTracker {
+public:
+    explicit MiningTickerTracker(
+        std::chrono::seconds interval = std::chrono::seconds(60),
+        std::string prefix = "MINING")
+        : m_interval(interval),
+          m_prefix(std::move(prefix)),
+          m_last_ticker(std::chrono::steady_clock::now()) {}
+
+    void setInterval(std::chrono::seconds interval) { m_interval = interval; }
+    void setPrefix(std::string prefix) { m_prefix = std::move(prefix); }
+
+    bool maybeTick(
+        size_t active_miners,
+        size_t active_observers,
+        double total_hashrate_h_s,
+        uint64_t total_shares_accepted,
+        uint64_t total_shares_rejected,
+        uint32_t tip_height = 0,
+        double total_difficulty_accepted = 0.0,
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) {
+
+        if (now - m_last_ticker < m_interval) {
+            return false;
+        }
+
+        double elapsed_s = std::chrono::duration<double>(now - m_last_ticker).count();
+        m_last_ticker = now;
+
+        uint64_t acc_delta = (total_shares_accepted >= m_last_shares_accepted)
+            ? (total_shares_accepted - m_last_shares_accepted) : 0;
+        uint64_t rej_delta = (total_shares_rejected >= m_last_shares_rejected)
+            ? (total_shares_rejected - m_last_shares_rejected) : 0;
+        m_last_shares_accepted = total_shares_accepted;
+        m_last_shares_rejected = total_shares_rejected;
+
+        double diff_delta = (total_difficulty_accepted >= m_last_difficulty_accepted)
+            ? (total_difficulty_accepted - m_last_difficulty_accepted) : 0.0;
+        m_last_difficulty_accepted = total_difficulty_accepted;
+
+        if (active_miners > 0 || active_observers > 0 || acc_delta > 0 || rej_delta > 0) {
+            double shares_per_sec = static_cast<double>(acc_delta) / (elapsed_s > 0.0 ? elapsed_s : 1.0);
+            uint64_t total_delta = acc_delta + rej_delta;
+            double rej_pct = (total_delta > 0)
+                ? (static_cast<double>(rej_delta) * 100.0 / static_cast<double>(total_delta))
+                : 0.0;
+
+            double effective_hashrate = total_hashrate_h_s;
+            if (diff_delta > 0.0 && elapsed_s > 0.0) {
+                effective_hashrate = (diff_delta * 4294967296.0) / elapsed_s;
+            }
+
+            std::string line = format_mining_ticker(
+                active_miners, active_observers, effective_hashrate,
+                shares_per_sec, rej_pct, tip_height, m_prefix);
+            SL_LOG_INFO(line);
+            return true;
+        }
+        return false;
+    }
+
+private:
+    std::chrono::seconds m_interval{60};
+    std::string m_prefix{"MINING"};
+    std::chrono::steady_clock::time_point m_last_ticker;
+    uint64_t m_last_shares_accepted{0};
+    uint64_t m_last_shares_rejected{0};
+    double m_last_difficulty_accepted{0.0};
+};
 
 } // namespace stratum_local
 
