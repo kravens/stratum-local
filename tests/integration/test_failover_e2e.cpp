@@ -45,7 +45,7 @@ kj::Promise<kj::Array<capnp::word>> readFrame(kj::AsyncInputStream& stream) {
     auto len_ptr = len_buf.begin();
     return readExact(stream, len_ptr, 4).then([&stream, len_buf = kj::mv(len_buf)]() mutable -> kj::Promise<kj::Array<capnp::word>> {
         uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(len_buf.begin()));
-        if (length == 0 || length > 16 * 1024 * 1024 || length % sizeof(capnp::word) != 0) {
+        if (length == 0 || length > 16 * 1024 || length % sizeof(capnp::word) != 0) {
             return KJ_EXCEPTION(FAILED, "Invalid frame length");
         }
         size_t word_count = length / sizeof(capnp::word);
@@ -80,6 +80,16 @@ std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats, uint8_
     return std::vector<uint8_t>(bytes.begin(), bytes.end());
 }
 
+std::shared_ptr<stratum_local::VardiffEngine> make_easy_vardiff() {
+    // The arbiter registers with nominalHashRate 0, so it receives the mock pool's
+    // initial target. A trivial target lets synthesized test shares pass the
+    // arbiter's upstream-target filter.
+    stratum_local::VardiffConfig cfg;
+    cfg.initial_difficulty = 1e-30;
+    cfg.min_difficulty = 1e-30;
+    return std::make_shared<stratum_local::VardiffEngine>(cfg);
+}
+
 } // anonymous namespace
 
 void test_failover_hot_standby_e2e() {
@@ -95,6 +105,11 @@ void test_failover_hot_standby_e2e() {
     // 1. Start Primary Upstream Server
     stratum_local::StratumTcpServer primary_server(primary_port);
     primary_server.setCurrentJob(make_job_bytes(101, 312500000ULL));
+    // The arbiter registers with nominalHashRate 0, so it receives the mock pool's
+    // initial target. Give both mock pools a trivial target so synthesized test
+    // shares pass the arbiter's upstream-target filter.
+    auto mock_vardiff = make_easy_vardiff();
+    primary_server.setVardiffEngine(mock_vardiff);
     bool primary_share_received = false;
     std::vector<uint8_t> primary_received_en;
     primary_server.setAsyncShareCallback([&primary_share_received, &primary_received_en](
@@ -128,6 +143,7 @@ void test_failover_hot_standby_e2e() {
     // 2. Start Backup Upstream Server
     stratum_local::StratumTcpServer backup_server(backup_port);
     backup_server.setCurrentJob(make_job_bytes(202, 312500000ULL));
+    backup_server.setVardiffEngine(mock_vardiff);
     bool backup_share_received = false;
     backup_server.setAsyncShareCallback([&backup_share_received](
         const stratum::capnp::SubmitShare::Reader& share,
@@ -220,11 +236,13 @@ void test_failover_hot_standby_e2e() {
         assert(msg.isShareResponse());
         assert(msg.getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
         assert(primary_share_received);
-        assert(primary_received_en.size() == 4);
-        assert(primary_received_en[0] == 0x00); // Failover allocated downstream prefix
-        assert(primary_received_en[1] == 0x11);
-        assert(primary_received_en[2] == 0x22);
-        assert(primary_received_en[3] == 0x33);
+        // Upstream session prefix + failover downstream session prefix + miner counter.
+        assert(primary_received_en.size() == 5);
+        assert(primary_received_en[0] == 0x00); // Upstream sessionExtranonce
+        assert(primary_received_en[1] == 0x00); // Failover allocated downstream prefix
+        assert(primary_received_en[2] == 0x11);
+        assert(primary_received_en[3] == 0x22);
+        assert(primary_received_en[4] == 0x33);
         std::cout << "  [PASS] Primary upstream verified share with associative extranonce chaining!" << std::endl;
     }
 
@@ -327,12 +345,14 @@ void test_failover_highest_reward_policy() {
     // Upstream 1: lower fees (3.14 BTC total)
     stratum_local::StratumTcpServer u1_server(u1_port);
     u1_server.setCurrentJob(make_job_bytes(10, 314000000ULL, 0xaa));
+    u1_server.setVardiffEngine(make_easy_vardiff());
     auto u1_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", u1_port).wait(waitScope);
     auto u1_receiver = u1_addr->listen();
 
     // Upstream 2: higher fees (3.25 BTC total)
     stratum_local::StratumTcpServer u2_server(u2_port);
     u2_server.setCurrentJob(make_job_bytes(20, 325000000ULL, 0xaa));
+    u2_server.setVardiffEngine(make_easy_vardiff());
     bool u2_share_received = false;
     u2_server.setAsyncShareCallback([&u2_share_received](
         const stratum::capnp::SubmitShare::Reader& share,
@@ -414,7 +434,9 @@ void test_failover_highest_reward_policy() {
 
         auto words = readFrame(*client).wait(waitScope);
         capnp::FlatArrayMessageReader reader(words);
-        assert(reader.getRoot<stratum::capnp::StratumMessage>().isShareResponse());
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(msg.isShareResponse());
+        assert(msg.getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
         assert(u2_share_received);
         std::cout << "  [PASS] Share correctly forwarded to highest-yield upstream!" << std::endl;
     }

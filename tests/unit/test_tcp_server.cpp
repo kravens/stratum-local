@@ -238,7 +238,7 @@ void test_stratum_server_6_layer_validation() {
     stratum_local::MiningJobData job;
     job.job_id = 500;
     job.version = 0x20000000;
-    job.version_rolling_mask = 0x1fffe000;
+    job.version_rolling_mask = 0x1fffffe0;
     job.prev_hash.fill(0xAA);
     job.nbits = 0x207fffff;
     job.ntime = 1700000000;
@@ -289,7 +289,7 @@ void test_stratum_server_6_layer_validation() {
         assert(res.reason == "invalid-extranonce-prefix");
     }
 
-    // Layer 2b: Invalid BIP 320 version mask
+    // Layer 2b: Invalid BIP 323 version mask
     {
         auto msg = make_share(500, valid_miner_en, job.version ^ 0x00000004U, job.ntime, 1);
         auto res = validator->validateShare(
@@ -353,6 +353,21 @@ void test_stratum_server_6_layer_validation() {
             msg_ok->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
             session_en1, easy_target, nullptr, nullptr);
         assert(res_ok.status == stratum::capnp::ShareStatus::ACCEPTED);
+    }
+
+    // Layer 2f: scriptSigLen = 1 is never a valid job declaration
+    {
+        auto bad_job = job;
+        bad_job.job_id = 502;
+        bad_job.script_sig_len = 1;
+        validator->upsertJob(bad_job);
+
+        auto msg = make_share(502, valid_miner_en, job.version, job.ntime, 5);
+        auto res = validator->validateShare(
+            msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
+            session_en1, easy_target, nullptr, nullptr);
+        assert(res.status == stratum::capnp::ShareStatus::REJECTED);
+        assert(res.reason == "invalid-scriptsig-length");
     }
 
     std::cout << "  [PASS] 6-layer protocol share validation & duplicate detection verified." << std::endl;
@@ -573,6 +588,7 @@ void test_zero_hashrate_registration_skips_set_target() {
         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
         assert(msg.isRegisterResponse());
         assert(msg.getRegisterResponse().getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
+        assert(msg.getRegisterResponse().getSessionExtranonce().size() >= 1);
     }
 
     // Next message MUST be MiningJob directly (SetTarget is skipped for nominalHashRate = 0)

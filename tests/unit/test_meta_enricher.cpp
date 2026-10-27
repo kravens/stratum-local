@@ -72,7 +72,7 @@ void test_enrich_mining_job() {
     auto root = builder.initRoot<stratum::capnp::StratumMessage>();
     auto job = root.initMiningJob();
     job.setJobId(101);
-    job.setVersionRollingMask(0x1fffe000);
+    job.setVersionRollingMask(0x1fffffe0);
     job.setCoinbaseSequence(0xFFFFFFFF);
     job.setCoinbaseLockTime(0);
     job.setVersion(0x20000000);
@@ -102,7 +102,7 @@ void test_enrich_mining_job() {
     assert(enriched.find("\"_meta\":{") != std::string::npos);
     assert(enriched.find("\"blockHash\":\"0000000000000000000172014ba58d66455762add0512355ad651207918494ab\"") != std::string::npos);
     assert(enriched.find("\"versionHex\":\"0x20000000\"") != std::string::npos);
-    assert(enriched.find("\"versionRollingMaskHex\":\"0x1fffe000\"") != std::string::npos);
+    assert(enriched.find("\"versionRollingMaskHex\":\"0x1fffffe0\"") != std::string::npos);
     assert(enriched.find("\"ntimeIso\":\"2023-11-14T22:13:20Z\"") != std::string::npos);
     assert(enriched.find("\"minNtimeIso\":\"2023-11-14T22:13:20Z\"") != std::string::npos);
     assert(enriched.find("\"totalRewardBtc\":\"3.62500000\"") != std::string::npos);

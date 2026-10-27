@@ -15,7 +15,7 @@ void test_mining_job_wire_size_and_mtu() {
     auto job = root.initMiningJob();
 
     job.setJobId(1042);
-    job.setVersionRollingMask(0x1fffe000); // BIP 320 standard
+    job.setVersionRollingMask(0x1fffffe0); // BIP 323 standard
     job.setTemplateGraffiti(::capnp::Data::Reader(nullptr, 0));
     job.setVersion(0x20000000);
     job.setCoinbaseVersion(2);

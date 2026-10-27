@@ -5,13 +5,13 @@ Test 02: Adversarial Security & Policy Guards (Stratum Local)
 Tests protocol defenses, consensus pre-validation, and policy boundaries:
   1. Concurrent Miners & Non-Overlapping Extranonce Prefix Allocation.
   2. ScriptSig Length Ceiling Guard (> 100 bytes -> REJECTED / scriptsig-too-long).
-  3. BIP 320 Version Mask Violation Guard (Disallowed bits -> REJECTED / invalid-version-mask).
+  3. BIP 323 Version Mask Violation Guard (Disallowed bits -> REJECTED / invalid-version-mask).
   4. nTime Rollback & Future Drift Guards (REJECTED / time-too-old, time-too-new).
   5. Script {0} Prohibition Guard (Empty scriptPubKey -> REJECTED / script0-prohibited).
   6. Reward Overclaim Guard (payoutOutputs > unallocatedRewardSats -> REJECTED / reward-overclaim).
   7. Baseline PoW Difficulty Guard (hash > target -> REJECTED / low-difficulty).
   8. Stale Job Invalidation (Expired/unknown jobId -> STALE / stale-job).
-  9. BIP 320 Overt AsicBoost Valid Solution Relay (On-chain block verification).
+  9. BIP 323 version rolling Valid Solution Relay (On-chain block verification).
  10. Autonomous Miner Custom Payout Output Verification (Subsidy mined on-chain).
 """
 
@@ -96,9 +96,9 @@ def run_test():
         assert ack_ss["reason"] in ("scriptsig-too-long", "graffiti-budget-exceeded")
         log_pass("Verified policy guard: Oversized graffiti/scriptSig rejected with REJECTED (graffiti-budget-exceeded / scriptsig-too-long)!")
 
-        # Step 4: Adversarial Test 2 - BIP 320 Version Mask Violation
-        log_step(5, "Adversarial Test 2: BIP 320 Version Mask Violation Guard")
-        illegal_version = job1["version"] ^ 0x20000000  # altering bits outside 0x1fffe000 mask
+        # Step 4: Adversarial Test 2 - BIP 323 Version Mask Violation
+        log_step(5, "Adversarial Test 2: BIP 323 Version Mask Violation Guard")
+        illegal_version = job1["version"] ^ 0x20000000  # altering bits outside 0x1fffffe0 mask
         ack_ver = miner_a.submit_share(
             share_id=2,
             job_id=job1["jobId"],
@@ -264,8 +264,8 @@ def run_test():
         assert ack_stale["reason"] in ("stale-job", "stale-prevhash")
         log_pass("Verified policy guard: Submission against expired/unknown job rejected with STALE!")
 
-        # Step 10: Positive Test - Legitimate BIP 320 Version Roll & Mining Block On-Chain
-        log_step(11, "Positive Test 1: BIP 320 Overt AsicBoost Version Roll Accepted On-Chain")
+        # Step 10: Positive Test - Legitimate BIP 323 Version Roll & Mining Block On-Chain
+        log_step(11, "Positive Test 1: BIP 323 version rolling Version Roll Accepted On-Chain")
         legal_roll_version = job1["version"] ^ (job1["versionRollingMask"] & 0x00002000)
         assert legal_roll_version != job1["version"], "Must alter version within permitted mask"
 

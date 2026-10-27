@@ -77,7 +77,7 @@ kj::Promise<kj::Array<capnp::word>> readFrame(kj::AsyncInputStream& stream) {
     auto len_ptr = len_buf.begin();
     return readExact(stream, len_ptr, 4).then([&stream, len_buf = kj::mv(len_buf)]() mutable -> kj::Promise<kj::Array<capnp::word>> {
         uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(len_buf.begin()));
-        if (length == 0 || length > 16 * 1024 * 1024 || length % sizeof(capnp::word) != 0) {
+        if (length == 0 || length > 16 * 1024 || length % sizeof(capnp::word) != 0) {
             return KJ_EXCEPTION(FAILED, "Invalid frame length");
         }
         size_t word_count = length / sizeof(capnp::word);
