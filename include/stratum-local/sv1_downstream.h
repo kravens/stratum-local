@@ -38,6 +38,7 @@ struct Sv1DownstreamConfig {
     uint32_t inactivity_timeout_seconds{180};
     uint64_t nominal_hashrate{0};
     uint32_t magic{0}; // 0 = unconstrained; if non-zero, expected upstream magic
+    std::string server_identity;
     std::string user_agent{"stratum-sv1-gateway/0.1.0"};
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};

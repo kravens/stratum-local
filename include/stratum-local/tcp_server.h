@@ -75,6 +75,12 @@ public:
     void setNetworkMagic(uint32_t magic) { m_network_magic = magic; }
     uint32_t getNetworkMagic() const { return m_network_magic; }
 
+    // Server identity and agent banner for RegisterResponse
+    void setServerIdentity(std::string identity) { m_server_identity = std::move(identity); }
+    const std::string& getServerIdentity() const { return m_server_identity; }
+    void setServerAgent(std::string agent) { m_server_agent = std::move(agent); }
+    const std::string& getServerAgent() const { return m_server_agent; }
+
     // Vardiff engine management
     void setVardiffEngine(std::shared_ptr<VardiffEngine> engine);
     std::shared_ptr<VardiffEngine> getVardiffEngine() const;
@@ -191,6 +197,8 @@ private:
     std::shared_ptr<StratumValidator> m_validator{std::make_shared<StratumValidator>()};
     std::array<uint8_t, 32> m_network_target{target_from_difficulty(1.0)};
     uint32_t m_network_magic{0xD9B4BEF9};
+    std::string m_server_identity;
+    std::string m_server_agent{"stratum-locald/0.1.0"};
     uint64_t m_max_hashrate{0};
     kj::Timer* m_timer{nullptr};
     uint32_t m_inactivity_timeout_seconds{180};

@@ -402,7 +402,10 @@ kj::Promise<void> StratumServer::handleRegister(
         auto root = msg.initRoot<stratum::capnp::StratumMessage>();
         auto resp = root.initRegisterResponse();
         resp.setStatus(stratum::capnp::RegisterStatus::REJECTED);
-        resp.setServerAgent("stratum-locald/0.1.0");
+        if (!m_server_identity.empty()) {
+            resp.setServerIdentity(m_server_identity);
+        }
+        resp.setServerAgent(m_server_agent);
         resp.setNetworkMagic(m_network_magic);
         resp.setRejectReason("nominal-hashrate-exceeds-pool-cap");
         return writeFrame(stream, msg);
@@ -415,7 +418,10 @@ kj::Promise<void> StratumServer::handleRegister(
         auto root = msg.initRoot<stratum::capnp::StratumMessage>();
         auto resp = root.initRegisterResponse();
         resp.setStatus(stratum::capnp::RegisterStatus::REJECTED);
-        resp.setServerAgent("stratum-locald/0.1.0");
+        if (!m_server_identity.empty()) {
+            resp.setServerIdentity(m_server_identity);
+        }
+        resp.setServerAgent(m_server_agent);
         resp.setNetworkMagic(m_network_magic);
         resp.setRejectReason("extranonce-exhausted");
         return writeFrame(stream, msg);
@@ -461,7 +467,10 @@ kj::Promise<void> StratumServer::handleRegister(
     auto resp = root.initRegisterResponse();
 
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
-    resp.setServerAgent("stratum-locald/0.1.0");
+    if (!m_server_identity.empty()) {
+        resp.setServerIdentity(m_server_identity);
+    }
+    resp.setServerAgent(m_server_agent);
     resp.setNetworkMagic(m_network_magic);
     resp.setSessionExtranonce(capnp::Data::Reader(session->extranonce1.data(), session->extranonce1.size()));
     resp.setRejectReason("");

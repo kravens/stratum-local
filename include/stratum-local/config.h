@@ -49,6 +49,8 @@ struct ServerConfig {
     bool allow_unallocated = false;
     bool allow_non_standard_payouts = false;
     std::string graffiti;
+    std::string server_identity;
+    std::string server_agent{"stratum-locald/0.1.0"};
     std::vector<PayoutRule> payouts;
     std::string config_file_path;
     LogLevel log_level = LogLevel::INFO;
@@ -97,6 +99,8 @@ struct FailoverConfig {
     std::vector<Endpoint> upstreams;
     Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3332")};
     FailoverPolicy policy{FailoverPolicy::HOT_STANDBY};
+    std::string server_identity;
+    std::string server_agent{"stratum-failover/0.1.0"};
     std::string user_agent{"stratum-failover/0.1.0"};
     VardiffConfig vardiff;
     uint32_t inactivity_timeout_seconds{180};
@@ -116,6 +120,8 @@ struct SplitterRouteConfig {
 struct SplitterConfig {
     std::vector<SplitterRouteConfig> routes;
     Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3332")};
+    std::string server_identity;
+    std::string server_agent{"stratum-splitter/0.1.0"};
     std::string user_agent{"stratum-splitter/0.1.0"};
     bool allow_fallback{true};
     VardiffConfig vardiff;
@@ -134,6 +140,8 @@ struct PoolConfig {
     VardiffConfig vardiff;
     uint32_t inactivity_timeout_seconds{180};
     uint64_t nominal_hashrate{1000000000000ULL}; // 1 TH/s default nominal pool hashrate
+    std::string server_identity;
+    std::string server_agent{"stratum-pool/0.1.0"};
     std::string user_agent{"stratum-pool/0.1.0"};
     double vardiff_min_diff{1.0};
     uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet

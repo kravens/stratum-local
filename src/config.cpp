@@ -352,7 +352,9 @@ bool handle_common_param(
     std::string& user_agent,
     uint32_t& magic,
     LogLevel& log_level,
-    const ConfigEntry& entry) {
+    const ConfigEntry& entry,
+    std::string* server_identity = nullptr,
+    std::string* server_agent = nullptr) {
 
     const auto& key = entry.key;
     const auto& val = entry.val;
@@ -360,6 +362,16 @@ bool handle_common_param(
     if (key == "magic") {
         parse_magic(val, magic);
         return true;
+    } else if (key == "serveridentity" || key == "identity") {
+        if (server_identity) {
+            *server_identity = val;
+            return true;
+        }
+    } else if (key == "serveragent") {
+        if (server_agent) {
+            *server_agent = val;
+            return true;
+        }
     } else if (key == "targetinterval") {
         try { vardiff.target_share_interval_s = std::stod(val); } catch (...) {}
         return true;
@@ -520,6 +532,10 @@ bool handle_server_param(
         parse_bool_val(val, config.allow_unallocated);
     } else if (key == "allownonstandardpayouts" || key == "allownonstandard" || key == "allowcustompayouts") {
         parse_bool_val(val, config.allow_non_standard_payouts);
+    } else if (key == "serveridentity" || key == "identity") {
+        config.server_identity = val;
+    } else if (key == "serveragent") {
+        config.server_agent = val;
     } else if (key == "targetinterval") {
         config.target_share_interval_s = std::stod(val);
     } else if (key == "retargetinterval") {
@@ -594,7 +610,7 @@ bool handle_failover_param(
 
     if (!section_matches(entry.section, {"failover"}, is_dedicated)) return true;
 
-    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry)) {
+    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.server_identity, &config.server_agent)) {
         return true;
     }
 
@@ -635,7 +651,7 @@ bool handle_splitter_param(
     (void)err_msg;
     if (!section_matches(entry.section, {"splitter"}, is_dedicated)) return true;
 
-    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry)) {
+    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.server_identity, &config.server_agent)) {
         return true;
     }
 
@@ -667,7 +683,7 @@ bool handle_pool_param(
     (void)err_msg;
     if (!section_matches(entry.section, {"pool"}, is_dedicated)) return true;
 
-    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry)) {
+    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.server_identity, &config.server_agent)) {
         config.vardiff_min_diff = config.vardiff.min_difficulty;
         return true;
     }
@@ -700,7 +716,7 @@ bool handle_sv1_gateway_param(
     (void)err_msg;
     if (!section_matches(entry.section, {"sv1gateway", "sv1-gateway", "gateway"}, is_dedicated)) return true;
 
-    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry)) {
+    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.server_identity, nullptr)) {
         config.initial_difficulty = config.vardiff.initial_difficulty;
         return true;
     }
@@ -858,6 +874,8 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                   << "  --payout <address[:spec]>    Server payout rule (repeatable, e.g. bc1q...:100bps, bc1q...:50000sat)\n"
                   << "  --allow-unallocated          Allow shares leaving unallocated block rewards (default: false)\n"
                   << "  --allow-non-standard-payouts Allow non-standard miner payout scripts (default: false, standard scripts only)\n"
+                  << "  --server-identity <name>     Server/pool logical identity for registration and logging\n"
+                  << "  --server-agent <string>      Server software banner string (default: stratum-locald/0.1.0)\n"
                   << "  --val-cache-size <count>     Maximum number of validated payout scripts to cache (default: 1000)\n"
                   << "  --graffiti <text>            Server graffiti text appended to scriptSig prefix\n"
                   << "  --workers <count>            Number of reactor worker threads (default: 1, 0 for auto)\n"
@@ -948,6 +966,8 @@ bool load_failover_config(int argc, char* argv[], FailoverConfig& config, std::s
                   << "  --upstream <endpoint>        Upstream Stratum Local endpoint (repeatable, priority order)\n"
                   << "  --policy <policy>            Failover policy: hot, cold, race-to-tip, highest-reward (default: hot)\n"
                   << "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
+                  << "  --server-identity <name>     Server/proxy logical identity for registration and logging\n"
+                  << "  --server-agent <string>      Server software banner string (default: stratum-failover/0.1.0)\n"
                   << "  --user-agent <string>        Upstream client user agent\n"
                   << "  --timeout <sec>              Client inactivity timeout in seconds (default: 180s)\n"
                   << "  --allow-non-standard-payouts Allow non-standard miner payout scripts (default: false, standard scripts only)\n"
@@ -1014,6 +1034,8 @@ bool load_splitter_config(int argc, char* argv[], SplitterConfig& config, std::s
                   << "  --fallback                   Fall back to connected routes if upstream drops (default: true)\n"
                   << "  --no-fallback                Disable fallback routing\n"
                   << "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
+                  << "  --server-identity <name>     Server/splitter logical identity for registration and logging\n"
+                  << "  --server-agent <string>      Server software banner string (default: stratum-splitter/0.1.0)\n"
                   << "  --user-agent <string>        Upstream client user agent\n"
                   << "  --timeout <sec>              Client inactivity timeout in seconds (default: 180s)\n"
                   << "  --allow-non-standard-payouts Allow non-standard miner payout scripts (default: false, standard scripts only)\n"
@@ -1082,6 +1104,9 @@ bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& e
                   << "  --fallback-address <addr>    Fallback address for 100% coinbase when window empty\n"
                   << "  --window-diff <d>            PPLNS cumulative difficulty capacity (default: 10000.0)\n"
                   << "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
+                  << "  --server-identity <name>     Server/pool logical identity for registration and logging\n"
+                  << "  --server-agent <string>      Server software banner string (default: stratum-pool/0.1.0)\n"
+                  << "  --user-agent <string>        Upstream client user agent (default: stratum-pool/0.1.0)\n"
                   << "  --loglevel <level>           Log level: trace, debug, info, warn, error (default: info)\n"
                   << "  -v, --verbose                Verbose logging (alias for --loglevel debug)\n"
                   << "  -q, --quiet                  Quiet logging (alias for --loglevel warn)\n"

@@ -84,6 +84,12 @@ public:
     }
     uint32_t getNetworkMagic() const { return m_network_magic; }
 
+    // Server identity and agent banner for RegisterResponse
+    void setServerIdentity(std::string identity) { m_server_identity = std::move(identity); }
+    const std::string& getServerIdentity() const { return m_server_identity; }
+    void setServerAgent(std::string agent) { m_server_agent = std::move(agent); }
+    const std::string& getServerAgent() const { return m_server_agent; }
+
     void setAllowedOrigins(std::vector<std::string> origins) {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_allowed_origins = std::move(origins);
@@ -164,6 +170,8 @@ private:
     JsonTranscoder m_json_transcoder;
     MetaEnricher m_meta_enricher;
     uint32_t m_network_magic{0xD9B4BEF9};
+    std::string m_server_identity;
+    std::string m_server_agent{"stratum-locald/0.1.0"};
 
     // Handle an individual established WebSocket connection
     kj::Promise<void> handleConnection(kj::Own<kj::WebSocket> ws, uint32_t session_id);

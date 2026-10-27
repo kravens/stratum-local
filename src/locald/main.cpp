@@ -138,6 +138,10 @@ int main(int argc, char* argv[]) {
         snprintf(magic_hex, sizeof(magic_hex), "0x%08X", config.magic);
         std::cout << "  Network Magic             : " << magic_hex << std::endl;
         std::cout << "  Log Level                 : " << stratum_local::log_level_to_string(config.log_level) << std::endl;
+        if (!config.server_identity.empty()) {
+            std::cout << "  Server Identity           : " << config.server_identity << std::endl;
+        }
+        std::cout << "  Server Agent              : " << config.server_agent << std::endl;
         if (!config.config_file_path.empty()) {
             std::cout << "  Config File               : " << config.config_file_path << std::endl;
         }
@@ -394,6 +398,8 @@ int main(int argc, char* argv[]) {
         worker->id = i;
         worker->server = std::make_shared<stratum_local::StratumServer>(config.tcp_port);
         worker->server->setNetworkMagic(config.magic);
+        worker->server->setServerIdentity(config.server_identity);
+        worker->server->setServerAgent(config.server_agent);
         worker->server->setVardiffEngine(shared_vardiff);
         worker->server->setValidator(shared_validator);
         worker->server->setMaxHashrate(config.max_hashrate);

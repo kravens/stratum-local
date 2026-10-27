@@ -70,6 +70,8 @@ Options specified under `[common]` apply as defaults across all companion servic
 | `dampening` | *(INI only)* | Float | `0.15` | Vardiff adjustment dampening factor (limits sharp difficulty oscillations). |
 | `timeout` | `--timeout <sec>` | Uint32 | `180` | Downstream client/miner inactivity timeout in seconds. |
 | `hashrate` | `--hashrate <rate>` | String/Uint64 | `0` (auto) | Nominal hashrate in H/s (e.g. `5TH`, `500GH`, `1000000000000`). |
+| `server_identity` | `--server-identity <str>` | String | *(empty)* | Logical server, pool, or proxy name (e.g. `ocean-primary`, `farm-node-01`). |
+| `server_agent` | `--server-agent <str>` | String | *(service banner)* | Custom server software banner string (e.g. `stratum-locald/0.1.0`). |
 | `user_agent` | `--user-agent <str>` | String | *(service banner)* | Custom upstream client User-Agent string. |
 | `loglevel` | `--loglevel <level>` | String | `info` | Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`, `off`). |
 | `verbose` | `-v, --verbose` | Boolean | `false` | Verbose logging (alias for `--loglevel debug`). |
@@ -232,6 +234,8 @@ Section header: `[pool]`.
 | **All Services** | `[common]` | `initial_diff` | `--initial-diff` | `1.0` | Initial difficulty |
 | **All Services** | `[common]` | `timeout` | `--timeout` | `180` | Client timeout (sec) |
 | **All Services** | `[common]` | `hashrate` | `--hashrate` | `0` | Nominal hashrate (H/s) |
+| **All Services** | `[common]` | `server_identity` | `--server-identity` | *(none)* | Logical server/proxy name |
+| **All Services** | `[common]` | `server_agent` | `--server-agent` | *(banner)* | Server software banner |
 | **All Services** | `[common]` | `user_agent` | `--user-agent` | *(banner)* | Client User-Agent |
 | **All Services** | `[common]` | `loglevel` | `--loglevel` | `info` | Log verbosity |
 | **`stratum-locald`** | `[server]` | `bind` | `--bind` | `0.0.0.0` | TCP bind address |

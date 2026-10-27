@@ -1333,6 +1333,96 @@ void test_template_interval_config() {
     std::cout << "  [✓] template_interval_s and derived 3x expiry window verified" << std::endl;
 }
 
+void test_server_identity_and_agent_config() {
+    std::cout << "[TEST] Running test_server_identity_and_agent_config..." << std::endl;
+
+    std::string err;
+
+    // 1. ServerConfig INI parsing and CLI overrides
+    {
+        std::string test_conf = "test_server_identity.conf";
+        {
+            std::ofstream f(test_conf);
+            f << "[server]\n"
+              << "server_identity = farm-node-01\n"
+              << "server_agent = stratum-locald/0.1.0\n";
+        }
+        stratum_local::ServerConfig cfg;
+        const char* argv[] = {"stratum-locald", "-c", test_conf.c_str()};
+        assert(stratum_local::load_server_config(3, const_cast<char**>(argv), cfg, err));
+        assert(cfg.server_identity == "farm-node-01");
+        assert(cfg.server_agent == "stratum-locald/0.1.0");
+
+        // CLI overrides
+        const char* argv_cli[] = {
+            "stratum-locald", "-c", test_conf.c_str(),
+            "--server-identity=ocean-primary",
+            "--server-agent=custom-locald/1.2.3"
+        };
+        stratum_local::ServerConfig cfg2;
+        assert(stratum_local::load_server_config(5, const_cast<char**>(argv_cli), cfg2, err));
+        assert(cfg2.server_identity == "ocean-primary");
+        assert(cfg2.server_agent == "custom-locald/1.2.3");
+
+        std::filesystem::remove(test_conf);
+    }
+
+    // 2. Common section inheritance and per-service overrides
+    {
+        std::string common_conf = "test_common_identity.conf";
+        {
+            std::ofstream f(common_conf);
+            f << "[common]\n"
+              << "server_identity = cluster-alpha\n"
+              << "server_agent = stratum-cluster/2.0\n"
+              << "[failover]\n"
+              << "upstream = tcp://127.0.0.1:3332\n"
+              << "[splitter]\n"
+              << "route = tag:solo=tcp://127.0.0.1:3332\n"
+              << "[pool]\n"
+              << "upstream = tcp://127.0.0.1:3332\n"
+              << "[sv1-gateway]\n"
+              << "upstream = tcp://127.0.0.1:3332\n";
+        }
+
+        // Failover
+        stratum_local::FailoverConfig fo_cfg;
+        const char* fo_argv[] = {"stratum-failover", "-c", common_conf.c_str()};
+        assert(stratum_local::load_failover_config(3, const_cast<char**>(fo_argv), fo_cfg, err));
+        assert(fo_cfg.server_identity == "cluster-alpha");
+        assert(fo_cfg.server_agent == "stratum-cluster/2.0");
+
+        const char* fo_cli[] = {"stratum-failover", "-c", common_conf.c_str(), "--server-identity", "failover-override"};
+        assert(stratum_local::load_failover_config(5, const_cast<char**>(fo_cli), fo_cfg, err));
+        assert(fo_cfg.server_identity == "failover-override");
+        assert(fo_cfg.server_agent == "stratum-cluster/2.0");
+
+        // Splitter
+        stratum_local::SplitterConfig sp_cfg;
+        const char* sp_argv[] = {"stratum-splitter", "-c", common_conf.c_str()};
+        assert(stratum_local::load_splitter_config(3, const_cast<char**>(sp_argv), sp_cfg, err));
+        assert(sp_cfg.server_identity == "cluster-alpha");
+        assert(sp_cfg.server_agent == "stratum-cluster/2.0");
+
+        // Pool
+        stratum_local::PoolConfig pl_cfg;
+        const char* pl_argv[] = {"stratum-pool", "-c", common_conf.c_str()};
+        assert(stratum_local::load_pool_config(3, const_cast<char**>(pl_argv), pl_cfg, err));
+        assert(pl_cfg.server_identity == "cluster-alpha");
+        assert(pl_cfg.server_agent == "stratum-cluster/2.0");
+
+        // Sv1-Gateway (downstream config)
+        stratum_local::Sv1GatewayConfig gw_cfg;
+        const char* gw_argv[] = {"stratum-sv1-gateway", "-c", common_conf.c_str()};
+        assert(stratum_local::load_sv1_gateway_config(3, const_cast<char**>(gw_argv), gw_cfg, err));
+        assert(gw_cfg.server_identity == "cluster-alpha");
+
+        std::filesystem::remove(common_conf);
+    }
+
+    std::cout << "  [✓] server_identity and server_agent parsing across all services verified" << std::endl;
+}
+
 int main() {
     // Isolate unit tests from host user's ~/.stratum-local configuration files
     ::setenv("HOME", "/tmp/stratum_local_test_nonexistent_home", 1);
@@ -1358,6 +1448,7 @@ int main() {
     test_boolean_parsing();
     test_unix_socket_config();
     test_template_interval_config();
+    test_server_identity_and_agent_config();
 
     std::cout << "========================================" << std::endl;
     std::cout << " All Config Unit Tests PASSED!          " << std::endl;
