@@ -77,7 +77,7 @@ To provide human-readable representations (byte-reversed block hashes, difficult
 | `MiningJob` | `blockHash` | String (Hex) | RPC display order (byte-reversed, big-endian) of `prevHash` with leading zeros first. |
 | `MiningJob` | `networkDifficulty` | String | Human-readable network difficulty derived from `nbits` (e.g., `"92.67 T"`). |
 | `MiningJob` | `versionHex` | String (Hex) | Hexadecimal representation of base `version` (e.g., `"0x20000000"`). |
-| `MiningJob` | `versionRollingMaskHex` | String (Hex) | Hexadecimal representation of BIP 320 rollable mask (e.g., `"0x1fffe000"`). |
+| `MiningJob` | `versionRollingMaskHex` | String (Hex) | Hexadecimal representation of BIP 323 rollable mask (e.g., `"0x1fffffe0"`). |
 | `MiningJob` | `ntimeIso` / `minNtimeIso` | String (ISO 8601) | UTC timestamp string of block template `ntime` (e.g., `"2026-10-04T12:00:00Z"`). |
 | `MiningJob` | `subsidyBtc` | String (Decimal) | Decimal string of block subsidy formatted in BTC (`totalReward - fees`, e.g., `"3.12500000"`). |
 | `MiningJob` | `feesBtc` | String (Decimal) | Decimal string of total candidate transaction fees formatted in BTC (e.g., `"0.50000000"`). |
@@ -114,7 +114,7 @@ Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, i
 {
   "miningJob": {
     "jobId": 101,
-    "versionRollingMask": 536862720,
+    "versionRollingMask": 536870880,
     "coinbaseVersion": 2,
     "coinbaseSequence": 4294967295,
     "coinbaseLockTime": 0,
@@ -139,7 +139,7 @@ Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, i
       "blockHash": "0000000000000000000172014ba58d66455762add0512355ad651207918494ab",
       "networkDifficulty": "73.20 T",
       "versionHex": "0x20000000",
-      "versionRollingMaskHex": "0x1fffe000",
+      "versionRollingMaskHex": "0x1fffffe0",
       "ntimeIso": "2023-11-14T22:13:20Z",
       "minNtimeIso": "2023-11-14T22:13:20Z",
       "subsidyBtc": "3.12500000",
