@@ -36,7 +36,7 @@ struct RegisterResponse {
     status             @0 :RegisterStatus;
     serverAgent        @1 :Text;     # Server software/version banner (BIP 14 format recommended, e.g. "stratum-locald/0.1.0")
     networkMagic       @2 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
-    extraNonce1        @3 :Data;     # Unique extranonce prefix assigned per session (e.g. 1 to 4 bytes in consensus order)
+    sessionExtranonce  @3 :Data;     # Unique extranonce prefix assigned per session (e.g. 1 to 4 bytes in consensus order)
     rejectReason       @4 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
 }
 
@@ -54,17 +54,21 @@ struct MiningJob {
     # --- 1. Job Control & Dispatch ---
     jobId                 @0 :UInt32;      # Monotonic job sequence ID
     versionRollingMask    @1 :UInt32;      # Allowed rollable version bits (BIP 320 Overt AsicBoost + voting)
-    extraNonce2Len        @2 :UInt8;       # Rolling byte length available for SubmitShare.extraNonce2
 
-    # --- 2. Candidate Coinbase Assembly Envelope (Leaf 0) ---
-    coinbaseVersion       @3 :UInt32;      # Coinbase transaction nVersion in consensus wire order (LE; e.g. 2)
-    scriptSigHead         @4 :Data;        # Mandatory BIP 34 block height push + pool/route extranonce prefixes
-    coinbaseSequence      @5 :UInt32;      # Coinbase input nSequence in consensus wire order (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
-    templateVoutCount     @6 :UInt16;      # Number of serialized TxOuts in templateVouts
-    templateVouts         @7 :Data;        # Mandatory consensus outputs serialized verbatim as contiguous TxOuts
+    # --- 2. Candidate Coinbase Template ---
+    coinbaseVersion       @2 :UInt32;      # Coinbase transaction nVersion (LE; e.g. 2)
+    coinbaseSequence      @3 :UInt32;      # Coinbase input nSequence (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
+    coinbaseLockTime      @4 :UInt32;      # Coinbase transaction nLockTime (LE; e.g. 0)
+
+    # scriptSig Template
+    scriptSigHead         @5 :Data;        # Mandatory BIP 34 block height push (+ upstream/session prefix)
+    templateGraffiti      @6 :Data;        # Upstream/pool graffiti tag (e.g. "/Ocean/")
+    scriptSigTail         @7 :Data;        # Optional trailing scriptSig bytes (coinb2 in closed mode)
+
+    # Outputs Template
+    templateVoutCount     @8 :UInt16;      # Number of serialized TxOuts in templateVouts
+    templateVouts         @9 :Data;        # Mandatory consensus outputs serialized verbatim as contiguous TxOuts
                                            # (Contains SegWit commitment: OP_RETURN 0xaa21a9ed..., pool fees, server payouts)
-    coinbaseLockTime      @8 :UInt32;      # Coinbase transaction nLockTime in consensus wire order (LE; e.g. 0, or height - 1 for BIP 54)
-    scriptSigTail         @9 :Data;        # Optional trailing scriptSig bytes
 
     # --- 3. Merkle Root Construction ---
     merklePath            @10 :Data;       # Contiguous concatenation of 32-byte intermediate transaction hashes in internal SHA256d order
@@ -85,8 +89,9 @@ struct MiningJob {
                                            # If > 0: miner specifies minerVouts up to this budget
     txCount               @18 :UInt16;     # Total transactions included in candidate block
     coinbaseWeightBudget  @19 :UInt32;     # Remaining BIP 141 Weight Units (WU) available for miner additions
-                                           # (Invariant: (4 + len(graffiti) + len(minerVouts)) * 4 <= coinbaseWeightBudget)
-    graffitiBudget        @20 :UInt8;      # Byte headroom available for SubmitShare.graffiti (0 = disabled)
+                                           # (Invariant: (len(minerExtranonce) + len(minerGraffiti) + len(minerVouts)) * 4 <= coinbaseWeightBudget)
+    graffitiBudget        @20 :UInt8;      # Byte headroom available for SubmitShare.minerGraffiti (0 = disabled)
+    scriptSigLen          @21 :UInt8;      # Max/exact scriptSig length (0 = dynamic open mode 2..100; >0 = exact closed mode)
 }
 
 # ==============================================================================
@@ -103,8 +108,8 @@ struct SubmitShare {
     version           @4 :UInt32;      # Full 32-bit candidate header version (LE) conforming to versionRollingMask
 
     # --- Miner's Coinbase Solution ---
-    extraNonce2       @5 :Data;        # Miner's rolling extranonce bytes (length == job.extraNonce2Len)
-    graffiti          @6 :Data;        # Miner's optional vanity text (empty if graffitiBudget == 0)
+    minerExtranonce   @5 :Data;        # Session prefix + ASIC rolled counter (width chosen by miner firmware)
+    minerGraffiti     @6 :Data;        # Miner's optional vanity text (length <= graffitiBudget)
     minerVoutCount    @7 :UInt16;      # Number of serialized TxOuts in minerVouts (0 if minerVouts is empty)
     minerVouts        @8 :Data;        # Serialized Bitcoin TxOuts paying the miner
                                        # (Sum of values must be <= unallocatedSats; empty if unallocatedSats == 0)
