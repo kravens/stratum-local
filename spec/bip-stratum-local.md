@@ -101,10 +101,11 @@ struct RegisterRequest {
 
 struct RegisterResponse {
     status             @0 :RegisterStatus;
-    serverAgent        @1 :Text;     # Server software/version banner (BIP 14 format recommended, e.g. "stratum-locald/0.1.0")
-    networkMagic       @2 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
-    sessionExtranonce  @3 :Data;     # Unique extranonce prefix assigned per session (e.g. 1 to 4 bytes in consensus order)
-    rejectReason       @4 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
+    serverIdentity     @1 :Text;     # Logical server, pool, or proxy identifier (e.g. "ocean-primary", "farm-node-01")
+    serverAgent        @2 :Text;     # Server software/version banner (BIP 14 format recommended, e.g. "stratum-locald/0.1.0")
+    networkMagic       @3 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
+    sessionExtranonce  @4 :Data;     # Unique extranonce prefix assigned per session (e.g. 1 to 4 bytes in consensus order)
+    rejectReason       @5 :Text;     # Diagnostic explanation if status != accepted (empty on accept)
 }
 
 enum RegisterStatus {
@@ -222,6 +223,7 @@ All lengths below are byte lengths, not character counts; text fields MUST be va
 | :--- | :--- | :--- |
 | `RegisterRequest.userIdentity` (`Text`) | 64 bytes | Truncate and retain the session. |
 | `RegisterRequest.userAgent` (`Text`) | 128 bytes | Truncate; do not reject solely for length. |
+| `RegisterResponse.serverIdentity` (`Text`) | 64 bytes | Truncate when displaying or storing. |
 | `RegisterResponse.serverAgent` (`Text`) | 128 bytes | Truncate when displaying or storing. |
 | `RegisterResponse.rejectReason`, `ShareResponse.reason` (`Text`) | 128 bytes | Truncate when displaying or storing. |
 | `RegisterResponse.sessionExtranonce` (`Data`) | 1..8 bytes | Reject the `RegisterResponse` outside this range. |
@@ -310,6 +312,7 @@ Miner (Client)                Mining Daemon (Server)           Bitcoin Core (Nod
      - `accepted`: Handshake accepted; session active and partition assigned.
      - `unauthorized`: Authentication failed; the miner SHOULD NOT retry with the same credentials.
      - `rejected`: Generic or policy rejection; the miner inspects `rejectReason` and MUST disconnect or back off before reconnecting.
+   * `serverIdentity`: Logical server, pool, or proxy identifier (e.g. `"ocean-primary"`, `"farm-node-01"`, or `"pool01"`).
    * `serverAgent`: Server software/version banner (e.g. `"stratum-locald/0.1.0"`).
    * `rejectReason`: Diagnostic explanation if `status != accepted` (empty on `accepted`).
    * `sessionExtranonce`: When `status == accepted`, establishes the worker's extranonce prefix ([Section 4.2](#4-2-variable-length-extranonce-partitioning--high-bit-prefix-slicing)). The server MUST assign a non-empty prefix to every accepted session, including sessions that register with `nominalHashRate == 0` (proxies and aggregators). When `status != accepted`, clients MUST NOT read or assume validity of `sessionExtranonce`.
@@ -328,8 +331,8 @@ Stratum Local does not carry credentials in `RegisterRequest`. `userIdentity` is
 
 If the server cannot authenticate or authorize the session, it MUST respond with `RegisterStatus.unauthorized`, set a stable `rejectReason` (`"unauthorized"` or `"invalid-identity"`), and close the connection after the response. It MUST NOT assign a `sessionExtranonce` or send a `MiningJob` on an unauthorized session. Clients that receive `unauthorized` MUST NOT retry with the same credentials; they MUST surface the failure to the operator and back off.
 
-##### Agent Formatting (BIP 14)
-In line with Bitcoin P2P's `subver` convention ([BIP 14](https://github.com/bitcoin/bips/blob/master/bip-0014.mediawiki)), implementations SHOULD format `userAgent` and `serverAgent` strings using standard slash-delimited naming (`Name/Version (Comments)`), e.g., `"ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)"` or `"stratum-locald/0.1.0"`. Receivers MUST NOT reject connections solely due to unstructured or non-conforming agent strings.
+##### Agent and Identity Formatting (BIP 14)
+`userIdentity` and `serverIdentity` are logical, human-readable labels identifying the worker, rig, server, pool, or intermediary proxy node (up to 64 bytes, e.g., `"axe01"`, `"ocean-primary"`). In line with Bitcoin P2P's `subver` convention ([BIP 14](https://github.com/bitcoin/bips/blob/master/bip-0014.mediawiki)), implementations SHOULD format `userAgent` and `serverAgent` software banners using standard slash-delimited naming (`Name/Version (Comments)`), e.g., `"ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)"` or `"stratum-locald/0.1.0"`. Receivers MUST NOT reject connections solely due to unstructured or non-conforming agent or identity strings.
 
 #### 2.2 Job Distribution
 Servers MUST construct `MiningJob` messages that do not embed per-client state. **Broadcast invariant:** All workers intended to share one multicast/unicast job fan-out MUST receive byte-identical `MiningJob` messages. `MiningJob` carries common template consensus fields, including optional upstream `templateGraffiti`. Per-worker search-space isolation is maintained entirely through the `sessionExtranonce` prefix assigned during the registration handshake.
@@ -803,7 +806,7 @@ The `StratumMessage` struct body begins at Word 1:
 
 #### 4. Field Access and Struct Traversal (Informative)
 
-Implementers MUST consult the canonical schema and the normative test vectors ([Test Vectors](#test-vectors)) as the authoritative reference for wire packing - specifically [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for `RegisterResponse` wire packing (`dataWordCount = 1`, `pointerCount = 3`) and [Test Vector 3](bip-stratum-local/test-vectors.md#3-miningjob) for `MiningJob` (`dataWordCount = 8`, `pointerCount = 6`).
+Implementers MUST consult the canonical schema and the normative test vectors ([Test Vectors](#test-vectors)) as the authoritative reference for wire packing - specifically [Test Vector 2](bip-stratum-local/test-vectors.md#2-registerresponse) for `RegisterResponse` wire packing (`dataWordCount = 1`, `pointerCount = 4`) and [Test Vector 3](bip-stratum-local/test-vectors.md#3-miningjob) for `MiningJob` (`dataWordCount = 8`, `pointerCount = 6`).
 
 An embedded decoder traverses unpacked structs using standard Cap'n Proto pointer arithmetic:
 * **Scalar Fields:** Scalar fields reside in the struct's data section (e.g., `D = 8` data words / 64 bytes for `MiningJob`). Because `stratum.capnp` defines only zero defaults ([Section 1](#1-message-encoding-wire-schema)), constrained C firmware can read little-endian integers directly from fixed byte offsets (e.g., `*(const uint32_t*)(data + offset)`) without XOR decoding passes or runtime libraries.

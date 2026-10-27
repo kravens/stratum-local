@@ -165,6 +165,7 @@ Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, i
 {
   "registerResponse": {
     "status": "accepted",
+    "serverIdentity": "pool01",
     "serverAgent": "ready",
     "networkMagic": 3652501241,
     "sessionExtranonce": "01020304",

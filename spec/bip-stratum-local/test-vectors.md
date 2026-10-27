@@ -56,33 +56,36 @@ Each message on the wire is transmitted as:
 ---
 ## 2. RegisterResponse
 
-- **Payload Size**: 80 bytes (10 words)
-- **4-Byte BE Length Prefix**: `0x00000050` (`00000050`)
-- **Total Framed Wire Size**: 84 bytes
+- **Payload Size**: 96 bytes (12 words)
+- **4-Byte BE Length Prefix**: `0x00000060` (`00000060`)
+- **Total Framed Wire Size**: 100 bytes
 
 ### Full Framed Wire Hex
 
 ```hex
-0000005000000000090000000000000001000100010000000000000000000000
-0100030000000000f9beb4d90900000032000000090000002200000000000000
-0000000072656164790000000102030400000000
+00000060000000000b0000000000000001000100010000000000000000000000
+0100040000000000f9beb4d90d0000003a0000000d000000320000000d000000
+220000000000000000000000706f6f6c30310000726561647900000001020304
+00000000
 ```
 
 ### Deconstructed Word-by-Word Breakdown
 
 | Word | Bytes | 64-bit Hex (LE) | Byte Sequence | Annotation |
 |:---:|:---:|:---|:---|:---|
-| Prefix | -4..-1 | `0x00000050` | `00 00 00 50` | **Transport Frame Length Prefix** (Big-Endian `80` bytes) |
-| Word  0 |   0..  7 | `0x0000000900000000` | `00 00 00 00 09 00 00 00` | **Stream Header**: Single segment, `seg0_words = 9` (0x09) |
+| Prefix | -4..-1 | `0x00000060` | `00 00 00 60` | **Transport Frame Length Prefix** (Big-Endian `96` bytes) |
+| Word  0 |   0..  7 | `0x0000000b00000000` | `00 00 00 00 0b 00 00 00` | **Stream Header**: Single segment, `seg0_words = 11` (0x0B) |
 | Word  1 |   8.. 15 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **Root Struct Pointer**: points to `StratumMessage` (data=1, ptr=1, offset=0) |
 | Word  2 |  16.. 23 | `0x0000000000000001` | `01 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `1` (`registerResponse`) |
-| Word  3 |  24.. 31 | `0x0003000100000000` | `00 00 00 00 01 00 03 00` | **StratumMessage Struct Pointer**: points to `RegisterResponse` struct (data=1, ptr=3, offset=0) |
+| Word  3 |  24.. 31 | `0x0004000100000000` | `00 00 00 00 01 00 04 00` | **StratumMessage Struct Pointer**: points to `RegisterResponse` struct (data=1, ptr=4, offset=0) |
 | Word  4 |  32.. 39 | `0xd9b4bef900000000` | `00 00 00 00 f9 be b4 d9` | **RegisterResponse Data Word 0**: `status = 0` (accepted, bytes 0..1), padding (bytes 2..3), `networkMagic = 0xD9B4BEF9` (bytes 4..7) |
-| Word  5 |  40.. 47 | `0x0000003200000009` | `09 00 00 00 32 00 00 00` | **serverAgent Pointer**: List(1-byte, Text), offset=2 (Word 8), len=6 bytes (`"ready\0"`) |
-| Word  6 |  48.. 55 | `0x0000002200000009` | `09 00 00 00 22 00 00 00` | **sessionExtranonce Pointer**: List(1-byte, Data), offset=2 (Word 9), len=4 bytes (`0x01020304`) |
-| Word  7 |  56.. 63 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **rejectReason Pointer**: null pointer (omitted when status == accepted) |
-| Word  8 |  64.. 71 | `0x0000007964616572` | `72 65 61 64 79 00 00 00` | **serverAgent String**: `"ready\0"` padded to 8 bytes |
-| Word  9 |  72.. 79 | `0x0000000004030201` | `01 02 03 04 00 00 00 00` | **sessionExtranonce Data**: `0x01 0x02 0x03 0x04` padded to 8 bytes |
+| Word  5 |  40.. 47 | `0x0000003a0000000d` | `0d 00 00 00 3a 00 00 00` | **serverIdentity Pointer**: List(1-byte, Text), offset=3 (Word 9), len=7 bytes (`"pool01\0"`) |
+| Word  6 |  48.. 55 | `0x000000320000000d` | `0d 00 00 00 32 00 00 00` | **serverAgent Pointer**: List(1-byte, Text), offset=3 (Word 10), len=6 bytes (`"ready\0"`) |
+| Word  7 |  56.. 63 | `0x000000220000000d` | `0d 00 00 00 22 00 00 00` | **sessionExtranonce Pointer**: List(1-byte, Data), offset=3 (Word 11), len=4 bytes (`0x01020304`) |
+| Word  8 |  64.. 71 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **rejectReason Pointer**: null pointer (omitted when status == accepted) |
+| Word  9 |  72.. 79 | `0x000031306c6f6f70` | `70 6f 6f 6c 30 31 00 00` | **serverIdentity String**: `"pool01\0"` padded to 8 bytes |
+| Word 10 |  80.. 87 | `0x0000007964616572` | `72 65 61 64 79 00 00 00` | **serverAgent String**: `"ready\0"` padded to 8 bytes |
+| Word 11 |  88.. 95 | `0x0000000004030201` | `01 02 03 04 00 00 00 00` | **sessionExtranonce Data**: `0x01 0x02 0x03 0x04` padded to 8 bytes |
 
 ---
 ## 3. MiningJob

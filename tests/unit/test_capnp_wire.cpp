@@ -122,6 +122,7 @@ void test_register_and_share_cycle() {
         auto root = msg.initRoot<stratum::capnp::StratumMessage>();
         auto resp = root.initRegisterResponse();
         resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
+        resp.setServerIdentity("local-pool-01");
         resp.setServerAgent("stratum-locald/0.1.0");
         resp.setNetworkMagic(0xD9B4BEF9);
         uint8_t en1[2] = {0x12, 0x34};
@@ -134,6 +135,7 @@ void test_register_and_share_cycle() {
         assert(read_root.isRegisterResponse());
         auto r = read_root.getRegisterResponse();
         assert(r.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
+        assert(r.getServerIdentity() == "local-pool-01");
         assert(r.getServerAgent() == "stratum-locald/0.1.0");
         assert(r.getSessionExtranonce().size() == 2);
         assert(r.getNetworkMagic() == 0xD9B4BEF9);

@@ -25,7 +25,9 @@ constexpr size_t MAX_FRAME_SIZE = 16 * 1024; // 16 KiB maximum frame and message
 // graffitiBudget is a global, broadcast-identical bound computed from this width.
 constexpr size_t MAX_MINER_EXTRANONCE_LEN = 16;
 constexpr size_t MAX_USER_IDENTITY_LEN = 64;
+constexpr size_t MAX_SERVER_IDENTITY_LEN = 64;
 constexpr size_t MAX_USER_AGENT_LEN = 128;
+constexpr size_t MAX_SERVER_AGENT_LEN = 128;
 
 // ==============================================================================
 // 1. LEB128 (7-Bit Continuation Varint) Encoding & Decoding

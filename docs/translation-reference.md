@@ -43,6 +43,7 @@ This document provides a translation reference for developers implementing proxy
 | Stratum Local Field | Type | Stratum V1 Equivalent | Stratum V2 Equivalent | Conversion / Semantic Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | `status` | `RegisterStatus` | JSON-RPC error response | `OpenStandardMiningChannelSuccess` / `Error` | Handshake outcome (`accepted`, `unauthorized`, `rejected`). |
+| `serverIdentity` | `Text` | *None* | *None* | Logical server, pool, or proxy identifier (e.g. `"ocean-primary"`, `"pool01"`). |
 | `serverAgent` | `Text` | Server response string | `SetupConnectionSuccess.flags` | Server banner (e.g. `"stratum-locald/0.1.0"`). |
 | `networkMagic` | `UInt32` | *None* (out-of-band network config) | *None* | 4-byte Bitcoin P2P message start in consensus wire order (`0xD9B4BEF9` = mainnet). |
 | `sessionExtranonce` | `Data` | Base prefix in `extranonce1` | `extranonce_prefix` | Unique extranonce prefix assigned per session (e.g. 1 to 4 bytes in consensus order). |
