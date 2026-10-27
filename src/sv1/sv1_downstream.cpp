@@ -219,13 +219,13 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
                 : 0;
         }
 
+        uint8_t slot_bytes = 1;
+        uint8_t min_budget = 1;
+        if (m_config.extranonce2_size > 0 && m_upstream_extranonce2_len > m_config.extranonce2_size) {
+            slot_bytes = static_cast<uint8_t>(m_upstream_extranonce2_len - m_config.extranonce2_size);
+            min_budget = m_config.extranonce2_size;
+        }
         if (m_slicer) {
-            uint8_t slot_bytes = 1;
-            uint8_t min_budget = 1;
-            if (m_config.extranonce2_size > 0 && m_upstream_extranonce2_len > m_config.extranonce2_size) {
-                slot_bytes = static_cast<uint8_t>(m_upstream_extranonce2_len - m_config.extranonce2_size);
-                min_budget = m_config.extranonce2_size;
-            }
             m_slicer->set_base(m_extranonce1, m_upstream_extranonce2_len, min_budget, slot_bytes);
         }
 
@@ -233,11 +233,12 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
         jd.template_vouts.assign(tvouts.begin(), tvouts.end());
         jd.template_vout_count = job.getTemplateVoutCount();
 
-        uint8_t en1_len = (m_config.extranonce2_size < 4)
-            ? static_cast<uint8_t>(4 - m_config.extranonce2_size)
-            : 4;
+        uint8_t en1_len = static_cast<uint8_t>(m_extranonce1.size() + (m_slicer ? slot_bytes : 0));
+        uint8_t en2_len = (m_upstream_extranonce2_len >= slot_bytes)
+            ? static_cast<uint8_t>(m_upstream_extranonce2_len - slot_bytes)
+            : ((m_config.extranonce2_size > 0) ? m_config.extranonce2_size : 4);
         Sv1CoinbaseSplit split;
-        if (!CoinbaseSplitter::split_job_to_coinb(jd, en1_len, m_config.extranonce2_size, split)) {
+        if (!CoinbaseSplitter::split_job_to_coinb(jd, en1_len, en2_len, split)) {
             SL_LOG_ERROR("[GATEWAY] Failed to split coinbase for job " << jd.job_id);
             return;
         }

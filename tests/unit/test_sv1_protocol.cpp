@@ -98,6 +98,12 @@ static void test_submit_response_formatting() {
     assert(fail.find("Job not found") != std::string::npos);
 }
 
+static void test_configure_response_formatting() {
+    std::string resp = Sv1Protocol::format_configure_response("1");
+    assert(resp.find("\"version-rolling\":true") != std::string::npos);
+    assert(resp.find("\"version-rolling.mask\":\"1fffe000\"") != std::string::npos);
+}
+
 int main() {
     std::cout << "Running Sv1Protocol unit tests..." << std::endl;
     test_subscribe_request();
@@ -106,6 +112,7 @@ int main() {
     test_subscribe_response_parsing();
     test_notify_parsing();
     test_submit_response_formatting();
+    test_configure_response_formatting();
     std::cout << "All Sv1Protocol unit tests passed!" << std::endl;
     return 0;
 }

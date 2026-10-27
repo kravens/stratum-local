@@ -199,15 +199,22 @@ void test_sv1_downstream_gateway_e2e() {
     auto client_stream = client_addr->connect().wait(waitScope);
     std::string client_buf;
 
+    // A0. Send mining.configure (BIP 320 version rolling)
+    writeLine(*client_stream, R"({"id": 1, "method": "mining.configure", "params": [["version-rolling"], {"version-rolling.mask": "ffffffff"}]})").wait(waitScope);
+    std::string cfg_resp = readLine(*client_stream, client_buf).wait(waitScope);
+    assert(cfg_resp.find("\"version-rolling\":true") != std::string::npos);
+    assert(cfg_resp.find("\"version-rolling.mask\":\"1fffe000\"") != std::string::npos);
+    std::cout << "  [PASS] SV1 mining.configure acknowledged: " << cfg_resp << std::endl;
+
     // A. Send mining.subscribe
-    writeLine(*client_stream, R"({"id": 1, "method": "mining.subscribe", "params": ["cgminer/4.10.0"]})").wait(waitScope);
+    writeLine(*client_stream, R"({"id": 2, "method": "mining.subscribe", "params": ["cgminer/4.10.0"]})").wait(waitScope);
     std::string sub_resp = readLine(*client_stream, client_buf).wait(waitScope);
     assert(sub_resp.find("\"result\":") != std::string::npos);
     assert(sub_resp.find("\"error\":null") != std::string::npos || sub_resp.find("\"error\": null") != std::string::npos);
     std::cout << "  [PASS] SV1 mining.subscribe acknowledged: " << sub_resp << std::endl;
 
     // B. Send mining.authorize
-    writeLine(*client_stream, R"({"id": 2, "method": "mining.authorize", "params": ["antminer_1", "x"]})").wait(waitScope);
+    writeLine(*client_stream, R"({"id": 3, "method": "mining.authorize", "params": ["antminer_1", "x"]})").wait(waitScope);
     std::string auth_resp = readLine(*client_stream, client_buf).wait(waitScope);
     assert(auth_resp.find("\"result\":true") != std::string::npos || auth_resp.find("\"result\": true") != std::string::npos);
     std::cout << "  [PASS] SV1 mining.authorize accepted: " << auth_resp << std::endl;
@@ -216,6 +223,7 @@ void test_sv1_downstream_gateway_e2e() {
     bool got_notify = false;
     std::string job_id_hex;
     std::string ntime_hex;
+    std::string coinb1_hex, coinb2_hex;
 
     for (int i = 0; i < 5; ++i) {
         std::string line = readLine(*client_stream, client_buf).wait(waitScope);
@@ -227,6 +235,8 @@ void test_sv1_downstream_gateway_e2e() {
                 std::cout << "  [PASS] SV1 received mining.notify: " << line << std::endl;
                 assert(msg.params.size() >= 9);
                 job_id_hex = msg.params[0];
+                coinb1_hex = msg.params[2];
+                coinb2_hex = msg.params[3];
                 ntime_hex = msg.params[7];
                 got_notify = true;
                 break;
@@ -234,6 +244,22 @@ void test_sv1_downstream_gateway_e2e() {
         }
     }
     assert(got_notify);
+
+    // Verify coinbase scriptSig length consistency
+    auto cb1_bytes = stratum_local::from_hex(coinb1_hex);
+    auto cb2_bytes = stratum_local::from_hex(coinb2_hex);
+    assert(cb1_bytes.size() >= 42);
+    uint8_t declared_scriptsig_len = cb1_bytes[41];
+    auto assembled_cb = stratum_local::CoinbaseSplitter::assemble_coinbase_from_coinb(
+        cb1_bytes, std::vector<uint8_t>{0x00, 0x00}, std::vector<uint8_t>{0x00, 0x01}, cb2_bytes);
+    // Byte 41 is scriptSig length; sequence number (0xFFFFFFFE) must immediately follow scriptSig
+    size_t seq_offset = 42 + declared_scriptsig_len;
+    assert(assembled_cb.size() > seq_offset + 4);
+    uint32_t seq = static_cast<uint32_t>(assembled_cb[seq_offset]) |
+                   (static_cast<uint32_t>(assembled_cb[seq_offset + 1]) << 8) |
+                   (static_cast<uint32_t>(assembled_cb[seq_offset + 2]) << 16) |
+                   (static_cast<uint32_t>(assembled_cb[seq_offset + 3]) << 24);
+    assert(seq == 0xFFFFFFFE);
 
     // D. Submit a share from downstream SV1 client
     std::string submit_req = R"({"id": 4, "method": "mining.submit", "params": ["antminer_1", ")" + job_id_hex + R"(", "0001", ")" + ntime_hex + R"(", "00000002"]})";

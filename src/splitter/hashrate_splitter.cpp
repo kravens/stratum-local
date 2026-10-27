@@ -188,6 +188,7 @@ kj::Promise<void> HashrateSplitter::connectUpstream(size_t idx) {
                             return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
                         }
                         SL_LOG_INFO("[SPLITTER] " << u.name() << " registered! "
+                                    << (!u.server_identity.empty() ? ("serverIdentity=" + u.server_identity + " ") : "")
                                     << (!u.server_agent.empty() ? ("serverAgent=" + u.server_agent + " ") : "")
                                     << "networkMagic=0x" << std::hex << magic << " sessionExtranonce="
                                     << to_hex(u.extranonce1) << std::dec);

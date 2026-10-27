@@ -77,7 +77,7 @@ public:
 
     static std::string format_configure_response(
         std::string_view id_str,
-        uint32_t version_mask = 0x1fffffe0);
+        uint32_t version_mask = 0x1fffe000);
 
     static std::string format_submit_response(
         std::string_view id_str,
