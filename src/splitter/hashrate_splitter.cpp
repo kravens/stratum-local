@@ -168,6 +168,7 @@ kj::Promise<void> HashrateSplitter::connectUpstream(size_t idx) {
                             return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
                         }
                         auto& u = *m_upstreams[idx];
+                        std::string server_agent = resp.hasServerAgent() ? resp.getServerAgent().cStr() : "";
                         if (resp.hasSessionExtranonce()) {
                             auto en1 = resp.getSessionExtranonce();
                             u.extranonce1.assign(en1.begin(), en1.end());
@@ -179,8 +180,9 @@ kj::Promise<void> HashrateSplitter::connectUpstream(size_t idx) {
                                          << ". Rejecting upstream connection.");
                             return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
                         }
-                        SL_LOG_INFO("[SPLITTER] Upstream[" << idx << "] registered! networkMagic=0x"
-                                    << std::hex << magic << " sessionExtranonce="
+                        SL_LOG_INFO("[SPLITTER] Upstream[" << idx << "] registered! "
+                                    << (!server_agent.empty() ? ("serverAgent=" + server_agent + " ") : "")
+                                    << "networkMagic=0x" << std::hex << magic << " sessionExtranonce="
                                     << to_hex(u.extranonce1) << std::dec);
                     }
                     return kj::READY_NOW;

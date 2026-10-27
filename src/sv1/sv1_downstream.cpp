@@ -99,6 +99,7 @@ kj::Promise<void> Sv1DownstreamGateway::connectUpstream() {
                         return KJ_EXCEPTION(FAILED, "Expected RegisterResponse");
                     }
                     auto resp = msg.getRegisterResponse();
+                    std::string server_agent = resp.hasServerAgent() ? resp.getServerAgent().cStr() : "";
                     if (resp.getStatus() != stratum::capnp::RegisterStatus::ACCEPTED) {
                         SL_LOG_WARN("[GATEWAY] Upstream registration rejected: " << resp.getRejectReason().cStr());
                         return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
@@ -120,7 +121,9 @@ kj::Promise<void> Sv1DownstreamGateway::connectUpstream() {
                         : 0;
                     m_slicer = std::make_unique<PrefixSlicer>(m_extranonce1, initial_budget, 1, 1);
 
-                    SL_LOG_INFO("[GATEWAY] Registered upstream! networkMagic=0x"
+                    SL_LOG_INFO("[GATEWAY] Registered upstream! "
+                                << (!server_agent.empty() ? ("serverAgent=" + server_agent + " ") : "")
+                                << "networkMagic=0x"
                                 << std::hex << magic << " sessionExtranonce="
                                 << to_hex(m_extranonce1) << std::dec);
                     return kj::READY_NOW;

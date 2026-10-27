@@ -129,6 +129,7 @@ kj::Promise<void> StratumPool::connectUpstream() {
                     auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
                     if (msg.isRegisterResponse()) {
                         auto resp = msg.getRegisterResponse();
+                        std::string server_agent = resp.hasServerAgent() ? resp.getServerAgent().cStr() : "";
                         if (resp.getStatus() != stratum::capnp::RegisterStatus::ACCEPTED) {
                             SL_LOG_WARN("[POOL] Upstream registration rejected: " << resp.getRejectReason().cStr());
                             return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
@@ -147,8 +148,9 @@ kj::Promise<void> StratumPool::connectUpstream() {
                             m_downstream_server->setNetworkMagic(magic);
                             m_downstream_server->slicer().set_base(m_extranonce1, m_upstream_extranonce2_len);
                         }
-                        SL_LOG_INFO("[POOL] Registered with upstream! networkMagic=0x"
-                                    << std::hex << magic << std::dec
+                        SL_LOG_INFO("[POOL] Registered with upstream! "
+                                    << (!server_agent.empty() ? ("serverAgent=" + server_agent + " ") : "")
+                                    << "networkMagic=0x" << std::hex << magic << std::dec
                                     << " sessionExtranonce len=" << m_extranonce1.size());
                     }
                     return kj::READY_NOW;

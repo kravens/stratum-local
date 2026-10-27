@@ -137,6 +137,7 @@ private:
                             return KJ_EXCEPTION(FAILED, "Expected RegisterResponse");
                         }
                         auto resp = msg.getRegisterResponse();
+                        std::string server_agent = resp.hasServerAgent() ? resp.getServerAgent().cStr() : "";
                         if (resp.getStatus() != stratum::capnp::RegisterStatus::ACCEPTED) {
                             SL_LOG_WARN("[UPSTREAM] Registration rejected: " << resp.getRejectReason().cStr());
                             return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
@@ -152,7 +153,9 @@ private:
                             m_extranonce1.assign(en1.begin(), en1.end());
                         }
                         m_ws_server.setNetworkMagic(magic);
-                        SL_LOG_INFO("[UPSTREAM] Registered successfully! NetworkMagic=0x"
+                        SL_LOG_INFO("[UPSTREAM] Registered successfully! "
+                                    << (!server_agent.empty() ? ("serverAgent=" + server_agent + " ") : "")
+                                    << "NetworkMagic=0x"
                                     << std::hex << magic << std::dec << " sessionExtranonce len=" << m_extranonce1.size());
                         return kj::READY_NOW;
                     });
