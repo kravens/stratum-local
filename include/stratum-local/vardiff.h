@@ -120,7 +120,8 @@ public:
     std::optional<std::array<uint8_t, 32>> recordShare(
         VardiffSessionState& state,
         const std::array<uint8_t, 32>& max_target,
-        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now(),
+        double share_diff = 0.0);
 
     // Record accepted share from an aggregator proxy (nominal_hash_rate == 0).
     // Updates hashrate estimation without retargeting the proxy session's floor target.
@@ -140,7 +141,9 @@ public:
     void recordRejectedShare(VardiffSessionState& state);
 
     // Real-time estimated hashrate in H/s from continuous dsps
-    double getEstimatedHashrate(const VardiffSessionState& state) const;
+    double getEstimatedHashrate(
+        const VardiffSessionState& state,
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) const;
 
     // 95% Confidence margin of error as a percentage (e.g. 8 means +/- 8%)
     double getConfidenceMarginPct(const VardiffSessionState& state) const;

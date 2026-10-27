@@ -268,14 +268,27 @@ ValidatedShare StratumValidator::validateShare(
     out.net_target = target_from_nbits(job.nbits);
 
     bool meets_worker = false;
+    double effective_target_diff = 1.0;
     if (vardiff && vardiff_state) {
-        meets_worker = vardiff->checkShareTarget(*vardiff_state, out.header_hash, out.net_target);
+        auto now = std::chrono::steady_clock::now();
+        if (check_target(out.header_hash, vardiff_state->current_target)) {
+            meets_worker = true;
+            effective_target_diff = vardiff_state->current_difficulty;
+        } else if (now < vardiff_state->previous_target_expiry &&
+                   check_target(out.header_hash, vardiff_state->previous_target)) {
+            meets_worker = true;
+            effective_target_diff = difficulty_from_target(vardiff_state->previous_target);
+        } else if (check_target(out.header_hash, out.net_target)) {
+            meets_worker = true;
+            effective_target_diff = difficulty_from_target(out.net_target);
+        }
     } else {
         meets_worker = check_target(out.header_hash, session_target);
+        effective_target_diff = difficulty_from_target(session_target);
     }
     out.meets_network = check_target(out.header_hash, out.net_target);
     out.share_diff = difficulty_from_target(out.header_hash);
-    out.target_diff = (vardiff && vardiff_state) ? vardiff_state->current_difficulty : difficulty_from_target(session_target);
+    out.target_diff = effective_target_diff;
 
     if (!meets_worker && !out.meets_network) {
         double net_diff = difficulty_from_target(out.net_target);

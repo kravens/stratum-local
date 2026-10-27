@@ -533,6 +533,45 @@ void test_proxy_aggregator_vardiff() {
     std::cout << "  [✓] Proxy aggregator maintains floor difficulty and updates aggregate hashrate" << std::endl;
 }
 
+void test_vardiff_rapid_flood_damping_and_hashrate_stability() {
+    std::cout << "[TEST] Running test_vardiff_rapid_flood_damping_and_hashrate_stability..." << std::endl;
+    stratum_local::VardiffEngine engine;
+    auto net_target = stratum_local::target_from_difficulty(1000000.0);
+
+    // Miner registers with nominal=0, starting at diff 1.0
+    auto session = engine.initSession(1, 0, net_target);
+    assert(session.current_difficulty == 1.0);
+
+    auto t0 = std::chrono::steady_clock::now();
+    session.window_start = t0;
+
+    // 1. Initial 4 shares arrive in 16ms (4ms each, diff 1.0)
+    std::optional<std::array<uint8_t, 32>> retarget;
+    for (int i = 1; i <= 4; ++i) {
+        auto share_time = t0 + std::chrono::milliseconds(i * 4);
+        retarget = engine.recordShare(session, net_target, share_time, 1.0);
+    }
+    assert(retarget.has_value());
+    double first_step_diff = session.current_difficulty;
+    assert(first_step_diff > 1.0);
+
+    // 2. Next 8 in-flight shares arrive 4ms apart (total +32ms, well within the 3.0s flood cooldown)
+    // All in-flight shares were mined at diff 1.0
+    for (int i = 5; i <= 12; ++i) {
+        auto share_time = t0 + std::chrono::milliseconds(i * 4);
+        auto cooldown_retarget = engine.recordShare(session, net_target, share_time, 1.0);
+        // Must NOT trigger another compounding retarget during cooldown!
+        assert(!cooldown_retarget.has_value());
+    }
+    assert(session.current_difficulty == first_step_diff); // No compounding runaway!
+
+    // 3. Hashrate must NOT explode into hundreds of TH/s!
+    double est_rate = engine.getEstimatedHashrate(session);
+    assert(est_rate < 10e12); // Must be reasonable (< 10 TH/s, NOT 190 TH/s!)
+
+    std::cout << "  [✓] Verified flood retarget cooldown and in-flight share crediting" << std::endl;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Running Stratum Local Vardiff Unit Tests" << std::endl;
@@ -553,6 +592,7 @@ int main() {
     test_high_hashrate_pool_vardiff();
     test_vardiff_drought_decay_lifeline();
     test_proxy_aggregator_vardiff();
+    test_vardiff_rapid_flood_damping_and_hashrate_stability();
 
     std::cout << "========================================" << std::endl;
     std::cout << " 🎉 ALL VARDIFF UNIT TESTS PASSED!" << std::endl;

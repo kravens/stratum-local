@@ -185,10 +185,12 @@ bool VardiffEngine::checkShareTarget(
 std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
     VardiffSessionState& state,
     const std::array<uint8_t, 32>& max_target,
-    std::chrono::steady_clock::time_point now) {
+    std::chrono::steady_clock::time_point now,
+    double share_diff) {
 
+    double credited_diff = (share_diff > 0.0) ? share_diff : state.current_difficulty;
     state.total_shares_accepted++;
-    state.total_difficulty_accepted += state.current_difficulty;
+    state.total_difficulty_accepted += credited_diff;
     state.window_shares++;
     state.shares_since_diff_change++;
 
@@ -203,7 +205,7 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
     if (dexp > 36.0) dexp = 36.0;
     double fprop = 1.0 - 1.0 / std::exp(dexp);
     double ftotal = 1.0 + fprop;
-    state.dsps += (state.current_difficulty / dt * fprop);
+    state.dsps += (credited_diff / dt * fprop);
     state.dsps /= ftotal;
 
     // Timerless, Event-Driven Retarget Evaluation
@@ -228,10 +230,12 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
         return std::nullopt;
     }
 
-    // Retarget cooldown check
+    // Retarget cooldown check: even during flood, enforce a minimum cooldown
+    // (default 3.0s or retarget_interval_s) so in-flight shares from old target drain without compounding retargets
     if (state.last_retarget_time != std::chrono::steady_clock::time_point{}) {
         double time_since_retarget = std::chrono::duration<double>(now - state.last_retarget_time).count();
-        if (!is_flood && time_since_retarget < m_config.retarget_interval_s) {
+        double min_cooldown = is_flood ? std::min(m_config.retarget_interval_s, 3.0) : m_config.retarget_interval_s;
+        if (time_since_retarget < min_cooldown) {
             return std::nullopt;
         }
     }
@@ -254,7 +258,7 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
     }
 
     if (is_flood) {
-        factor = std::max(factor, 4.0);
+        factor = std::clamp(factor, 4.0, 10000.0);
     } else {
         if (factor > m_config.max_step_up) factor = m_config.max_step_up;
         if (factor < m_config.max_step_down) factor = m_config.max_step_down;
@@ -405,11 +409,23 @@ void VardiffEngine::recordRejectedShare(VardiffSessionState& state) {
     state.total_shares_rejected++;
 }
 
-double VardiffEngine::getEstimatedHashrate(const VardiffSessionState& state) const {
+double VardiffEngine::getEstimatedHashrate(
+    const VardiffSessionState& state,
+    std::chrono::steady_clock::time_point now) const {
     if (state.dsps <= 0.0) {
         return 0.0;
     }
-    return state.dsps * HASHRATE_DIFF1_FACTOR;
+    double dsps = state.dsps;
+    if (now != std::chrono::steady_clock::time_point{} && state.last_share_time != std::chrono::steady_clock::time_point{}) {
+        double silence_s = std::chrono::duration<double>(now - state.last_share_time).count();
+        double target_interval = (m_config.target_share_interval_s > 0.0) ? m_config.target_share_interval_s : 10.0;
+        if (silence_s > target_interval) {
+            double ema_win = (m_config.ema_window_s > 0.0) ? m_config.ema_window_s : 180.0;
+            double excess_s = silence_s - target_interval;
+            dsps *= std::exp(-excess_s / ema_win);
+        }
+    }
+    return dsps * HASHRATE_DIFF1_FACTOR;
 }
 
 double VardiffEngine::getConfidenceMarginPct(const VardiffSessionState& state) const {
