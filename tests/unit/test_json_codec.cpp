@@ -77,7 +77,7 @@ void test_share_response_json_roundtrip() {
     assert(decoded_root.getShareResponse().getJobId() == 101);
     assert(decoded_root.getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
     assert(decoded_root.getShareResponse().getBlockFound() == false);
-    assert(decoded_root.getShareResponse().getReason() == "");
+    assert(decoded_root.getShareResponse().getReason().size() == 0);
 
     std::cout << "[PASS] test_share_response_json_roundtrip" << std::endl;
 }

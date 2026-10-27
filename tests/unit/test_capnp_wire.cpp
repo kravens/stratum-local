@@ -188,7 +188,7 @@ void test_register_and_share_cycle() {
         assert(sr.getJobId() == 1042);
         assert(sr.getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
         assert(sr.getBlockFound() == true);
-        assert(sr.getReason() == "");
+        assert(sr.getReason().size() == 0);
     }
 
     std::cout << "  -> Registration and Share cycle roundtrip serialization passed!" << std::endl;
