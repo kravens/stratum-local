@@ -8,64 +8,47 @@ on:
 
 jobs:
   # ----------------------------------------------------------------------------
-  # 1. Multi-Arch Docker Container Build & Push to Forgejo Container Registry
+  # 1. OCI Container Build & Push to Forgejo Container Registry
   # ----------------------------------------------------------------------------
   publish-container:
     name: Build & Publish OCI Images
-    runs-on: ubuntu-latest # Adjust if your forgejo-runner uses a custom label (e.g., 'docker')
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to Forgejo Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: git.mutatrum.com
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata for tags
-        id: meta
+      - name: Build & Push Container Image via Podman
         run: |
           TAG="${GITHUB_REF_NAME:-latest}"
-          echo "tag=${TAG}" >> $GITHUB_OUTPUT
+          REPO_LOWER=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
 
-      - name: Build & Push Multi-Arch Container Image
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            git.mutatrum.com/${{ github.repository }}:${{ steps.meta.outputs.tag }}
-            git.mutatrum.com/${{ github.repository }}:latest
+          # Also update local production image
+          podman build -f Containerfile -t localhost/stratum-local:latest -t "localhost/stratum-local:${TAG}" .
+
+          # Build release image (with TLS support) and push to Forgejo Container Registry
+          podman build -f Dockerfile --target runtime \
+            -t "git.mutatrum.com/${REPO_LOWER}:${TAG}" \
+            -t "git.mutatrum.com/${REPO_LOWER}:latest" \
+            .
+
+          echo "${{ secrets.GITHUB_TOKEN }}" | podman login git.mutatrum.com -u "${{ github.actor }}" --password-stdin
+          podman push "git.mutatrum.com/${REPO_LOWER}:${TAG}"
+          podman push "git.mutatrum.com/${REPO_LOWER}:latest"
 
   # ----------------------------------------------------------------------------
-  # 2. Multi-Arch Binary Tarballs & Release Assets
+  # 2. Binary Tarballs & Release Assets
   # ----------------------------------------------------------------------------
   publish-binaries:
     name: Build & Upload Release Binaries
-    runs-on: ubuntu-latest # Adjust if your forgejo-runner uses a custom label (e.g., 'docker')
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build x86_64 and aarch64 Tarballs
+      - name: Build x86_64 Release Tarball
         run: |
           VERSION="${GITHUB_REF_NAME:-v0.1.0}"
-          ./tools/package-release.sh "${VERSION}" all
+          ./tools/package-release.sh "${VERSION}" x86_64
 
       - name: Create Forgejo Release & Upload Assets
         run: |
@@ -86,7 +69,7 @@ jobs:
             CREATE_PAYLOAD=$(jq -n \
               --arg tag "${TAG}" \
               --arg name "Stratum Local ${TAG}" \
-              --arg body "### Stratum Local ${TAG} Release\n\n- Pre-compiled binaries for \`x86_64\` and \`aarch64\` Linux.\n- Multi-arch Docker images available at \`git.mutatrum.com/${REPO}:${TAG}\`.\n\nVerify archive integrity using \`SHA256SUMS\`." \
+              --arg body "### Stratum Local ${TAG} Release\n\n- Pre-compiled binaries for \`x86_64\` Linux.\n- OCI container image available at \`git.mutatrum.com/${REPO}:${TAG}\`.\n\nVerify archive integrity using \`SHA256SUMS\`." \
               '{tag_name: $tag, name: $name, body: $body, draft: false, prerelease: false}')
 
             REL_RESP=$(curl -s -X POST \

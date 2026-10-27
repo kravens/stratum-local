@@ -1,0 +1,20 @@
+name: Build Local Image
+
+on:
+  push:
+    branches:
+      - master
+      - main
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build local Podman image
+        run: |
+          podman build -t localhost/stratum-local:latest -f Containerfile .
+          podman image inspect localhost/stratum-local:latest --format '{{.Id}} {{.RepoTags}}'

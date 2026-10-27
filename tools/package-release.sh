@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # package-release.sh
-# Builds portable release tarballs for stratum-local using Docker Buildx.
+# Builds portable release tarballs for stratum-local using Podman or Docker Buildx.
 # ==============================================================================
 set -euo pipefail
 
 VERSION="${1:-}"
-TARGET_ARCH="${2:-all}"
+TARGET_ARCH="${2:-x86_64}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 DIST_DIR="${REPO_ROOT}/dist"
 
 if [ -z "${VERSION}" ]; then
     echo "Usage: $0 <version> [x86_64|aarch64|all]"
-    echo "Example: $0 v0.1.0 all"
+    echo "Example: $0 v0.1.0 x86_64"
     exit 1
 fi
 
@@ -46,12 +46,27 @@ build_tarball() {
     rm -rf "${STAGE_DIR}"
     mkdir -p "${STAGE_DIR}"
 
-    # Build and extract only the installed artifacts
-    docker buildx build \
-        --platform "${PLATFORM}" \
-        --target artifacts \
-        --output type=local,dest="${STAGE_DIR}" \
-        "${REPO_ROOT}"
+    if command -v docker >/dev/null 2>&1; then
+        # Build and extract only the installed artifacts via Docker Buildx
+        docker buildx build \
+            -f "${REPO_ROOT}/Dockerfile" \
+            --platform "${PLATFORM}" \
+            --target artifacts \
+            --output type=local,dest="${STAGE_DIR}" \
+            "${REPO_ROOT}"
+    else
+        # Rootless Podman extraction workflow
+        local TEMP_IMAGE="localhost/stratum-local-builder:${VERSION}-${ARCH}"
+        local TEMP_CONTAINER="stratum-local-extract-${ARCH}-$$"
+        podman build \
+            -f "${REPO_ROOT}/Dockerfile" \
+            --target builder \
+            -t "${TEMP_IMAGE}" \
+            "${REPO_ROOT}"
+        podman create --name "${TEMP_CONTAINER}" "${TEMP_IMAGE}"
+        podman cp "${TEMP_CONTAINER}:/install/." "${STAGE_DIR}/"
+        podman rm "${TEMP_CONTAINER}"
+    fi
 
     local ARCHIVE_DIR="${STAGE_DIR}/${PACKAGE_NAME}"
     mkdir -p "${ARCHIVE_DIR}/bin" "${ARCHIVE_DIR}/etc/stratum-local"

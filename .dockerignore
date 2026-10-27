@@ -1,6 +1,8 @@
 build/
+dist/
 .cache/
 .git/
 .vscode/
 *.o
 *.a
+stratum-local.conf
