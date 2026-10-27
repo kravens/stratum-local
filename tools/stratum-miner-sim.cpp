@@ -109,6 +109,7 @@ int main(int argc, char* argv[]) {
         }
 
         auto resp = msg.getRegisterResponse();
+        std::string server_identity = resp.hasServerIdentity() ? resp.getServerIdentity().cStr() : "";
         std::string server_agent = resp.hasServerAgent() ? resp.getServerAgent().cStr() : "";
         uint32_t magic = resp.getNetworkMagic();
         if (expected_magic != 0 && magic != expected_magic) {
@@ -122,6 +123,7 @@ int main(int argc, char* argv[]) {
         }
         std::cout << "[MINER] Registered successfully:"
                   << " status=" << static_cast<int>(resp.getStatus())
+                  << (!server_identity.empty() ? (" serverIdentity=" + server_identity) : "")
                   << (!server_agent.empty() ? (" serverAgent=" + server_agent) : "")
                   << " networkMagic=0x" << std::hex << magic << std::dec
                   << " sessionExtranonce len=" << extranonce1.size() << std::endl;

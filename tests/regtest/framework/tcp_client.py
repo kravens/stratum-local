@@ -190,6 +190,7 @@ class StratumLocalTcpClient:
                 raise ValueError(f"Expected registerResponse, got {which}")
             resp = resp_msg.registerResponse
             status = int(resp.status.raw)
+            server_identity = str(resp.serverIdentity) if hasattr(resp, "serverIdentity") else ""
             server_agent = str(resp.serverAgent)
             reject_reason = str(resp.rejectReason)
             net_magic = resp.networkMagic
@@ -211,6 +212,7 @@ class StratumLocalTcpClient:
 
         return {
             "status": status,
+            "serverIdentity": server_identity,
             "serverAgent": server_agent,
             "reason": reject_reason,
             "rejectReason": reject_reason,

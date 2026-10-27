@@ -47,6 +47,8 @@ HashrateSplitter::HashrateSplitter(kj::AsyncIoContext& context, SplitterConfig c
     }
 
     m_downstream_server = std::make_unique<StratumTcpServer>(m_config.listen_endpoint.port);
+    m_downstream_server->setServerIdentity(m_config.server_identity);
+    m_downstream_server->setServerAgent(m_config.server_agent);
     m_downstream_server->setTimer(&m_context.provider->getTimer());
     m_downstream_server->enablePeriodicMiningTicker();
     m_downstream_server->setVardiffEngine(std::make_shared<VardiffEngine>(m_config.vardiff));
@@ -162,26 +164,31 @@ kj::Promise<void> HashrateSplitter::connectUpstream(size_t idx) {
                     auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
                     if (msg.isRegisterResponse()) {
                         auto resp = msg.getRegisterResponse();
+                        auto& u = *m_upstreams[idx];
+                        if (resp.hasServerIdentity()) {
+                            u.server_identity = resp.getServerIdentity().cStr();
+                        }
+                        if (resp.hasServerAgent()) {
+                            u.server_agent = resp.getServerAgent().cStr();
+                        }
                         if (resp.getStatus() != stratum::capnp::RegisterStatus::ACCEPTED) {
-                            SL_LOG_WARN("[SPLITTER] Upstream[" << idx << "] registration rejected: "
+                            SL_LOG_WARN("[SPLITTER] " << u.name() << " registration rejected: "
                                         << resp.getRejectReason().cStr());
                             return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
                         }
-                        auto& u = *m_upstreams[idx];
-                        std::string server_agent = resp.hasServerAgent() ? resp.getServerAgent().cStr() : "";
                         if (resp.hasSessionExtranonce()) {
                             auto en1 = resp.getSessionExtranonce();
                             u.extranonce1.assign(en1.begin(), en1.end());
                         }
                         uint32_t magic = resp.getNetworkMagic();
                         if (magic != m_config.magic) {
-                            SL_LOG_ERROR("[SPLITTER] Upstream[" << idx << "] networkMagic mismatch! Expected 0x"
+                            SL_LOG_ERROR("[SPLITTER] " << u.name() << " networkMagic mismatch! Expected 0x"
                                          << std::hex << m_config.magic << " but upstream returned 0x" << magic << std::dec
                                          << ". Rejecting upstream connection.");
                             return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
                         }
-                        SL_LOG_INFO("[SPLITTER] Upstream[" << idx << "] registered! "
-                                    << (!server_agent.empty() ? ("serverAgent=" + server_agent + " ") : "")
+                        SL_LOG_INFO("[SPLITTER] " << u.name() << " registered! "
+                                    << (!u.server_agent.empty() ? ("serverAgent=" + u.server_agent + " ") : "")
                                     << "networkMagic=0x" << std::hex << magic << " sessionExtranonce="
                                     << to_hex(u.extranonce1) << std::dec);
                     }
@@ -190,7 +197,7 @@ kj::Promise<void> HashrateSplitter::connectUpstream(size_t idx) {
         })
         .then([this, idx]() -> kj::Promise<void> {
             upstreamReadLoop(idx).detach([this, idx](kj::Exception&& e) {
-                SL_LOG_WARN("[SPLITTER] Upstream[" << idx << "] read loop terminated: " << e.getDescription().cStr());
+                SL_LOG_WARN("[SPLITTER] " << m_upstreams[idx]->name() << " read loop terminated: " << e.getDescription().cStr());
                 auto& u = *m_upstreams[idx];
                 u.connected = false;
                 u.stream = nullptr;
@@ -201,7 +208,7 @@ kj::Promise<void> HashrateSplitter::connectUpstream(size_t idx) {
             auto& u = *m_upstreams[idx];
             u.connected = false;
             u.stream = nullptr;
-            SL_LOG_WARN("[SPLITTER] Upstream[" << idx << "] connection failed: " << e.getDescription().cStr() << ". Retrying in 2s...");
+            SL_LOG_WARN("[SPLITTER] " << u.name() << " connection failed: " << e.getDescription().cStr() << ". Retrying in 2s...");
 
             if (!m_running.load()) return kj::READY_NOW;
             return m_context.provider->getTimer().afterDelay(2 * kj::SECONDS).then([this, idx]() {

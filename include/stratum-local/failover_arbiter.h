@@ -43,6 +43,16 @@ private:
         bool connected{false};
         uint8_t len_buf[4]{};
 
+        std::string server_identity;
+        std::string server_agent;
+
+        std::string name() const {
+            if (!server_identity.empty()) {
+                return "Upstream[" + std::to_string(index) + "] (" + server_identity + ")";
+            }
+            return "Upstream[" + std::to_string(index) + "]";
+        }
+
         std::vector<uint8_t> extranonce1;
         std::array<uint8_t, 32> upstream_target{};
         bool has_upstream_target{false};

@@ -43,6 +43,17 @@ private:
         bool connected{false};
         uint8_t len_buf[4]{};
 
+        std::string server_identity;
+        std::string server_agent;
+
+        std::string name() const {
+            std::string label = config.tag.empty() ? ("Upstream[" + std::to_string(index) + "]") : ("Upstream[" + std::to_string(index) + ":" + config.tag + "]");
+            if (!server_identity.empty()) {
+                return label + " (" + server_identity + ")";
+            }
+            return label;
+        }
+
         std::vector<uint8_t> extranonce1;
 
         std::vector<uint8_t> current_job;

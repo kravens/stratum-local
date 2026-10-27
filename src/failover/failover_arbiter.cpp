@@ -47,6 +47,8 @@ FailoverArbiter::FailoverArbiter(kj::AsyncIoContext& context, FailoverConfig con
     }
 
     m_downstream_server = std::make_unique<StratumTcpServer>(m_config.listen_endpoint.port);
+    m_downstream_server->setServerIdentity(m_config.server_identity);
+    m_downstream_server->setServerAgent(m_config.server_agent);
     m_downstream_server->setTimer(&m_context.provider->getTimer());
     m_downstream_server->enablePeriodicMiningTicker();
     m_downstream_server->setVardiffEngine(std::make_shared<VardiffEngine>(m_config.vardiff));
@@ -145,26 +147,31 @@ kj::Promise<void> FailoverArbiter::connectUpstream(size_t idx) {
                     auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
                     if (msg.isRegisterResponse()) {
                         auto resp = msg.getRegisterResponse();
+                        auto& u = *m_upstreams[idx];
+                        if (resp.hasServerIdentity()) {
+                            u.server_identity = resp.getServerIdentity().cStr();
+                        }
+                        if (resp.hasServerAgent()) {
+                            u.server_agent = resp.getServerAgent().cStr();
+                        }
                         if (resp.getStatus() != stratum::capnp::RegisterStatus::ACCEPTED) {
-                            SL_LOG_WARN("[FAILOVER] Upstream[" << idx << "] registration rejected: "
+                            SL_LOG_WARN("[FAILOVER] " << u.name() << " registration rejected: "
                                         << resp.getRejectReason().cStr());
                             return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
                         }
-                        auto& u = *m_upstreams[idx];
-                        std::string server_agent = resp.hasServerAgent() ? resp.getServerAgent().cStr() : "";
                         if (resp.hasSessionExtranonce()) {
                             auto en1 = resp.getSessionExtranonce();
                             u.extranonce1.assign(en1.begin(), en1.end());
                         }
                         uint32_t magic = resp.getNetworkMagic();
                         if (magic != m_config.magic) {
-                            SL_LOG_ERROR("[FAILOVER] Upstream[" << idx << "] networkMagic mismatch! Expected 0x"
+                            SL_LOG_ERROR("[FAILOVER] " << u.name() << " networkMagic mismatch! Expected 0x"
                                          << std::hex << m_config.magic << " but upstream returned 0x" << magic << std::dec
                                          << ". Rejecting upstream connection.");
                             return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
                         }
-                        SL_LOG_INFO("[FAILOVER] Upstream[" << idx << "] registered! "
-                                    << (!server_agent.empty() ? ("serverAgent=" + server_agent + " ") : "")
+                        SL_LOG_INFO("[FAILOVER] " << u.name() << " registered! "
+                                    << (!u.server_agent.empty() ? ("serverAgent=" + u.server_agent + " ") : "")
                                     << "networkMagic=0x" << std::hex << magic
                                     << " sessionExtranonce=" << to_hex(u.extranonce1) << std::dec);
                     }
@@ -174,7 +181,7 @@ kj::Promise<void> FailoverArbiter::connectUpstream(size_t idx) {
         .then([this, idx]() -> kj::Promise<void> {
             // Spawn continuous read loop for this upstream
             upstreamReadLoop(idx).detach([this, idx](kj::Exception&& e) {
-                SL_LOG_WARN("[FAILOVER] Upstream[" << idx << "] read loop terminated: "
+                SL_LOG_WARN("[FAILOVER] " << m_upstreams[idx]->name() << " read loop terminated: "
                             << e.getDescription().cStr() << ". Reconnecting in 2s...");
                 auto& u = *m_upstreams[idx];
                 u.connected = false;
@@ -192,7 +199,7 @@ kj::Promise<void> FailoverArbiter::connectUpstream(size_t idx) {
             auto& u = *m_upstreams[idx];
             u.connected = false;
             u.stream = nullptr;
-            SL_LOG_WARN("[FAILOVER] Upstream[" << idx << "] connection failed: " << e.getDescription().cStr() << ". Retrying in 2s...");
+            SL_LOG_WARN("[FAILOVER] " << u.name() << " connection failed: " << e.getDescription().cStr() << ". Retrying in 2s...");
             evaluateFailoverOnDisconnect(idx);
 
             if (!m_running.load()) return kj::READY_NOW;
@@ -240,7 +247,7 @@ void FailoverArbiter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessageR
         if (tgt_data.size() == 32) {
             std::memcpy(m_upstreams[idx]->upstream_target.data(), tgt_data.begin(), 32);
             m_upstreams[idx]->has_upstream_target = true;
-            SL_LOG_INFO("[FAILOVER] Upstream[" << idx << "] set target: diff "
+            SL_LOG_INFO("[FAILOVER] " << m_upstreams[idx]->name() << " set target: diff "
                         << format_difficulty(difficulty_from_target(m_upstreams[idx]->upstream_target)));
         }
 
@@ -401,7 +408,7 @@ void FailoverArbiter::evaluateSwitchOnJob(
         // If prevHash differs from currently active prevHash, this upstream has a new tip!
         if (u.last_prev_hash != m_active_prev_hash) {
             should_switch = true;
-            SL_LOG_INFO("[FAILOVER RACE] Upstream[" << idx << "] won tip race! height=" << u.last_height);
+            SL_LOG_INFO("[FAILOVER RACE] " << u.name() << " won tip race! height=" << u.last_height);
         } else if (idx == current_active) {
             should_switch = true;
         } else if (!m_upstreams[current_active]->connected) {
@@ -411,19 +418,19 @@ void FailoverArbiter::evaluateSwitchOnJob(
         if (u.last_prev_hash != m_active_prev_hash) {
             // Tip changed: immediately follow the new tip
             should_switch = true;
-            SL_LOG_INFO("[FAILOVER REWARD] Upstream[" << idx << "] new tip! height=" << u.last_height);
+            SL_LOG_INFO("[FAILOVER REWARD] " << u.name() << " new tip! height=" << u.last_height);
         } else if (!m_upstreams[current_active]->connected) {
             should_switch = true;
         } else if (u.last_reward_sats > m_active_reward_sats || idx == current_active) {
             // Same tip, but higher fees/reward!
             should_switch = true;
-            SL_LOG_INFO("[FAILOVER REWARD] Upstream[" << idx << "] optimal reward=" << u.last_reward_sats << " sats");
+            SL_LOG_INFO("[FAILOVER REWARD] " << u.name() << " optimal reward=" << u.last_reward_sats << " sats");
         }
     }
 
     if (should_switch) {
         if (idx != current_active) {
-            SL_LOG_INFO("[FAILOVER] Switched active upstream to[" << idx << "]: " << m_upstreams[idx]->endpoint.to_string());
+            SL_LOG_INFO("[FAILOVER] Switched active upstream to " << m_upstreams[idx]->name() << ": " << m_upstreams[idx]->endpoint.to_string());
         }
         m_active_upstream_idx.store(idx);
         m_active_prev_hash = u.last_prev_hash;
