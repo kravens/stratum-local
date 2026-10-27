@@ -115,14 +115,14 @@ int main(int argc, char* argv[]) {
                       << std::hex << expected_magic << " but server returned 0x" << magic << std::dec << std::endl;
             return 1;
         }
-        if (resp.hasExtraNonce1()) {
-            auto en1 = resp.getExtraNonce1();
+        if (resp.hasSessionExtranonce()) {
+            auto en1 = resp.getSessionExtranonce();
             extranonce1.assign(en1.begin(), en1.end());
         }
         std::cout << "[MINER] Registered successfully:"
                   << " status=" << static_cast<int>(resp.getStatus())
                   << " networkMagic=0x" << std::hex << magic << std::dec
-                  << " extraNonce1 len=" << extranonce1.size() << std::endl;
+                  << " sessionExtranonce len=" << extranonce1.size() << std::endl;
     }
 
     // 3. Receive initial framed SetTarget
@@ -147,7 +147,6 @@ int main(int argc, char* argv[]) {
 
     // 4. Receive framed MiningJob
     uint32_t job_id = 0;
-    uint8_t extranonce2_len = 4;
     uint32_t version = 0;
     uint32_t ntime = 0;
     uint64_t unallocated_reward = 0;
@@ -169,14 +168,12 @@ int main(int argc, char* argv[]) {
 
         auto job = msg.getMiningJob();
         job_id = job.getJobId();
-        extranonce2_len = job.getExtraNonce2Len();
         version = job.getVersion();
         ntime = job.getNtime();
         unallocated_reward = job.getUnallocatedSats();
         cb_weight_budget = job.getCoinbaseWeightBudget();
 
         std::cout << "[MINER] Received MiningJob: job_id=" << job_id
-                  << " extraNonce2Len=" << static_cast<int>(extranonce2_len)
                   << " height=" << job.getHeight()
                   << " merkle_branches=" << (job.getMerklePath().size() / 32)
                   << " unallocatedSats=" << unallocated_reward << " sats"
@@ -194,12 +191,9 @@ int main(int argc, char* argv[]) {
         submit.setNtime(ntime);
         submit.setVersion(version);
 
-        std::vector<uint8_t> extranonce2(extranonce2_len, 0);
-        if (!extranonce2.empty()) {
-            extranonce2[0] = 0x01;
-        }
-        submit.setExtraNonce2(capnp::Data::Reader(extranonce2.data(), extranonce2.size()));
-        submit.setGraffiti(kj::arrayPtr(static_cast<const capnp::byte*>(nullptr), 0));
+        std::vector<uint8_t> miner_extranonce = {0x01, 0x02, 0x03, 0x04};
+        submit.setMinerExtranonce(capnp::Data::Reader(miner_extranonce.data(), miner_extranonce.size()));
+        submit.setMinerGraffiti(kj::arrayPtr(static_cast<const capnp::byte*>(nullptr), 0));
 
         std::vector<uint8_t> miner_vouts;
         uint16_t miner_vout_count = 0;
@@ -217,8 +211,8 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        // Verify coinbase weight budget invariant: (len(extranonce2) + len(graffiti) + len(minerVouts)) * 4 <= cb_weight_budget
-        size_t additions_wu = (extranonce2.size() + 0 + miner_vouts.size()) * 4;
+        // Verify coinbase weight budget invariant: (len(miner_extranonce) + len(miner_graffiti) + len(minerVouts)) * 4 <= cb_weight_budget
+        size_t additions_wu = (miner_extranonce.size() + 0 + miner_vouts.size()) * 4;
         if (additions_wu > cb_weight_budget) {
             std::cerr << "[MINER ERROR] Candidate additions weight " << additions_wu
                       << " WU exceeds coinbaseWeightBudget " << cb_weight_budget << " WU" << std::endl;

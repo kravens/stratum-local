@@ -147,13 +147,13 @@ private:
                                          << std::hex << m_expected_magic << " but upstream returned 0x" << magic << std::dec);
                             return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
                         }
-                        if (resp.hasExtraNonce1()) {
-                            auto en1 = resp.getExtraNonce1();
+                        if (resp.hasSessionExtranonce()) {
+                            auto en1 = resp.getSessionExtranonce();
                             m_extranonce1.assign(en1.begin(), en1.end());
                         }
                         m_ws_server.setNetworkMagic(magic);
                         SL_LOG_INFO("[UPSTREAM] Registered successfully! NetworkMagic=0x"
-                                    << std::hex << magic << std::dec << " extraNonce1 len=" << m_extranonce1.size());
+                                    << std::hex << magic << std::dec << " sessionExtranonce len=" << m_extranonce1.size());
                         return kj::READY_NOW;
                     });
             })
@@ -196,7 +196,6 @@ private:
                         g_tip_height.store(job.getHeight());
                         SL_LOG_INFO("[UPSTREAM] Received MiningJob: height=" << job.getHeight()
                                     << " id=" << job.getJobId()
-                                    << " extraNonce2Len=" << static_cast<int>(job.getExtraNonce2Len())
                                     << " reward=" << job.getTotalSats() << " sats");
 
                         m_ws_server.setCurrentJob(frame_bytes);

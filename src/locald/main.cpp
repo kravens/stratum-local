@@ -65,19 +65,25 @@ std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
     // --- 1. Job Control & Dispatch ---
     mjob.setJobId(job.job_id);
     mjob.setVersionRollingMask(0x1fffe000);
-    mjob.setExtraNonce2Len(job.extranonce2_len);
 
     // --- 2. Candidate Coinbase Assembly Envelope (Leaf 0) ---
     mjob.setCoinbaseVersion(job.coinbase_version);
-    mjob.setScriptSigHead(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.script_sig_head.data()), job.script_sig_head.size()));
     mjob.setCoinbaseSequence(job.coinbase_sequence);
-    mjob.setTemplateVouts(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.template_vouts.data()), job.template_vouts.size()));
     mjob.setCoinbaseLockTime(job.coinbase_lock_time);
+
+    mjob.setScriptSigHead(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.script_sig_head.data()), job.script_sig_head.size()));
     if (!job.script_sig_tail.empty()) {
         mjob.setScriptSigTail(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.script_sig_tail.data()), job.script_sig_tail.size()));
     } else {
         mjob.setScriptSigTail(kj::arrayPtr(static_cast<const capnp::byte*>(nullptr), 0));
     }
+    if (!job.template_graffiti.empty()) {
+        mjob.setTemplateGraffiti(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.template_graffiti.data()), job.template_graffiti.size()));
+    } else {
+        mjob.setTemplateGraffiti(kj::arrayPtr(static_cast<const capnp::byte*>(nullptr), 0));
+    }
+
+    mjob.setTemplateVouts(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.template_vouts.data()), job.template_vouts.size()));
 
     // --- 3. Merkle Root Construction ---
     if (!job.merkle_path.empty()) {
@@ -102,6 +108,7 @@ std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
     mjob.setCoinbaseWeightBudget(job.coinbase_weight_budget);
     mjob.setTemplateVoutCount(job.template_vout_count);
     mjob.setGraffitiBudget(job.graffiti_budget);
+    mjob.setScriptSigLen(job.script_sig_len);
 
     auto flat = capnp::messageToFlatArray(msg);
     auto bytes = flat.asBytes();
@@ -158,6 +165,7 @@ int main(int argc, char* argv[]) {
         }
         std::cout << "  Validation Cache Capacity : " << config.val_cache_size << " scripts (LRU)" << std::endl;
         std::cout << "  Unallocated Funds         : " << (config.allow_unallocated ? "ALLOWED (unallocated funds permitted)" : "DISALLOWED (shares leaving unallocated funds rejected)") << std::endl;
+        std::cout << "  Custom Payout Scripts     : " << (config.allow_custom_payouts ? "ALLOWED (non-standard scripts permitted)" : "DISALLOWED (standard scripts only)") << std::endl;
         std::cout << "  SHA-256 Acceleration      : " << sha_impl << std::endl;
         std::cout << "  Workers                   : " << config.workers << (config.workers == 1 ? " (single reactor)" : " (SO_REUSEPORT multi-reactor)") << std::endl;
         std::cout << "  Coinbase Reserved Weight  : " << config.block_reserved_weight << " WU" << std::endl;
@@ -218,6 +226,7 @@ int main(int argc, char* argv[]) {
     auto shared_validator = std::make_shared<stratum_local::StratumValidator>();
     shared_validator->setEnabled(true);
     shared_validator->setAllowUnallocated(config.allow_unallocated);
+    shared_validator->setAllowCustomPayouts(config.allow_custom_payouts);
     shared_validator->setMinDifficulty(config.min_difficulty);
     shared_validator->setMaxHashrate(config.max_hashrate);
 
@@ -296,18 +305,14 @@ int main(int argc, char* argv[]) {
         // 2. Evaluate Vardiff retarget for logging & response
         std::optional<std::array<uint8_t, 32>> new_target_opt;
         if (shared_vardiff) {
-            if (session->nominal_hash_rate > 0) {
-                double old_diff = session->vardiff_state.current_difficulty;
-                new_target_opt = shared_vardiff->recordShare(session->vardiff_state, val.net_target);
-                if (new_target_opt.has_value()) {
-                    session->target = *new_target_opt;
-                    SL_LOG_INFO("[VARDIFF] conn=" << session->session_id
-                                << " worker=" << (user_identity.empty() ? "unknown" : user_identity)
-                                << " retarget: diff " << stratum_local::format_difficulty(old_diff)
-                                << " -> " << stratum_local::format_difficulty(session->vardiff_state.current_difficulty));
-                }
-            } else {
-                shared_vardiff->recordProxyShare(session->vardiff_state, val.share_diff);
+            double old_diff = session->vardiff_state.current_difficulty;
+            new_target_opt = shared_vardiff->recordShare(session->vardiff_state, val.net_target);
+            if (new_target_opt.has_value()) {
+                session->target = *new_target_opt;
+                SL_LOG_INFO("[VARDIFF] conn=" << session->session_id
+                            << " worker=" << (user_identity.empty() ? "unknown" : user_identity)
+                            << " retarget: diff " << stratum_local::format_difficulty(old_diff)
+                            << " -> " << stratum_local::format_difficulty(session->vardiff_state.current_difficulty));
             }
         }
 
@@ -628,6 +633,7 @@ int main(int argc, char* argv[]) {
         stratum_local::MiningClient templateClient(config.socket_path);
         g_template_client.store(&templateClient);
         templateClient.setBlockReservedWeight(config.block_reserved_weight);
+        kj::Own<const kj::Executor> my_t_exec;
         uint32_t last_height = 0;
         std::array<uint8_t, 32> last_prev_hash{};
         auto last_watchdog = std::chrono::steady_clock::now();
@@ -716,10 +722,12 @@ int main(int argc, char* argv[]) {
             }
 
             if (!templateClient.isConnected()) {
+                template_executor.store(nullptr);
+                my_t_exec = nullptr;
                 if (templateClient.connect()) {
                     SL_LOG_INFO("[IPC] Connected to Bitcoin Core!");
-                    auto t_exec = kj::getCurrentThreadExecutor().addRef();
-                    template_executor.store(t_exec.get());
+                    my_t_exec = kj::getCurrentThreadExecutor().addRef();
+                    template_executor.store(my_t_exec.get());
                     auto job_opt = templateClient.createNewBlock();
                     if (job_opt) {
                         apply_server_policy(*job_opt);
@@ -740,10 +748,10 @@ int main(int argc, char* argv[]) {
                             auto ext_cb = stratum_local::assemble_extended_coinbase(
                                 job_opt->coinbase_version,
                                 job_opt->script_sig_head,
-                                {},
-                                {},
-                                {},
                                 job_opt->script_sig_tail,
+                                {},
+                                job_opt->template_graffiti,
+                                {},
                                 dummy_miner_vouts,
                                 dummy_miner_vout_count,
                                 job_opt->template_vouts,
@@ -755,10 +763,10 @@ int main(int argc, char* argv[]) {
                             auto leg_cb = stratum_local::assemble_legacy_coinbase(
                                 job_opt->coinbase_version,
                                 job_opt->script_sig_head,
-                                {},
-                                {},
-                                {},
                                 job_opt->script_sig_tail,
+                                {},
+                                job_opt->template_graffiti,
+                                {},
                                 dummy_miner_vouts,
                                 dummy_miner_vout_count,
                                 job_opt->template_vouts,
@@ -879,6 +887,7 @@ int main(int argc, char* argv[]) {
             }
         }
         template_executor.store(nullptr);
+        my_t_exec = nullptr;
         g_template_client.store(nullptr);
         templateClient.interruptWait();
         templateClient.disconnect();

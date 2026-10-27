@@ -29,15 +29,18 @@ bool CoinbaseSplitter::split_job_to_coinb(
     // Prevout index (0xFFFFFFFF)
     out_split.coinb1.insert(out_split.coinb1.end(), 4, 0xff);
 
-    // scriptSig length: len(script_sig_head) + extranonce1_len + extranonce2_len + len(script_sig_tail)
-    size_t total_script_len = job.script_sig_head.size() + extranonce1_len + extranonce2_len + job.script_sig_tail.size();
+    // scriptSig length: len(script_sig_head) + extranonce1_len + extranonce2_len + len(template_graffiti) + len(script_sig_tail)
+    size_t total_script_len = job.script_sig_head.size() + extranonce1_len + extranonce2_len + job.template_graffiti.size() + job.script_sig_tail.size();
     write_compact_size(total_script_len, out_split.coinb1);
 
     // script_sig_head
     out_split.coinb1.insert(out_split.coinb1.end(), job.script_sig_head.begin(), job.script_sig_head.end());
 
     // 2. coinb2:
-    // script_sig_tail (if any)
+    // template_graffiti + script_sig_tail (if any)
+    if (!job.template_graffiti.empty()) {
+        out_split.coinb2.insert(out_split.coinb2.end(), job.template_graffiti.begin(), job.template_graffiti.end());
+    }
     if (!job.script_sig_tail.empty()) {
         out_split.coinb2.insert(out_split.coinb2.end(), job.script_sig_tail.begin(), job.script_sig_tail.end());
     }
@@ -153,7 +156,8 @@ bool CoinbaseSplitter::parse_coinb_to_job(
                                  (static_cast<uint32_t>(coinb2[c2_ofs + 3]) << 24);
 
     out_job.unallocated_sats = 0;
-    out_job.graffiti_budget = (extranonce2_size > 4) ? static_cast<uint8_t>(extranonce2_size - 4) : 0;
+    out_job.graffiti_budget = 0;
+    out_job.script_sig_len = static_cast<uint8_t>(script_sig_len);
     out_job.coinbase_weight_budget = 0;
 
     return true;

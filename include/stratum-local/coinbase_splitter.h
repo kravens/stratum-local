@@ -28,12 +28,12 @@ public:
      * In SV1:
      *   coinbase = coinb1 || extranonce1 || extranonce2 || coinb2
      * In Stratum Local:
-     *   coinbase = tx_header || scriptSigHead || extraNonce1 || extraNonce2 || graffiti || scriptSigTail || tx_suffix
+     *   coinbase = tx_header || scriptSigHead || minerExtranonce || templateGraffiti || minerGraffiti || scriptSigTail || tx_suffix
      *
      * Mapping:
      *   coinb1 = tx_header || scriptSigHead
-     *   coinb2 = graffiti || scriptSigTail || tx_suffix
-     *   SV1 extranonce1 and extranonce2 map to extraNonce1 and extraNonce2.
+     *   coinb2 = templateGraffiti || scriptSigTail || tx_suffix
+     *   SV1 extranonce1 and extranonce2 concatenate to form minerExtranonce.
      */
     static bool split_job_to_coinb(
         const MiningJobData& job,
@@ -46,7 +46,7 @@ public:
      *
      * Parses coinb1 to extract version, vin, BIP34 height prefix.
      * Appends upstream extranonce1 to scriptSigHead.
-     * Sets extraNonce2Len from upstream extranonce2_size.
+     * Sets scriptSigLen from the exact upstream scriptSig length.
      * Parses coinb2 to extract scriptSigTail, sequence, templateVouts, and locktime.
      */
     static bool parse_coinb_to_job(

@@ -17,6 +17,8 @@
 
 namespace stratum_local {
 
+struct ClientSession;
+
 struct ValidatedShare {
     stratum::capnp::ShareStatus status{stratum::capnp::ShareStatus::ACCEPTED};
     std::string reason{""};
@@ -42,6 +44,9 @@ public:
 
     void setAllowUnallocated(bool allow) { m_allow_unallocated = allow; }
     bool getAllowUnallocated() const { return m_allow_unallocated; }
+
+    void setAllowCustomPayouts(bool allow) { m_allow_custom_payouts = allow; }
+    bool getAllowCustomPayouts() const { return m_allow_custom_payouts; }
 
     void setMinDifficulty(double min_diff) { m_min_difficulty = min_diff; }
     double getMinDifficulty() const { return m_min_difficulty; }
@@ -71,7 +76,8 @@ public:
         const std::array<uint8_t, 32>& session_target,
         const VardiffSessionState* vardiff_state,
         const std::shared_ptr<VardiffEngine>& vardiff,
-        uint64_t max_hashrate_override = 0);
+        uint64_t max_hashrate_override = 0,
+        ClientSession* session = nullptr);
 
 
     void recordAcceptedShare() { m_total_shares_accepted.fetch_add(1, std::memory_order_relaxed); }
@@ -88,6 +94,7 @@ public:
 private:
     std::atomic<bool> m_enabled{false};
     bool m_allow_unallocated{false};
+    bool m_allow_custom_payouts{false};
     double m_min_difficulty{1.0};
     uint64_t m_max_hashrate{0};
 

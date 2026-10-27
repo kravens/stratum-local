@@ -92,13 +92,14 @@ def main():
     job_body = {
         "jobId": 1,
         "versionRollingMask": version_mask,
-        "extraNonce2Len": 4,
         "coinbaseVersion": 2,
-        "scriptSigHead": bip34_height_script(gbt["height"]),
         "coinbaseSequence": 4294967295,
-        "templateVouts": template_vouts_hex,
         "coinbaseLockTime": 0,
+        "scriptSigHead": bip34_height_script(gbt["height"]),
         "scriptSigTail": "",
+        "templateGraffiti": "",
+        "templateVoutCount": template_vout_count,
+        "templateVouts": template_vouts_hex,
         "merklePath": "".join(merkle_path),
         "version": version,
         "prevHash": prev_hash_wire,
@@ -109,8 +110,8 @@ def main():
         "unallocatedSats": str(gbt["coinbasevalue"]),
         "txCount": 1 + len(gbt.get("transactions", [])),
         "coinbaseWeightBudget": 3600,
-        "templateVoutCount": template_vout_count,
-        "graffitiBudget": 16
+        "graffitiBudget": 16,
+        "scriptSigLen": 0
     }
 
     # 4. Optional _meta helper annotations (Appendix C)

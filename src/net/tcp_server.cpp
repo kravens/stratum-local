@@ -416,7 +416,7 @@ kj::Promise<void> StratumServer::handleRegister(
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
     resp.setServerAgent("stratum-locald/0.1.0");
     resp.setNetworkMagic(m_network_magic);
-    resp.setExtraNonce1(capnp::Data::Reader(session->extranonce1.data(), session->extranonce1.size()));
+    resp.setSessionExtranonce(capnp::Data::Reader(session->extranonce1.data(), session->extranonce1.size()));
     resp.setRejectReason("");
 
     auto resp_words = capnp::messageToFlatArray(msg);
@@ -503,19 +503,14 @@ kj::Promise<void> StratumServer::handleSubmitShare(
         // Only evaluate if the callback did not already update vardiff_state directly
         if (result.status == stratum::capnp::ShareStatus::ACCEPTED) {
             if (session->vardiff_state.total_shares_accepted == prev_accepted && !result.new_target.has_value()) {
-                if (session->nominal_hash_rate > 0) {
-                    double old_diff = session->vardiff_state.current_difficulty;
-                    result.new_target = vardiff->recordShare(session->vardiff_state, net_target);
-                    if (result.new_target.has_value()) {
-                        session->target = *result.new_target;
-                        SL_LOG_INFO("[VARDIFF] conn=" << session->session_id
-                                    << " worker=" << (session->user_identity.empty() ? "unknown" : session->user_identity)
-                                    << " retarget: diff " << format_difficulty(old_diff)
-                                    << " -> " << format_difficulty(session->vardiff_state.current_difficulty));
-                    }
-                } else {
-                    double eff_diff = (result.validated_diff > 0.0) ? result.validated_diff : session->vardiff_state.current_difficulty;
-                    vardiff->recordProxyShare(session->vardiff_state, eff_diff);
+                double old_diff = session->vardiff_state.current_difficulty;
+                result.new_target = vardiff->recordShare(session->vardiff_state, net_target);
+                if (result.new_target.has_value()) {
+                    session->target = *result.new_target;
+                    SL_LOG_INFO("[VARDIFF] conn=" << session->session_id
+                                << " worker=" << (session->user_identity.empty() ? "unknown" : session->user_identity)
+                                << " retarget: diff " << format_difficulty(old_diff)
+                                << " -> " << format_difficulty(session->vardiff_state.current_difficulty));
                 }
             }
         } else {
@@ -582,7 +577,8 @@ kj::Promise<void> StratumServer::handleSubmitShare(
                 session->target,
                 &session->vardiff_state,
                 vardiff,
-                m_max_hashrate);
+                m_max_hashrate,
+                session.get());
             if (val.status != stratum::capnp::ShareStatus::ACCEPTED) {
                 validator->recordRejectedShare();
                 StratumValidator::logShareReject(share.getShareId(), session->user_identity, val.reason, val.detail);

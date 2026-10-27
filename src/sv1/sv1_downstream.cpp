@@ -107,14 +107,14 @@ kj::Promise<void> Sv1DownstreamGateway::connectUpstream() {
                                      << std::hex << m_config.magic << " but upstream returned 0x" << magic << std::dec);
                         return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
                     }
-                    if (resp.hasExtraNonce1()) {
-                        auto en1 = resp.getExtraNonce1();
+                    if (resp.hasSessionExtranonce()) {
+                        auto en1 = resp.getSessionExtranonce();
                         m_extranonce1.assign(en1.begin(), en1.end());
                     }
                     m_slicer = std::make_unique<PrefixSlicer>(m_extranonce1, m_upstream_extranonce2_len, 1, 1);
 
                     SL_LOG_INFO("[GATEWAY] Registered upstream! networkMagic=0x"
-                                << std::hex << magic << " extraNonce1="
+                                << std::hex << magic << " sessionExtranonce="
                                 << to_hex(m_extranonce1) << std::dec);
                     return kj::READY_NOW;
                 });
@@ -164,17 +164,6 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
         auto job = msg.getMiningJob();
         MiningJobData jd;
         jd.job_id = job.getJobId();
-        jd.extranonce2_len = job.getExtraNonce2Len();
-        m_upstream_extranonce2_len = jd.extranonce2_len;
-        if (m_slicer) {
-            uint8_t slot_bytes = 1;
-            uint8_t min_budget = 1;
-            if (m_config.extranonce2_size > 0 && m_upstream_extranonce2_len > m_config.extranonce2_size) {
-                slot_bytes = static_cast<uint8_t>(m_upstream_extranonce2_len - m_config.extranonce2_size);
-                min_budget = m_config.extranonce2_size;
-            }
-            m_slicer->set_base(m_extranonce1, m_upstream_extranonce2_len, min_budget, slot_bytes);
-        }
         jd.coinbase_version = job.getCoinbaseVersion();
         jd.coinbase_sequence = job.getCoinbaseSequence();
         jd.coinbase_lock_time = job.getCoinbaseLockTime();
@@ -192,6 +181,33 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
         jd.script_sig_head.assign(head.begin(), head.end());
         auto tail = job.getScriptSigTail();
         jd.script_sig_tail.assign(tail.begin(), tail.end());
+        auto tg = job.getTemplateGraffiti();
+        jd.template_graffiti.assign(tg.begin(), tg.end());
+        jd.script_sig_len = job.getScriptSigLen();
+        jd.graffiti_budget = job.getGraffitiBudget();
+
+        // Derive available extranonce headroom for downstream miners
+        if (job.getScriptSigLen() > 0) {
+            size_t consumed = head.size() + tail.size() + tg.size() + job.getGraffitiBudget();
+            if (job.getScriptSigLen() > consumed) {
+                m_upstream_extranonce2_len = static_cast<uint8_t>(job.getScriptSigLen() - consumed);
+            } else {
+                m_upstream_extranonce2_len = 0;
+            }
+        } else {
+            // Open Mode: flexible headroom for downstream miners
+            m_upstream_extranonce2_len = (m_config.extranonce2_size > 0) ? static_cast<uint8_t>(m_config.extranonce2_size + 2) : 4;
+        }
+
+        if (m_slicer) {
+            uint8_t slot_bytes = 1;
+            uint8_t min_budget = 1;
+            if (m_config.extranonce2_size > 0 && m_upstream_extranonce2_len > m_config.extranonce2_size) {
+                slot_bytes = static_cast<uint8_t>(m_upstream_extranonce2_len - m_config.extranonce2_size);
+                min_budget = m_config.extranonce2_size;
+            }
+            m_slicer->set_base(m_extranonce1, m_upstream_extranonce2_len, min_budget, slot_bytes);
+        }
 
         auto tvouts = job.getTemplateVouts();
         jd.template_vouts.assign(tvouts.begin(), tvouts.end());
@@ -450,8 +466,13 @@ kj::Promise<void> Sv1DownstreamGateway::processClientLine(std::shared_ptr<Sv1Ses
         }
 
         auto en2_bytes = from_hex(msg.params[2]);
-        std::vector<uint8_t> full_en2 = session->extranonce1;
-        full_en2.insert(full_en2.end(), en2_bytes.begin(), en2_bytes.end());
+        std::vector<uint8_t> miner_en;
+        if (session->extranonce1.size() > m_extranonce1.size()) {
+            miner_en.insert(miner_en.end(),
+                            session->extranonce1.begin() + static_cast<std::ptrdiff_t>(m_extranonce1.size()),
+                            session->extranonce1.end());
+        }
+        miner_en.insert(miner_en.end(), en2_bytes.begin(), en2_bytes.end());
 
         uint32_t ntime = static_cast<uint32_t>(std::strtoul(msg.params[3].c_str(), &end, 16));
         uint32_t nonce = static_cast<uint32_t>(std::strtoul(msg.params[4].c_str(), &end, 16));
@@ -473,7 +494,7 @@ kj::Promise<void> Sv1DownstreamGateway::processClientLine(std::shared_ptr<Sv1Ses
             auto sub = root.initSubmitShare();
             sub.setShareId(share_id);
             sub.setJobId(job_id);
-            sub.setExtraNonce2(capnp::Data::Reader(full_en2.data(), full_en2.size()));
+            sub.setMinerExtranonce(capnp::Data::Reader(miner_en.data(), miner_en.size()));
             sub.setNonce(nonce);
             sub.setNtime(ntime);
             sub.setVersion(version_bits);

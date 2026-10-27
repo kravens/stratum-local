@@ -399,10 +399,10 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
         auto base_cb = stratum_local::assemble_legacy_coinbase(
             job.coinbase_version,
             job.script_sig_head,
-            {},
-            {},
-            {},
             job.script_sig_tail,
+            {},
+            job.template_graffiti,
+            {},
             {},
             0,
             job.template_vouts,

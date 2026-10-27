@@ -1,4 +1,5 @@
 #include "stratum-local/validator.h"
+#include "stratum-local/tcp_server.h"
 #include "stratum-local/common.h"
 #include "stratum-local/prefix_slicer.h"
 #include "stratum-local/logging.h"
@@ -97,7 +98,8 @@ ValidatedShare StratumValidator::validateShare(
     const std::array<uint8_t, 32>& session_target,
     const VardiffSessionState* vardiff_state,
     const std::shared_ptr<VardiffEngine>& vardiff,
-    uint64_t max_hashrate_override) {
+    uint64_t max_hashrate_override,
+    ClientSession* session) {
 
     ValidatedShare out;
     auto reject = [&](stratum::capnp::ShareStatus status, const std::string& reason, const std::string& detail = "") -> ValidatedShare {
@@ -122,25 +124,43 @@ ValidatedShare StratumValidator::validateShare(
     }
     const auto& job = out.job;
 
-    // 2. ExtraNonce2, Graffiti, BIP 320 Version Mask & nTime Bounds
-    auto en2_capnp = share.getExtraNonce2();
-    std::span<const uint8_t> en2(reinterpret_cast<const uint8_t*>(en2_capnp.begin()), en2_capnp.size());
-    if (job.extranonce2_len > 0 && en2.size() != job.extranonce2_len) {
-        return reject(stratum::capnp::ShareStatus::REJECTED, "invalid-extranonce2-length",
-                      "len=" + std::to_string(en2.size()) + " expected=" + std::to_string(job.extranonce2_len));
+    // 2. Miner Extranonce & Miner Graffiti Bounds
+    auto en_capnp = share.getMinerExtranonce();
+    std::span<const uint8_t> miner_extranonce(reinterpret_cast<const uint8_t*>(en_capnp.begin()), en_capnp.size());
+
+    // Verify session extranonce prefix (ensures search space partition)
+    if (!extranonce1.empty()) {
+        if (miner_extranonce.size() < extranonce1.size() ||
+            !std::equal(extranonce1.begin(), extranonce1.end(), miner_extranonce.begin())) {
+            return reject(stratum::capnp::ShareStatus::REJECTED, "invalid-extranonce-prefix");
+        }
     }
 
-    auto graffiti_capnp = share.getGraffiti();
-    std::span<const uint8_t> graffiti(reinterpret_cast<const uint8_t*>(graffiti_capnp.begin()), graffiti_capnp.size());
-    if (graffiti.size() > job.graffiti_budget) {
+    auto graffiti_capnp = share.getMinerGraffiti();
+    std::span<const uint8_t> miner_graffiti(reinterpret_cast<const uint8_t*>(graffiti_capnp.begin()), graffiti_capnp.size());
+    if (miner_graffiti.size() > job.graffiti_budget) {
         return reject(stratum::capnp::ShareStatus::REJECTED, "graffiti-budget-exceeded",
-                      "len=" + std::to_string(graffiti.size()) + " budget=" + std::to_string(job.graffiti_budget));
+                      "len=" + std::to_string(miner_graffiti.size()) + " budget=" + std::to_string(job.graffiti_budget));
     }
 
-    size_t script_sig_len = job.script_sig_head.size() + extranonce1.size() + en2.size() + graffiti.size() + job.script_sig_tail.size();
-    if (script_sig_len > 100) {
-        return reject(stratum::capnp::ShareStatus::REJECTED, "scriptsig-too-long",
-                      "len=" + std::to_string(script_sig_len) + " max=100");
+    size_t script_sig_len = job.script_sig_head.size()
+                          + miner_extranonce.size()
+                          + job.template_graffiti.size()
+                          + miner_graffiti.size()
+                          + job.script_sig_tail.size();
+
+    if (job.script_sig_len == 0) {
+        // Open Mode: dynamic scriptSig length bounded by consensus limits [2, 100]
+        if (script_sig_len < 2 || script_sig_len > 100) {
+            return reject(stratum::capnp::ShareStatus::REJECTED, "invalid-scriptsig-length",
+                          "len=" + std::to_string(script_sig_len) + " (must be 2..100)");
+        }
+    } else {
+        // Closed Mode: rigid scriptSig length enforced by upstream pool
+        if (script_sig_len != job.script_sig_len) {
+            return reject(stratum::capnp::ShareStatus::REJECTED, "invalid-scriptsig-length",
+                          "len=" + std::to_string(script_sig_len) + " expected=" + std::to_string(job.script_sig_len));
+        }
     }
 
     uint32_t version_mask = (job.version_rolling_mask != 0) ? job.version_rolling_mask : 0x1fffe000;
@@ -162,53 +182,42 @@ ValidatedShare StratumValidator::validateShare(
     uint16_t miner_vout_count = share.getMinerVoutCount();
     auto miner_vouts_capnp = share.getMinerVouts();
     std::span<const uint8_t> miner_vouts(reinterpret_cast<const uint8_t*>(miner_vouts_capnp.begin()), miner_vouts_capnp.size());
-
-    if (miner_vout_count == 0 && !miner_vouts.empty()) {
-        return reject(stratum::capnp::ShareStatus::REJECTED, "unexpected-miner-vouts",
-                      "minerVoutCount is 0 but minerVouts is non-empty");
-    }
-
-    uint64_t payout_total_sats = 0;
-    size_t offset = 0;
-    for (uint16_t i = 0; i < miner_vout_count; ++i) {
-        if (offset + 9 > miner_vouts.size()) {
-            return reject(stratum::capnp::ShareStatus::REJECTED, "malformed-payout-output",
-                          "offset=" + std::to_string(offset) + " >= size=" + std::to_string(miner_vouts.size()));
-        }
-        uint64_t n_val = 0;
-        for (size_t b = 0; b < 8; ++b) {
-            n_val |= static_cast<uint64_t>(miner_vouts[offset + b]) << (8 * b);
-        }
-        payout_total_sats += n_val;
-        offset += 8;
-
-        uint64_t spk_len = 0;
-        size_t cs_len = 0;
-        if (!read_compact_size(miner_vouts.subspan(offset), spk_len, cs_len)) {
-            return reject(stratum::capnp::ShareStatus::REJECTED, "malformed-payout-script");
-        }
-        offset += cs_len;
-        if (spk_len == 0) {
-            return reject(stratum::capnp::ShareStatus::REJECTED, "script0-prohibited", "zero-length scriptPubKey");
-        }
-        if (offset + spk_len > miner_vouts.size()) {
-            return reject(stratum::capnp::ShareStatus::REJECTED, "payout-output-size-mismatch");
-        }
-        offset += spk_len;
-    }
-    if (offset != miner_vouts.size()) {
-        return reject(stratum::capnp::ShareStatus::REJECTED, "payout-output-size-mismatch",
-                      "consumed=" + std::to_string(offset) + " total=" + std::to_string(miner_vouts.size()));
-    }
-
     uint64_t unallocated_reward = static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0);
-    if (payout_total_sats > unallocated_reward) {
-        return reject(stratum::capnp::ShareStatus::REJECTED, "reward-overclaim",
-                      "claimed=" + std::to_string(payout_total_sats) + " available=" + std::to_string(unallocated_reward) + " sats");
+
+    bool payout_cached = false;
+    uint64_t payout_total_sats = 0;
+
+    std::array<uint8_t, 32> current_payout_hash{};
+    if (session) {
+        current_payout_hash = sha256(miner_vouts);
+        if (session->has_payout_hash && session->last_payout_count == miner_vout_count && session->last_payout_hash == current_payout_hash) {
+            payout_total_sats = session->last_payout_total_sats;
+            if (payout_total_sats > unallocated_reward) {
+                return reject(stratum::capnp::ShareStatus::REJECTED, "reward-overclaim",
+                              "claimed=" + std::to_string(payout_total_sats) + " available=" + std::to_string(unallocated_reward) + " sats");
+            }
+            if (!m_allow_unallocated && payout_total_sats < unallocated_reward) {
+                return reject(stratum::capnp::ShareStatus::REJECTED, "unallocated-funds-prohibited",
+                              "claimed=" + std::to_string(payout_total_sats) + " available=" + std::to_string(unallocated_reward) + " sats");
+            }
+            payout_cached = true;
+        }
     }
-    if (!m_allow_unallocated && payout_total_sats < unallocated_reward) {
-        return reject(stratum::capnp::ShareStatus::REJECTED, "unallocated-funds-prohibited",
-                      "claimed=" + std::to_string(payout_total_sats) + " available=" + std::to_string(unallocated_reward) + " sats");
+
+    if (!payout_cached) {
+        std::string err_reason;
+        std::string err_detail;
+        if (!validate_miner_vouts(miner_vouts, miner_vout_count, unallocated_reward,
+                                 m_allow_unallocated, m_allow_custom_payouts,
+                                 payout_total_sats, err_reason, err_detail)) {
+            return reject(stratum::capnp::ShareStatus::REJECTED, err_reason, err_detail);
+        }
+        if (session) {
+            session->last_payout_hash = current_payout_hash;
+            session->last_payout_count = miner_vout_count;
+            session->last_payout_total_sats = payout_total_sats;
+            session->has_payout_hash = true;
+        }
     }
     out.payout_total_sats = payout_total_sats;
 
@@ -216,10 +225,10 @@ ValidatedShare StratumValidator::validateShare(
     auto legacy_cb = assemble_legacy_coinbase(
         job.coinbase_version,
         job.script_sig_head,
-        extranonce1,
-        en2,
-        graffiti,
         job.script_sig_tail,
+        miner_extranonce,
+        job.template_graffiti,
+        miner_graffiti,
         miner_vouts,
         miner_vout_count,
         job.template_vouts,
@@ -228,7 +237,7 @@ ValidatedShare StratumValidator::validateShare(
         job.coinbase_lock_time
     );
 
-    size_t miner_additions_bytes = extranonce1.size() + en2.size() + graffiti.size() + miner_vouts.size();
+    size_t miner_additions_bytes = miner_extranonce.size() + miner_graffiti.size() + miner_vouts.size();
     size_t miner_additions_wu = miner_additions_bytes * 4;
     uint32_t effective_budget = job.coinbase_weight_budget;
     if (miner_additions_wu > effective_budget) {
@@ -306,10 +315,10 @@ ValidatedShare StratumValidator::validateShare(
     out.extended_cb = assemble_extended_coinbase(
         job.coinbase_version,
         job.script_sig_head,
-        extranonce1,
-        en2,
-        graffiti,
         job.script_sig_tail,
+        miner_extranonce,
+        job.template_graffiti,
+        miner_graffiti,
         miner_vouts,
         miner_vout_count,
         job.template_vouts,

@@ -53,6 +53,12 @@ std::string init_crypto() {
     return SHA256AutoDetect();
 }
 
+std::array<uint8_t, 32> sha256(std::span<const uint8_t> data) {
+    std::array<uint8_t, 32> out{};
+    CSHA256().Write(data.data(), data.size()).Finalize(out.data());
+    return out;
+}
+
 std::array<uint8_t, 32> sha256d(std::span<const uint8_t> data) {
     std::array<uint8_t, 32> first_pass;
     std::array<uint8_t, 32> second_pass;
@@ -190,10 +196,10 @@ std::array<uint8_t, 32> fold_merkle_root(
 std::vector<uint8_t> assemble_legacy_coinbase(
     uint32_t coinbase_version,
     std::span<const uint8_t> script_sig_head,
-    std::span<const uint8_t> extranonce1,
-    std::span<const uint8_t> extranonce2,
-    std::span<const uint8_t> graffiti,
     std::span<const uint8_t> script_sig_tail,
+    std::span<const uint8_t> miner_extranonce,
+    std::span<const uint8_t> template_graffiti,
+    std::span<const uint8_t> miner_graffiti,
     std::span<const uint8_t> miner_vouts,
     uint16_t miner_vout_count,
     std::span<const uint8_t> template_vouts,
@@ -216,12 +222,12 @@ std::vector<uint8_t> assemble_legacy_coinbase(
     // Prevout index (0xFFFFFFFF)
     for (int i = 0; i < 4; ++i) tx.push_back(0xff);
 
-    // ScriptSig: scriptSigHead || extranonce1 || extranonce2 || graffiti || scriptSigTail
+    // ScriptSig: scriptSigHead || minerExtranonce || templateGraffiti || minerGraffiti || scriptSigTail
     std::vector<uint8_t> script_sig;
     script_sig.insert(script_sig.end(), script_sig_head.begin(), script_sig_head.end());
-    script_sig.insert(script_sig.end(), extranonce1.begin(), extranonce1.end());
-    script_sig.insert(script_sig.end(), extranonce2.begin(), extranonce2.end());
-    script_sig.insert(script_sig.end(), graffiti.begin(), graffiti.end());
+    script_sig.insert(script_sig.end(), miner_extranonce.begin(), miner_extranonce.end());
+    script_sig.insert(script_sig.end(), template_graffiti.begin(), template_graffiti.end());
+    script_sig.insert(script_sig.end(), miner_graffiti.begin(), miner_graffiti.end());
     script_sig.insert(script_sig.end(), script_sig_tail.begin(), script_sig_tail.end());
 
     write_compact_size(script_sig.size(), tx);
@@ -250,10 +256,10 @@ std::vector<uint8_t> assemble_legacy_coinbase(
 std::vector<uint8_t> assemble_extended_coinbase(
     uint32_t coinbase_version,
     std::span<const uint8_t> script_sig_head,
-    std::span<const uint8_t> extranonce1,
-    std::span<const uint8_t> extranonce2,
-    std::span<const uint8_t> graffiti,
     std::span<const uint8_t> script_sig_tail,
+    std::span<const uint8_t> miner_extranonce,
+    std::span<const uint8_t> template_graffiti,
+    std::span<const uint8_t> miner_graffiti,
     std::span<const uint8_t> miner_vouts,
     uint16_t miner_vout_count,
     std::span<const uint8_t> template_vouts,
@@ -281,12 +287,12 @@ std::vector<uint8_t> assemble_extended_coinbase(
     // Prevout index (0xFFFFFFFF)
     for (int i = 0; i < 4; ++i) tx.push_back(0xff);
 
-    // ScriptSig: scriptSigHead || extranonce1 || extranonce2 || graffiti || scriptSigTail
+    // ScriptSig: scriptSigHead || minerExtranonce || templateGraffiti || minerGraffiti || scriptSigTail
     std::vector<uint8_t> script_sig;
     script_sig.insert(script_sig.end(), script_sig_head.begin(), script_sig_head.end());
-    script_sig.insert(script_sig.end(), extranonce1.begin(), extranonce1.end());
-    script_sig.insert(script_sig.end(), extranonce2.begin(), extranonce2.end());
-    script_sig.insert(script_sig.end(), graffiti.begin(), graffiti.end());
+    script_sig.insert(script_sig.end(), miner_extranonce.begin(), miner_extranonce.end());
+    script_sig.insert(script_sig.end(), template_graffiti.begin(), template_graffiti.end());
+    script_sig.insert(script_sig.end(), miner_graffiti.begin(), miner_graffiti.end());
     script_sig.insert(script_sig.end(), script_sig_tail.begin(), script_sig_tail.end());
 
     write_compact_size(script_sig.size(), tx);
@@ -413,6 +419,181 @@ std::array<uint8_t, 32> compute_payout_script_key(
     std::array<uint8_t, 32> out{};
     CSHA256().Write(scripts_data.data(), scripts_data.size()).Finalize(out.data());
     return out;
+}
+
+bool is_standard_payout_script(
+    std::span<const uint8_t> script,
+    uint64_t sats_amount,
+    std::string& reject_reason) {
+
+    if (script.empty()) {
+        reject_reason = "script0-prohibited";
+        return false;
+    }
+
+    uint64_t dust_limit = 0;
+    bool is_standard = false;
+
+    // 1. P2WPKH: 0x00 0x14 <20-byte hash> (22 bytes)
+    if (script.size() == 22 && script[0] == 0x00 && script[1] == 0x14) {
+        dust_limit = 330;
+        is_standard = true;
+    }
+    // 2. P2WSH: 0x00 0x20 <32-byte hash> (34 bytes)
+    else if (script.size() == 34 && script[0] == 0x00 && script[1] == 0x20) {
+        dust_limit = 330;
+        is_standard = true;
+    }
+    // 3. P2TR: 0x51 0x20 <32-byte x-only pubkey> (34 bytes)
+    else if (script.size() == 34 && script[0] == 0x51 && script[1] == 0x20) {
+        dust_limit = 330;
+        is_standard = true;
+    }
+    // 4. P2PKH: 0x76 0xa9 0x14 <20-byte hash> 0x88 0xac (25 bytes)
+    else if (script.size() == 25 &&
+             script[0] == 0x76 && script[1] == 0xa9 && script[2] == 0x14 &&
+             script[23] == 0x88 && script[24] == 0xac) {
+        dust_limit = 546;
+        is_standard = true;
+    }
+    // 5. P2SH: 0xa9 0x14 <20-byte hash> 0x87 (23 bytes)
+    else if (script.size() == 23 &&
+             script[0] == 0xa9 && script[1] == 0x14 &&
+             script[22] == 0x87) {
+        dust_limit = 546;
+        is_standard = true;
+    }
+    // 6. OP_RETURN: 0x6a ... <= 83 bytes, 0 sats
+    else if (script[0] == 0x6a && script.size() <= 83) {
+        if (sats_amount != 0) {
+            reject_reason = "dust-output";
+            return false;
+        }
+        return true;
+    }
+
+    if (!is_standard) {
+        reject_reason = "malformed-payout-script";
+        return false;
+    }
+
+    if (sats_amount < dust_limit) {
+        reject_reason = "dust-output";
+        return false;
+    }
+
+    return true;
+}
+
+bool validate_miner_vouts(
+    std::span<const uint8_t> miner_vouts,
+    uint16_t miner_vout_count,
+    uint64_t unallocated_sats,
+    bool allow_unallocated,
+    bool allow_custom_payouts,
+    uint64_t& out_total_sats,
+    std::string& out_reason,
+    std::string& out_detail) {
+
+    out_total_sats = 0;
+    out_reason.clear();
+    out_detail.clear();
+
+    if (miner_vout_count == 0) {
+        if (!miner_vouts.empty()) {
+            out_reason = "unexpected-miner-vouts";
+            out_detail = "minerVoutCount is 0 but minerVouts is non-empty";
+            return false;
+        }
+        if (!allow_unallocated && unallocated_sats > 0) {
+            out_reason = "unallocated-funds-prohibited";
+            out_detail = "claimed=0 available=" + std::to_string(unallocated_sats) + " sats";
+            return false;
+        }
+        return true;
+    }
+
+    if (miner_vouts.empty()) {
+        out_reason = "unexpected-miner-vouts";
+        out_detail = "minerVoutCount > 0 but minerVouts is empty";
+        return false;
+    }
+
+    size_t offset = 0;
+    for (uint16_t i = 0; i < miner_vout_count; ++i) {
+        if (offset + 9 > miner_vouts.size()) {
+            out_reason = "malformed-payout-output";
+            out_detail = "offset=" + std::to_string(offset) + " >= size=" + std::to_string(miner_vouts.size());
+            return false;
+        }
+
+        uint64_t n_val = 0;
+        for (size_t b = 0; b < 8; ++b) {
+            n_val |= static_cast<uint64_t>(miner_vouts[offset + b]) << (8 * b);
+        }
+        out_total_sats += n_val;
+        offset += 8;
+
+        uint64_t spk_len = 0;
+        size_t cs_len = 0;
+        if (!read_compact_size(miner_vouts.subspan(offset), spk_len, cs_len)) {
+            out_reason = "malformed-payout-script";
+            out_detail = "invalid compact size for scriptPubKey length";
+            return false;
+        }
+        offset += cs_len;
+
+        if (spk_len == 0) {
+            out_reason = "script0-prohibited";
+            out_detail = "zero-length scriptPubKey";
+            return false;
+        }
+
+        if (offset + spk_len > miner_vouts.size()) {
+            out_reason = "payout-output-size-mismatch";
+            out_detail = "scriptPubKey length extends beyond buffer";
+            return false;
+        }
+
+        auto spk = miner_vouts.subspan(offset, spk_len);
+        if (!allow_custom_payouts) {
+            std::string reason;
+            if (!is_standard_payout_script(spk, n_val, reason)) {
+                out_reason = (reason == "dust-output") ? "dust-output" : "malformed-payout-script";
+                out_detail = "output #" + std::to_string(i) + " (" + std::to_string(n_val) + " sats): " + reason;
+                return false;
+            }
+        } else {
+            // Even if custom payouts are allowed, check script size limit (10,000 bytes)
+            if (spk_len > 10000) {
+                out_reason = "malformed-payout-script";
+                out_detail = "scriptPubKey exceeds MAX_SCRIPT_SIZE";
+                return false;
+            }
+        }
+
+        offset += spk_len;
+    }
+
+    if (offset != miner_vouts.size()) {
+        out_reason = "payout-output-size-mismatch";
+        out_detail = "consumed=" + std::to_string(offset) + " total=" + std::to_string(miner_vouts.size());
+        return false;
+    }
+
+    if (out_total_sats > unallocated_sats) {
+        out_reason = "reward-overclaim";
+        out_detail = "claimed=" + std::to_string(out_total_sats) + " available=" + std::to_string(unallocated_sats) + " sats";
+        return false;
+    }
+
+    if (!allow_unallocated && out_total_sats < unallocated_sats) {
+        out_reason = "unallocated-funds-prohibited";
+        out_detail = "claimed=" + std::to_string(out_total_sats) + " available=" + std::to_string(unallocated_sats) + " sats";
+        return false;
+    }
+
+    return true;
 }
 
 std::vector<uint8_t> encode_bip34_height(uint32_t height) {

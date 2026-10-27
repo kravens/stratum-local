@@ -44,6 +44,8 @@ private:
         uint8_t len_buf[4]{};
 
         std::vector<uint8_t> extranonce1;
+        std::array<uint8_t, 32> upstream_target{};
+        bool has_upstream_target{false};
 
         std::array<uint8_t, 32> last_prev_hash{};
         uint32_t last_height{0};
@@ -53,13 +55,13 @@ private:
         struct CachedJob {
             uint32_t job_id{0};
             uint32_t version_rolling_mask{0};
-            uint8_t extranonce2_len{4};
             uint32_t coinbase_version{2};
             std::vector<uint8_t> script_sig_head;
+            std::vector<uint8_t> script_sig_tail;
+            std::vector<uint8_t> template_graffiti;
             uint32_t coinbase_sequence{0xfffffffe};
             std::vector<uint8_t> template_vouts;
             uint32_t coinbase_lock_time{0};
-            std::vector<uint8_t> script_sig_tail;
             std::vector<uint8_t> merkle_path;
             uint32_t version{0};
             std::array<uint8_t, 32> prev_hash{};
@@ -72,6 +74,7 @@ private:
             uint32_t coinbase_weight_budget{0};
             uint16_t template_vout_count{0};
             uint8_t graffiti_budget{0};
+            uint8_t script_sig_len{0};
         };
         bool has_job{false};
         CachedJob cached_job;

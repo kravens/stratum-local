@@ -167,8 +167,8 @@ kj::Promise<void> HashrateSplitter::connectUpstream(size_t idx) {
                             return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
                         }
                         auto& u = *m_upstreams[idx];
-                        if (resp.hasExtraNonce1()) {
-                            auto en1 = resp.getExtraNonce1();
+                        if (resp.hasSessionExtranonce()) {
+                            auto en1 = resp.getSessionExtranonce();
                             u.extranonce1.assign(en1.begin(), en1.end());
                         }
                         uint32_t magic = resp.getNetworkMagic();
@@ -179,7 +179,7 @@ kj::Promise<void> HashrateSplitter::connectUpstream(size_t idx) {
                             return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
                         }
                         SL_LOG_INFO("[SPLITTER] Upstream[" << idx << "] registered! networkMagic=0x"
-                                    << std::hex << magic << " extraNonce1="
+                                    << std::hex << magic << " sessionExtranonce="
                                     << to_hex(u.extranonce1) << std::dec);
                     }
                     return kj::READY_NOW;
@@ -242,26 +242,26 @@ void HashrateSplitter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessage
 
         std::vector<uint8_t> downstream_head;
         if (job.hasScriptSigHead()) {
-            auto head = job.getScriptSigHead();
-            downstream_head.assign(head.begin(), head.end());
+            auto ssh = job.getScriptSigHead();
+            downstream_head.assign(ssh.begin(), ssh.end());
         }
         if (!u.extranonce1.empty()) {
             downstream_head.insert(downstream_head.end(), u.extranonce1.begin(), u.extranonce1.end());
         }
-        uint8_t downstream_en2_len = (job.getExtraNonce2Len() > 1) ? static_cast<uint8_t>(job.getExtraNonce2Len() - 1) : 1;
 
         ::capnp::MallocMessageBuilder out_msg;
         auto root = out_msg.initRoot<stratum::capnp::StratumMessage>();
         auto out_job = root.initMiningJob();
         out_job.setJobId(job.getJobId());
         out_job.setVersionRollingMask(job.getVersionRollingMask());
-        out_job.setExtraNonce2Len(downstream_en2_len);
         out_job.setCoinbaseVersion(job.getCoinbaseVersion());
         out_job.setScriptSigHead(capnp::Data::Reader(downstream_head.data(), downstream_head.size()));
+        if (job.hasScriptSigTail()) out_job.setScriptSigTail(job.getScriptSigTail());
+        if (job.hasTemplateGraffiti()) out_job.setTemplateGraffiti(job.getTemplateGraffiti());
         out_job.setCoinbaseSequence(job.getCoinbaseSequence());
+        out_job.setTemplateVoutCount(job.getTemplateVoutCount());
         if (job.hasTemplateVouts()) out_job.setTemplateVouts(job.getTemplateVouts());
         out_job.setCoinbaseLockTime(job.getCoinbaseLockTime());
-        if (job.hasScriptSigTail()) out_job.setScriptSigTail(job.getScriptSigTail());
         if (job.hasMerklePath()) out_job.setMerklePath(job.getMerklePath());
         out_job.setVersion(job.getVersion());
         if (job.hasPrevHash()) out_job.setPrevHash(job.getPrevHash());
@@ -272,8 +272,8 @@ void HashrateSplitter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessage
         out_job.setUnallocatedSats(job.getUnallocatedSats());
         out_job.setTxCount(job.getTxCount());
         out_job.setCoinbaseWeightBudget(job.getCoinbaseWeightBudget());
-        out_job.setTemplateVoutCount(job.getTemplateVoutCount());
         out_job.setGraffitiBudget(job.getGraffitiBudget());
+        out_job.setScriptSigLen(job.getScriptSigLen());
 
         auto words = capnp::messageToFlatArray(out_msg);
         auto bytes = words.asBytes();
@@ -499,22 +499,26 @@ kj::Promise<StratumTcpServer::ShareResult> HashrateSplitter::handleDownstreamSha
     fwd_share.setShareId(u_share_id);
     fwd_share.setJobId(share.getJobId());
 
-    std::vector<uint8_t> fwd_en2;
+    std::vector<uint8_t> full_miner_en;
     if (session && !session->extranonce1.empty()) {
-        fwd_en2.insert(fwd_en2.end(), session->extranonce1.begin(), session->extranonce1.end());
+        auto m_en = share.getMinerExtranonce();
+        if (m_en.size() < session->extranonce1.size() ||
+            std::memcmp(m_en.begin(), session->extranonce1.data(), session->extranonce1.size()) != 0) {
+            full_miner_en.insert(full_miner_en.end(), session->extranonce1.begin(), session->extranonce1.end());
+            full_miner_en.insert(full_miner_en.end(), m_en.begin(), m_en.end());
+        } else {
+            full_miner_en.assign(m_en.begin(), m_en.end());
+        }
+    } else {
+        auto m_en = share.getMinerExtranonce();
+        full_miner_en.assign(m_en.begin(), m_en.end());
     }
-    if (share.hasExtraNonce2()) {
-        auto s_en2 = share.getExtraNonce2();
-        fwd_en2.insert(fwd_en2.end(), s_en2.begin(), s_en2.end());
-    }
-    fwd_share.setExtraNonce2(capnp::Data::Reader(fwd_en2.data(), fwd_en2.size()));
 
     fwd_share.setNonce(share.getNonce());
     fwd_share.setNtime(share.getNtime());
     fwd_share.setVersion(share.getVersion());
-    if (share.hasGraffiti()) {
-        fwd_share.setGraffiti(share.getGraffiti());
-    }
+    fwd_share.setMinerExtranonce(capnp::Data::Reader(full_miner_en.data(), full_miner_en.size()));
+    fwd_share.setMinerGraffiti(share.getMinerGraffiti());
     if (share.hasMinerVouts()) {
         fwd_share.setMinerVouts(share.getMinerVouts());
         fwd_share.setMinerVoutCount(share.getMinerVoutCount());

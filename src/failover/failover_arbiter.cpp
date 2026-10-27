@@ -1,4 +1,5 @@
 #include "stratum-local/failover_arbiter.h"
+#include "stratum-local/common.h"
 #include <cstring>
 #include <algorithm>
 
@@ -109,6 +110,8 @@ kj::Promise<void> FailoverArbiter::connectUpstream(size_t idx) {
             auto& u = *m_upstreams[idx];
             u.stream = kj::mv(stream);
             u.connected = true;
+            u.has_upstream_target = false;
+            u.upstream_target = target_from_difficulty(1.0);
             SL_LOG_INFO("[FAILOVER] Connected to upstream[" << idx << "]: " << u.endpoint.to_string());
 
             // Send RegisterRequest
@@ -147,8 +150,8 @@ kj::Promise<void> FailoverArbiter::connectUpstream(size_t idx) {
                             return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
                         }
                         auto& u = *m_upstreams[idx];
-                        if (resp.hasExtraNonce1()) {
-                            auto en1 = resp.getExtraNonce1();
+                        if (resp.hasSessionExtranonce()) {
+                            auto en1 = resp.getSessionExtranonce();
                             u.extranonce1.assign(en1.begin(), en1.end());
                         }
                         uint32_t magic = resp.getNetworkMagic();
@@ -159,7 +162,7 @@ kj::Promise<void> FailoverArbiter::connectUpstream(size_t idx) {
                             return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
                         }
                         SL_LOG_INFO("[FAILOVER] Upstream[" << idx << "] registered! networkMagic=0x"
-                                    << std::hex << magic << " extraNonce1=" << to_hex(u.extranonce1) << std::dec);
+                                    << std::hex << magic << " sessionExtranonce=" << to_hex(u.extranonce1) << std::dec);
                     }
                     return kj::READY_NOW;
                 });
@@ -228,14 +231,13 @@ void FailoverArbiter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessageR
         evaluateSwitchOnJob(idx, job);
 
     } else if (msg.isSetTarget()) {
-        if (idx == m_active_upstream_idx.load()) {
-            auto st = msg.getSetTarget();
-            auto tgt_data = st.getTarget();
-            if (tgt_data.size() == 32) {
-                std::array<uint8_t, 32> tgt{};
-                std::memcpy(tgt.data(), tgt_data.begin(), 32);
-                m_downstream_server->setNetworkTarget(tgt);
-            }
+        auto st = msg.getSetTarget();
+        auto tgt_data = st.getTarget();
+        if (tgt_data.size() == 32) {
+            std::memcpy(m_upstreams[idx]->upstream_target.data(), tgt_data.begin(), 32);
+            m_upstreams[idx]->has_upstream_target = true;
+            SL_LOG_INFO("[FAILOVER] Upstream[" << idx << "] set target: diff "
+                        << format_difficulty(difficulty_from_target(m_upstreams[idx]->upstream_target)));
         }
 
     } else if (msg.isShareResponse()) {
@@ -281,19 +283,18 @@ void FailoverArbiter::broadcastJob(size_t idx, const UpstreamState::CachedJob& j
 
     out_job.setJobId(virt_id);
     out_job.setVersionRollingMask(job.version_rolling_mask);
-
-    uint8_t downstream_en2_len = (job.extranonce2_len > 1) ? static_cast<uint8_t>(job.extranonce2_len - 1) : 1;
-    out_job.setExtraNonce2Len(downstream_en2_len);
     out_job.setCoinbaseVersion(job.coinbase_version);
-
     std::vector<uint8_t> downstream_head = job.script_sig_head;
     const auto& u = *m_upstreams[idx];
     if (!u.extranonce1.empty()) {
         downstream_head.insert(downstream_head.end(), u.extranonce1.begin(), u.extranonce1.end());
     }
     out_job.setScriptSigHead(capnp::Data::Reader(downstream_head.data(), downstream_head.size()));
+    out_job.setScriptSigTail(capnp::Data::Reader(job.script_sig_tail.data(), job.script_sig_tail.size()));
+    out_job.setTemplateGraffiti(capnp::Data::Reader(job.template_graffiti.data(), job.template_graffiti.size()));
 
     out_job.setCoinbaseSequence(job.coinbase_sequence);
+    out_job.setTemplateVoutCount(job.template_vout_count);
     out_job.setTemplateVouts(capnp::Data::Reader(job.template_vouts.data(), job.template_vouts.size()));
     out_job.setCoinbaseLockTime(job.coinbase_lock_time);
     out_job.setScriptSigTail(capnp::Data::Reader(job.script_sig_tail.data(), job.script_sig_tail.size()));
@@ -309,6 +310,7 @@ void FailoverArbiter::broadcastJob(size_t idx, const UpstreamState::CachedJob& j
     out_job.setCoinbaseWeightBudget(job.coinbase_weight_budget);
     out_job.setTemplateVoutCount(job.template_vout_count);
     out_job.setGraffitiBudget(job.graffiti_budget);
+    out_job.setScriptSigLen(job.script_sig_len);
 
     auto words = capnp::messageToFlatArray(out_msg);
     auto bytes = words.asBytes();
@@ -331,16 +333,18 @@ void FailoverArbiter::evaluateSwitchOnJob(
     u.has_job = true;
     u.cached_job.job_id = job.getJobId();
     u.cached_job.version_rolling_mask = job.getVersionRollingMask();
-    u.cached_job.extranonce2_len = job.getExtraNonce2Len();
     u.cached_job.coinbase_version = job.getCoinbaseVersion();
     auto ssh = job.getScriptSigHead();
     u.cached_job.script_sig_head.assign(ssh.begin(), ssh.end());
+    auto sst = job.getScriptSigTail();
+    u.cached_job.script_sig_tail.assign(sst.begin(), sst.end());
+    auto tg = job.getTemplateGraffiti();
+    u.cached_job.template_graffiti.assign(tg.begin(), tg.end());
     u.cached_job.coinbase_sequence = job.getCoinbaseSequence();
     auto tv = job.getTemplateVouts();
     u.cached_job.template_vouts.assign(tv.begin(), tv.end());
+    u.cached_job.template_vout_count = job.getTemplateVoutCount();
     u.cached_job.coinbase_lock_time = job.getCoinbaseLockTime();
-    auto sst = job.getScriptSigTail();
-    u.cached_job.script_sig_tail.assign(sst.begin(), sst.end());
     auto mp = job.getMerklePath();
     u.cached_job.merkle_path.assign(mp.begin(), mp.end());
     u.cached_job.version = job.getVersion();
@@ -360,6 +364,7 @@ void FailoverArbiter::evaluateSwitchOnJob(
     u.cached_job.coinbase_weight_budget = job.getCoinbaseWeightBudget();
     u.cached_job.template_vout_count = job.getTemplateVoutCount();
     u.cached_job.graffiti_budget = job.getGraffitiBudget();
+    u.cached_job.script_sig_len = job.getScriptSigLen();
     u.last_real_job_id = job.getJobId();
 
     bool should_switch = false;
@@ -498,6 +503,128 @@ kj::Promise<StratumTcpServer::ShareResult> FailoverArbiter::handleDownstreamShar
         return kj::Promise<StratumTcpServer::ShareResult>(res);
     }
 
+    auto& u = *m_upstreams[u_idx];
+    if (!u.has_job) {
+        StratumTcpServer::ShareResult res;
+        res.status = stratum::capnp::ShareStatus::STALE;
+        res.reason = "no-upstream-job";
+        return kj::Promise<StratumTcpServer::ShareResult>(res);
+    }
+
+    const auto& job = u.cached_job;
+
+    // 1. Reconstruct candidate coinbase and block header to evaluate Proof-of-Work
+    auto graf_reader = share.getMinerGraffiti();
+    std::span<const uint8_t> miner_graffiti(
+        reinterpret_cast<const uint8_t*>(graf_reader.begin()),
+        graf_reader.size());
+
+    auto vouts_reader = share.getMinerVouts();
+    std::span<const uint8_t> miner_vouts(
+        reinterpret_cast<const uint8_t*>(vouts_reader.begin()),
+        vouts_reader.size());
+    uint16_t miner_vout_count = share.getMinerVoutCount();
+
+    // 0. Validate Miner Payout Outputs (Standard Script & Dust Enforcement with Ingress Caching)
+    uint64_t unallocated_sats = job.unallocated_sats;
+    uint64_t miner_total_sats = 0;
+    bool payout_cached = false;
+
+    std::array<uint8_t, 32> current_payout_hash{};
+    if (session) {
+        current_payout_hash = sha256(miner_vouts);
+        if (session->has_payout_hash && session->last_payout_count == miner_vout_count && session->last_payout_hash == current_payout_hash) {
+            miner_total_sats = session->last_payout_total_sats;
+            if (miner_total_sats <= unallocated_sats) {
+                payout_cached = true;
+            }
+        }
+    }
+
+    if (!payout_cached) {
+        std::string err_reason;
+        std::string err_detail;
+        if (!validate_miner_vouts(miner_vouts, miner_vout_count, unallocated_sats,
+                                 /*allow_unallocated=*/true, m_config.allow_custom_payouts,
+                                 miner_total_sats, err_reason, err_detail)) {
+            StratumTcpServer::ShareResult res;
+            res.status = stratum::capnp::ShareStatus::REJECTED;
+            res.reason = err_reason;
+            res.block_found = false;
+            return kj::Promise<StratumTcpServer::ShareResult>(res);
+        }
+        if (session) {
+            session->last_payout_hash = current_payout_hash;
+            session->last_payout_count = miner_vout_count;
+            session->last_payout_total_sats = miner_total_sats;
+            session->has_payout_hash = true;
+        }
+    }
+
+    std::vector<uint8_t> full_miner_en;
+    if (session && !session->extranonce1.empty()) {
+        auto m_en = share.getMinerExtranonce();
+        if (m_en.size() < session->extranonce1.size() ||
+            std::memcmp(m_en.begin(), session->extranonce1.data(), session->extranonce1.size()) != 0) {
+            full_miner_en.insert(full_miner_en.end(), session->extranonce1.begin(), session->extranonce1.end());
+            full_miner_en.insert(full_miner_en.end(), m_en.begin(), m_en.end());
+        } else {
+            full_miner_en.assign(m_en.begin(), m_en.end());
+        }
+    } else {
+        auto m_en = share.getMinerExtranonce();
+        full_miner_en.assign(m_en.begin(), m_en.end());
+    }
+
+    std::vector<uint8_t> downstream_head = job.script_sig_head;
+    if (!u.extranonce1.empty()) {
+        downstream_head.insert(downstream_head.end(), u.extranonce1.begin(), u.extranonce1.end());
+    }
+
+    auto cb_tx = assemble_legacy_coinbase(
+        job.coinbase_version,
+        downstream_head,
+        job.script_sig_tail,
+        full_miner_en,
+        job.template_graffiti,
+        miner_graffiti,
+        miner_vouts,
+        miner_vout_count,
+        job.template_vouts,
+        job.template_vout_count,
+        job.coinbase_sequence,
+        job.coinbase_lock_time);
+    auto cb_txid = sha256d(cb_tx);
+
+    std::vector<std::array<uint8_t, 32>> merkle_branches;
+    for (size_t off = 0; off + 32 <= job.merkle_path.size(); off += 32) {
+        std::array<uint8_t, 32> h{};
+        std::memcpy(h.data(), job.merkle_path.data() + off, 32);
+        merkle_branches.push_back(h);
+    }
+    auto merkle_root = fold_merkle_root(cb_txid, merkle_branches);
+
+    uint32_t ver = share.getVersion() != 0 ? share.getVersion() : job.version;
+    uint32_t ntime = share.getNtime() != 0 ? share.getNtime() : job.ntime;
+    auto header = assemble_block_header(ver, job.prev_hash, merkle_root, ntime, job.nbits, share.getNonce());
+    auto header_hash = sha256d(header);
+
+    auto net_target = target_from_nbits(job.nbits);
+    bool block_found = check_target(header_hash, net_target);
+
+    // Filter against upstream target:
+    // If upstream target is active and share does not meet upstream target, absorb locally!
+    bool meets_upstream = block_found || (u.has_upstream_target ? check_target(header_hash, u.upstream_target) : true);
+    if (!meets_upstream) {
+        // Sub-upstream share: satisfies downstream worker target, but not upstream target.
+        // Acknowledge locally as ACCEPTED without forwarding to upstream.
+        StratumTcpServer::ShareResult res;
+        res.status = stratum::capnp::ShareStatus::ACCEPTED;
+        res.reason = "";
+        res.block_found = false;
+        return kj::Promise<StratumTcpServer::ShareResult>(res);
+    }
+
     auto paf = kj::newPromiseAndFulfiller<StratumTcpServer::ShareResult>();
 
     uint8_t u_share_id = 0;
@@ -518,23 +645,11 @@ kj::Promise<StratumTcpServer::ShareResult> FailoverArbiter::handleDownstreamShar
     auto fwd_share = root.initSubmitShare();
     fwd_share.setShareId(u_share_id);
     fwd_share.setJobId(map.real_job_id);
-
-    std::vector<uint8_t> fwd_en2;
-    if (session && !session->extranonce1.empty()) {
-        fwd_en2.insert(fwd_en2.end(), session->extranonce1.begin(), session->extranonce1.end());
-    }
-    if (share.hasExtraNonce2()) {
-        auto s_en2 = share.getExtraNonce2();
-        fwd_en2.insert(fwd_en2.end(), s_en2.begin(), s_en2.end());
-    }
-    fwd_share.setExtraNonce2(capnp::Data::Reader(fwd_en2.data(), fwd_en2.size()));
-
     fwd_share.setNonce(share.getNonce());
     fwd_share.setNtime(share.getNtime());
     fwd_share.setVersion(share.getVersion());
-    if (share.hasGraffiti()) {
-        fwd_share.setGraffiti(share.getGraffiti());
-    }
+    fwd_share.setMinerExtranonce(capnp::Data::Reader(full_miner_en.data(), full_miner_en.size()));
+    fwd_share.setMinerGraffiti(share.getMinerGraffiti());
     if (share.hasMinerVouts()) {
         fwd_share.setMinerVouts(share.getMinerVouts());
         fwd_share.setMinerVoutCount(share.getMinerVoutCount());

@@ -54,6 +54,11 @@ bool decode_varint7(std::span<const uint8_t> in, uint64_t &val, size_t &consumed
 std::string init_crypto();
 
 /**
+ * Computes single SHA-256 hash.
+ */
+std::array<uint8_t, 32> sha256(std::span<const uint8_t> data);
+
+/**
  * Computes double SHA-256 hash: SHA256(SHA256(data)).
  */
 std::array<uint8_t, 32> sha256d(std::span<const uint8_t> data);
@@ -125,10 +130,10 @@ std::array<uint8_t, 32> fold_merkle_root(
 std::vector<uint8_t> assemble_legacy_coinbase(
     uint32_t coinbase_version,
     std::span<const uint8_t> script_sig_head,
-    std::span<const uint8_t> extranonce1,
-    std::span<const uint8_t> extranonce2,
-    std::span<const uint8_t> graffiti,
     std::span<const uint8_t> script_sig_tail,
+    std::span<const uint8_t> miner_extranonce,
+    std::span<const uint8_t> template_graffiti,
+    std::span<const uint8_t> miner_graffiti,
     std::span<const uint8_t> miner_vouts,
     uint16_t miner_vout_count,
     std::span<const uint8_t> template_vouts,
@@ -142,10 +147,10 @@ std::vector<uint8_t> assemble_legacy_coinbase(
 std::vector<uint8_t> assemble_extended_coinbase(
     uint32_t coinbase_version,
     std::span<const uint8_t> script_sig_head,
-    std::span<const uint8_t> extranonce1,
-    std::span<const uint8_t> extranonce2,
-    std::span<const uint8_t> graffiti,
     std::span<const uint8_t> script_sig_tail,
+    std::span<const uint8_t> miner_extranonce,
+    std::span<const uint8_t> template_graffiti,
+    std::span<const uint8_t> miner_graffiti,
     std::span<const uint8_t> miner_vouts,
     uint16_t miner_vout_count,
     std::span<const uint8_t> template_vouts,
@@ -189,6 +194,29 @@ std::array<uint8_t, 32> compute_validation_key(
  */
 std::array<uint8_t, 32> compute_payout_script_key(
     std::span<const uint8_t> miner_vouts);
+
+/**
+ * Evaluates whether a scriptPubKey conforms to standard Bitcoin address templates
+ * (P2WPKH, P2TR, P2WSH, P2PKH, P2SH, or OP_RETURN) and satisfies consensus dust thresholds.
+ */
+bool is_standard_payout_script(
+    std::span<const uint8_t> script,
+    uint64_t sats_amount,
+    std::string& reject_reason);
+
+/**
+ * Validates the serialized minerVouts buffer, checking bounds, individual output dust limits,
+ * standard script formats (unless allow_custom_payouts is true), and unallocated sats allocation.
+ */
+bool validate_miner_vouts(
+    std::span<const uint8_t> miner_vouts,
+    uint16_t miner_vout_count,
+    uint64_t unallocated_sats,
+    bool allow_unallocated,
+    bool allow_custom_payouts,
+    uint64_t& out_total_sats,
+    std::string& out_reason,
+    std::string& out_detail);
 
 
 

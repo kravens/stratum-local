@@ -229,7 +229,6 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             auto root = builder.initRoot<stratum::capnp::StratumMessage>();
             auto mj = root.initMiningJob();
             mj.setJobId(job.job_id);
-            mj.setExtraNonce2Len(m_extranonce2_size);
             mj.setCoinbaseVersion(job.coinbase_version);
             mj.setCoinbaseSequence(job.coinbase_sequence);
             mj.setCoinbaseLockTime(job.coinbase_lock_time);
@@ -240,10 +239,14 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             mj.setHeight(job.height);
             mj.setScriptSigHead(capnp::Data::Reader(job.script_sig_head.data(), job.script_sig_head.size()));
             mj.setScriptSigTail(capnp::Data::Reader(job.script_sig_tail.data(), job.script_sig_tail.size()));
+            if (!job.template_graffiti.empty()) {
+                mj.setTemplateGraffiti(capnp::Data::Reader(job.template_graffiti.data(), job.template_graffiti.size()));
+            }
             mj.setTemplateVouts(capnp::Data::Reader(job.template_vouts.data(), job.template_vouts.size()));
             mj.setTemplateVoutCount(job.template_vout_count);
             mj.setUnallocatedSats(0);
             mj.setGraffitiBudget(job.graffiti_budget);
+            mj.setScriptSigLen(job.script_sig_len);
             mj.setCoinbaseWeightBudget(0);
 
             std::vector<uint8_t> mp_bytes;
@@ -270,18 +273,26 @@ kj::Promise<StratumTcpServer::ShareResult> Sv1UpstreamBridge::handleDownstreamSh
     const stratum::capnp::SubmitShare::Reader& share,
     std::shared_ptr<ClientSession> session) {
 
-    std::vector<uint8_t> en2_vec;
-    if (share.hasExtraNonce2()) {
-        auto en2_data = share.getExtraNonce2();
-        en2_vec.assign(en2_data.begin(), en2_data.end());
+    std::vector<uint8_t> full_en2;
+    if (session && !session->extranonce1.empty()) {
+        full_en2.insert(full_en2.end(), session->extranonce1.begin(), session->extranonce1.end());
     }
-    if (en2_vec.size() < m_extranonce2_size) {
-        en2_vec.resize(m_extranonce2_size, 0x00);
-    } else if (en2_vec.size() > m_extranonce2_size) {
-        en2_vec.resize(m_extranonce2_size);
+    if (share.hasMinerExtranonce()) {
+        auto en_data = share.getMinerExtranonce();
+        if (session && !session->extranonce1.empty() && en_data.size() >= session->extranonce1.size() &&
+            std::equal(session->extranonce1.begin(), session->extranonce1.end(), en_data.begin())) {
+            full_en2.assign(en_data.begin(), en_data.end());
+        } else {
+            full_en2.insert(full_en2.end(), en_data.begin(), en_data.end());
+        }
+    }
+    if (full_en2.size() < m_extranonce2_size) {
+        full_en2.resize(m_extranonce2_size, 0x00);
+    } else if (full_en2.size() > m_extranonce2_size) {
+        full_en2.resize(m_extranonce2_size);
     }
 
-    std::string en2_hex = to_hex(en2_vec);
+    std::string en2_hex = to_hex(full_en2);
     std::string job_id_hex = hex32(share.getJobId());
     std::string ntime_hex = hex32(share.getNtime());
     std::string nonce_hex = hex32(share.getNonce());

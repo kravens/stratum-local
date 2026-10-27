@@ -473,7 +473,7 @@ kj::Promise<void> StratumWsServer::handleRegister(
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
     resp.setServerAgent("stratum-locald/0.1.0");
     resp.setNetworkMagic(m_network_magic);
-    resp.setExtraNonce1(capnp::Data::Reader(session->extranonce1.data(), session->extranonce1.size()));
+    resp.setSessionExtranonce(capnp::Data::Reader(session->extranonce1.data(), session->extranonce1.size()));
     resp.setRejectReason("");
 
     auto flat = capnp::messageToFlatArray(msg);
@@ -522,7 +522,7 @@ kj::Promise<void> StratumWsServer::handleRegisterJson(
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
     resp.setServerAgent("stratum-locald/0.1.0");
     resp.setNetworkMagic(m_network_magic);
-    resp.setExtraNonce1(capnp::Data::Reader(session->extranonce1.data(), session->extranonce1.size()));
+    resp.setSessionExtranonce(capnp::Data::Reader(session->extranonce1.data(), session->extranonce1.size()));
     resp.setRejectReason("");
 
     kj::String base_json = m_json_transcoder.encodeMessage(root.asReader());

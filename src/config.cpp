@@ -291,10 +291,10 @@ void apply_server_policy(const ServerConfig& config, MiningJobData& job) {
         auto base_cb = assemble_legacy_coinbase(
             job.coinbase_version,
             job.script_sig_head,
-            {},
-            {},
-            {},
             job.script_sig_tail,
+            {},
+            job.template_graffiti,
+            {},
             {},
             0,
             job.template_vouts,
@@ -507,6 +507,8 @@ bool handle_server_param(
         }
     } else if (key == "allowunallocated") {
         parse_bool_val(val, config.allow_unallocated);
+    } else if (key == "allowcustompayouts") {
+        parse_bool_val(val, config.allow_custom_payouts);
     } else if (key == "targetinterval") {
         config.target_share_interval_s = std::stod(val);
     } else if (key == "retargetinterval") {
@@ -606,6 +608,8 @@ bool handle_failover_param(
             err_msg = "unknown policy: " + val;
             return false;
         }
+    } else if (key == "allowcustompayouts") {
+        parse_bool_val(val, config.allow_custom_payouts);
     }
     return true;
 }
@@ -840,6 +844,7 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                   << "  --ipcsocket <path>           Path to bitcoind mining:ipc socket (default: /run/bitcoind/mining.sock)\n"
                   << "  --payout <address[:spec]>    Server payout rule (repeatable, e.g. bc1q...:100bps, bc1q...:50000sat)\n"
                   << "  --allow-unallocated          Allow shares leaving unallocated block rewards (default: false)\n"
+                  << "  --allow-custom-payouts       Allow non-standard miner payout scripts (default: false, standard scripts only)\n"
                   << "  --val-cache-size <count>     Maximum number of validated payout scripts to cache (default: 1000)\n"
                   << "  --graffiti <text>            Server graffiti text appended to scriptSig prefix\n"
                   << "  --workers <count>            Number of reactor worker threads (default: 1, 0 for auto)\n"
@@ -932,6 +937,7 @@ bool load_failover_config(int argc, char* argv[], FailoverConfig& config, std::s
                   << "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
                   << "  --user-agent <string>        Upstream client user agent\n"
                   << "  --timeout <sec>              Client inactivity timeout in seconds (default: 180s)\n"
+                  << "  --allow-custom-payouts       Allow non-standard miner payout scripts (default: false, standard scripts only)\n"
                   << "  --loglevel <level>           Log level: trace, debug, info, warn, error (default: info)\n"
                   << "  -v, --verbose                Verbose logging (alias for --loglevel debug)\n"
                   << "  -q, --quiet                  Quiet logging (alias for --loglevel warn)\n"
@@ -997,6 +1003,7 @@ bool load_splitter_config(int argc, char* argv[], SplitterConfig& config, std::s
                   << "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
                   << "  --user-agent <string>        Upstream client user agent\n"
                   << "  --timeout <sec>              Client inactivity timeout in seconds (default: 180s)\n"
+                  << "  --allow-custom-payouts       Allow non-standard miner payout scripts (default: false, standard scripts only)\n"
                   << "  --loglevel <level>           Log level: trace, debug, info, warn, error (default: info)\n"
                   << "  -v, --verbose                Verbose logging (alias for --loglevel debug)\n"
                   << "  -q, --quiet                  Quiet logging (alias for --loglevel warn)\n"

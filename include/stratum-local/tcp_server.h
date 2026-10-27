@@ -44,6 +44,12 @@ struct ClientSession {
     std::array<uint8_t, 32> target{};
     VardiffSessionState vardiff_state;
     kj::AsyncIoStream* stream{nullptr};
+
+    // Ingress connection payout validation cache
+    std::array<uint8_t, 32> last_payout_hash{};
+    uint16_t last_payout_count{0};
+    uint64_t last_payout_total_sats{0};
+    bool has_payout_hash{false};
 };
 
 class StratumServer {
