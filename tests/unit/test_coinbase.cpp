@@ -421,7 +421,7 @@ void test_payout_script_validation() {
     uint64_t total_sats = 0;
     std::string reason, detail;
     bool ok = validate_miner_vouts(multi_vouts_dust, 2, 600, /*allow_unallocated=*/false,
-                                   /*allow_custom_payouts=*/false, total_sats, reason, detail);
+                                   /*allow_non_standard_payouts=*/false, total_sats, reason, detail);
     assert(!ok);
     assert(reason == "dust-output");
 
@@ -432,7 +432,7 @@ void test_payout_script_validation() {
     single_vout_valid.insert(single_vout_valid.end(), p2wpkh.begin(), p2wpkh.end());
 
     ok = validate_miner_vouts(single_vout_valid, 1, 600, /*allow_unallocated=*/false,
-                              /*allow_custom_payouts=*/false, total_sats, reason, detail);
+                              /*allow_non_standard_payouts=*/false, total_sats, reason, detail);
     assert(ok);
     assert(total_sats == 600);
 

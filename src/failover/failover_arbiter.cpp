@@ -551,7 +551,7 @@ kj::Promise<StratumTcpServer::ShareResult> FailoverArbiter::handleDownstreamShar
         std::string err_reason;
         std::string err_detail;
         if (!validate_miner_vouts(miner_vouts, miner_vout_count, unallocated_sats,
-                                 /*allow_unallocated=*/true, m_config.allow_custom_payouts,
+                                 /*allow_unallocated=*/true, m_config.allow_non_standard_payouts,
                                  miner_total_sats, err_reason, err_detail)) {
             StratumTcpServer::ShareResult res;
             res.status = stratum::capnp::ShareStatus::REJECTED;

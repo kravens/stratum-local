@@ -47,7 +47,7 @@ struct ServerConfig {
     std::string listen_socket = "/run/stratum-local/stratum.sock";
     size_t val_cache_size = 1000;
     bool allow_unallocated = false;
-    bool allow_custom_payouts = false;
+    bool allow_non_standard_payouts = false;
     std::string graffiti;
     std::vector<PayoutRule> payouts;
     std::string config_file_path;
@@ -102,7 +102,7 @@ struct FailoverConfig {
     uint32_t inactivity_timeout_seconds{180};
     uint64_t nominal_hashrate{0};
     uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet
-    bool allow_custom_payouts{false};
+    bool allow_non_standard_payouts{false};
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};
 };
@@ -122,7 +122,7 @@ struct SplitterConfig {
     uint32_t inactivity_timeout_seconds{180};
     uint64_t nominal_hashrate{0};
     uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet
-    bool allow_custom_payouts{false};
+    bool allow_non_standard_payouts{false};
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};
 };
@@ -137,7 +137,7 @@ struct PoolConfig {
     std::string user_agent{"stratum-pool/0.1.0"};
     double vardiff_min_diff{1.0};
     uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet
-    bool allow_custom_payouts{false};
+    bool allow_non_standard_payouts{false};
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};
 };
@@ -152,7 +152,7 @@ struct ObserverConfig {
     bool accept_shares = false;
     std::vector<std::string> allowed_origins;
     uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet
-    bool allow_custom_payouts{false};
+    bool allow_non_standard_payouts{false};
     std::string config_file_path;
     LogLevel log_level = LogLevel::INFO;
 };

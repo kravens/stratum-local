@@ -215,14 +215,14 @@ bool is_standard_payout_script(
 
 /**
  * Validates the serialized minerVouts buffer, checking bounds, individual output dust limits,
- * standard script formats (unless allow_custom_payouts is true), and unallocated sats allocation.
+ * standard script formats (unless allow_non_standard_payouts is true), and unallocated sats allocation.
  */
 bool validate_miner_vouts(
     std::span<const uint8_t> miner_vouts,
     uint16_t miner_vout_count,
     uint64_t unallocated_sats,
     bool allow_unallocated,
-    bool allow_custom_payouts,
+    bool allow_non_standard_payouts,
     uint64_t& out_total_sats,
     std::string& out_reason,
     std::string& out_detail);

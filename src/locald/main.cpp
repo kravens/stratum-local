@@ -165,7 +165,7 @@ int main(int argc, char* argv[]) {
         }
         std::cout << "  Validation Cache Capacity : " << config.val_cache_size << " scripts (LRU)" << std::endl;
         std::cout << "  Unallocated Funds         : " << (config.allow_unallocated ? "ALLOWED (unallocated funds permitted)" : "DISALLOWED (shares leaving unallocated funds rejected)") << std::endl;
-        std::cout << "  Custom Payout Scripts     : " << (config.allow_custom_payouts ? "ALLOWED (non-standard scripts permitted)" : "DISALLOWED (standard scripts only)") << std::endl;
+        std::cout << "  Non-standard Payout Scripts: " << (config.allow_non_standard_payouts ? "ALLOWED (non-standard scripts permitted)" : "DISALLOWED (standard scripts only)") << std::endl;
         std::cout << "  SHA-256 Acceleration      : " << sha_impl << std::endl;
         std::cout << "  Workers                   : " << config.workers << (config.workers == 1 ? " (single reactor)" : " (SO_REUSEPORT multi-reactor)") << std::endl;
         std::cout << "  Coinbase Reserved Weight  : " << config.block_reserved_weight << " WU" << std::endl;
@@ -226,7 +226,7 @@ int main(int argc, char* argv[]) {
     auto shared_validator = std::make_shared<stratum_local::StratumValidator>();
     shared_validator->setEnabled(true);
     shared_validator->setAllowUnallocated(config.allow_unallocated);
-    shared_validator->setAllowCustomPayouts(config.allow_custom_payouts);
+    shared_validator->setAllowNonStandardPayouts(config.allow_non_standard_payouts);
     shared_validator->setMinDifficulty(config.min_difficulty);
     shared_validator->setMaxHashrate(config.max_hashrate);
 

@@ -45,8 +45,12 @@ public:
     void setAllowUnallocated(bool allow) { m_allow_unallocated = allow; }
     bool getAllowUnallocated() const { return m_allow_unallocated; }
 
-    void setAllowCustomPayouts(bool allow) { m_allow_custom_payouts = allow; }
-    bool getAllowCustomPayouts() const { return m_allow_custom_payouts; }
+    void setAllowNonStandardPayouts(bool allow) { m_allow_non_standard_payouts = allow; }
+    bool getAllowNonStandardPayouts() const { return m_allow_non_standard_payouts; }
+
+    // Deprecated alias for setAllowNonStandardPayouts
+    void setAllowCustomPayouts(bool allow) { setAllowNonStandardPayouts(allow); }
+    bool getAllowCustomPayouts() const { return getAllowNonStandardPayouts(); }
 
     void setMinDifficulty(double min_diff) { m_min_difficulty = min_diff; }
     double getMinDifficulty() const { return m_min_difficulty; }
@@ -94,7 +98,7 @@ public:
 private:
     std::atomic<bool> m_enabled{false};
     bool m_allow_unallocated{false};
-    bool m_allow_custom_payouts{false};
+    bool m_allow_non_standard_payouts{false};
     double m_min_difficulty{1.0};
     uint64_t m_max_hashrate{0};
 

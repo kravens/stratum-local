@@ -490,7 +490,7 @@ bool validate_miner_vouts(
     uint16_t miner_vout_count,
     uint64_t unallocated_sats,
     bool allow_unallocated,
-    bool allow_custom_payouts,
+    bool allow_non_standard_payouts,
     uint64_t& out_total_sats,
     std::string& out_reason,
     std::string& out_detail) {
@@ -556,7 +556,7 @@ bool validate_miner_vouts(
         }
 
         auto spk = miner_vouts.subspan(offset, spk_len);
-        if (!allow_custom_payouts) {
+        if (!allow_non_standard_payouts) {
             std::string reason;
             if (!is_standard_payout_script(spk, n_val, reason)) {
                 out_reason = (reason == "dust-output") ? "dust-output" : "malformed-payout-script";
@@ -564,7 +564,7 @@ bool validate_miner_vouts(
                 return false;
             }
         } else {
-            // Even if custom payouts are allowed, check script size limit (10,000 bytes)
+            // Even if non-standard payouts are allowed, check script size limit (10,000 bytes)
             if (spk_len > 10000) {
                 out_reason = "malformed-payout-script";
                 out_detail = "scriptPubKey exceeds MAX_SCRIPT_SIZE";

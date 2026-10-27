@@ -219,7 +219,7 @@ ValidatedShare StratumValidator::validateShare(
         std::string err_reason;
         std::string err_detail;
         if (!validate_miner_vouts(miner_vouts, miner_vout_count, unallocated_reward,
-                                 m_allow_unallocated, m_allow_custom_payouts,
+                                 m_allow_unallocated, m_allow_non_standard_payouts,
                                  payout_total_sats, err_reason, err_detail)) {
             return reject(stratum::capnp::ShareStatus::REJECTED, err_reason, err_detail);
         }
