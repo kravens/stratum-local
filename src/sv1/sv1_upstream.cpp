@@ -167,10 +167,11 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                 } else {
                     if (msg.has_error && (msg.error_code == 21 || msg.error_msg.find("stale") != std::string::npos)) {
                         sr.status = stratum::capnp::ShareStatus::STALE;
+                        sr.reason = "stale-job";
                     } else {
                         sr.status = stratum::capnp::ShareStatus::REJECTED;
+                        sr.reason = "pool-rejected";
                     }
-                    sr.reason = msg.has_error ? msg.error_msg : "pool-rejected";
                     m_tcp_server->recordRejectedShare();
                 }
                 ps.fulfiller->fulfill(std::move(sr));

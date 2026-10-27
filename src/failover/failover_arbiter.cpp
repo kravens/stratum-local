@@ -497,7 +497,7 @@ kj::Promise<StratumTcpServer::ShareResult> FailoverArbiter::handleDownstreamShar
     if (!found) {
         StratumTcpServer::ShareResult res;
         res.status = stratum::capnp::ShareStatus::STALE;
-        res.reason = "unknown-virtual-job-id";
+        res.reason = "stale-job";
         return kj::Promise<StratumTcpServer::ShareResult>(res);
     }
 
@@ -513,7 +513,7 @@ kj::Promise<StratumTcpServer::ShareResult> FailoverArbiter::handleDownstreamShar
     if (!u.has_job) {
         StratumTcpServer::ShareResult res;
         res.status = stratum::capnp::ShareStatus::STALE;
-        res.reason = "no-upstream-job";
+        res.reason = "x-no-upstream-job";
         return kj::Promise<StratumTcpServer::ShareResult>(res);
     }
 

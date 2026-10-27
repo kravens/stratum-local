@@ -383,13 +383,13 @@ kj::Promise<void> StratumServer::handleRegister(
     }
 
     std::string user_id = req.getUserIdentity().cStr();
-    if (user_id.size() > 64) user_id.resize(64);
+    if (user_id.size() > MAX_USER_IDENTITY_LEN) user_id.resize(MAX_USER_IDENTITY_LEN);
     session->user_identity = std::move(user_id);
 
     session->nominal_hash_rate = req.getNominalHashRate();
 
     std::string agent = req.getUserAgent().cStr();
-    if (agent.size() > 128) agent.resize(128);
+    if (agent.size() > MAX_USER_AGENT_LEN) agent.resize(MAX_USER_AGENT_LEN);
     session->user_agent = std::move(agent);
 
     // Enforce configured pool hashrate cap
@@ -408,15 +408,20 @@ kj::Promise<void> StratumServer::handleRegister(
         return writeFrame(stream, msg);
     }
 
-    session->registered = true;
-
-    if (session->nominal_hash_rate == 0) {
-        if (session->prefix_alloc.has_value()) {
-            m_slicer.release(*session->prefix_alloc);
-            session->prefix_alloc.reset();
-            session->extranonce1.clear();
-        }
+    if (!session->prefix_alloc.has_value() || session->extranonce1.empty()) {
+        SL_LOG_WARN("[CLIENT REGISTER REJECT] conn=" << session->session_id
+                    << " no extranonce prefix available");
+        capnp::MallocMessageBuilder msg;
+        auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+        auto resp = root.initRegisterResponse();
+        resp.setStatus(stratum::capnp::RegisterStatus::REJECTED);
+        resp.setServerAgent("stratum-locald/0.1.0");
+        resp.setNetworkMagic(m_network_magic);
+        resp.setRejectReason("extranonce-exhausted");
+        return writeFrame(stream, msg);
     }
+
+    session->registered = true;
 
     std::array<uint8_t, 32> net_target;
     std::shared_ptr<VardiffEngine> vardiff;
@@ -464,9 +469,11 @@ kj::Promise<void> StratumServer::handleRegister(
     auto resp_words = capnp::messageToFlatArray(msg);
     auto resp_bytes = resp_words.asBytes();
 
-    // 2. Construct initial SetTarget frame ONLY when nominalHashRate > 0.
+    // 2. Construct the initial SetTarget frame ONLY when nominalHashRate > 0.
     // If nominalHashRate == 0 (e.g. proxies, aggregators, or downstream vardiff managers),
     // no target is invented at registration, as target management is handled downstream.
+    // The session target already defaults to the configured initial target and dynamic
+    // vardiff replaces it once shares arrive.
     std::vector<uint8_t> target_bytes_vec;
     if (session->nominal_hash_rate > 0) {
         capnp::MallocMessageBuilder target_msg;

@@ -473,7 +473,7 @@ kj::Promise<StratumTcpServer::ShareResult> HashrateSplitter::handleDownstreamSha
         } else {
             StratumTcpServer::ShareResult res;
             res.status = stratum::capnp::ShareStatus::STALE;
-            res.reason = "unknown-session-route";
+            res.reason = "x-unknown-session-route";
             return kj::Promise<StratumTcpServer::ShareResult>(res);
         }
     }

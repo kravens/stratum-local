@@ -390,7 +390,7 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
         m_downstream_server->recordRejectedShare();
         StratumTcpServer::ShareResult res;
         res.status = stratum::capnp::ShareStatus::REJECTED;
-        res.reason = "missing-or-invalid-miner-vouts";
+        res.reason = "malformed-payout-output";
         return kj::Promise<StratumTcpServer::ShareResult>(res);
     }
     m_downstream_server->recordAcceptedShare(diff);

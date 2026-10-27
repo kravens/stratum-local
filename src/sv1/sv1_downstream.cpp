@@ -113,7 +113,12 @@ kj::Promise<void> Sv1DownstreamGateway::connectUpstream() {
                         auto en1 = resp.getSessionExtranonce();
                         m_extranonce1.assign(en1.begin(), en1.end());
                     }
-                    m_slicer = std::make_unique<PrefixSlicer>(m_extranonce1, m_upstream_extranonce2_len, 1, 1);
+                    // The upstream session prefix is prepended by the gateway to its own
+                    // downstream extranonce1, so it consumes part of the upstream budget.
+                    uint8_t initial_budget = (m_upstream_extranonce2_len > m_extranonce1.size())
+                        ? static_cast<uint8_t>(m_upstream_extranonce2_len - m_extranonce1.size())
+                        : 0;
+                    m_slicer = std::make_unique<PrefixSlicer>(m_extranonce1, initial_budget, 1, 1);
 
                     SL_LOG_INFO("[GATEWAY] Registered upstream! networkMagic=0x"
                                 << std::hex << magic << " sessionExtranonce="
@@ -188,17 +193,25 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
         jd.script_sig_len = job.getScriptSigLen();
         jd.graffiti_budget = job.getGraffitiBudget();
 
-        // Derive available extranonce headroom for downstream miners
+        // Derive available extranonce headroom for downstream miners. Any upstream
+        // session prefix is part of the miner extranonce space, so subtract it.
+        size_t upstream_prefix_len = m_extranonce1.size();
         if (job.getScriptSigLen() > 0) {
             size_t consumed = head.size() + tail.size() + tg.size() + job.getGraffitiBudget();
             if (job.getScriptSigLen() > consumed) {
-                m_upstream_extranonce2_len = static_cast<uint8_t>(job.getScriptSigLen() - consumed);
+                size_t available = job.getScriptSigLen() - consumed;
+                m_upstream_extranonce2_len = (available > upstream_prefix_len)
+                    ? static_cast<uint8_t>(available - upstream_prefix_len)
+                    : 0;
             } else {
                 m_upstream_extranonce2_len = 0;
             }
         } else {
             // Open Mode: flexible headroom for downstream miners
-            m_upstream_extranonce2_len = (m_config.extranonce2_size > 0) ? static_cast<uint8_t>(m_config.extranonce2_size + 2) : 4;
+            size_t nominal = (m_config.extranonce2_size > 0) ? static_cast<size_t>(m_config.extranonce2_size + 2) : 4;
+            m_upstream_extranonce2_len = (nominal > upstream_prefix_len)
+                ? static_cast<uint8_t>(nominal - upstream_prefix_len)
+                : 0;
         }
 
         if (m_slicer) {

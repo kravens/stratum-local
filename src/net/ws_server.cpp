@@ -462,9 +462,13 @@ kj::Promise<void> StratumWsServer::handleRegister(
     std::shared_ptr<WsClientSession> session,
     const stratum::capnp::RegisterRequest::Reader& req) {
 
-    session->user_identity = req.getUserIdentity().cStr();
+    std::string user_id = req.getUserIdentity().cStr();
+    if (user_id.size() > MAX_USER_IDENTITY_LEN) user_id.resize(MAX_USER_IDENTITY_LEN);
+    session->user_identity = std::move(user_id);
     session->nominal_hash_rate = req.getNominalHashRate();
-    session->user_agent = req.getUserAgent().cStr();
+    std::string agent = req.getUserAgent().cStr();
+    if (agent.size() > MAX_USER_AGENT_LEN) agent.resize(MAX_USER_AGENT_LEN);
+    session->user_agent = std::move(agent);
 
     capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
@@ -511,9 +515,13 @@ kj::Promise<void> StratumWsServer::handleRegisterJson(
     std::shared_ptr<WsClientSession> session,
     const stratum::capnp::RegisterRequest::Reader& req) {
 
-    session->user_identity = req.getUserIdentity().cStr();
+    std::string user_id = req.getUserIdentity().cStr();
+    if (user_id.size() > MAX_USER_IDENTITY_LEN) user_id.resize(MAX_USER_IDENTITY_LEN);
+    session->user_identity = std::move(user_id);
     session->nominal_hash_rate = req.getNominalHashRate();
-    session->user_agent = req.getUserAgent().cStr();
+    std::string agent = req.getUserAgent().cStr();
+    if (agent.size() > MAX_USER_AGENT_LEN) agent.resize(MAX_USER_AGENT_LEN);
+    session->user_agent = std::move(agent);
 
     capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
