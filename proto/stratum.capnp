@@ -27,8 +27,8 @@ struct StratumMessage {
 
 struct RegisterRequest {
     userIdentity       @0 :Text;     # Application-defined worker or account identifier (e.g. "axe01")
-    userAgent          @1 :Text;     # Client firmware/hardware model identifier (BIP 14 format recommended,
-                                     # e.g. "ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)")
+    userAgent          @1 :Text;     # Client, proxy, or server software/firmware/hardware identifier (BIP 14 format recommended,
+                                     # e.g. "ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)", "stratum-failover/0.1.0")
     nominalHashRate    @2 :UInt64;   # Declared physical device hashrate in Hashes/sec (0 for proxies/concentrators)
 }
 

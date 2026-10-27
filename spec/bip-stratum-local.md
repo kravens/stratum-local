@@ -94,8 +94,8 @@ struct StratumMessage {
 # 1. Registration (Worker Handshake & ScriptSig Partition Negotiation)
 struct RegisterRequest {
     userIdentity      @0 :Text;     # Application-defined worker or account identifier (e.g. "axe01")
-    userAgent         @1 :Text;     # Client firmware/hardware model identifier (BIP 14 format recommended,
-                                    # e.g. "ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)")
+    userAgent         @1 :Text;     # Client, proxy, or server software/firmware/hardware identifier (BIP 14 format recommended,
+                                    # e.g. "ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)", "stratum-failover/0.1.0")
     nominalHashRate   @2 :UInt64;   # Declared physical device hashrate in Hashes/sec (0 for proxies/concentrators)
 }
 
@@ -332,7 +332,7 @@ Stratum Local does not carry credentials in `RegisterRequest`. `userIdentity` is
 If the server cannot authenticate or authorize the session, it MUST respond with `RegisterStatus.unauthorized`, set a stable `rejectReason` (`"unauthorized"` or `"invalid-identity"`), and close the connection after the response. It MUST NOT assign a `sessionExtranonce` or send a `MiningJob` on an unauthorized session. Clients that receive `unauthorized` MUST NOT retry with the same credentials; they MUST surface the failure to the operator and back off.
 
 ##### Agent and Identity Formatting (BIP 14)
-`userIdentity` and `serverIdentity` are logical, human-readable labels identifying the worker, rig, server, pool, or intermediary proxy node (up to 64 bytes, e.g., `"axe01"`, `"ocean-primary"`). In line with Bitcoin P2P's `subver` convention ([BIP 14](https://github.com/bitcoin/bips/blob/master/bip-0014.mediawiki)), implementations SHOULD format `userAgent` and `serverAgent` software banners using standard slash-delimited naming (`Name/Version (Comments)`), e.g., `"ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)"` or `"stratum-locald/0.1.0"`. Receivers MUST NOT reject connections solely due to unstructured or non-conforming agent or identity strings.
+`userIdentity` and `serverIdentity` are logical, human-readable labels identifying the worker, rig, server, pool, or intermediary proxy node (up to 64 bytes, e.g., `"axe01"`, `"ocean-primary"`). In line with Bitcoin P2P's `subver` convention ([BIP 14](https://github.com/bitcoin/bips/blob/master/bip-0014.mediawiki)), implementations SHOULD format `userAgent` and `serverAgent` software banners using standard slash-delimited naming (`Name/Version (Comments)`), e.g., `"ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)"`, `"stratum-failover/0.1.0"`, or `"stratum-locald/0.1.0"`. Receivers MUST NOT reject connections solely due to unstructured or non-conforming agent or identity strings.
 
 #### 2.2 Job Distribution
 Servers MUST construct `MiningJob` messages that do not embed per-client state. **Broadcast invariant:** All workers intended to share one multicast/unicast job fan-out MUST receive byte-identical `MiningJob` messages. `MiningJob` carries common template consensus fields, including optional upstream `templateGraffiti`. Per-worker search-space isolation is maintained entirely through the `sessionExtranonce` prefix assigned during the registration handshake.
