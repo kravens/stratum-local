@@ -87,69 +87,74 @@ Each message on the wire is transmitted as:
 ---
 ## 3. MiningJob
 
-- **Payload Size**: 288 bytes (36 words)
-- **4-Byte BE Length Prefix**: `0x00000120` (`00000120`)
-- **Total Framed Wire Size**: 292 bytes
+- **Payload Size**: 296 bytes (37 words)
+- **4-Byte BE Length Prefix**: `0x00000128` (`00000128`)
+- **Total Framed Wire Size**: 300 bytes
+
+> [!NOTE]
+> This vector exercises the `MiningJob` envelope. Its `nbits`, `ntime`, `prevHash`, and `merklePath` values are illustrative and do not describe a consensus-valid block.
 
 ### Full Framed Wire Hex
 
 ```hex
-0000012000000000230000000000000001000100020000000000000000000000
-080005006500000000e0ff1f0420010002000000ffffffff0000000000000020
-00f15365978a051740d10c00a04f9b1500000000a04f9b15000000009a0d0000
-401f000011000000220000001100000072010000000000000000000021000000
-020200003d000000020100000320a107000000000000000000000000266a24aa
-21a9ed0000000000000000000000000000000000000000000000000000000000
-00000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-aaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-bbbbbbbbab948491071265ad552351d0ad625745668da54b0172010000000000
-00000000
+0000012800000000240000000000000001000100020000000000000000000000
+0800060065000000e0ffff1f02000000ffffffff000000000100040000000020
+00f15365978a051740d10c00a04f9b1500000000a04f9b1500000000401f0000
+200000001500000022000000000000000000000000000000000000000d000000
+7a01000021000000020200003d000000020100000320a1070000000000000000
+00000000266a24aa21a9ed000000000000000000000000000000000000000000
+000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
+017201000000000000000000
 ```
 
 ### Deconstructed Word-by-Word Breakdown
 
 | Word | Bytes | 64-bit Hex (LE) | Byte Sequence | Annotation |
 |:---:|:---:|:---|:---|:---|
-| Prefix | -4..-1 | `0x00000120` | `00 00 01 20` | **Transport Frame Length Prefix** (Big-Endian `288` bytes) |
-| Word  0 |   0..  7 | `0x0000002300000000` | `00 00 00 00 23 00 00 00` | **Stream Header**: Single segment, `seg0_words = 35` (0x23) |
+| Prefix | -4..-1 | `0x00000128` | `00 00 01 28` | **Transport Frame Length Prefix** (Big-Endian `296` bytes) |
+| Word  0 |   0..  7 | `0x0000002400000000` | `00 00 00 00 24 00 00 00` | **Stream Header**: Single segment, `seg0_words = 36` (0x24) |
 | Word  1 |   8.. 15 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **Root Struct Pointer**: points to `StratumMessage` (data=1, ptr=1, offset=0) |
 | Word  2 |  16.. 23 | `0x0000000000000002` | `02 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `2` (`miningJob`) |
-| Word  3 |  24.. 31 | `0x0005000800000000` | `00 00 00 00 08 00 05 00` | **StratumMessage Struct Pointer**: points to `MiningJob` struct (data=8, ptr=5, offset=0) |
-| Word  4 |  32.. 39 | `0x1fffe00000000065` | `65 00 00 00 00 e0 ff 1f` | **MiningJob Data Word 0**: `jobId = 101` (bytes 0..3), `versionRollingMask = 0x1fffe000` (bytes 4..7) |
-| Word  5 |  40.. 47 | `0x0000000200012000` | `00 20 01 00 02 00 00 00` | **MiningJob Data Word 1**: `scriptSigLen = 0` (byte 0), `graffitiBudget = 32` (byte 1), `templateVoutCount = 1` (bytes 2..3), `coinbaseVersion = 2` (bytes 4..7) |
-| Word  6 |  48.. 55 | `0x00000000ffffffff` | `ff ff ff ff 00 00 00 00` | **MiningJob Data Word 2**: `coinbaseSequence = 0xFFFFFFFF` (bytes 0..3), `coinbaseLockTime = 0` (bytes 4..7) |
+| Word  3 |  24.. 31 | `0x0006000800000000` | `00 00 00 00 08 00 06 00` | **StratumMessage Struct Pointer**: points to `MiningJob` struct (data=8, ptr=6, offset=0) |
+| Word  4 |  32.. 39 | `0x1fffffe000000065` | `65 00 00 00 e0 ff ff 1f` | **MiningJob Data Word 0**: `jobId = 101` (bytes 0..3), `versionRollingMask = 0x1fffffe0` (bytes 4..7) |
+| Word  5 |  40.. 47 | `0xffffffff00000002` | `02 00 00 00 ff ff ff ff` | **MiningJob Data Word 1**: `coinbaseVersion = 2` (bytes 0..3), `coinbaseSequence = 0xFFFFFFFF` (bytes 4..7) |
+| Word  6 |  48.. 55 | `0x0004000100000000` | `00 00 00 00 01 00 04 00` | **MiningJob Data Word 2**: `coinbaseLockTime = 0` (bytes 0..3), `templateVoutCount = 1` (bytes 4..5), `txCount = 4` (bytes 6..7) |
 | Word  7 |  56.. 63 | `0x6553f10020000000` | `00 00 00 20 00 f1 53 65` | **MiningJob Data Word 3**: `version = 0x20000000` (bytes 0..3), `ntime = 1700000000` (bytes 4..7) |
 | Word  8 |  64.. 71 | `0x000cd14017058a97` | `97 8a 05 17 40 d1 0c 00` | **MiningJob Data Word 4**: `nbits = 0x17058a97` (bytes 0..3), `height = 840000` (bytes 4..7) |
 | Word  9 |  72.. 79 | `0x00000000159b4fa0` | `a0 4f 9b 15 00 00 00 00` | **MiningJob Data Word 5**: `totalSats = 362500000` (uint64, 3.625 BTC = 3.125 BTC subsidy + 0.5 BTC fees) |
 | Word 10 |  80.. 87 | `0x00000000159b4fa0` | `a0 4f 9b 15 00 00 00 00` | **MiningJob Data Word 6**: `unallocatedSats = 362500000` (uint64, 3.625 BTC) |
-| Word 11 |  88.. 95 | `0x00001f4000000d9a` | `9a 0d 00 00 40 1f 00 00` | **MiningJob Data Word 7**: `txCount = 3482` (bytes 0..1), padding (bytes 2..3), `coinbaseWeightBudget = 8000` (bytes 4..7) |
-| Word 12 |  96..103 | `0x0000002200000011` | `11 00 00 00 22 00 00 00` | **scriptSigHead Pointer**: List(1-byte, Data, len=4), points to Word 17 |
-| Word 13 | 104..111 | `0x0000017200000011` | `11 00 00 00 72 01 00 00` | **templateVouts Pointer**: List(1-byte, Data, len=47), points to Word 18 |
+| Word 11 |  88.. 95 | `0x0000002000001f40` | `40 1f 00 00 20 00 00 00` | **MiningJob Data Word 7**: `coinbaseWeightBudget = 8000` (bytes 0..3), `graffitiBudget = 32` (byte 4), `scriptSigLen = 0` (byte 5), padding (bytes 6..7) |
+| Word 12 |  96..103 | `0x0000002200000015` | `15 00 00 00 22 00 00 00` | **scriptSigHead Pointer**: List(1-byte, Data, len=4), points to Word 18 |
+| Word 13 | 104..111 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **templateGraffiti Pointer**: null pointer (empty upstream graffiti) |
 | Word 14 | 112..119 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **scriptSigTail Pointer**: null pointer (empty suffix for standard pools) |
-| Word 15 | 120..127 | `0x0000020200000021` | `21 00 00 00 02 02 00 00` | **merklePath Pointer**: List(1-byte, Data, len=64), points to Word 24 (2 branches × 32 bytes) |
-| Word 16 | 128..135 | `0x000001020000003d` | `3d 00 00 00 02 01 00 00` | **prevHash Pointer**: List(1-byte, Data, len=32), points to Word 32 |
-| Word 17 | 136..143 | `0x0000000007a12003` | `03 20 a1 07 00 00 00 00` | **scriptSigHead Data**: `0x03 0x20 0xa1 0x07` (BIP 34 height 840000 push) |
-| Word 18 | 144..151 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **templateVouts TxOut (bytes 0..7)**: 0 satoshis |
-| Word 19 | 152..159 | `0x00eda921aa246a26` | `26 6a 24 aa 21 a9 ed 00` | **templateVouts TxOut (bytes 8..15)**: `0x26` (script len=38) + SegWit commitment header `OP_RETURN 0xaa21a9ed` |
-| Word 20 | 160..167 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **templateVouts TxOut (bytes 16..23)**: 32-byte witness commitment bytes (part 1) |
-| Word 21 | 168..175 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **templateVouts TxOut (bytes 24..31)**: 32-byte witness commitment bytes (part 2) |
-| Word 22 | 176..183 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **templateVouts TxOut (bytes 32..39)**: 32-byte witness commitment bytes (part 3) |
-| Word 23 | 184..191 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **templateVouts TxOut (bytes 40..46)**: 32-byte witness commitment bytes (part 4, padded to 8 bytes) |
-| Word 24 | 192..199 | `0xaaaaaaaaaaaaaaaa` | `aa aa aa aa aa aa aa aa` | **merklePath Hash 0 (bytes 0..7)** |
-| Word 25 | 200..207 | `0xaaaaaaaaaaaaaaaa` | `aa aa aa aa aa aa aa aa` | **merklePath Hash 0 (bytes 8..15)** |
-| Word 26 | 208..215 | `0xaaaaaaaaaaaaaaaa` | `aa aa aa aa aa aa aa aa` | **merklePath Hash 0 (bytes 16..23)** |
-| Word 27 | 216..223 | `0xaaaaaaaaaaaaaaaa` | `aa aa aa aa aa aa aa aa` | **merklePath Hash 0 (bytes 24..31)** |
-| Word 28 | 224..231 | `0xbbbbbbbbbbbbbbbb` | `bb bb bb bb bb bb bb bb` | **merklePath Hash 1 (bytes 0..7)** |
-| Word 29 | 232..239 | `0xbbbbbbbbbbbbbbbb` | `bb bb bb bb bb bb bb bb` | **merklePath Hash 1 (bytes 8..15)** |
-| Word 30 | 240..247 | `0xbbbbbbbbbbbbbbbb` | `bb bb bb bb bb bb bb bb` | **merklePath Hash 1 (bytes 16..23)** |
-| Word 31 | 248..255 | `0xbbbbbbbbbbbbbbbb` | `bb bb bb bb bb bb bb bb` | **merklePath Hash 1 (bytes 24..31)** |
-| Word 32 | 256..263 | `0xad651207918494ab` | `ab 94 84 91 07 12 65 ad` | **prevHash Data (bytes 0..7)** |
-| Word 33 | 264..271 | `0x455762add0512355` | `55 23 51 d0 ad 62 57 45` | **prevHash Data (bytes 8..15)** |
-| Word 34 | 272..279 | `0x000172014ba58d66` | `66 8d a5 4b 01 72 01 00` | **prevHash Data (bytes 16..23)** |
-| Word 35 | 280..287 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **prevHash Data (bytes 24..31)**: trailing zeros in consensus order |
+| Word 15 | 120..127 | `0x0000017a0000000d` | `0d 00 00 00 7a 01 00 00` | **templateVouts Pointer**: List(1-byte, Data, len=47), points to Word 19 |
+| Word 16 | 128..135 | `0x0000020200000021` | `21 00 00 00 02 02 00 00` | **merklePath Pointer**: List(1-byte, Data, len=64), points to Word 25 (2 branches × 32 bytes) |
+| Word 17 | 136..143 | `0x000001020000003d` | `3d 00 00 00 02 01 00 00` | **prevHash Pointer**: List(1-byte, Data, len=32), points to Word 33 |
+| Word 18 | 144..151 | `0x0000000007a12003` | `03 20 a1 07 00 00 00 00` | **scriptSigHead Data**: `0x03 0x20 0xa1 0x07` (BIP 34 height 840000 push), padded to 8 bytes |
+| Word 19 | 152..159 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **templateVouts TxOut (bytes 0..7)**: 0 satoshis |
+| Word 20 | 160..167 | `0x00eda921aa246a26` | `26 6a 24 aa 21 a9 ed 00` | **templateVouts TxOut (bytes 8..15)**: `0x26` (script len=38) + SegWit commitment header `OP_RETURN 0xaa21a9ed` |
+| Word 21 | 168..175 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **templateVouts TxOut (bytes 16..23)**: 32-byte witness commitment bytes (part 1) |
+| Word 22 | 176..183 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **templateVouts TxOut (bytes 24..31)**: 32-byte witness commitment bytes (part 2) |
+| Word 23 | 184..191 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **templateVouts TxOut (bytes 32..39)**: 32-byte witness commitment bytes (part 3) |
+| Word 24 | 192..199 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **templateVouts TxOut (bytes 40..46)**: 32-byte witness commitment bytes (part 4, padded to 8 bytes) |
+| Word 25 | 200..207 | `0xaaaaaaaaaaaaaaaa` | `aa aa aa aa aa aa aa aa` | **merklePath Hash 0 (bytes 0..7)** |
+| Word 26 | 208..215 | `0xaaaaaaaaaaaaaaaa` | `aa aa aa aa aa aa aa aa` | **merklePath Hash 0 (bytes 8..15)** |
+| Word 27 | 216..223 | `0xaaaaaaaaaaaaaaaa` | `aa aa aa aa aa aa aa aa` | **merklePath Hash 0 (bytes 16..23)** |
+| Word 28 | 224..231 | `0xaaaaaaaaaaaaaaaa` | `aa aa aa aa aa aa aa aa` | **merklePath Hash 0 (bytes 24..31)** |
+| Word 29 | 232..239 | `0xbbbbbbbbbbbbbbbb` | `bb bb bb bb bb bb bb bb` | **merklePath Hash 1 (bytes 0..7)** |
+| Word 30 | 240..247 | `0xbbbbbbbbbbbbbbbb` | `bb bb bb bb bb bb bb bb` | **merklePath Hash 1 (bytes 8..15)** |
+| Word 31 | 248..255 | `0xbbbbbbbbbbbbbbbb` | `bb bb bb bb bb bb bb bb` | **merklePath Hash 1 (bytes 16..23)** |
+| Word 32 | 256..263 | `0xbbbbbbbbbbbbbbbb` | `bb bb bb bb bb bb bb bb` | **merklePath Hash 1 (bytes 24..31)** |
+| Word 33 | 264..271 | `0xad651207918494ab` | `ab 94 84 91 07 12 65 ad` | **prevHash Data (bytes 0..7)** |
+| Word 34 | 272..279 | `0x455762add0512355` | `55 23 51 d0 ad 62 57 45` | **prevHash Data (bytes 8..15)** |
+| Word 35 | 280..287 | `0x000172014ba58d66` | `66 8d a5 4b 01 72 01 00` | **prevHash Data (bytes 16..23)** |
+| Word 36 | 288..295 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **prevHash Data (bytes 24..31)**: trailing zeros in consensus order |
 
 ---
-## 4. SubmitShare (Delegated Mode - Empty minerVouts and graffiti)
+
+## 4. SubmitShare (Server-Allocated Payouts - Empty minerVouts and graffiti)
 
 - **Payload Size**: 88 bytes (11 words)
 - **4-Byte BE Length Prefix**: `0x00000058` (`00000058`)
@@ -279,7 +284,7 @@ bbbbbbbbab948491071265ad552351d0ad625745668da54b0172010000000000
 ---
 ## 8. End-to-End Coinbase, Merkle Root & Block Header Derivation
 
-This section provides end-to-end cryptographic test vectors combining the session parameters from **Test Vector 2 (`RegisterResponse`)**, the template parameters from **Test Vector 3 (`MiningJob`)**, and the solved share parameters from **Test Vector 4 (Delegated Mode)** and **Test Vector 5 (Autonomous / Solo Mode)**.
+This section provides end-to-end cryptographic test vectors combining the session parameters from **Test Vector 2 (`RegisterResponse`)**, the template parameters from **Test Vector 3 (`MiningJob`)**, and the solved share parameters from **Test Vector 4 (Server-Allocated Payouts)** and **Test Vector 5 (Miner-Allocated / Solo Payouts)**.
 
 ### Common Session & Template Inputs
 - **`coinbaseVersion` (4 bytes LE, from TV3)**: `02000000` (`2`)
@@ -300,7 +305,7 @@ This section provides end-to-end cryptographic test vectors combining the sessio
 
 ---
 
-### 8.1 Delegated Mode Derivation (TV2 + TV3 + TV4, Empty `graffiti` and `minerVouts`)
+### 8.1 Server-Allocated Payout Derivation (TV2 + TV3 + TV4, Empty `graffiti` and `minerVouts`)
 
 When `minerGraffiti` is omitted, `minerVouts` is empty (`minerVoutCount = 0`, `voutCount = 0 + 1 = 1`), and `nonce = 0x12345678` (`78563412` LE):
 

@@ -53,7 +53,7 @@ enum RegisterStatus {
 struct MiningJob {
     # --- 1. Job Control & Dispatch ---
     jobId                 @0 :UInt32;      # Monotonic job sequence ID
-    versionRollingMask    @1 :UInt32;      # Allowed rollable version bits (BIP 320 Overt AsicBoost + voting)
+    versionRollingMask    @1 :UInt32;      # Allowed rollable version bits (BIP 323 extra nonce; supersedes BIP 320)
 
     # --- 2. Candidate Coinbase Template ---
     coinbaseVersion       @2 :UInt32;      # Coinbase transaction nVersion (LE; e.g. 2)
