@@ -74,7 +74,6 @@ std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats, uint8_
     job.setCoinbaseVersion(2);
     job.setCoinbaseSequence(0xfffffffe);
     job.setCoinbaseLockTime(840000);
-    job.setExtraNonce2Len(4);
 
     auto words = capnp::messageToFlatArray(msg);
     auto bytes = words.asBytes();
@@ -97,15 +96,15 @@ void test_failover_hot_standby_e2e() {
     stratum_local::StratumTcpServer primary_server(primary_port);
     primary_server.setCurrentJob(make_job_bytes(101, 312500000ULL));
     bool primary_share_received = false;
-    std::vector<uint8_t> primary_received_en2;
-    primary_server.setAsyncShareCallback([&primary_share_received, &primary_received_en2](
+    std::vector<uint8_t> primary_received_en;
+    primary_server.setAsyncShareCallback([&primary_share_received, &primary_received_en](
         const stratum::capnp::SubmitShare::Reader& share,
         std::shared_ptr<stratum_local::ClientSession>) -> kj::Promise<stratum_local::StratumTcpServer::ShareResult> {
         primary_share_received = true;
         assert(share.getJobId() == 101);
-        if (share.hasExtraNonce2()) {
-            auto r = share.getExtraNonce2();
-            primary_received_en2.assign(r.begin(), r.end());
+        if (share.hasMinerExtranonce()) {
+            auto r = share.getMinerExtranonce();
+            primary_received_en.assign(r.begin(), r.end());
         }
         stratum_local::StratumTcpServer::ShareResult res;
         res.status = stratum::capnp::ShareStatus::ACCEPTED;
@@ -198,9 +197,7 @@ void test_failover_hot_standby_e2e() {
         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
         assert(msg.isMiningJob());
         virt_job_id_1 = msg.getMiningJob().getJobId();
-        assert(msg.getMiningJob().getExtraNonce2Len() == 3);
-        std::cout << "  [PASS] Miner received initial job with virtual id=" << virt_job_id_1
-                  << " extraNonce2Len=" << static_cast<int>(msg.getMiningJob().getExtraNonce2Len()) << std::endl;
+        std::cout << "  [PASS] Miner received initial job with virtual id=" << virt_job_id_1 << std::endl;
     }
 
     // Submit share for virtual job 1 (should route to primary upstream)
@@ -211,7 +208,7 @@ void test_failover_hot_standby_e2e() {
         sub.setShareId(10);
         sub.setJobId(virt_job_id_1);
         uint8_t en2[3] = {0x11, 0x22, 0x33};
-        sub.setExtraNonce2(capnp::Data::Reader(en2, 3));
+        sub.setMinerExtranonce(capnp::Data::Reader(en2, 3));
         sub.setNonce(0x00000002);
         sub.setNtime(1700000000);
         sub.setVersion(0x20000000);
@@ -223,11 +220,11 @@ void test_failover_hot_standby_e2e() {
         assert(msg.isShareResponse());
         assert(msg.getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
         assert(primary_share_received);
-        assert(primary_received_en2.size() == 4);
-        assert(primary_received_en2[0] == 0x00); // Failover allocated prefix
-        assert(primary_received_en2[1] == 0x11);
-        assert(primary_received_en2[2] == 0x22);
-        assert(primary_received_en2[3] == 0x33);
+        assert(primary_received_en.size() == 4);
+        assert(primary_received_en[0] == 0x00); // Failover allocated prefix forwarded in minerExtranonce
+        assert(primary_received_en[1] == 0x11);
+        assert(primary_received_en[2] == 0x22);
+        assert(primary_received_en[3] == 0x33);
         std::cout << "  [PASS] Primary upstream verified share with associative extranonce chaining!" << std::endl;
     }
 
@@ -258,7 +255,7 @@ void test_failover_hot_standby_e2e() {
         sub.setShareId(11);
         sub.setJobId(virt_job_id_2);
         uint8_t en2[3] = {0x55, 0x66, 0x77};
-        sub.setExtraNonce2(capnp::Data::Reader(en2, 3));
+        sub.setMinerExtranonce(capnp::Data::Reader(en2, 3));
         sub.setNonce(0x00000004);
         sub.setNtime(1700000000);
         sub.setVersion(0x20000000);
@@ -298,7 +295,7 @@ void test_failover_hot_standby_e2e() {
         sub.setShareId(12);
         sub.setJobId(virt_job_id_3);
         uint8_t en2[3] = {0x99, 0x88, 0x77};
-        sub.setExtraNonce2(capnp::Data::Reader(en2, 3));
+        sub.setMinerExtranonce(capnp::Data::Reader(en2, 3));
         sub.setNonce(0x00000005);
         sub.setNtime(1700000000);
         sub.setVersion(0x20000000);

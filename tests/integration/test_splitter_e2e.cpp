@@ -74,7 +74,6 @@ std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats, uint8_
     job.setCoinbaseVersion(2);
     job.setCoinbaseSequence(0xfffffffe);
     job.setCoinbaseLockTime(840000);
-    job.setExtraNonce2Len(4);
 
     auto words = capnp::messageToFlatArray(msg);
     auto bytes = words.asBytes();
@@ -177,8 +176,7 @@ void test_splitter_tag_routing_e2e() {
         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
         assert(msg.isMiningJob());
         assert(msg.getMiningJob().getJobId() == 100);
-        assert(msg.getMiningJob().getExtraNonce2Len() == 3);
-        std::cout << "  [PASS] Solo miner received solo template (job 100, extraNonce2Len=3)" << std::endl;
+        std::cout << "  [PASS] Solo miner received solo template (job 100)" << std::endl;
     }
 
     // Connect Ocean Miner

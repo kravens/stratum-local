@@ -16,7 +16,7 @@ void test_mining_job_wire_size_and_mtu() {
 
     job.setJobId(1042);
     job.setVersionRollingMask(0x1fffe000); // BIP 320 standard
-    job.setExtraNonce2Len(4);              // Extranonce2 budget length
+    job.setTemplateGraffiti(::capnp::Data::Reader(nullptr, 0));
     job.setVersion(0x20000000);
     job.setCoinbaseVersion(2);
     job.setCoinbaseSequence(0xFFFFFFFF);
@@ -30,6 +30,8 @@ void test_mining_job_wire_size_and_mtu() {
     job.setHeight(840000);
     job.setTxCount(3482);
     job.setCoinbaseWeightBudget(7400);
+    job.setGraffitiBudget(16);
+    job.setScriptSigLen(0);
 
     // 14 Merkle branches (supporting 16,384 transactions)
     std::vector<uint8_t> flat_merkle(14 * 32, 0);
@@ -72,7 +74,6 @@ void test_mining_job_wire_size_and_mtu() {
     assert(read_root.isMiningJob());
     auto read_job = read_root.getMiningJob();
     assert(read_job.getJobId() == 1042);
-    assert(read_job.getExtraNonce2Len() == 4);
     assert(read_job.getCoinbaseSequence() == 0xFFFFFFFF);
     assert(read_job.getCoinbaseLockTime() == 0);
     assert(read_job.getNtime() == 1700000000);
@@ -86,6 +87,8 @@ void test_mining_job_wire_size_and_mtu() {
     assert(read_job.getMerklePath().size() / 32 == 14);
     assert(read_job.getTemplateVouts().size() == 38);
     assert(read_job.getTemplateVoutCount() == 1);
+    assert(read_job.getGraffitiBudget() == 16);
+    assert(read_job.getScriptSigLen() == 0);
 
     std::cout << "  -> Single-packet MTU proof verified: " 
               << (static_cast<double>(byte_size) * 100.0 / 1448.0) << "% of 1,448B MSS!" << std::endl;
@@ -122,7 +125,7 @@ void test_register_and_share_cycle() {
         resp.setServerAgent("stratum-locald/0.1.0");
         resp.setNetworkMagic(0xD9B4BEF9);
         uint8_t en1[2] = {0x12, 0x34};
-        resp.setExtraNonce1(::capnp::Data::Reader(en1, 2));
+        resp.setSessionExtranonce(::capnp::Data::Reader(en1, 2));
         resp.setRejectReason("");
 
         auto words = capnp::messageToFlatArray(msg);
@@ -132,7 +135,7 @@ void test_register_and_share_cycle() {
         auto r = read_root.getRegisterResponse();
         assert(r.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
         assert(r.getServerAgent() == "stratum-locald/0.1.0");
-        assert(r.getExtraNonce1().size() == 2);
+        assert(r.getSessionExtranonce().size() == 2);
         assert(r.getNetworkMagic() == 0xD9B4BEF9);
     }
 
@@ -147,11 +150,11 @@ void test_register_and_share_cycle() {
         share.setNtime(1700000010);
         share.setVersion(0x20000000);
         share.setMinerVoutCount(0);
-        uint8_t en2[4] = {0x01, 0x00, 0x00, 0x00};
-        share.setExtraNonce2(::capnp::Data::Reader(en2, 4));
+        uint8_t miner_en[6] = {0xAA, 0xBB, 0x01, 0x00, 0x00, 0x00};
+        share.setMinerExtranonce(::capnp::Data::Reader(miner_en, 6));
 
         uint8_t tail[4] = {0x01, 0x02, 0x03, 0x04};
-        share.setGraffiti(::capnp::Data::Reader(tail, 4));
+        share.setMinerGraffiti(::capnp::Data::Reader(tail, 4));
 
         auto words = capnp::messageToFlatArray(msg);
         ::capnp::FlatArrayMessageReader reader(words);
@@ -161,8 +164,8 @@ void test_register_and_share_cycle() {
         assert(s.getShareId() == 7);
         assert(s.getNonce() == 0x12345678);
         assert(s.getMinerVoutCount() == 0);
-        assert(s.getExtraNonce2().size() == 4);
-        assert(s.getGraffiti().size() == 4);
+        assert(s.getMinerExtranonce().size() == 6);
+        assert(s.getMinerGraffiti().size() == 4);
     }
 
     // 4. ShareResponse Roundtrip

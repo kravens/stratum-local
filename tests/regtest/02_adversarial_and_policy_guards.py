@@ -66,16 +66,16 @@ def run_test():
         miner_a.connect()
         ack_a = miner_a.register(user_identity="worker_A", vendor="Bitaxe Ultra")
         assert ack_a["status"] == 0
-        assert len(ack_a["extraNonce1"]) > 0
+        assert len(ack_a["sessionExtranonce"]) > 0
 
         miner_b = StratumLocalTcpClient(port=TCP_PORT)
         miner_b.connect()
         ack_b = miner_b.register(user_identity="worker_B", vendor="Bitaxe Supra")
         assert ack_b["status"] == 0
-        assert len(ack_b["extraNonce1"]) > 0
+        assert len(ack_b["sessionExtranonce"]) > 0
 
-        assert ack_a["extraNonce1"] != ack_b["extraNonce1"], "extraNonce1 must not collide!"
-        log_pass(f"Assigned non-overlapping extranonce1 prefixes: Worker A={ack_a['extraNonce1'].hex()}, Worker B={ack_b['extraNonce1'].hex()}")
+        assert ack_a["sessionExtranonce"] != ack_b["sessionExtranonce"], "sessionExtranonce must not collide!"
+        log_pass(f"Assigned non-overlapping sessionExtranonce prefixes: Worker A={ack_a['sessionExtranonce'].hex()}, Worker B={ack_b['sessionExtranonce'].hex()}")
 
         job1 = miner_a.recv_job()
         miner_b.recv_job() # drain initial job on miner B
@@ -212,10 +212,10 @@ def run_test():
         net_target_int = target_from_nbits(job1["nbits"])
         legacy_cb_test = assemble_legacy_coinbase(
             job1["scriptSigHead"],
-            miner_a.extranonce1,
-            b"\x00" * job1["extraNonce2Len"],
-            b"",
             job1["scriptSigTail"],
+            miner_a.extranonce1 + b"\x00\x00\x00\x00",
+            job1.get("templateGraffiti", b""),
+            b"",
             [build_p2wpkh_payout(job1["unallocatedSats"])],
             job1["templateVouts"],
             coinbase_version=job1.get("coinbaseVersion", 2),
@@ -244,7 +244,7 @@ def run_test():
             nonce=bad_nonce,
             ntime=job1["minNtime"],
             version=job1["version"],
-            extra_nonce2=b"\x00" * job1["extraNonce2Len"],
+            miner_extranonce=miner_a.extranonce1 + b"\x00\x00\x00\x00",
             local_counter=1
         )
         assert ack_diff["status"] == SHARE_STATUS_REJECTED, f"Expected REJECTED (2), got {ack_diff['status']}"

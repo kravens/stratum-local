@@ -44,6 +44,7 @@ static void test_split_and_assemble_mode_a() {
     // 2-byte extranonce1 + 2-byte extranonce2 = 4-byte extranonce
     const uint8_t en1[2] = {0x12, 0x34};
     const uint8_t en2[2] = {0x56, 0x78};
+    uint8_t full_en[4] = {0x12, 0x34, 0x56, 0x78};
 
     // Assembled via SV1 split
     auto sv1_cb = CoinbaseSplitter::assemble_coinbase_from_coinb(
@@ -53,10 +54,10 @@ static void test_split_and_assemble_mode_a() {
     auto local_cb = assemble_legacy_coinbase(
         job.coinbase_version,
         job.script_sig_head,
-        en1,
-        en2,
-        {}, // empty graffiti
         job.script_sig_tail,
+        full_en,
+        job.template_graffiti,
+        {}, // empty graffiti
         {}, 0, // no miner vouts
         job.template_vouts,
         job.template_vout_count,
@@ -113,10 +114,10 @@ static void test_parse_mode_b() {
     auto local_cb = assemble_legacy_coinbase(
         parsed_job.coinbase_version,
         parsed_job.script_sig_head,
-        {},
-        miner_en2,
-        {},
         parsed_job.script_sig_tail,
+        miner_en2,
+        parsed_job.template_graffiti,
+        {},
         {}, 0,
         parsed_job.template_vouts,
         parsed_job.template_vout_count,

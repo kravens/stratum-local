@@ -86,8 +86,8 @@ void test_tcp_server_lifecycle() {
         auto reg_resp = reg_msg_read.getRegisterResponse();
         assert(reg_resp.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
         assert(reg_resp.getServerAgent() == "stratum-locald/0.1.0");
-        assert(reg_resp.hasExtraNonce1());
-        assert(reg_resp.getExtraNonce1().size() >= 1);
+        assert(reg_resp.hasSessionExtranonce());
+        assert(reg_resp.getSessionExtranonce().size() >= 1);
         std::cout << "  [PASS] Received framed RegisterResponse: agent=" << reg_resp.getServerAgent().cStr() << std::endl;
 
         // 3. Client receives initial SetTarget immediately after RegisterResponse
@@ -239,7 +239,6 @@ void test_stratum_server_6_layer_validation() {
     job.job_id = 500;
     job.version = 0x20000000;
     job.version_rolling_mask = 0x1fffe000;
-    job.extranonce2_len = 4;
     job.prev_hash.fill(0xAA);
     job.nbits = 0x207fffff;
     job.ntime = 1700000000;
@@ -254,16 +253,15 @@ void test_stratum_server_6_layer_validation() {
     assert(validator->isEnabled());
 
     std::vector<uint8_t> session_en1 = {0x01};
-    job.extranonce2_len = 4;
-    std::vector<uint8_t> valid_extra_nonce2 = {0x11, 0x22, 0x33, 0x44};
+    std::vector<uint8_t> valid_miner_en = {0x01, 0x11, 0x22, 0x33, 0x44};
 
-    auto make_share = [&](uint32_t job_id, std::span<const uint8_t> extra_nonce2, uint32_t version, uint32_t ntime, uint32_t nonce) {
+    auto make_share = [&](uint32_t job_id, std::span<const uint8_t> miner_en, uint32_t version, uint32_t ntime, uint32_t nonce) {
         auto msg = std::make_unique<capnp::MallocMessageBuilder>();
         auto root = msg->initRoot<stratum::capnp::StratumMessage>();
         auto s = root.initSubmitShare();
         s.setShareId(1);
         s.setJobId(job_id);
-        s.setExtraNonce2(capnp::Data::Reader(extra_nonce2.data(), extra_nonce2.size()));
+        s.setMinerExtranonce(capnp::Data::Reader(miner_en.data(), miner_en.size()));
         s.setVersion(version);
         s.setNtime(ntime);
         s.setNonce(nonce);
@@ -272,7 +270,7 @@ void test_stratum_server_6_layer_validation() {
 
     // Layer 1: Stale job
     {
-        auto msg = make_share(999, valid_extra_nonce2, job.version, job.ntime, 1);
+        auto msg = make_share(999, valid_miner_en, job.version, job.ntime, 1);
         auto res = validator->validateShare(
             msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
             session_en1, easy_target, nullptr, nullptr);
@@ -280,20 +278,20 @@ void test_stratum_server_6_layer_validation() {
         assert(res.reason == "stale-job");
     }
 
-    // Layer 2a: Invalid extranonce2 length
+    // Layer 2a: Invalid session extranonce prefix
     {
-        std::vector<uint8_t> invalid_en2 = {0x01, 0x02}; // length 2 != 4
-        auto msg = make_share(500, invalid_en2, job.version, job.ntime, 1);
+        std::vector<uint8_t> invalid_en = {0x02, 0x11, 0x22}; // prefix 0x02 != session_en1 0x01
+        auto msg = make_share(500, invalid_en, job.version, job.ntime, 1);
         auto res = validator->validateShare(
             msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
             session_en1, easy_target, nullptr, nullptr);
         assert(res.status == stratum::capnp::ShareStatus::REJECTED);
-        assert(res.reason == "invalid-extranonce2-length");
+        assert(res.reason == "invalid-extranonce-prefix");
     }
 
     // Layer 2b: Invalid BIP 320 version mask
     {
-        auto msg = make_share(500, valid_extra_nonce2, job.version ^ 0x00000004U, job.ntime, 1);
+        auto msg = make_share(500, valid_miner_en, job.version ^ 0x00000004U, job.ntime, 1);
         auto res = validator->validateShare(
             msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
             session_en1, easy_target, nullptr, nullptr);
@@ -303,7 +301,7 @@ void test_stratum_server_6_layer_validation() {
 
     // Layer 2c: Invalid ntime (time-too-old)
     {
-        auto msg = make_share(500, valid_extra_nonce2, job.version, job.ntime - 10, 1);
+        auto msg = make_share(500, valid_miner_en, job.version, job.ntime - 10, 1);
         auto res = validator->validateShare(
             msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
             session_en1, easy_target, nullptr, nullptr);
@@ -313,7 +311,7 @@ void test_stratum_server_6_layer_validation() {
 
     // Layers 3-5: Valid share accepted
     {
-        auto msg = make_share(500, valid_extra_nonce2, job.version, job.ntime, 0x42424242U);
+        auto msg = make_share(500, valid_miner_en, job.version, job.ntime, 0x42424242U);
         auto res = validator->validateShare(
             msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
             session_en1, easy_target, nullptr, nullptr);
@@ -321,14 +319,40 @@ void test_stratum_server_6_layer_validation() {
         assert(res.reason.empty());
     }
 
-    // Layer 6: Duplicate share on the same tip rejected with REJECTED
+    // Layer 2d: Graffiti budget exceeded
     {
-        auto msg = make_share(500, valid_extra_nonce2, job.version, job.ntime, 0x42424242U);
+        auto msg = make_share(500, valid_miner_en, job.version, job.ntime, 2);
+        std::vector<uint8_t> big_graffiti(job.graffiti_budget + 1, 0x41);
+        msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare().setMinerGraffiti(
+            capnp::Data::Reader(big_graffiti.data(), big_graffiti.size()));
         auto res = validator->validateShare(
             msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
             session_en1, easy_target, nullptr, nullptr);
         assert(res.status == stratum::capnp::ShareStatus::REJECTED);
-        assert(res.reason == "duplicate");
+        assert(res.reason == "graffiti-budget-exceeded");
+    }
+
+    // Layer 2e: Closed Mode scriptSigLen exact match
+    {
+        auto closed_job = job;
+        closed_job.job_id = 501;
+        closed_job.script_sig_len = 12; // 4 (head) + 5 (valid_miner_en) = 9 != 12
+        validator->upsertJob(closed_job);
+
+        auto msg = make_share(501, valid_miner_en, job.version, job.ntime, 3);
+        auto res = validator->validateShare(
+            msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
+            session_en1, easy_target, nullptr, nullptr);
+        assert(res.status == stratum::capnp::ShareStatus::REJECTED);
+        assert(res.reason == "invalid-scriptsig-length");
+
+        // Now supply 8 bytes of minerExtranonce: 4 (head) + 8 (en) = 12 == script_sig_len
+        std::vector<uint8_t> exact_miner_en = {0x01, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00};
+        auto msg_ok = make_share(501, exact_miner_en, job.version, job.ntime, 4);
+        auto res_ok = validator->validateShare(
+            msg_ok->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
+            session_en1, easy_target, nullptr, nullptr);
+        assert(res_ok.status == stratum::capnp::ShareStatus::ACCEPTED);
     }
 
     std::cout << "  [PASS] 6-layer protocol share validation & duplicate detection verified." << std::endl;

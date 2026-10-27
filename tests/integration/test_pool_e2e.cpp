@@ -100,7 +100,6 @@ std::vector<uint8_t> make_node_template_bytes(uint32_t job_id, uint64_t total_sa
     job.setTemplateVouts(capnp::Data::Reader(vouts_bytes.data(), vouts_bytes.size()));
     job.setTemplateVoutCount(vout_count);
     job.setUnallocatedSats(total_sats > upstream_fee_sats ? (total_sats - upstream_fee_sats) : 0);
-    job.setExtraNonce2Len(4);
 
     auto words = capnp::messageToFlatArray(msg);
     auto bytes = words.asBytes();
@@ -132,16 +131,16 @@ void test_pool_pplns_onchain_payouts_e2e() {
     node_server.setCurrentJob(make_node_template_bytes(1, 312500000ULL)); // 3.125 BTC
     bool upstream_share_received = false;
     uint16_t upstream_received_vout_count = 0;
-    std::vector<uint8_t> upstream_received_extranonce2;
+    std::vector<uint8_t> upstream_received_extranonce;
     node_server.setShareCallback([&](
         const stratum::capnp::SubmitShare::Reader& up_share,
         std::shared_ptr<stratum_local::ClientSession>) -> stratum_local::StratumTcpServer::ShareResult {
         if (up_share.getJobId() == 2) {
             upstream_share_received = true;
             upstream_received_vout_count = up_share.getMinerVoutCount();
-            if (up_share.hasExtraNonce2()) {
-                auto en2 = up_share.getExtraNonce2();
-                upstream_received_extranonce2.assign(en2.begin(), en2.end());
+            if (up_share.hasMinerExtranonce()) {
+                auto en = up_share.getMinerExtranonce();
+                upstream_received_extranonce.assign(en.begin(), en.end());
             }
         }
         return {stratum::capnp::ShareStatus::ACCEPTED, "", true, std::nullopt};
@@ -279,7 +278,6 @@ void test_pool_pplns_onchain_payouts_e2e() {
         assert(msg.isMiningJob());
         auto job = msg.getMiningJob();
         assert(job.getJobId() == 2);
-        assert(job.getExtraNonce2Len() == 4);
         assert(job.getTotalSats() == 312500000ULL);
         assert(job.getUnallocatedSats() == pool_cfg.pplns.finder_reward_sats); // 546 sats reserved for active share's minerVouts
         // 5 outputs (V_pool || T_up): [0] Bob (75%), [1] Alice (25%), [2] Pool fee (1%), [3] Upstream fee (6.25M), [4] SegWit commitment (0)
@@ -299,7 +297,6 @@ void test_pool_pplns_onchain_payouts_e2e() {
         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
         assert(msg.isMiningJob());
         assert(msg.getMiningJob().getJobId() == 2);
-        assert(msg.getMiningJob().getExtraNonce2Len() == 4);
     }
 
     // 8b. Alice submits a share on Job 2 claiming the 546-sat finder reward.
@@ -317,7 +314,7 @@ void test_pool_pplns_onchain_payouts_e2e() {
         sub.setShareId(10);
         sub.setJobId(2);
         uint8_t en2[4] = {0x11, 0x00, 0x00, 0x05};
-        sub.setExtraNonce2(capnp::Data::Reader(en2, 4));
+        sub.setMinerExtranonce(capnp::Data::Reader(en2, 4));
         sub.setNonce(0x12345678U);
         sub.setNtime(1700000000U);
         sub.setVersion(0x20000000U);
@@ -332,7 +329,7 @@ void test_pool_pplns_onchain_payouts_e2e() {
         io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
         assert(upstream_share_received);
         assert(upstream_received_vout_count == 4); // 1 finder output + 3 pool PPLNS outputs (Bob, Alice, Pool fee)
-        assert(!upstream_received_extranonce2.empty());
+        assert(!upstream_received_extranonce.empty());
         std::cout << "  [PASS] Pool forwarded upstream-qualifying share with associative V_miner || V_pool ("
                   << upstream_received_vout_count << " outputs)!" << std::endl;
     }

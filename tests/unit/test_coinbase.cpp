@@ -89,7 +89,7 @@ void test_coinbase_assembly() {
 
     // Legacy coinbase
     auto legacy_cb = assemble_legacy_coinbase(
-        2, script_sig_head, {}, en, script_sig_body, script_sig_tail, miner_vouts, miner_vout_count, template_vouts, template_vout_count
+        2, script_sig_head, script_sig_tail, en, script_sig_body, {}, miner_vouts, miner_vout_count, template_vouts, template_vout_count
     );
     assert(legacy_cb.size() > 60);
     // Version = 2
@@ -97,7 +97,7 @@ void test_coinbase_assembly() {
 
     // Extended coinbase
     auto extended_cb = assemble_extended_coinbase(
-        2, script_sig_head, {}, en, script_sig_body, script_sig_tail, miner_vouts, miner_vout_count, template_vouts, template_vout_count, witness_reserved
+        2, script_sig_head, script_sig_tail, en, script_sig_body, {}, miner_vouts, miner_vout_count, template_vouts, template_vout_count, witness_reserved
     );
     assert(extended_cb.size() > legacy_cb.size());
     // Marker 0x00 and Flag 0x01 at index 4 and 5
@@ -240,8 +240,7 @@ void test_bip_canonical_vectors() {
     // --- Inputs from Test Vector 2 (RegisterResponse) & Test Vector 3 (MiningJob) ---
     uint32_t coinbase_version = 2;
     std::vector<uint8_t> script_sig_head = from_hex("0320a107"); // BIP 34 height 840000 push
-    std::vector<uint8_t> extranonce1 = {0x01, 0x02, 0x03, 0x04}; // from TV2
-    std::vector<uint8_t> extranonce2 = {0x00, 0x00, 0x02, 0x01};        // from TV4 / TV5
+    std::vector<uint8_t> miner_extranonce = {0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x02, 0x01}; // sessionExtranonce (4B) + counter (4B) from TV2 / TV4
     std::vector<uint8_t> script_sig_tail;                                // empty
     uint32_t coinbase_sequence = 0xFFFFFFFF;
     uint32_t coinbase_lock_time = 0;
@@ -275,7 +274,8 @@ void test_bip_canonical_vectors() {
         uint32_t nonce = 0x12345678;
 
         auto legacy_cb = assemble_legacy_coinbase(
-            coinbase_version, script_sig_head, extranonce1, extranonce2, graffiti, script_sig_tail,
+            coinbase_version, script_sig_head, script_sig_tail,
+            miner_extranonce, {}, graffiti,
             miner_vouts, miner_vout_count, template_vouts, template_vout_count,
             coinbase_sequence, coinbase_lock_time
         );
@@ -323,7 +323,8 @@ void test_bip_canonical_vectors() {
         uint32_t nonce = 0x12345679;
 
         auto legacy_cb = assemble_legacy_coinbase(
-            coinbase_version, script_sig_head, extranonce1, extranonce2, graffiti, script_sig_tail,
+            coinbase_version, script_sig_head, script_sig_tail,
+            miner_extranonce, {}, graffiti,
             miner_vouts, miner_vout_count, template_vouts, template_vout_count,
             coinbase_sequence, coinbase_lock_time
         );
@@ -361,6 +362,83 @@ void test_bip_canonical_vectors() {
     }
 }
 
+void test_payout_script_validation() {
+    std::cout << "[TEST] Standard Payout Script & Dust Validation..." << std::endl;
+
+    std::string err;
+
+    // 1. P2WPKH: 0x00 0x14 <20 bytes>
+    std::vector<uint8_t> p2wpkh = {0x00, 0x14};
+    p2wpkh.insert(p2wpkh.end(), 20, 0xab);
+    assert(is_standard_payout_script(p2wpkh, 330, err));
+    assert(!is_standard_payout_script(p2wpkh, 329, err));
+    assert(err == "dust-output");
+
+    // 2. P2TR: 0x51 0x20 <32 bytes>
+    std::vector<uint8_t> p2tr = {0x51, 0x20};
+    p2tr.insert(p2tr.end(), 32, 0xcd);
+    assert(is_standard_payout_script(p2tr, 330, err));
+    assert(!is_standard_payout_script(p2tr, 329, err));
+    assert(err == "dust-output");
+
+    // 3. P2PKH: 0x76 0xa9 0x14 <20 bytes> 0x88 0xac
+    std::vector<uint8_t> p2pkh = {0x76, 0xa9, 0x14};
+    p2pkh.insert(p2pkh.end(), 20, 0x12);
+    p2pkh.push_back(0x88);
+    p2pkh.push_back(0xac);
+    assert(is_standard_payout_script(p2pkh, 546, err));
+    assert(!is_standard_payout_script(p2pkh, 545, err));
+    assert(err == "dust-output");
+
+    // 4. P2SH: 0xa9 0x14 <20 bytes> 0x87
+    std::vector<uint8_t> p2sh = {0xa9, 0x14};
+    p2sh.insert(p2sh.end(), 20, 0x34);
+    p2sh.push_back(0x87);
+    assert(is_standard_payout_script(p2sh, 546, err));
+    assert(!is_standard_payout_script(p2sh, 545, err));
+    assert(err == "dust-output");
+
+    // 5. Non-standard script
+    std::vector<uint8_t> non_std = {0x52, 0x21, 0x02};
+    non_std.insert(non_std.end(), 32, 0x55);
+    non_std.push_back(0x51);
+    non_std.push_back(0xae); // 2-of-1 bare multisig
+    assert(!is_standard_payout_script(non_std, 10000, err));
+    assert(err == "malformed-payout-script");
+
+    // 6. Multi-Payout Mini-Pool Guard
+    // Construct minerVouts with 2 outputs: each 300 sats P2WPKH
+    std::vector<uint8_t> multi_vouts_dust;
+    // Output 0: 300 sats
+    for (int b = 0; b < 8; ++b) multi_vouts_dust.push_back(static_cast<uint8_t>((300ULL >> (8 * b)) & 0xff));
+    write_compact_size(p2wpkh.size(), multi_vouts_dust);
+    multi_vouts_dust.insert(multi_vouts_dust.end(), p2wpkh.begin(), p2wpkh.end());
+    // Output 1: 300 sats
+    for (int b = 0; b < 8; ++b) multi_vouts_dust.push_back(static_cast<uint8_t>((300ULL >> (8 * b)) & 0xff));
+    write_compact_size(p2wpkh.size(), multi_vouts_dust);
+    multi_vouts_dust.insert(multi_vouts_dust.end(), p2wpkh.begin(), p2wpkh.end());
+
+    uint64_t total_sats = 0;
+    std::string reason, detail;
+    bool ok = validate_miner_vouts(multi_vouts_dust, 2, 600, /*allow_unallocated=*/false,
+                                   /*allow_custom_payouts=*/false, total_sats, reason, detail);
+    assert(!ok);
+    assert(reason == "dust-output");
+
+    // Single output: 600 sats P2WPKH (passes dust check!)
+    std::vector<uint8_t> single_vout_valid;
+    for (int b = 0; b < 8; ++b) single_vout_valid.push_back(static_cast<uint8_t>((600ULL >> (8 * b)) & 0xff));
+    write_compact_size(p2wpkh.size(), single_vout_valid);
+    single_vout_valid.insert(single_vout_valid.end(), p2wpkh.begin(), p2wpkh.end());
+
+    ok = validate_miner_vouts(single_vout_valid, 1, 600, /*allow_unallocated=*/false,
+                              /*allow_custom_payouts=*/false, total_sats, reason, detail);
+    assert(ok);
+    assert(total_sats == 600);
+
+    std::cout << "  [PASS] Standard Payout Script & Dust Validation verified successfully." << std::endl;
+}
+
 int main() {
     std::cout << "==========================================" << std::endl;
     std::cout << " Running Coinbase & Consensus Unit Tests  " << std::endl;
@@ -373,6 +451,7 @@ int main() {
     test_lru_cache();
     test_coinbase_weight_calculation();
     test_bip_canonical_vectors();
+    test_payout_script_validation();
 
     std::cout << "\nALL COINBASE & CONSENSUS TESTS PASSED! 🚀" << std::endl;
     return 0;

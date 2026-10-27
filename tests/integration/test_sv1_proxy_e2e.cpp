@@ -363,7 +363,7 @@ void test_sv1_upstream_bridge_e2e() {
         sub.setShareId(77);
         sub.setJobId(received_job_id);
         uint8_t en2[4] = {0x12, 0x34, 0x56, 0x78};
-        sub.setExtraNonce2(capnp::Data::Reader(en2, 4));
+        sub.setMinerExtranonce(capnp::Data::Reader(en2, 4));
         sub.setNonce(0xdeadbeef);
         sub.setNtime(0x4f4e70e6);
         sub.setVersion(0x20000000);
@@ -570,7 +570,7 @@ void test_sv1_chained_8byte_mode_a_e2e() {
     auto miner2 = gw_addr->connect().wait(waitScope);
     std::string buf1, buf2;
 
-    // Gateway receives empty extraNonce1 from bridge.
+    // Gateway receives empty sessionExtranonce from bridge.
     // Miner 1 gets 4-byte slot 0 -> "00000000"
     // Miner 2 gets 4-byte slot 1 -> "00000001"
     writeLine(*miner1, R"({"id": 1, "method": "mining.subscribe", "params": ["bm1370/1.0"]})").wait(waitScope);
