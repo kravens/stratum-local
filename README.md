@@ -37,7 +37,7 @@ Building this repository (`cmake --build build`) produces the following componen
 * **Accountless On-Chain PPLNS Pooling (`stratum-pool`):** Leaves a ≥ 546-sat `unallocatedSats` finder reservation on synthesized jobs so miners automatically include PoW-committed payout `scriptPubKey`s in `SubmitShare.minerVouts` on every share without misusing `RegisterRequest.userIdentity`, while preserving byte-identical `MiningJob` broadcasts and associative coinbase output composition (`V_miner || V_pool || T_up`).
 * **Consensus Pre-Validation:** Leverages Bitcoin Core's `Mining.checkBlock(checkPow = false)` IPC interface to validate custom coinbase constructions, BIP 34 height commitments, and BIP 141 SegWit commitments on lower-difficulty shares before a block is solved.
 * **Non-Custodial Fee & Output Injection:** Intermediary proxies and pools can inject mandatory fee payouts with O(1) computational complexity (0 SHA-256 hashes, 0 Merkle recalculations).
-* **Decoupled Search-Space Partitioning (`extraNonce1` + `extraNonce2`):** Self-describing High-Bit prefix slicing (`PrefixSlicer`) assigns disjoint worker partitions at registration (`RegisterResponse.extraNonce1`) while keeping `MiningJob` messages 100% broadcast-identical across multi-hop proxy trees, failovers, and splitters.
+* **Decoupled Search-Space Partitioning (`sessionExtranonce`):** Self-describing High-Bit prefix slicing (`PrefixSlicer`) assigns disjoint worker partitions at registration (`RegisterResponse.sessionExtranonce`) while keeping `MiningJob` messages 100% broadcast-identical across multi-hop proxy trees, failovers, and splitters.
 * **Single MTU Efficiency:** All candidate mining jobs fit within ~800–850 bytes (≤ 58% of standard 1,448-byte TCP MSS), preventing network fragmentation and Wi-Fi packet assembly jitter.
 
 ---
@@ -122,6 +122,18 @@ All components share a unified Bitcoin Core INI-style configuration file format 
 * **Comprehensive Configuration Guide:** [docs/configuration.md](docs/configuration.md)
 * **Deployment Topologies & Architectures:** [docs/topologies.md](docs/topologies.md)
 * **Master Configuration Template:** [config/stratum-local.conf.example](config/stratum-local.conf.example)
+
+---
+
+## Extensible Companion Ecosystem & Future Extensions
+
+Stratum Local's associative output composition (`TxOut_total = V_miner || V_proxy || T_up`) and Leaf 0 Merkle path invariance enable lightweight companion proxies to inject coinbase components with zero SHA-256 recalculation:
+
+* **Cryptographic Commitment Proxies (`OP_RETURN` Generators):** Zero-satoshi state commitments such as AuxPoW merge mining (`stratum-rsk-proxy`), OpenTimestamps notarization (`stratum-ots-proxy`), and BIP 301 Blind Merged Mining (`stratum-bmm-proxy`).
+* **Monetary Distribution Proxies (Value-Bearing `TxOut` Generators):** Non-custodial on-chain reward slicing such as facility hosting fee deduction (`stratum-fee-proxy`), mining syndicate splits (`stratum-coop-proxy`), and autonomous PPLNS pooling (`stratum-pool`).
+* **Header Governance Proxies (`versionRollingMask` Modulators):** Soft-fork signaling proxies (`stratum-voting-proxy`) that dynamically unmask BIP 8/9 version bits, delegating consensus voting to individual ASICs rather than centralized pools.
+
+For complete data-flow diagrams and operational invariants, see [Topology 8: Auxiliary Commitments & Non-Custodial Output Injection](docs/topologies.md#topology-8-auxiliary-commitments--non-custodial-output-injection-rsk-ots-bmm-facility-fees).
 
 ---
 

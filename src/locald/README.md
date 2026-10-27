@@ -40,7 +40,7 @@ Observability, browser WebSockets, Prometheus metrics, and REST polling are deco
 3. **Consensus Pre-Validation**:
    - Leverages Bitcoin Core's `Mining.checkBlock(checkPow = false)` IPC interface to validate custom coinbase constructions, BIP 34 height commitments, and BIP 141 SegWit commitments on lower-difficulty shares before a block is solved.
 4. **Decoupled Search-Space Partitioning (`PrefixSlicer`)**:
-   - Assigns disjoint worker partitions at registration (`RegisterResponse.extraNonce1`) while keeping `MiningJob` messages 100% broadcast-identical across downstream clients.
+   - Assigns disjoint worker partitions at registration (`RegisterResponse.sessionExtranonce`) while keeping `MiningJob` messages 100% broadcast-identical across downstream clients.
 5. **Flexible Payout Policy Engine**:
    - Supports 100% full solo block rewards to cold storage, basis points (`<N>bps`), parts per million (`<N>ppm`), floating percentage splits (`<N>%`), or fixed amounts (`<N>sat`) with automatic dust threshold enforcement.
 6. **UDP Multicast Job Distribution (`stratum-local+mcast://`)**:

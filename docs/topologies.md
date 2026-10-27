@@ -13,6 +13,7 @@ This document details common network topologies, routing patterns, and deploymen
 6. [Topology 5: Proportional Hashrate Splitting & Identity Routing](#topology-5-proportional-hashrate-splitting--identity-routing)
 7. [Topology 6: Accountless On-Chain PPLNS Micro-Pool](#topology-6-accountless-on-chain-pplns-micro-pool)
 8. [Topology 7: Enterprise Farm Architecture (Full Suite Integration)](#topology-7-enterprise-farm-architecture-full-suite-integration)
+9. [Topology 8: Auxiliary Commitments & Non-Custodial Output Injection (RSK, OTS, BMM, Facility Fees)](#topology-8-auxiliary-commitments--non-custodial-output-injection-rsk-ots-bmm-facility-fees)
 
 ---
 
@@ -22,7 +23,7 @@ Stratum Local's companion suite is designed around modularity, zero-copy wire ef
 * **Separation of Concerns**: The core mining loop (`stratum-locald`) is decoupled from WebSocket translation, dashboard traffic, failover logic, and fleet routing.
 * **Low-Latency UNIX Sockets**: Co-located companion daemons communicate over local UNIX domain sockets (`unix:///run/stratum-local/stratum.sock`) with zero loopback TCP network stack overhead.
 * **Associative Concatenation**: Coinbase outputs compose deterministically across proxy tiers (`V_miner || V_pool || T_up`), allowing leaf miners to hash candidate coinbases that upstream nodes reconstruct without post-PoW modification.
-* **Identical Broadcasts**: Search space partitioning occurs via `PrefixSlicer` during registration (`RegisterResponse.extraNonce1`), ensuring downstream `MiningJob` broadcasts remain 100% byte-identical across multi-hop topologies.
+* **Identical Broadcasts**: Search space partitioning occurs via `PrefixSlicer` during registration (`RegisterResponse.sessionExtranonce`), ensuring downstream `MiningJob` broadcasts remain 100% byte-identical across multi-hop topologies.
 
 ---
 
@@ -355,3 +356,44 @@ pass=x
 upstream=tcp://0.0.0.0:3332
 listen=0.0.0.0:8080
 ```
+
+---
+
+## Topology 8: Auxiliary Commitments & Non-Custodial Output Injection (RSK, OTS, BMM, Facility Fees)
+
+Because Stratum Local frames coinbase outputs associatively (`TxOut_total = minerVouts || templateVouts`) and the coinbase transaction is Leaf 0 of the block Merkle tree (with `wtxid` fixed to 32 zero bytes under BIP 141), intermediary companion proxies can inject `TxOut`s (such as `OP_RETURN` commitments or non-custodial fee outputs) without recalculating the mempool Merkle tree or executing a single SHA-256 hash.
+
+```
+┌──────────────────────┐             ┌─────────────────────┐             ┌────────────────────────┐             ┌─────────────────────┐
+│  Bitcoin Core Node   │  Cap'n IPC  │   stratum-locald    │ Framed TCP  │   Auxiliary Companion  │ Framed TCP  │ Autonomous Miners   │
+│  (interfaces::Mining)│ ──────────> │   (Root Daemon)     │ ──────────> │   Proxy (RSK/OTS/Fee)  │ ──────────> │ (Bitaxe/ASIC/SV1)   │
+└──────────────────────┘             └─────────────────────┘             └───────────┬────────────┘             └─────────────────────┘
+                                                                                     │
+                                                                                     │ (e.g. mn_submitWork)
+                                                                                     ▼
+                                                                        ┌─────────────────────────┐
+                                                                        │  Sidechain / Aux Node   │
+                                                                        │  (RSK rskj / OTS Node)  │
+                                                                        └─────────────────────────┘
+```
+
+### Key Operational Invariants
+1. **Downstream Job Synthesis (Zero Merkle Recalculation)**:
+   The proxy queries the external service (e.g. RSK daemon `rskj` or OpenTimestamps server) for the candidate commitment payload (e.g. 52-byte RSK `OP_RETURN "RSKBLOCK:" <hash>`).
+   It prepends the output to `templateVouts`:
+   $$\text{templateVouts}_{\text{down}} = V_{\text{aux}} \parallel T_{\text{up}}$$
+   $$\text{templateVoutCount}_{\text{down}} = \text{templateVoutCount}_{\text{up}} + 1$$
+   $$\text{coinbaseWeightBudget}_{\text{down}} = \text{coinbaseWeightBudget}_{\text{up}} - \text{len}(V_{\text{aux}}) \times 4$$
+   `merklePath`, `prevHash`, `unallocatedSats`, and all other fields pass through 100% byte-for-byte unchanged.
+
+2. **Dual-Target Share Routing**:
+   * **Sidechain/Aux Target Met**: If a share meets the lower auxiliary target (e.g. RSK block difficulty), the proxy constructs the sidechain block packaging (Bitcoin header + coinbase + `merklePath`) and submits it to the auxiliary daemon (`mn_submitWork`).
+   * **Bitcoin Target Met**: If a share meets the Bitcoin network target, the proxy appends $V_{\text{aux}}$ to `minerVouts` when forwarding upstream:
+     $$\text{minerVouts}_{\text{up}} = V_{\text{miner}} \parallel V_{\text{aux}}$$
+     Because $(V_{\text{miner}} \parallel V_{\text{aux}}) \parallel T_{\text{up}} = V_{\text{miner}} \parallel (V_{\text{aux}} \parallel T_{\text{up}})$, Bitcoin Core verifies and commits the block instantly.
+
+3. **Categorized Application Classes**:
+   * **Cryptographic Commitment Proxies (`OP_RETURN` Generators)**: Inject zero-value state commitments into `templateVouts` (governed by `coinbaseWeightBudget` at 0 satoshi cost). Examples include **`stratum-rsk-proxy`** (AuxPoW merge mining Rootstock or Syscoin for dual-income without additional electricity), **`stratum-ots-proxy`** (anchoring OpenTimestamps calendar Merkle roots directly in block coinbases with zero mempool fees), **`stratum-bmm-proxy`** (capturing BIP 300/301 Drivechain proposal bids), and **`stratum-da-proxy`** (anchoring L2/ZK-rollup batch state roots).
+   * **Monetary Distribution Proxies (Value-Bearing `TxOut` Generators)**: Slice and distribute satoshis directly on-chain within `minerVouts` or `templateVouts` (governed by `unallocatedSats` and dust thresholds). Examples include **`stratum-pool`** (autonomous PPLNS micro-pooling directly in candidate templates), **`stratum-fee-proxy`** (atomically deducting hosting or electricity co-op fees upon block solve without custodial accounting), **`stratum-coop-proxy`** (distributing rewards across community co-owners directly in the coinbase), and **`stratum-tax-proxy`** (automatically withholding fiat tax and power reserves on-chain).
+   * **Header Governance Proxies (`versionRollingMask` Modulators)**: Soft-fork signaling proxies (**`stratum-voting-proxy`**) that dynamically unmask BIP 8 / BIP 9 version bits, delegating consensus voting to individual ASICs rather than centralized pools.
+
