@@ -164,12 +164,14 @@ void Sv1DownstreamGateway::handleUpstreamMessage(const stratum::capnp::StratumMe
             std::lock_guard<std::mutex> lock(m_job_mutex);
             notify.clean_jobs = (notify.prevhash_hex != m_current_notify.prevhash_hex);
             m_current_notify = notify;
+            m_current_version_mask = jd.version_rolling_mask;
             m_has_job = true;
         }
 
         SL_LOG_INFO("[GATEWAY] New MiningJob: height=" << jd.height << " id=" << jd.job_id
                     << " clean=" << (notify.clean_jobs ? "true" : "false"));
         m_tip_height.store(jd.height, std::memory_order_relaxed);
+        broadcastVersionMask(currentServerVersionMask());
         broadcastNotify(notify);
 
     } else if (msg.isSetTarget()) {
@@ -359,6 +361,12 @@ kj::Promise<void> Sv1DownstreamGateway::processClientLine(std::shared_ptr<Sv1Ses
             }
         }
 
+        uint32_t server_mask = currentServerVersionMask();
+        {
+            std::lock_guard<std::mutex> lock(m_sessions_mutex);
+            syncSessionVersionMask(*session, server_mask);
+        }
+
         return sendToClient(*session, std::move(auth_resp)).then([this, session, diff_msg = std::move(diff_msg), notify_msg = std::move(notify_msg)]() mutable {
             return sendToClient(*session, std::move(diff_msg)).then([this, session, notify_msg = std::move(notify_msg)]() mutable {
                 if (!notify_msg.empty()) {
@@ -369,7 +377,17 @@ kj::Promise<void> Sv1DownstreamGateway::processClientLine(std::shared_ptr<Sv1Ses
         });
 
     } else if (msg.method == Sv1Method::CONFIGURE) {
-        std::string resp = Sv1Protocol::format_configure_response(msg.id_str);
+        uint32_t client_mask = 0xffffffff;
+        Sv1Protocol::parse_configure_mask(msg, client_mask);
+
+        uint32_t negotiated = currentServerVersionMask() & client_mask;
+        {
+            std::lock_guard<std::mutex> lock(m_sessions_mutex);
+            session->requested_version_mask = client_mask;
+            session->version_mask = negotiated;
+            session->version_rolling_negotiated = (negotiated != 0);
+        }
+        std::string resp = Sv1Protocol::format_configure_response(msg.id_str, negotiated);
         return sendToClient(*session, std::move(resp));
 
     } else if (msg.method == Sv1Method::EXTRANONCE_SUBSCRIBE) {
@@ -460,6 +478,34 @@ void Sv1DownstreamGateway::broadcastDifficulty(double diff) {
         if (session->authorized) {
             sendToClient(*session, msg).detach([](kj::Exception&&) {});
         }
+    }
+}
+
+uint32_t Sv1DownstreamGateway::currentServerVersionMask() {
+    std::lock_guard<std::mutex> lock(m_job_mutex);
+    if (m_has_job && m_current_version_mask != 0) {
+        return m_current_version_mask;
+    }
+    return m_config.version_rolling_mask;
+}
+
+void Sv1DownstreamGateway::syncSessionVersionMask(Sv1Session& session, uint32_t server_mask) {
+    if (!session.version_rolling_negotiated) {
+        return;
+    }
+    uint32_t mask = server_mask & session.requested_version_mask;
+    if (mask == session.version_mask) {
+        return;
+    }
+    session.version_mask = mask;
+    sendToClient(session, Sv1Protocol::format_set_version_mask(mask))
+        .detach([](kj::Exception&&) {});
+}
+
+void Sv1DownstreamGateway::broadcastVersionMask(uint32_t server_mask) {
+    std::lock_guard<std::mutex> lock(m_sessions_mutex);
+    for (auto& [sid, session] : m_sessions) {
+        syncSessionVersionMask(*session, server_mask);
     }
 }
 

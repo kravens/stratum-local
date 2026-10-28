@@ -108,6 +108,7 @@ Section header: `[server]` (or top-level directives).
 #### Mining Performance & Concurrency
 * `workers=<count>` (CLI: `--workers`): Number of worker reactor threads (default: `1`, `0` or `auto` auto-detects hardware concurrency).
 * `blockreservedweight=<wu>` (CLI: `--block-reserved-weight`): Coinbase transaction weight reservation in Weight Units (default: `8000`, min: `2000`).
+* `versionmask=<hex|dec>` (CLI: `--version-mask`): Allowed block header `nVersion` rolling bits (default: `0x1fffffe0`, BIP 323 bits 5..28). `0x1fffe000` selects the narrower BIP 320 range (bits 13..28). Bits 29..31 (BIP 9 top tag) are rejected. Setting bits 0..4 delegates soft-fork signalling to miners and is intended for solo/private deployments. The value is carried to native downstream components in `MiningJob.versionRollingMask`.
 * `templateinterval=<sec>` (CLI: `--template-interval`): Template refresh cadence in seconds (default: `25.0s`, same-tip expiry retention window is 3x).
 * `feethreshold=<sats>` (CLI: `--fee-threshold`): Mempool fee increase in satoshis to trigger an immediate template refresh (default: `50000`, `0` to disable).
 
@@ -146,6 +147,7 @@ Section header: `[sv1-gateway]`.
 | `upstream` | `--upstream <endpoint>` | `127.0.0.1:3332` | Upstream `stratum-locald` endpoint (TCP or `unix:///...`). |
 | `listen` | `--listen <endpoint>` | `0.0.0.0:3333` | Downstream listener for legacy SV1 ASIC hardware. |
 | `extranonce2size` | `--extranonce2-size <bytes>` | `2` | Extranonce2 length in bytes allocated to SV1 miners (`2` or `4`). |
+| `versionmask` | `--version-mask <mask>` | `0x1fffffe0` | Fallback rolling mask advertised in `mining.configure` before the first upstream job arrives. Once a job is known, its `versionRollingMask` takes precedence. If a later job changes the mask, the gateway pushes `mining.set_version_mask`, intersected with the client's requested mask. |
 | `initial_diff` | `--initial-diff <diff>` | `1.0` | Initial share difficulty assigned to SV1 workers. |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
@@ -162,6 +164,7 @@ Section header: `[sv1-bridge]`.
 | `listen` | `--listen <endpoint>` | `0.0.0.0:3332` | Downstream listener for Stratum Local miners. |
 | `user` | `--user <username>` | `proxy_worker` | Upstream pool username / worker identifier. |
 | `pass` | `--pass <password>` | `x` | Upstream pool worker password. |
+| `versionmask` | `--version-mask <mask>` | `0x1fffffe0` | Rolling mask requested during the bridge's `mining.configure` handshake. The pool's response is intersected with this value; if the pool does not negotiate, this value is used as-is. The result is set on downstream `MiningJob.versionRollingMask`. |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
 ---

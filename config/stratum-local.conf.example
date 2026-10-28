@@ -83,6 +83,13 @@ valcachesize=1000
 # Block template refresh cadence in seconds (default: 25.0, same-tip expiry retention window is 3x)
 # templateinterval=25.0
 
+# Allowed block header nVersion rolling bits for miners (hex or decimal).
+# Default 0x1fffffe0 reserves BIP 323 bits 5..28. Use 0x1fffe000 for the
+# narrower BIP 320 range (bits 13..28) with older ASIC firmware.
+# Bits 29..31 (BIP 9 top tag) are rejected. Setting bits 0..4 delegates
+# soft-fork signalling to miners and is intended for solo/private deployments.
+# versionmask=0x1fffffe0
+
 # Minimum mempool fee increase in satoshis to trigger template update before interval elapses (default: 50000, 0 to disable)
 # feethreshold=50000
 
@@ -179,6 +186,8 @@ listen=0.0.0.0:3333
 # Extranonce2 byte size allocated to SV1 miners: 2 or 4 (default: 2)
 extranonce2size=4
 initial_diff=1.0
+# Fallback nVersion rolling mask advertised before the first upstream job arrives (default: 0x1fffffe0)
+# versionmask=0x1fffffe0
 loglevel=info
 
 [sv1-bridge]
@@ -192,6 +201,8 @@ listen=0.0.0.0:3332
 # Upstream pool worker username and password
 user=miner01.worker1
 pass=x
+# Requested nVersion rolling mask; the pool may narrow it during BIP 310 negotiation (default: 0x1fffffe0)
+# versionmask=0x1fffffe0
 loglevel=info
 
 [failover]

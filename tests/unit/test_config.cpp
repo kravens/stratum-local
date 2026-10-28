@@ -587,6 +587,7 @@ void test_service_config_loaders() {
               << "listen = 0.0.0.0:3333\n"
               << "extranonce2size = 4\n"
               << "initial_diff = 2.5\n"
+              << "versionmask = 0x1fffe000\n"
               << "loglevel = warn\n";
         }
         stratum_local::Sv1GatewayConfig config;
@@ -596,6 +597,7 @@ void test_service_config_loaders() {
         assert(config.listen == "0.0.0.0:3333");
         assert(config.extranonce2_size == 4);
         assert(config.initial_difficulty == 5.0); // CLI override
+        assert(config.version_rolling_mask == 0x1fffe000);
         assert(config.log_level == stratum_local::LogLevel::WARN);
         std::filesystem::remove(conf_file);
     }
@@ -607,6 +609,7 @@ void test_service_config_loaders() {
               << "listen = 0.0.0.0:3332\n"
               << "user = miner01\n"
               << "pass = secret\n"
+              << "versionmask = 0x1fffe000\n"
               << "loglevel = warn\n";
         }
         stratum_local::Sv1BridgeConfig config;
@@ -616,6 +619,7 @@ void test_service_config_loaders() {
         assert(config.listen == "0.0.0.0:3332");
         assert(config.user == "miner01");
         assert(config.pass == "secret");
+        assert(config.version_rolling_mask == 0x1fffe000);
         assert(config.log_level == stratum_local::LogLevel::WARN);
         std::filesystem::remove(conf_file);
     }
@@ -937,6 +941,7 @@ void test_apply_server_policy_on_job() {
     {
         stratum_local::ServerConfig cfg;
         cfg.graffiti = "/mutatrum.com/";
+        cfg.version_rolling_mask = 0x1fffe000;
         stratum_local::PayoutRule r_solo;
         assert(stratum_local::parse_payout_rule("bc1qur3tyhrzyf707hlhfg90s90ng4c953sslunyrg:100%", r_solo, err));
         cfg.payouts.push_back(r_solo);
@@ -944,6 +949,7 @@ void test_apply_server_policy_on_job() {
         auto job = make_base_job();
         uint32_t initial_weight_budget = job.coinbase_weight_budget;
         stratum_local::apply_server_policy(cfg, job);
+        assert(job.version_rolling_mask == 0x1fffe000);
 
         // 1a. Both block_reward_remaining and unallocated_sats MUST be 0 so miners don't double-claim
         assert(job.block_reward_remaining == 0);
@@ -1423,6 +1429,79 @@ void test_server_identity_and_agent_config() {
     std::cout << "  [✓] server_identity and server_agent parsing across all services verified" << std::endl;
 }
 
+void test_version_mask_config() {
+    std::cout << "[TEST] Running test_version_mask_config..." << std::endl;
+    std::string err;
+
+    // Shared lexical parser: a 0x prefix forces hex, bare values follow the flag.
+    assert(stratum_local::parse_uint32("0x1fffffe0", true) == 0x1fffffe0u);
+    assert(stratum_local::parse_uint32(" 0X1FFFE000 ", false) == 0x1fffe000u);
+    assert(stratum_local::parse_uint32("536870880", true) == 0x1fffffe0u);
+    assert(stratum_local::parse_uint32("1fffffe0", false) == 0x1fffffe0u);
+    assert(!stratum_local::parse_uint32("1fffffe0", true).has_value());
+    assert(!stratum_local::parse_uint32("0x", true).has_value());
+    assert(!stratum_local::parse_uint32("0x100000000", true).has_value());
+    assert(!stratum_local::parse_uint32("-1", false).has_value());
+    assert(!stratum_local::parse_uint32("", true).has_value());
+
+    // Default is the BIP 323 reserved range.
+    {
+        stratum_local::ServerConfig config;
+        assert(config.version_rolling_mask == 0x1fffffe0);
+        const char* argv[] = {"stratum-locald"};
+        assert(stratum_local::load_server_config(1, const_cast<char**>(argv), config, err));
+        assert(config.version_rolling_mask == 0x1fffffe0);
+    }
+
+    // Explicit hex override (BIP 320 range remains a valid policy choice).
+    {
+        stratum_local::ServerConfig config;
+        const char* argv[] = {"stratum-locald", "--version-mask=0x1fffe000"};
+        assert(stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
+        assert(config.version_rolling_mask == 0x1fffe000);
+    }
+
+    // Decimal and normalized key aliases.
+    {
+        stratum_local::ServerConfig config;
+        const char* argv[] = {"stratum-locald", "--versionmask=536870880"};
+        assert(stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
+        assert(config.version_rolling_mask == 0x1fffffe0);
+    }
+    {
+        stratum_local::ServerConfig config;
+        const char* argv[] = {"stratum-locald", "--version-rolling-mask=0x1fffffe0"};
+        assert(stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
+        assert(config.version_rolling_mask == 0x1fffffe0);
+    }
+
+    // Zero, top-tag bits, overflow, and malformed values are rejected.
+    for (const char* bad : {"0", "0xE0000000", "0x20000000", "bogus", "0x100000000"}) {
+        std::string arg = std::string("--version-mask=") + bad;
+        stratum_local::ServerConfig config;
+        const char* argv[] = {"stratum-locald", arg.c_str()};
+        std::string load_err;
+        assert(!stratum_local::load_server_config(2, const_cast<char**>(argv), config, load_err));
+    }
+
+    // INI key parsing in a sectioned file.
+    {
+        std::string conf_file = "test_version_mask.conf";
+        {
+            std::ofstream f(conf_file);
+            f << "[server]\n"
+              << "versionmask = 0x1fffe000\n";
+        }
+        stratum_local::ServerConfig config;
+        const char* argv[] = {"stratum-locald", "-c", conf_file.c_str()};
+        assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
+        assert(config.version_rolling_mask == 0x1fffe000);
+        std::filesystem::remove(conf_file);
+    }
+
+    std::cout << "  [✓] Version rolling mask defaults, overrides, and bounds verified" << std::endl;
+}
+
 int main() {
     // Isolate unit tests from host user's ~/.stratum-local configuration files
     ::setenv("HOME", "/tmp/stratum_local_test_nonexistent_home", 1);
@@ -1441,6 +1520,7 @@ int main() {
     test_workers_config();
     test_hashrate_and_difficulty_config();
     test_block_reserved_weight_config();
+    test_version_mask_config();
     test_default_ports_config();
     test_service_config_loaders();
     test_common_service_config();

@@ -8,6 +8,9 @@
 #include <ctime>
 #include <cmath>
 #include <cstring>
+#include <cctype>
+#include <charconv>
+#include <system_error>
 
 namespace stratum_local {
 
@@ -789,6 +792,29 @@ std::vector<uint8_t> from_hex(std::string_view hex) {
         bytes.push_back(byte_val);
     }
     return bytes;
+}
+
+std::optional<uint32_t> parse_uint32(std::string_view str, bool allow_decimal) {
+    while (!str.empty() && std::isspace(static_cast<unsigned char>(str.front()))) {
+        str.remove_prefix(1);
+    }
+    while (!str.empty() && std::isspace(static_cast<unsigned char>(str.back()))) {
+        str.remove_suffix(1);
+    }
+    if (str.empty()) return std::nullopt;
+
+    int base = allow_decimal ? 10 : 16;
+    if (str.size() >= 2 && str[0] == '0' && (str[1] == 'x' || str[1] == 'X')) {
+        str.remove_prefix(2);
+        base = 16;
+    }
+    if (str.empty()) return std::nullopt;
+
+    uint32_t value = 0;
+    const char* end = str.data() + str.size();
+    auto [ptr, ec] = std::from_chars(str.data(), end, value, base);
+    if (ec != std::errc{} || ptr != end) return std::nullopt;
+    return value;
 }
 
 // ==============================================================================

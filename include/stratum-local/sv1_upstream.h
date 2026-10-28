@@ -34,6 +34,7 @@ struct Sv1UpstreamConfig {
     std::string listen{"0.0.0.0:3332"};
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};
+    uint32_t version_rolling_mask{0x1fffffe0}; // Requested nVersion rolling mask; pool may narrow it
 
     Endpoint effective_pool_endpoint() const {
         if (pool_endpoint.type == EndpointType::UNIX_SOCKET) return pool_endpoint;
@@ -95,6 +96,7 @@ private:
     std::vector<uint8_t> m_extranonce1;
     uint8_t m_extranonce2_size{4};
     uint64_t m_next_req_id{1};
+    uint32_t m_version_rolling_mask{0x1fffffe0};
 
     // Downstream server
     std::unique_ptr<StratumTcpServer> m_tcp_server;

@@ -52,12 +52,13 @@ kj::Promise<void> writeLine(kj::AsyncOutputStream& stream, const std::string& li
     return stream.write(slice.begin(), slice.size()).attach(kj::mv(arr));
 }
 
-std::vector<uint8_t> make_dummy_job_bytes(uint32_t job_id) {
+std::vector<uint8_t> make_dummy_job_bytes(uint32_t job_id, uint32_t version_mask = 0) {
     ::capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
     auto job = root.initMiningJob();
 
     job.setJobId(job_id);
+    job.setVersionRollingMask(version_mask);
     job.setHeight(840001);
     job.setVersion(0x20000000);
     std::array<uint8_t, 32> prevhash{};
@@ -159,7 +160,7 @@ void test_sv1_downstream_gateway_e2e() {
     writeLine(*client_stream, R"({"id": 1, "method": "mining.configure", "params": [["version-rolling"], {"version-rolling.mask": "ffffffff"}]})").wait(waitScope);
     std::string cfg_resp = readLine(*client_stream, client_buf).wait(waitScope);
     assert(cfg_resp.find("\"version-rolling\":true") != std::string::npos);
-    assert(cfg_resp.find("\"version-rolling.mask\":\"1fffe000\"") != std::string::npos);
+    assert(cfg_resp.find("\"version-rolling.mask\":\"1fffffe0\"") != std::string::npos);
     std::cout << "  [PASS] SV1 mining.configure acknowledged: " << cfg_resp << std::endl;
 
     // A. Send mining.subscribe
@@ -226,6 +227,26 @@ void test_sv1_downstream_gateway_e2e() {
     assert(submit_resp.find("\"result\":true") != std::string::npos || submit_resp.find("\"result\": true") != std::string::npos);
     assert(share_received);
 
+    // E. A later job narrows the mask; the gateway must push
+    // mining.set_version_mask to the already negotiated session.
+    upstream_server.queueBroadcast(make_dummy_job_bytes(102, 0x1fffe000));
+    upstream_server.processPendingBroadcasts();
+
+    bool got_mask_update = false;
+    for (int i = 0; i < 5; ++i) {
+        std::string line = readLine(*client_stream, client_buf).wait(waitScope);
+        stratum_local::Sv1Message msg;
+        if (!stratum_local::Sv1Protocol::parse_line(line, msg)) continue;
+        if (msg.method == stratum_local::Sv1Method::SET_VERSION_MASK) {
+            assert(msg.params.size() == 1);
+            assert(msg.params[0] == "1fffe000");
+            got_mask_update = true;
+            break;
+        }
+    }
+    assert(got_mask_update);
+    std::cout << "  [PASS] SV1 received mining.set_version_mask after mask narrowed" << std::endl;
+
     gateway->stop();
     std::cout << "  [PASS] Mode A Downstream Gateway test completed successfully!" << std::endl;
 }
@@ -281,6 +302,12 @@ void test_sv1_upstream_bridge_e2e() {
     std::cout << "  [PASS] Mock pool received: " << auth_line << std::endl;
     writeLine(*pool_stream, R"({"id": 2, "result": true, "error": null})").wait(waitScope);
 
+    // B2. Read mining.configure from bridge and narrow the mask
+    std::string cfg_line = readLine(*pool_stream, pool_buf).wait(waitScope);
+    assert(cfg_line.find("mining.configure") != std::string::npos);
+    assert(cfg_line.find("1fffffe0") != std::string::npos);
+    writeLine(*pool_stream, R"({"id": 3, "result": {"version-rolling": true, "version-rolling.mask": "1fffe000"}, "error": null})").wait(waitScope);
+
     // C. Send mining.set_difficulty and mining.notify from pool
     writeLine(*pool_stream, R"({"id": null, "method": "mining.set_difficulty", "params": [2.0]})").wait(waitScope);
 
@@ -334,6 +361,7 @@ void test_sv1_upstream_bridge_e2e() {
         auto job = msg.getMiningJob();
         received_job_id = job.getJobId();
         assert(received_job_id == 0x65); // "65" in hex = 101
+        assert(job.getVersionRollingMask() == 0x1fffe000); // narrowed by the pool during mining.configure
         std::cout << "  [PASS] Bridge downstream client received MiningJob: jobId=" << received_job_id << std::endl;
     }
 
@@ -423,6 +451,10 @@ void test_sv1_chained_bridge_and_gateway_e2e() {
     std::string auth_line = readLine(*pool_stream, pool_buf).wait(waitScope);
     assert(auth_line.find("mining.authorize") != std::string::npos);
     writeLine(*pool_stream, R"({"id": 2, "result": true, "error": null})").wait(waitScope);
+
+    std::string cfg_line = readLine(*pool_stream, pool_buf).wait(waitScope);
+    assert(cfg_line.find("mining.configure") != std::string::npos);
+    writeLine(*pool_stream, R"({"id": 3, "result": {"version-rolling": true, "version-rolling.mask": "1fffffe0"}, "error": null})").wait(waitScope);
 
     // Pool broadcasts notify
     std::string notify_msg = R"({"id": null, "method": "mining.notify", "params": ["65", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff2002522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1c2ac4af", "4f4e70e6", true]})";
@@ -529,6 +561,10 @@ void test_sv1_chained_8byte_mode_a_e2e() {
     std::string auth_line = readLine(*pool_stream, pool_buf).wait(waitScope);
     assert(auth_line.find("mining.authorize") != std::string::npos);
     writeLine(*pool_stream, R"({"id": 2, "result": true, "error": null})").wait(waitScope);
+
+    std::string cfg_line = readLine(*pool_stream, pool_buf).wait(waitScope);
+    assert(cfg_line.find("mining.configure") != std::string::npos);
+    writeLine(*pool_stream, R"({"id": 3, "result": {"version-rolling": true, "version-rolling.mask": "1fffffe0"}, "error": null})").wait(waitScope);
 
     std::string notify_msg = R"({"id": null, "method": "mining.notify", "params": ["65", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff2402522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1c2ac4af", "4f4e70e6", true]})";
     writeLine(*pool_stream, notify_msg).wait(waitScope);

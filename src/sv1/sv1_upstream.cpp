@@ -20,7 +20,9 @@ Sv1UpstreamBridge::Sv1UpstreamBridge(
     Sv1UpstreamConfig config)
     : m_context(context),
       m_config(std::move(config)),
-      m_next_req_id(100) {}
+      m_next_req_id(100) {
+    m_version_rolling_mask = m_config.version_rolling_mask;
+}
 
 kj::Promise<void> Sv1UpstreamBridge::start() {
     auto listen_ep = m_config.effective_listen_endpoint();
@@ -133,6 +135,30 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
         } else if (msg.id == 2) {
             SL_LOG_INFO("[BRIDGE] Authorized on pool as " << m_config.user);
 
+            // BIP 310 version rolling negotiation. Pools that do not implement it
+            // simply reply with an error or a result without a mask.
+            sendToPool(Sv1Protocol::format_configure_request(3, m_version_rolling_mask))
+                .detach([](kj::Exception&&) {});
+
+        } else if (msg.id == 3) {
+            uint32_t mask = 0;
+            uint32_t negotiated = 0;
+            if (Sv1Protocol::parse_configure_response(msg, mask)) {
+                // BIP 310 returns server_mask & miner_mask. Intersect with the
+                // configured request so a wider or malformed pool mask cannot
+                // grant downstream miners bits (such as the BIP 9 top tag)
+                // that the bridge never offered.
+                negotiated = mask & m_config.version_rolling_mask;
+            }
+            if (negotiated != 0) {
+                m_version_rolling_mask = negotiated;
+                SL_LOG_INFO("[BRIDGE] Pool version rolling mask: 0x"
+                            << std::hex << negotiated << std::dec);
+            } else {
+                SL_LOG_DEBUG("[BRIDGE] Pool did not negotiate version rolling; using configured mask 0x"
+                             << std::hex << m_version_rolling_mask << std::dec);
+            }
+
         } else if (msg.id >= 100) {
             // Submit response
             uint64_t req_id = static_cast<uint64_t>(msg.id);
@@ -223,6 +249,7 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             auto root = builder.initRoot<stratum::capnp::StratumMessage>();
             auto mj = root.initMiningJob();
             mj.setJobId(job.job_id);
+            mj.setVersionRollingMask(m_version_rolling_mask);
             mj.setCoinbaseVersion(job.coinbase_version);
             mj.setCoinbaseSequence(job.coinbase_sequence);
             mj.setCoinbaseLockTime(job.coinbase_lock_time);

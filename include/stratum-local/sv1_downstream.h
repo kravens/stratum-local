@@ -35,6 +35,7 @@ struct Sv1DownstreamConfig {
     std::string listen{"0.0.0.0:3333"};
     uint8_t extranonce2_size{2}; // 2 bytes (default for downstream SV1) or 4 bytes
     double initial_difficulty{1.0};
+    uint32_t version_rolling_mask{0x1fffffe0}; // Fallback before the first upstream job arrives
     VardiffConfig vardiff;
     uint32_t inactivity_timeout_seconds{180};
     uint64_t nominal_hashrate{0};
@@ -99,6 +100,9 @@ private:
         std::vector<uint8_t> extranonce1;
         uint8_t extranonce2_size{2};
         double difficulty{1.0};
+        bool version_rolling_negotiated{false};
+        uint32_t requested_version_mask{0};
+        uint32_t version_mask{0};
         std::string read_buffer;
     };
 
@@ -121,6 +125,7 @@ private:
     std::mutex m_job_mutex;
     Sv1NotifyParams m_current_notify;
     bool m_has_job{false};
+    uint32_t m_current_version_mask{0};
     double m_current_diff{1.0};
 
     // Downstream sessions
@@ -157,6 +162,11 @@ private:
     kj::Promise<void> sendToClient(Sv1Session& session, std::string msg);
     void broadcastNotify(const Sv1NotifyParams& notify);
     void broadcastDifficulty(double diff);
+    uint32_t currentServerVersionMask();
+    // Caller must hold m_sessions_mutex; updates the session and pushes
+    // mining.set_version_mask when the effective mask changed.
+    void syncSessionVersionMask(Sv1Session& session, uint32_t server_mask);
+    void broadcastVersionMask(uint32_t server_mask);
 };
 
 } // namespace stratum_local

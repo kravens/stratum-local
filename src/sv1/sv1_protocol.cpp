@@ -58,6 +58,13 @@ static size_t find_key_value(std::string_view json, std::string_view key, std::s
     return pos;
 }
 
+static bool parse_hex_mask(std::string_view str, uint32_t& out_mask) {
+    auto mask = parse_uint32(str, false);
+    if (!mask) return false;
+    out_mask = *mask;
+    return true;
+}
+
 static std::vector<std::string_view> split_json_array(std::string_view arr) {
     std::vector<std::string_view> elems;
     arr = trim_whitespace(arr);
@@ -134,6 +141,7 @@ bool Sv1Protocol::parse_line(std::string_view line, Sv1Message& out_msg) {
         else if (method_val == "mining.notify") out_msg.method = Sv1Method::NOTIFY;
         else if (method_val == "mining.set_difficulty") out_msg.method = Sv1Method::SET_DIFFICULTY;
         else if (method_val == "mining.set_extranonce") out_msg.method = Sv1Method::SET_EXTRANONCE;
+        else if (method_val == "mining.set_version_mask") out_msg.method = Sv1Method::SET_VERSION_MASK;
         else out_msg.method = Sv1Method::UNKNOWN;
 
         if (out_msg.id_str == "null" || !out_msg.has_id) {
@@ -220,6 +228,19 @@ std::string Sv1Protocol::format_authorize_response(
     return ss.str();
 }
 
+std::string Sv1Protocol::format_configure_request(
+    uint64_t id,
+    uint32_t version_mask) {
+
+    std::ostringstream ss;
+    ss << "{\"id\":" << id
+       << ",\"method\":\"mining.configure\",\"params\":[[\"version-rolling\"],{"
+       << "\"version-rolling.mask\":\""
+       << std::hex << std::setfill('0') << std::setw(8) << version_mask << std::dec
+       << "\",\"version-rolling.min-bit-count\":0}]}\n";
+    return ss.str();
+}
+
 std::string Sv1Protocol::format_configure_response(
     std::string_view id_str,
     uint32_t version_mask) {
@@ -291,6 +312,13 @@ std::string Sv1Protocol::format_set_extranonce(
     return ss.str();
 }
 
+std::string Sv1Protocol::format_set_version_mask(uint32_t version_mask) {
+    std::ostringstream ss;
+    ss << "{\"id\":null,\"method\":\"mining.set_version_mask\",\"params\":[\""
+       << std::hex << std::setfill('0') << std::setw(8) << version_mask << "\"]}\n";
+    return ss.str();
+}
+
 std::string Sv1Protocol::format_subscribe_request(
     uint64_t id,
     std::string_view user_agent) {
@@ -354,6 +382,34 @@ bool Sv1Protocol::parse_subscribe_response(
     if (out_res.extranonce2_size == 0) out_res.extranonce2_size = 4;
 
     return true;
+}
+
+bool Sv1Protocol::parse_configure_mask(
+    const Sv1Message& msg,
+    uint32_t& out_mask) {
+
+    for (const auto& param : msg.params) {
+        std::string_view val;
+        if (find_key_value(param, "version-rolling.mask", val) != std::string_view::npos) {
+            return parse_hex_mask(val, out_mask);
+        }
+    }
+    return false;
+}
+
+bool Sv1Protocol::parse_configure_response(
+    const Sv1Message& msg,
+    uint32_t& out_mask) {
+
+    if (!msg.is_response || msg.has_error || msg.result_raw.empty()) {
+        return false;
+    }
+
+    std::string_view val;
+    if (find_key_value(msg.result_raw, "version-rolling.mask", val) == std::string_view::npos) {
+        return false;
+    }
+    return parse_hex_mask(val, out_mask);
 }
 
 bool Sv1Protocol::parse_notify_params(

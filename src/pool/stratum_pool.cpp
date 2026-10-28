@@ -210,6 +210,7 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
         m_current_job_data.template_graffiti.assign(tg.begin(), tg.end());
         m_current_job_data.graffiti_budget = base_job.getGraffitiBudget();
         m_current_job_data.script_sig_len = base_job.getScriptSigLen();
+        m_current_job_data.version_rolling_mask = base_job.getVersionRollingMask();
         m_has_current_job = true;
     }
 

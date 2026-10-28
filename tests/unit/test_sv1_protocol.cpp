@@ -101,7 +101,59 @@ static void test_submit_response_formatting() {
 static void test_configure_response_formatting() {
     std::string resp = Sv1Protocol::format_configure_response("1");
     assert(resp.find("\"version-rolling\":true") != std::string::npos);
-    assert(resp.find("\"version-rolling.mask\":\"1fffe000\"") != std::string::npos);
+    assert(resp.find("\"version-rolling.mask\":\"1fffffe0\"") != std::string::npos);
+
+    std::string custom = Sv1Protocol::format_configure_response("2", 0x1fffe000);
+    assert(custom.find("\"version-rolling.mask\":\"1fffe000\"") != std::string::npos);
+}
+
+static void test_configure_negotiation_parsing() {
+    std::string req = Sv1Protocol::format_configure_request(3, 0x1fffffe0);
+    assert(req.find("\"method\":\"mining.configure\"") != std::string::npos);
+    assert(req.find("\"version-rolling.mask\":\"1fffffe0\"") != std::string::npos);
+
+    Sv1Message req_msg;
+    assert(Sv1Protocol::parse_line(req, req_msg));
+    uint32_t client_mask = 0;
+    assert(Sv1Protocol::parse_configure_mask(req_msg, client_mask));
+    assert(client_mask == 0x1fffffe0);
+
+    Sv1Message client_msg;
+    assert(Sv1Protocol::parse_line(
+        R"({"id": 1, "method": "mining.configure", "params": [["version-rolling"], {"version-rolling.mask": "18000000"}]})",
+        client_msg));
+    uint32_t parsed_client = 0;
+    assert(Sv1Protocol::parse_configure_mask(client_msg, parsed_client));
+    assert(parsed_client == 0x18000000);
+
+    Sv1Message no_mask_msg;
+    assert(Sv1Protocol::parse_line(
+        R"({"id": 1, "method": "mining.configure", "params": [["version-rolling"], {}]})",
+        no_mask_msg));
+    uint32_t unused = 0;
+    assert(!Sv1Protocol::parse_configure_mask(no_mask_msg, unused));
+
+    Sv1Message resp_msg;
+    assert(Sv1Protocol::parse_line(
+        R"({"id": 3, "result": {"version-rolling": true, "version-rolling.mask": "1fffe000"}, "error": null})",
+        resp_msg));
+    uint32_t server_mask = 0;
+    assert(Sv1Protocol::parse_configure_response(resp_msg, server_mask));
+    assert(server_mask == 0x1fffe000);
+
+    Sv1Message unsupported_msg;
+    assert(Sv1Protocol::parse_line(
+        R"({"id": 3, "result": {"version-rolling": false}, "error": null})",
+        unsupported_msg));
+    assert(!Sv1Protocol::parse_configure_response(unsupported_msg, unused));
+
+    std::string set_mask = Sv1Protocol::format_set_version_mask(0x1fffe000);
+    assert(set_mask.find("\"method\":\"mining.set_version_mask\"") != std::string::npos);
+    assert(set_mask.find("[\"1fffe000\"]") != std::string::npos);
+
+    Sv1Message set_mask_msg;
+    assert(Sv1Protocol::parse_line(set_mask, set_mask_msg));
+    assert(set_mask_msg.method == Sv1Method::SET_VERSION_MASK);
 }
 
 int main() {
@@ -113,6 +165,7 @@ int main() {
     test_notify_parsing();
     test_submit_response_formatting();
     test_configure_response_formatting();
+    test_configure_negotiation_parsing();
     std::cout << "All Sv1Protocol unit tests passed!" << std::endl;
     return 0;
 }

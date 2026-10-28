@@ -20,7 +20,8 @@ enum class Sv1Method {
     EXTRANONCE_SUBSCRIBE,
     NOTIFY,
     SET_DIFFICULTY,
-    SET_EXTRANONCE
+    SET_EXTRANONCE,
+    SET_VERSION_MASK
 };
 
 struct Sv1Message {
@@ -77,7 +78,11 @@ public:
 
     static std::string format_configure_response(
         std::string_view id_str,
-        uint32_t version_mask = 0x1fffe000);
+        uint32_t version_mask = 0x1fffffe0);
+
+    static std::string format_configure_request(
+        uint64_t id,
+        uint32_t version_mask);
 
     static std::string format_submit_response(
         std::string_view id_str,
@@ -94,6 +99,9 @@ public:
     static std::string format_set_extranonce(
         std::span<const uint8_t> extranonce1,
         uint8_t extranonce2_size);
+
+    static std::string format_set_version_mask(
+        uint32_t version_mask);
 
     // Upstream Formatters (Mode B)
     static std::string format_subscribe_request(
@@ -118,6 +126,16 @@ public:
     static bool parse_subscribe_response(
         const Sv1Message& msg,
         Sv1SubscribeResult& out_res);
+
+    // Reads version-rolling.mask from a mining.configure request's parameter map.
+    static bool parse_configure_mask(
+        const Sv1Message& msg,
+        uint32_t& out_mask);
+
+    // Reads version-rolling.mask from a mining.configure response.
+    static bool parse_configure_response(
+        const Sv1Message& msg,
+        uint32_t& out_mask);
 
     static bool parse_notify_params(
         const Sv1Message& msg,

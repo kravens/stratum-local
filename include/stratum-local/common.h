@@ -427,6 +427,14 @@ bool check_target(const std::array<uint8_t, 32> &hash,
 std::string to_hex(std::span<const uint8_t> bytes);
 std::vector<uint8_t> from_hex(std::string_view hex);
 
+/**
+ * Parses an unsigned 32-bit integer from a trimmed string.
+ * A "0x"/"0X" prefix forces hexadecimal; otherwise `allow_decimal` selects
+ * decimal (true) or hexadecimal (false). Returns nullopt for empty input,
+ * invalid digits, or values above 0xFFFFFFFF.
+ */
+std::optional<uint32_t> parse_uint32(std::string_view str, bool allow_decimal);
+
 // ==============================================================================
 // 5. Bitcoin Core Style Logging Helpers
 // ==============================================================================

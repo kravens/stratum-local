@@ -255,6 +255,8 @@ bool calculate_server_payouts(
 }
 
 void apply_server_policy(const ServerConfig& config, MiningJobData& job) {
+    job.version_rolling_mask = config.version_rolling_mask;
+
     if (!config.graffiti.empty()) {
         job.script_sig_head.insert(
             job.script_sig_head.end(),
@@ -429,6 +431,35 @@ bool handle_common_param(
     return false;
 }
 
+namespace {
+
+bool parse_version_mask(const std::string& val, uint32_t& out_mask, std::string& err_msg) {
+    if (trim(val).empty()) {
+        err_msg = "empty version mask";
+        return false;
+    }
+
+    auto parsed = parse_uint32(val, true);
+    if (!parsed) {
+        err_msg = "invalid version mask: " + val;
+        return false;
+    }
+
+    uint32_t mask = *parsed;
+    if (mask == 0) {
+        err_msg = "version mask must be non-zero (BIP 323 default: 0x1fffffe0)";
+        return false;
+    }
+    if ((mask & 0xE0000000u) != 0) {
+        err_msg = "version mask must not include BIP 9 top bits 29-31 (0xE0000000)";
+        return false;
+    }
+    out_mask = mask;
+    return true;
+}
+
+} // anonymous namespace
+
 bool handle_server_param(
     ServerConfig& config,
     const ConfigEntry& entry,
@@ -528,6 +559,13 @@ bool handle_server_param(
             }
             return false;
         }
+    } else if (key == "versionmask" || key == "versionrollingmask") {
+        uint32_t mask = 0;
+        if (!parse_version_mask(val, mask, err_msg)) {
+            if (lineno > 0) err_msg = "config file line " + std::to_string(lineno) + ": " + err_msg;
+            return false;
+        }
+        config.version_rolling_mask = mask;
     } else if (key == "allowunallocated") {
         parse_bool_val(val, config.allow_unallocated);
     } else if (key == "allownonstandardpayouts" || key == "allownonstandard" || key == "allowcustompayouts") {
@@ -713,7 +751,6 @@ bool handle_sv1_gateway_param(
     bool is_dedicated,
     std::string& err_msg) {
 
-    (void)err_msg;
     if (!section_matches(entry.section, {"sv1gateway", "sv1-gateway", "gateway"}, is_dedicated)) return true;
 
     if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.server_identity, nullptr)) {
@@ -732,6 +769,13 @@ bool handle_sv1_gateway_param(
         config.listen_endpoint = Endpoint::parse(val, 3333, "0.0.0.0");
     } else if (key == "extranonce2size" || key == "extranonce2-size") {
         config.extranonce2_size = static_cast<uint8_t>(std::stoi(val));
+    } else if (key == "versionmask" || key == "versionrollingmask") {
+        uint32_t mask = 0;
+        if (!parse_version_mask(val, mask, err_msg)) {
+            if (entry.lineno > 0) err_msg = "config file line " + std::to_string(entry.lineno) + ": " + err_msg;
+            return false;
+        }
+        config.version_rolling_mask = mask;
     }
     return true;
 }
@@ -742,7 +786,6 @@ bool handle_sv1_bridge_param(
     bool is_dedicated,
     std::string& err_msg) {
 
-    (void)err_msg;
     if (!section_matches(entry.section, {"sv1bridge", "sv1-bridge", "bridge"}, is_dedicated)) return true;
 
     uint32_t dummy_inactivity = 0;
@@ -767,6 +810,13 @@ bool handle_sv1_bridge_param(
         config.user = val;
     } else if (key == "pass") {
         config.pass = val;
+    } else if (key == "versionmask" || key == "versionrollingmask") {
+        uint32_t mask = 0;
+        if (!parse_version_mask(val, mask, err_msg)) {
+            if (entry.lineno > 0) err_msg = "config file line " + std::to_string(entry.lineno) + ": " + err_msg;
+            return false;
+        }
+        config.version_rolling_mask = mask;
     }
     return true;
 }
@@ -880,6 +930,7 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                   << "  --graffiti <text>            Server graffiti text appended to scriptSig prefix\n"
                   << "  --workers <count>            Number of reactor worker threads (default: 1, 0 for auto)\n"
                   << "  --block-reserved-weight <wu> Coinbase weight reservation in WU (default: 8000, min: 2000)\n"
+                  << "  --version-mask <mask>        Allowed nVersion rolling bits, hex or dec (default: 0x1fffffe0)\n"
                   << "  --template-interval <sec>    Cadence in seconds to refresh templates and reset miner watchdogs (default: 25.0s, expiry is 3x)\n"
                   << "  --fee-threshold <sats>       Mempool fee increase in sats to trigger template update (default: 50000, 0 to disable)\n\n"
                   << "Mining Difficulty & Policy:\n"
@@ -1114,6 +1165,7 @@ static constexpr const char* SV1_GATEWAY_HELP_TEXT =
     "  --upstream <endpoint>        stratum-locald upstream address or UNIX socket (default: 127.0.0.1:3332)\n"
     "  --listen <endpoint>          SV1 ASIC listening address/port or UNIX socket (default: 0.0.0.0:3333)\n"
     "  --extranonce2-size <bytes>   Extranonce2 byte size allocated to SV1 miners: 2 or 4 (default: 2)\n"
+    "  --version-mask <mask>        Fallback nVersion rolling mask before the first job (default: 0x1fffffe0)\n"
     "  --initial-diff <d>           Initial difficulty for downstream miners (default: 1.0)\n"
     "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
     "  --loglevel <level>           Log level: trace, debug, info, warn, error (default: info)\n"
@@ -1144,6 +1196,7 @@ static constexpr const char* SV1_BRIDGE_HELP_TEXT =
     "  --listen <endpoint>           Stratum Local listening address/port or UNIX socket (default: 0.0.0.0:3332)\n"
     "  --user <username>             Upstream pool worker username (default: proxy_worker)\n"
     "  --pass <password>             Upstream pool worker password (default: x)\n"
+    "  --version-mask <mask>         Requested nVersion rolling mask; the pool may narrow it (default: 0x1fffffe0)\n"
     "  --loglevel <level>            Log level: trace, debug, info, warn, error (default: info)\n"
     "  -v, --verbose                 Verbose logging (alias for --loglevel debug)\n"
     "  -q, --quiet                   Quiet logging (alias for --loglevel warn)\n"
