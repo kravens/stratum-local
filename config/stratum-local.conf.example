@@ -243,6 +243,13 @@ fee=0.0
 # fee_address=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4
 # Optional fallback address for 100% coinbase reward when PPLNS window is empty (cold start)
 # fallback_address=bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4
-# PPLNS sliding window cumulative difficulty capacity N (default: 10000.0)
+# Reward accounting mode: ema (continuous work-decay), fifo (discrete window), prop (round-based)
+# Default: ema
+accounting=ema
+# Auto-scaling EMA window depth in share intervals (N = M * sum(D_clients), default: 720.0 = 2h @ 10s target)
+window_multiplier=720.0
+# PPLNS FIFO discrete sliding window cumulative difficulty capacity N (default: 10000.0)
 window_diff=10000.0
+# On-disk JSON state persistence file path (saved on block found and clean shutdown)
+# state_file=/var/lib/stratum-pool/state.json
 loglevel=info

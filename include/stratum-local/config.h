@@ -147,6 +147,7 @@ struct PoolConfig {
     double vardiff_min_diff{1.0};
     uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet
     bool allow_non_standard_payouts{false};
+    std::string state_file_path;
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};
 };

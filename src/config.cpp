@@ -733,14 +733,36 @@ bool handle_pool_param(
         config.upstream_endpoint = Endpoint::parse(val);
     } else if (key == "listen" || key == "l") {
         config.listen_endpoint = Endpoint::parse(val);
+    } else if (key == "accounting" || key == "mode" || key == "pplnsmode") {
+        auto parsed = parse_accounting_mode(normalize_key(val));
+        if (!parsed) {
+            err_msg = "unknown accounting mode: " + val + " (expected: ema, fifo, prop)";
+            return false;
+        }
+        config.pplns.mode = *parsed;
+    } else if (key == "windowmultiplier" || key == "multiplier") {
+        try {
+            config.pplns.window_multiplier = std::stod(val);
+        } catch (...) {
+            err_msg = "invalid window-multiplier: " + val;
+            return false;
+        }
+    } else if (key == "windowdiff") {
+        try { config.pplns.window_total_difficulty = std::stod(val); } catch (...) {
+            err_msg = "invalid window-diff: " + val;
+            return false;
+        }
+    } else if (key == "statefile" || key == "state" || key == "statefilepath") {
+        config.state_file_path = val;
+        config.pplns.state_file_path = val;
     } else if (key == "fee") {
         try { config.pplns.pool_fee_percent = std::stod(val); } catch (...) {}
     } else if (key == "feeaddress") {
         config.pplns.pool_fee_address = val;
     } else if (key == "fallbackaddress") {
         config.pplns.fallback_address = val;
-    } else if (key == "windowdiff") {
-        try { config.pplns.window_total_difficulty = std::stod(val); } catch (...) {}
+    } else if (key == "allownonstandardpayouts" || key == "allownonstandard" || key == "allowcustompayouts") {
+        parse_bool_val(val, config.allow_non_standard_payouts);
     }
     return true;
 }
@@ -1130,10 +1152,13 @@ static constexpr const char* POOL_HELP_TEXT =
     "Options:\n"
     "  --listen <endpoint>          Downstream miner listener endpoint (default: tcp://0.0.0.0:3333)\n"
     "  --upstream <endpoint>        Upstream template provider endpoint (default: tcp://127.0.0.1:3332)\n"
+    "  --accounting <mode>          Reward accounting mode: ema, fifo, prop (default: ema)\n"
+    "  --window-multiplier <m>      Auto-scaling EMA window depth in share intervals (default: 720.0)\n"
+    "  --window-diff <d>            PPLNS FIFO cumulative difficulty capacity (default: 10000.0)\n"
+    "  --state-file <path>          On-disk JSON state persistence file path (saved on block/shutdown)\n"
     "  --fee <pct>                  Pool fee percentage (default: 0.0)\n"
     "  --fee-address <addr>         Bitcoin address for pool fee rewards\n"
     "  --fallback-address <addr>    Fallback address for 100% coinbase when window empty\n"
-    "  --window-diff <d>            PPLNS cumulative difficulty capacity (default: 10000.0)\n"
     "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
     "  --server-identity <name>     Server/pool logical identity for registration and logging\n"
     "  --server-agent <string>      Server software banner string (default: stratum-pool/0.1.0)\n"

@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstring>
+#include <cstdio>
 
 void test_pplns_address_parsing() {
     std::cout << "[RUN] test_pplns_address_parsing..." << std::endl;
@@ -40,9 +41,10 @@ void test_pplns_address_parsing() {
 }
 
 void test_pplns_share_accounting_and_trimming() {
-    std::cout << "[RUN] test_pplns_share_accounting_and_trimming..." << std::endl;
+    std::cout << "[RUN] test_pplns_share_accounting_and_trimming (FIFO mode)..." << std::endl;
 
     stratum_local::PplnsConfig cfg;
+    cfg.mode = stratum_local::AccountingMode::FIFO_WINDOW;
     cfg.window_total_difficulty = 100.0;
     cfg.max_shares = 10;
     cfg.pool_fee_percent = 1.0;
@@ -111,10 +113,248 @@ void test_pplns_share_accounting_and_trimming() {
     std::cout << "  [PASS] Window trimming successfully purged expired shares!" << std::endl;
 }
 
+void test_pplns_ema_accounting() {
+    std::cout << "[RUN] test_pplns_ema_accounting..." << std::endl;
+
+    // 1. Invariance under share splitting:
+    // Submitting 1 share of diff 50 should produce essentially identical ratios as 50 shares of diff 1.
+    {
+        stratum_local::PplnsConfig cfg1;
+        cfg1.mode = stratum_local::AccountingMode::WORK_DECAY_EMA;
+        cfg1.window_multiplier = 100.0;
+        stratum_local::PplnsLedger ledger1(cfg1);
+
+        stratum_local::PplnsConfig cfg2;
+        cfg2.mode = stratum_local::AccountingMode::WORK_DECAY_EMA;
+        cfg2.window_multiplier = 100.0;
+        stratum_local::PplnsLedger ledger2(cfg2);
+
+        const std::string minerA = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4.a";
+        const std::string minerB = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa.b";
+
+        double active_pool_diff = 10.0; // N = 100 * 10 = 1000
+
+        // In ledger 1: Miner A submits 1 share of diff 50, then Miner B submits 1 share of diff 50
+        ledger1.recordShare(minerA, 50.0, active_pool_diff);
+        ledger1.recordShare(minerB, 50.0, active_pool_diff);
+
+        // In ledger 2: Miner A submits 50 shares of diff 1, then Miner B submits 50 shares of diff 1
+        for (int i = 0; i < 50; ++i) {
+            ledger2.recordShare(minerA, 1.0, active_pool_diff);
+        }
+        for (int i = 0; i < 50; ++i) {
+            ledger2.recordShare(minerB, 1.0, active_pool_diff);
+        }
+
+        auto p1 = ledger1.computePayouts(100000000ULL);
+        auto p2 = ledger2.computePayouts(100000000ULL);
+
+        assert(p1.size() == 2);
+        assert(p2.size() == 2);
+        assert(p1[0].address == p2[0].address);
+        assert(p1[1].address == p2[1].address);
+        // Due to continuous exponential decay: sum(1 * exp(-k/N)) ~= integral
+        // Difference between single lump and 50 increments should be minimal (< 0.15% of payout)
+        assert(std::abs(static_cast<int64_t>(p1[0].amount_sats) - static_cast<int64_t>(p2[0].amount_sats)) < 150000);
+        assert(std::abs(static_cast<int64_t>(p1[1].amount_sats) - static_cast<int64_t>(p2[1].amount_sats)) < 150000);
+
+        // Verify total sats conservation: exact 100,000,000 sats
+        assert(p1[0].amount_sats + p1[1].amount_sats == 100000000ULL);
+        assert(p2[0].amount_sats + p2[1].amount_sats == 100000000ULL);
+        std::cout << "  [PASS] EMA share splitting mathematical invariance verified!" << std::endl;
+    }
+
+    // 2. Continuous decay over time:
+    {
+        stratum_local::PplnsConfig cfg;
+        cfg.mode = stratum_local::AccountingMode::WORK_DECAY_EMA;
+        cfg.window_multiplier = 10.0; // Small N = 10 * 10 = 100 for rapid decay
+        stratum_local::PplnsLedger ledger(cfg);
+
+        const std::string early_miner = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4.early";
+        const std::string late_miner  = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa.late";
+
+        ledger.recordShare(early_miner, 10.0, 10.0);
+        // Late miner submits 100 shares of diff 10 (1000 diff total = 10x window N)
+        for (int i = 0; i < 100; ++i) {
+            ledger.recordShare(late_miner, 10.0, 10.0);
+        }
+
+        // Early miner's weight should have decayed exponentially: exp(-10) ~= 4.5e-5
+        auto payouts = ledger.computePayouts(100000000ULL);
+        // Late miner should receive virtually 100% of payout (> 99,990,000 sats)
+        assert(!payouts.empty());
+        assert(payouts[0].address == "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa");
+        assert(payouts[0].amount_sats >= 99990000ULL);
+        std::cout << "  [PASS] EMA continuous asymptotic decay verified!" << std::endl;
+    }
+}
+
+void test_pplns_proportional_accounting() {
+    std::cout << "[RUN] test_pplns_proportional_accounting..." << std::endl;
+
+    stratum_local::PplnsConfig cfg;
+    cfg.mode = stratum_local::AccountingMode::PROPORTIONAL;
+    cfg.pool_fee_percent = 2.0;
+    cfg.pool_fee_address = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+    stratum_local::PplnsLedger ledger(cfg);
+
+    const std::string alice = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa.alice";
+    const std::string bob   = "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3.bob";
+
+    // Round 1
+    ledger.recordShare(alice, 60.0);
+    ledger.recordShare(bob, 40.0);
+
+    assert(ledger.activeContributorCount() == 2);
+    assert(std::abs(ledger.totalDifficulty() - 100.0) < 1e-6);
+
+    // Available: 100,000,000 sats. Fee (2%): 2,000,000 sats. Distributable: 98,000,000 sats.
+    // Alice (60%): 58,800,000 sats. Bob (40%): 39,200,000 sats.
+    auto payouts = ledger.computePayouts(100000000ULL);
+    assert(payouts.size() == 3);
+    assert(payouts[0].address == "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa");
+    assert(payouts[0].amount_sats == 58800000ULL);
+    assert(payouts[1].address == "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3");
+    assert(payouts[1].amount_sats == 39200000ULL);
+    assert(payouts[2].address == cfg.pool_fee_address);
+    assert(payouts[2].amount_sats == 2000000ULL);
+
+    // Block found event: resets round in PROPORTIONAL mode
+    ledger.onBlockFound(850000, "0000000000000000000abcdef1234567890", alice, 100000000ULL, 2000000ULL);
+
+    // After block found, round should be reset: activeContributorCount == 0, totalDifficulty == 0
+    assert(ledger.activeContributorCount() == 0);
+    assert(ledger.totalDifficulty() == 0.0);
+
+    // Cumulative stats still retained!
+    assert(ledger.totalSharesAccepted() == 2);
+    assert(std::abs(ledger.totalDifficultyAccepted() - 100.0) < 1e-6);
+    auto blocks = ledger.getBlocksFound();
+    assert(blocks.size() == 1);
+    assert(blocks[0].height == 850000);
+    assert(blocks[0].total_reward_sats == 100000000ULL);
+
+    // Round 2: Bob submits 100% of work
+    ledger.recordShare(bob, 50.0);
+    assert(ledger.activeContributorCount() == 1);
+    auto round2_payouts = ledger.computePayouts(100000000ULL);
+    assert(round2_payouts.size() == 2); // Bob + Pool fee
+    assert(round2_payouts[0].address == "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3");
+    assert(round2_payouts[0].amount_sats == 98000000ULL);
+
+    std::cout << "  [PASS] Proportional round-based accounting and block found reset verified!" << std::endl;
+}
+
+void test_pplns_state_persistence_all_modes() {
+    std::cout << "[RUN] test_pplns_state_persistence_all_modes..." << std::endl;
+
+    const std::string tmp_state_path = "/tmp/stratum_pool_test_state.json";
+
+    // 1. Test WORK_DECAY_EMA state persistence
+    {
+        stratum_local::PplnsConfig cfg;
+        cfg.mode = stratum_local::AccountingMode::WORK_DECAY_EMA;
+        cfg.window_multiplier = 500.0;
+        cfg.pool_fee_percent = 1.5;
+        cfg.pool_fee_address = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+        stratum_local::PplnsLedger ledger1(cfg);
+
+        ledger1.recordShare("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4.worker1", 10.0, 20.0);
+        ledger1.recordShare("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa.worker2", 20.0, 20.0);
+        ledger1.onBlockFound(850001, "0000000000000000000123456789", "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", 312500000, 4687500);
+
+        auto p1 = ledger1.computePayouts(100000000ULL);
+
+        assert(ledger1.saveState(tmp_state_path));
+
+        // Restore into fresh instance
+        stratum_local::PplnsLedger ledger2;
+        assert(ledger2.loadState(tmp_state_path));
+
+        assert(ledger2.config().mode == stratum_local::AccountingMode::WORK_DECAY_EMA);
+        assert(std::abs(ledger2.config().window_multiplier - 500.0) < 1e-6);
+        assert(ledger2.totalSharesAccepted() == 2);
+        assert(std::abs(ledger2.totalDifficultyAccepted() - 30.0) < 1e-6);
+        assert(ledger2.getBlocksFound().size() == 1);
+        assert(ledger2.getBlocksFound()[0].height == 850001);
+
+        auto p2 = ledger2.computePayouts(100000000ULL);
+        assert(p1.size() == p2.size());
+        for (size_t i = 0; i < p1.size(); ++i) {
+            assert(p1[i].address == p2[i].address);
+            assert(p1[i].amount_sats == p2[i].amount_sats);
+        }
+        std::cout << "  [PASS] WORK_DECAY_EMA state persistence exact match verified!" << std::endl;
+        std::remove(tmp_state_path.c_str());
+    }
+
+    // 2. Test FIFO_WINDOW state persistence
+    {
+        stratum_local::PplnsConfig cfg;
+        cfg.mode = stratum_local::AccountingMode::FIFO_WINDOW;
+        cfg.window_total_difficulty = 50.0;
+        cfg.max_shares = 100;
+        stratum_local::PplnsLedger ledger1(cfg);
+
+        ledger1.recordShare("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", 15.0);
+        ledger1.recordShare("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", 25.0);
+        auto p1 = ledger1.computePayouts(100000000ULL);
+
+        assert(ledger1.saveState(tmp_state_path));
+
+        stratum_local::PplnsLedger ledger2;
+        assert(ledger2.loadState(tmp_state_path));
+
+        assert(ledger2.config().mode == stratum_local::AccountingMode::FIFO_WINDOW);
+        assert(ledger2.shareCount() == 2);
+        assert(std::abs(ledger2.totalDifficulty() - 40.0) < 1e-6);
+
+        auto p2 = ledger2.computePayouts(100000000ULL);
+        assert(p1.size() == p2.size());
+        for (size_t i = 0; i < p1.size(); ++i) {
+            assert(p1[i].address == p2[i].address);
+            assert(p1[i].amount_sats == p2[i].amount_sats);
+        }
+        std::cout << "  [PASS] FIFO_WINDOW state persistence exact match verified!" << std::endl;
+        std::remove(tmp_state_path.c_str());
+    }
+
+    // 3. Test PROPORTIONAL state persistence
+    {
+        stratum_local::PplnsConfig cfg;
+        cfg.mode = stratum_local::AccountingMode::PROPORTIONAL;
+        stratum_local::PplnsLedger ledger1(cfg);
+
+        ledger1.recordShare("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", 30.0);
+        ledger1.recordShare("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", 70.0);
+        auto p1 = ledger1.computePayouts(100000000ULL);
+
+        assert(ledger1.saveState(tmp_state_path));
+
+        stratum_local::PplnsLedger ledger2;
+        assert(ledger2.loadState(tmp_state_path));
+
+        assert(ledger2.config().mode == stratum_local::AccountingMode::PROPORTIONAL);
+        assert(ledger2.activeContributorCount() == 2);
+        assert(std::abs(ledger2.totalDifficulty() - 100.0) < 1e-6);
+
+        auto p2 = ledger2.computePayouts(100000000ULL);
+        assert(p1.size() == p2.size());
+        for (size_t i = 0; i < p1.size(); ++i) {
+            assert(p1[i].address == p2[i].address);
+            assert(p1[i].amount_sats == p2[i].amount_sats);
+        }
+        std::cout << "  [PASS] PROPORTIONAL state persistence exact match verified!" << std::endl;
+        std::remove(tmp_state_path.c_str());
+    }
+}
+
 void test_pplns_template_vout_synthesis() {
     std::cout << "[RUN] test_pplns_template_vout_synthesis..." << std::endl;
 
     stratum_local::PplnsConfig cfg;
+    cfg.mode = stratum_local::AccountingMode::FIFO_WINDOW;
     cfg.window_total_difficulty = 1000.0;
     cfg.pool_fee_percent = 2.0;
     cfg.pool_fee_address = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"; // Pool treasury address
@@ -159,6 +399,7 @@ void test_pplns_upstream_fee_and_zero_unallocated() {
     // 1. 0% pool fee with 3 equal miners (1/3 each of 100,000,000 sats) -> remainder 1 sat goes to top contributor
     {
         stratum_local::PplnsConfig cfg;
+        cfg.mode = stratum_local::AccountingMode::FIFO_WINDOW;
         cfg.pool_fee_percent = 0.0;
         stratum_local::PplnsLedger ledger(cfg);
 
@@ -183,6 +424,7 @@ void test_pplns_upstream_fee_and_zero_unallocated() {
     // Upstream takes 1% (3,125,000 sats) in base_template_vouts -> available (unallocatedSats) = 309,375,000 sats
     {
         stratum_local::PplnsConfig cfg;
+        cfg.mode = stratum_local::AccountingMode::FIFO_WINDOW;
         cfg.pool_fee_percent = 1.0;
         cfg.pool_fee_address = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa";
         stratum_local::PplnsLedger ledger(cfg);
@@ -265,6 +507,9 @@ void test_pplns_upstream_fee_and_zero_unallocated() {
 int main() {
     test_pplns_address_parsing();
     test_pplns_share_accounting_and_trimming();
+    test_pplns_ema_accounting();
+    test_pplns_proportional_accounting();
+    test_pplns_state_persistence_all_modes();
     test_pplns_template_vout_synthesis();
     test_pplns_upstream_fee_and_zero_unallocated();
     std::cout << "\n>>> ALL PPLNS LEDGER TESTS PASSED! <<<\n" << std::endl;

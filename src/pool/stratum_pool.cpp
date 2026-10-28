@@ -11,6 +11,10 @@ StratumPool::StratumPool(kj::AsyncIoContext& context, PoolConfig config)
       m_config(std::move(config)),
       m_ledger(m_config.pplns) {
 
+    if (!m_config.state_file_path.empty()) {
+        m_ledger.loadState(m_config.state_file_path);
+    }
+
     VardiffConfig vcfg = m_config.vardiff;
     if (m_config.vardiff_min_diff != 1.0) {
         vcfg.min_difficulty = m_config.vardiff_min_diff;
@@ -24,8 +28,11 @@ StratumPool::StratumPool(kj::AsyncIoContext& context, PoolConfig config)
         .magic = m_config.magic,
         .inactivity_timeout_seconds = m_config.inactivity_timeout_seconds,
         .vardiff = std::make_shared<VardiffEngine>(vcfg),
+        .validator = nullptr,
+        .max_hashrate = 0,
         .timer = &m_context.provider->getTimer(),
         .enable_mining_ticker = true,
+        .init_default_slicer = false,
     });
 
     m_downstream_server->setRegisterCallback([this](std::shared_ptr<ClientSession> session, const stratum::capnp::RegisterRequest::Reader& req) {
@@ -54,6 +61,11 @@ StratumPool::~StratumPool() {
 void StratumPool::stop() {
     m_running.store(false);
     m_upstream_connected.store(false);
+    if (!m_config.state_file_path.empty()) {
+        m_ledger.saveState(m_config.state_file_path);
+    } else if (!m_config.pplns.state_file_path.empty()) {
+        m_ledger.saveState(m_config.pplns.state_file_path);
+    }
     m_upstream_stream = nullptr;
     m_downstream_receiver = nullptr;
 }
@@ -305,7 +317,8 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
     uint16_t miner_vout_count = share.getMinerVoutCount();
 
     // Record share in PPLNS ledger directly from the miner's PoW-committed SubmitShare.minerVouts
-    bool recorded = m_ledger.recordShareFromVouts(miner_vouts, miner_vout_count, diff);
+    double active_pool_diff = m_downstream_server ? m_downstream_server->totalActiveDifficulty() : 0.0;
+    bool recorded = m_ledger.recordShareFromVouts(miner_vouts, miner_vout_count, diff, active_pool_diff);
     if (!recorded) {
         m_downstream_server->recordRejectedShare();
         StratumTcpServer::ShareResult res;
@@ -378,6 +391,66 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
 
             block_found = check_target(header_hash, net_target);
             bool meets_upstream = block_found || check_target(header_hash, up_target);
+
+            if (block_found) {
+                std::array<uint8_t, 32> rev_hash = header_hash;
+                std::reverse(rev_hash.begin(), rev_hash.end());
+                std::string hash_hex = to_hex(rev_hash);
+
+                std::string finder_addr;
+                if (miner_vout_count > 0 && !miner_vouts.empty()) {
+                    size_t offset = 0;
+                    for (uint16_t i = 0; i < miner_vout_count; ++i) {
+                        if (offset + 9 > miner_vouts.size()) break;
+                        offset += 8;
+                        uint64_t slen = 0;
+                        uint8_t fb = miner_vouts[offset++];
+                        if (fb < 0xfd) {
+                            slen = fb;
+                        } else if (fb == 0xfd && offset + 2 <= miner_vouts.size()) {
+                            slen = miner_vouts[offset] | (miner_vouts[offset + 1] << 8);
+                            offset += 2;
+                        } else if (fb == 0xfe && offset + 4 <= miner_vouts.size()) {
+                            slen = miner_vouts[offset] | (miner_vouts[offset + 1] << 8) |
+                                  (miner_vouts[offset + 2] << 16) | (miner_vouts[offset + 3] << 24);
+                            offset += 4;
+                        } else {
+                            break;
+                        }
+                        if (offset + slen > miner_vouts.size()) break;
+                        auto start_it = miner_vouts.begin() + static_cast<std::ptrdiff_t>(offset);
+                        auto end_it = start_it + static_cast<std::ptrdiff_t>(slen);
+                        std::vector<uint8_t> sc(start_it, end_it);
+                        offset += slen;
+                        if (!sc.empty() && sc[0] != 0x6a) {
+                            bool is_testnet = (m_config.magic != 0xD9B4BEF9);
+                            char addr_buf[MAX_ADDRESS_STRING_LEN] = {0};
+                            scriptpubkey_to_address(sc.data(), sc.size(), addr_buf, sizeof(addr_buf), is_testnet ? "tb" : "bc", is_testnet);
+                            if (addr_buf[0] != '\0') {
+                                finder_addr = addr_buf;
+                            } else {
+                                finder_addr = PplnsLedger::scriptToHex(sc);
+                            }
+                            break;
+                        }
+                    }
+                }
+                if (finder_addr.empty() && session) {
+                    finder_addr = session->user_identity;
+                }
+
+                uint64_t reward_sats = job_snapshot.total_reward_sats > 0 ? job_snapshot.total_reward_sats : job_snapshot.total_sats;
+                uint64_t pool_fee_sats = 0;
+                if (m_config.pplns.pool_fee_percent > 0.0) {
+                    pool_fee_sats = static_cast<uint64_t>(std::floor((static_cast<double>(reward_sats) * m_config.pplns.pool_fee_percent) / 100.0));
+                }
+
+                m_ledger.onBlockFound(job_snapshot.height, hash_hex, finder_addr, reward_sats, pool_fee_sats);
+                SL_LOG_INFO("[POOL] *** BLOCK FOUND! Height: " << job_snapshot.height
+                            << " Hash: " << hash_hex
+                            << " Finder: " << (finder_addr.empty() ? "unknown" : finder_addr)
+                            << " Reward: " << reward_sats << " sats ***");
+            }
 
             if (meets_upstream) {
                 // Associative upstream submission: minerVouts_up = V_miner || V_pool

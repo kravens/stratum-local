@@ -153,6 +153,7 @@ public:
     void broadcastToFilter(const std::vector<uint8_t>& job_bytes, std::function<bool(const ClientSession&)> filter);
 
     size_t activeClientCount() const;
+    double totalActiveDifficulty() const;
     struct MiningStats {
         size_t active_workers{0};
         size_t active_miners{0};

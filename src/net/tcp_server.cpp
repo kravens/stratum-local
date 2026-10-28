@@ -782,6 +782,18 @@ size_t StratumServer::activeClientCount() const {
     return m_sessions.size();
 }
 
+double StratumServer::totalActiveDifficulty() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    double total = 0.0;
+    for (const auto& [sid, session] : m_sessions) {
+        (void)sid;
+        if (session->registered) {
+            total += session->vardiff_state.current_difficulty;
+        }
+    }
+    return total;
+}
+
 StratumServer::MiningStats StratumServer::getMiningStats() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     MiningStats stats;
