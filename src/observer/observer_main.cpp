@@ -34,12 +34,14 @@ public:
         kj::Timer& timer,
         stratum_local::StratumWsServer& wsServer,
         stratum_local::Endpoint endpoint,
-        uint32_t expectedMagic = 0)
+        uint32_t expectedMagic = 0,
+        std::string identity = "stratum-observer")
         : m_network(network),
           m_timer(timer),
           m_ws_server(wsServer),
           m_endpoint(std::move(endpoint)),
-          m_expected_magic(expectedMagic) {}
+          m_expected_magic(expectedMagic),
+          m_identity(std::move(identity)) {}
 
     kj::Promise<void> start() {
         return connectAndRun();
@@ -51,14 +53,20 @@ private:
     stratum_local::StratumWsServer& m_ws_server;
     stratum_local::Endpoint m_endpoint;
     uint32_t m_expected_magic{0};
+    std::string m_identity;
     kj::AsyncIoStream* m_stream{nullptr};
     kj::Own<kj::AsyncIoStream> m_stream_holder;
+    std::string m_server_identity;
+    std::string m_server_agent;
+    std::string upstream_name() const {
+        return !m_server_identity.empty() ? m_server_identity : "UPSTREAM";
+    }
     std::vector<uint8_t> m_session_extranonce;
 
     kj::Promise<void> connectAndRun() {
         if (!stratum_local::DaemonSignalWatcher::is_running()) return kj::READY_NOW;
 
-        SL_LOG_INFO("[UPSTREAM] Connecting to stratum-locald at " << m_endpoint.to_string() << "...");
+        SL_LOG_INFO("[" << upstream_name() << "] Connecting to " << m_endpoint.to_string() << "...");
 
         kj::Promise<kj::Own<kj::NetworkAddress>> addrPromise = nullptr;
         if (m_endpoint.type == stratum_local::EndpointType::UNIX_SOCKET) {
@@ -74,17 +82,21 @@ private:
             .then([this](kj::Own<kj::AsyncIoStream> stream) mutable -> kj::Promise<void> {
                 m_stream = stream.get();
                 m_stream_holder = kj::mv(stream);
-                SL_LOG_INFO("[UPSTREAM] Connected to stratum-locald!");
+                SL_LOG_INFO("[" << upstream_name() << "] Connected to " << m_endpoint.to_string() << "!");
 
                 stratum_local::UpstreamRegistrationConfig reg_cfg;
-                reg_cfg.user_identity = "stratum-observer";
+                reg_cfg.user_identity = !m_identity.empty() ? m_identity : "stratum-observer";
                 reg_cfg.nominal_hashrate = 0;
                 reg_cfg.user_agent = "stratum-observer/0.1.0";
                 reg_cfg.expected_magic = m_expected_magic;
 
-                return stratum_local::performUpstreamRegistration(*m_stream, "[UPSTREAM]", reg_cfg)
+                return stratum_local::performUpstreamRegistration(*m_stream, upstream_name(), reg_cfg)
                     .then([this](stratum_local::UpstreamSessionInfo info) {
+                        m_server_identity = std::move(info.server_identity);
+                        m_server_agent = std::move(info.server_agent);
                         m_session_extranonce = std::move(info.session_extranonce);
+                        m_ws_server.setServerIdentity(m_server_identity);
+                        m_ws_server.setServerAgent(m_server_agent);
                         m_ws_server.setNetworkMagic(info.network_magic);
                     });
             })
@@ -92,7 +104,7 @@ private:
                 return readLoop();
             })
             .catch_([this](kj::Exception&& e) -> kj::Promise<void> {
-                SL_LOG_WARN("[UPSTREAM] Connection error: " << e.getDescription().cStr() << ". Reconnecting in 2s...");
+                SL_LOG_WARN("[" << upstream_name() << "] Connection error: " << e.getDescription().cStr() << ". Reconnecting in 2s...");
                 m_stream = nullptr;
                 return m_timer.afterDelay(2 * kj::SECONDS).then([this]() {
                     return connectAndRun();
@@ -113,14 +125,14 @@ private:
             stratum::capnp::StratumMessage::Reader msg;
             std::string err;
             if (!stratum_local::MessageValidator::validateReader(reader, msg, err)) {
-                SL_LOG_ERROR("[UPSTREAM] Invalid message: " << err);
+                SL_LOG_ERROR("[" << upstream_name() << "] Invalid message: " << err);
                 return readLoop();
             }
 
                     if (msg.isMiningJob()) {
                         auto job = msg.getMiningJob();
                         g_tip_height.store(job.getHeight());
-                        SL_LOG_INFO("[UPSTREAM] Received MiningJob: height=" << job.getHeight()
+                        SL_LOG_INFO("[" << upstream_name() << "] Received MiningJob: height=" << job.getHeight()
                                     << " id=" << job.getJobId()
                                     << " reward=" << job.getTotalSats() << " sats");
 
@@ -128,7 +140,7 @@ private:
                         m_ws_server.queueBroadcast(std::move(frame_bytes));
                         m_ws_server.processPendingBroadcasts();
                     } else if (msg.isSetTarget()) {
-                        SL_LOG_DEBUG("[UPSTREAM] Received SetTarget");
+                        SL_LOG_DEBUG("[" << upstream_name() << "] Received SetTarget");
                     }
 
                     return readLoop();
@@ -200,7 +212,7 @@ int main(int argc, char* argv[]) {
     SL_LOG_INFO("[NET] WebSocket & REST Gateway listening on " << config.bind_address << ":" << config.http_port);
 
     // 2. Connect to Upstream stratum-locald
-    UpstreamBridge bridge(network, timer, wsServer, config.upstream_endpoint, config.magic);
+    UpstreamBridge bridge(network, timer, wsServer, config.upstream_endpoint, config.magic, config.identity);
     auto bridgePromise = bridge.start().eagerlyEvaluate([](kj::Exception&& e) {
         SL_LOG_ERROR("[BRIDGE FATAL ERROR] " << e.getDescription().cStr());
     });

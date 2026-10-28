@@ -1,5 +1,7 @@
 #include "stratum-local/framing.h"
 #include "stratum-local/tcp_server.h"
+#include "stratum-local/failover_arbiter.h"
+#include "stratum-local/hashrate_splitter.h"
 #include "proto/stratum.capnp.h"
 
 #include <kj/async-io.h>
@@ -148,11 +150,45 @@ void test_framed_message_loop() {
     std::cout << "  -> PASSED" << std::endl;
 }
 
+void test_upstream_state_identity_naming() {
+    std::cout << "[TEST] test_upstream_state_identity_naming..." << std::endl;
+
+    // 1. FailoverArbiter::UpstreamState
+    {
+        FailoverArbiter::UpstreamState u;
+        u.index = 0;
+        assert(u.name() == "Upstream[0]");
+
+        u.server_identity = "stratum-locald";
+        assert(u.name() == "stratum-locald");
+
+        u.index = 1;
+        u.server_identity = "ocean-pool";
+        assert(u.name() == "ocean-pool");
+    }
+
+    // 2. HashrateSplitter::UpstreamState
+    {
+        HashrateSplitter::UpstreamState u;
+        u.index = 0;
+        assert(u.name() == "Upstream[0]");
+
+        u.config.tag = "solo";
+        assert(u.name() == "Upstream[0:solo]");
+
+        u.server_identity = "solo-primary";
+        assert(u.name() == "solo-primary");
+    }
+
+    std::cout << "  -> PASSED" << std::endl;
+}
+
 int main() {
     test_read_exact_and_write_frame();
     test_read_frame_invalid_length();
     test_perform_upstream_registration();
     test_framed_message_loop();
+    test_upstream_state_identity_naming();
     std::cout << "\nALL FRAMING TESTS PASSED!" << std::endl;
     return 0;
 }

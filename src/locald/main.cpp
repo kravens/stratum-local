@@ -141,8 +141,8 @@ int main(int argc, char* argv[]) {
         snprintf(magic_hex, sizeof(magic_hex), "0x%08X", config.magic);
         std::cout << "  Network Magic             : " << magic_hex << std::endl;
         std::cout << "  Log Level                 : " << stratum_local::log_level_to_string(config.log_level) << std::endl;
-        if (!config.server_identity.empty()) {
-            std::cout << "  Server Identity           : " << config.server_identity << std::endl;
+        if (!config.identity.empty()) {
+            std::cout << "  Server Identity           : " << config.identity << std::endl;
         }
         std::cout << "  Server Agent              : " << config.server_agent << std::endl;
         if (!config.config_file_path.empty()) {
@@ -403,7 +403,7 @@ int main(int argc, char* argv[]) {
         worker->id = i;
         worker->server = std::make_shared<stratum_local::StratumServer>(config.tcp_port);
         init_stratum_server(*worker->server, {
-            .server_identity = config.server_identity,
+            .server_identity = config.identity,
             .server_agent = config.server_agent,
             .magic = config.magic,
             .inactivity_timeout_seconds = config.inactivity_timeout_seconds,

@@ -355,7 +355,7 @@ bool handle_common_param(
     uint32_t& magic,
     LogLevel& log_level,
     const ConfigEntry& entry,
-    std::string* server_identity = nullptr,
+    std::string* identity = nullptr,
     std::string* server_agent = nullptr) {
 
     const auto& key = entry.key;
@@ -365,8 +365,8 @@ bool handle_common_param(
         parse_magic(val, magic);
         return true;
     } else if (key == "serveridentity" || key == "identity") {
-        if (server_identity) {
-            *server_identity = val;
+        if (identity) {
+            *identity = val;
             return true;
         }
     } else if (key == "serveragent") {
@@ -571,7 +571,7 @@ bool handle_server_param(
     } else if (key == "allownonstandardpayouts" || key == "allownonstandard" || key == "allowcustompayouts") {
         parse_bool_val(val, config.allow_non_standard_payouts);
     } else if (key == "serveridentity" || key == "identity") {
-        config.server_identity = val;
+        config.identity = val;
     } else if (key == "serveragent") {
         config.server_agent = val;
     } else if (key == "targetinterval") {
@@ -648,7 +648,7 @@ bool handle_failover_param(
 
     if (!section_matches(entry.section, {"failover"}, is_dedicated)) return true;
 
-    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.server_identity, &config.server_agent)) {
+    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.identity, &config.server_agent)) {
         return true;
     }
 
@@ -689,7 +689,7 @@ bool handle_splitter_param(
     (void)err_msg;
     if (!section_matches(entry.section, {"splitter"}, is_dedicated)) return true;
 
-    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.server_identity, &config.server_agent)) {
+    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.identity, &config.server_agent)) {
         return true;
     }
 
@@ -721,7 +721,7 @@ bool handle_pool_param(
     (void)err_msg;
     if (!section_matches(entry.section, {"pool"}, is_dedicated)) return true;
 
-    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.server_identity, &config.server_agent)) {
+    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.identity, &config.server_agent)) {
         config.vardiff_min_diff = config.vardiff.min_difficulty;
         return true;
     }
@@ -775,7 +775,7 @@ bool handle_sv1_miner_gateway_param(
 
     if (!section_matches(entry.section, {"sv1minergateway", "sv1-miner-gateway"}, is_dedicated)) return true;
 
-    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.server_identity, nullptr)) {
+    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.identity, nullptr)) {
         config.initial_difficulty = config.vardiff.initial_difficulty;
         return true;
     }
@@ -812,10 +812,9 @@ bool handle_sv1_pool_proxy_param(
 
     uint32_t dummy_inactivity = 0;
     uint64_t dummy_hashrate = 0;
-    std::string dummy_agent;
     uint32_t dummy_magic = 0;
     VardiffConfig dummy_vardiff;
-    if (handle_common_param(dummy_vardiff, dummy_inactivity, dummy_hashrate, dummy_agent, dummy_magic, config.log_level, entry)) {
+    if (handle_common_param(dummy_vardiff, dummy_inactivity, dummy_hashrate, config.user, dummy_magic, config.log_level, entry, &config.identity, &config.server_agent)) {
         return true;
     }
 
@@ -857,6 +856,8 @@ bool handle_observer_param(
 
     if (key == "magic") {
         parse_magic(val, config.magic);
+    } else if (key == "serveridentity" || key == "identity") {
+        config.identity = val;
     } else if (key == "upstream" || key == "u") {
         config.upstream_endpoint = Endpoint::parse(val, 3332, "127.0.0.1");
         config.upstream_host = config.upstream_endpoint.host_or_path;
@@ -946,7 +947,7 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                   << "  --payout <address[:spec]>    Server payout rule (repeatable, e.g. bc1q...:100bps, bc1q...:50000sat)\n"
                   << "  --allow-unallocated          Allow shares leaving unallocated block rewards (default: false)\n"
                   << "  --allow-non-standard-payouts Allow non-standard miner payout scripts (default: false, standard scripts only)\n"
-                  << "  --server-identity <name>     Server/pool logical identity for registration and logging\n"
+                  << "  --identity, --server-identity <name> Server/node logical identity for registration and logging\n"
                   << "  --server-agent <string>      Server software banner string (default: stratum-locald/0.1.0)\n"
                   << "  --val-cache-size <count>     Maximum number of validated payout scripts to cache (default: 1000)\n"
                   << "  --graffiti <text>            Server graffiti text appended to scriptSig prefix\n"
@@ -1085,7 +1086,7 @@ static constexpr const char* FAILOVER_HELP_TEXT =
     "  --upstream <endpoint>        Upstream Stratum Local endpoint (repeatable, priority order)\n"
     "  --policy <policy>            Failover policy: hot, cold, race-to-tip, highest-reward (default: hot)\n"
     "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
-    "  --server-identity <name>     Server/proxy logical identity for registration and logging\n"
+    "  --identity, --server-identity <name> Failover arbiter logical identity for registration and logging\n"
     "  --server-agent <string>      Server software banner string (default: stratum-failover/0.1.0)\n"
     "  --user-agent <string>        Upstream client user agent\n"
     "  --timeout <sec>              Client inactivity timeout in seconds (default: 180s)\n"
@@ -1120,7 +1121,7 @@ static constexpr const char* SPLITTER_HELP_TEXT =
     "  --fallback                   Fall back to connected routes if upstream drops (default: true)\n"
     "  --no-fallback                Disable fallback routing\n"
     "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
-    "  --server-identity <name>     Server/splitter logical identity for registration and logging\n"
+    "  --identity, --server-identity <name> Hashrate splitter logical identity for registration and logging\n"
     "  --server-agent <string>      Server software banner string (default: stratum-splitter/0.1.0)\n"
     "  --user-agent <string>        Upstream client user agent\n"
     "  --timeout <sec>              Client inactivity timeout in seconds (default: 180s)\n"
@@ -1160,7 +1161,7 @@ static constexpr const char* POOL_HELP_TEXT =
     "  --fee-address <addr>         Bitcoin address for pool fee rewards\n"
     "  --fallback-address <addr>    Fallback address for 100% coinbase when window empty\n"
     "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
-    "  --server-identity <name>     Server/pool logical identity for registration and logging\n"
+    "  --identity, --server-identity <name> Pool coordinator logical identity for registration and logging\n"
     "  --server-agent <string>      Server software banner string (default: stratum-pool/0.1.0)\n"
     "  --user-agent <string>        Upstream client user agent (default: stratum-pool/0.1.0)\n"
     "  --loglevel <level>           Log level: trace, debug, info, warn, error (default: info)\n"
@@ -1189,6 +1190,7 @@ static constexpr const char* SV1_MINER_GATEWAY_HELP_TEXT =
     "Options:\n"
     "  --upstream <endpoint>        stratum-locald upstream address or UNIX socket (default: 127.0.0.1:3332)\n"
     "  --listen <endpoint>          SV1 miner listening address/port or UNIX socket (default: 0.0.0.0:3333)\n"
+    "  --identity, --server-identity <name> Miner gateway logical identity for registration and logging\n"
     "  --extranonce2-size <bytes>   Extranonce2 byte size allocated to SV1 miners: 2 or 4 (default: 2)\n"
     "  --version-mask <mask>        Fallback nVersion rolling mask before the first job (default: 0x1fffffe0)\n"
     "  --initial-diff <d>           Initial difficulty for downstream miners (default: 1.0)\n"
@@ -1219,6 +1221,7 @@ static constexpr const char* SV1_POOL_PROXY_HELP_TEXT =
     "Options:\n"
     "  --pool, --upstream <endpoint> Remote legacy SV1 pool host:port (default: 127.0.0.1:3333)\n"
     "  --listen <endpoint>           Stratum Local listening address/port or UNIX socket (default: 0.0.0.0:3332)\n"
+    "  --identity, --server-identity <name> Pool proxy logical identity for registration and logging\n"
     "  --user <username>             Upstream pool worker username (default: proxy_worker)\n"
     "  --pass <password>             Upstream pool worker password (default: x)\n"
     "  --version-mask <mask>         Requested nVersion rolling mask; the pool may narrow it (default: 0x1fffffe0)\n"
@@ -1249,6 +1252,7 @@ static constexpr const char* OBSERVER_HELP_TEXT =
     "  --upstream <endpoint>        stratum-locald host[:port] or UNIX socket (default: 127.0.0.1:3332)\n"
     "  --bind <ip>                  HTTP/WebSocket bind IP (default: 0.0.0.0)\n"
     "  --port <port>                HTTP/WebSocket listener port (default: 8080)\n"
+    "  --identity, --server-identity <name> Observer gateway logical identity for logging\n"
     "  --accept-shares              Accept share submissions via WebSocket (default: false)\n"
     "  --no-accept-shares           Disable share submissions via WebSocket\n"
     "  --origin <origin>            Allowed WebSocket/HTTP origin (repeatable)\n"

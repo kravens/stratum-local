@@ -27,8 +27,13 @@ Sv1UpstreamBridge::Sv1UpstreamBridge(
 kj::Promise<void> Sv1UpstreamBridge::start() {
     auto listen_ep = m_config.effective_listen_endpoint();
     m_tcp_server = std::make_unique<StratumTcpServer>(listen_ep.port);
-    m_tcp_server->setTimer(&m_context.provider->getTimer());
-    m_tcp_server->enablePeriodicMiningTicker();
+    init_stratum_server(*m_tcp_server, {
+        .server_identity = m_config.identity,
+        .server_agent = m_config.server_agent,
+        .timer = &m_context.provider->getTimer(),
+        .enable_mining_ticker = true,
+        .init_default_slicer = false,
+    });
 
     m_tcp_server->setAsyncShareCallback(
         [this](const stratum::capnp::SubmitShare::Reader& share, std::shared_ptr<ClientSession> session) {

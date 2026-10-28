@@ -35,6 +35,8 @@ struct Sv1UpstreamConfig {
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};
     uint32_t version_rolling_mask{0x1fffffe0}; // Requested nVersion rolling mask; pool may narrow it
+    std::string identity{"stratum-sv1-pool-proxy"};
+    std::string server_agent{"stratum-sv1-pool-proxy/0.1.0"};
 
     Endpoint effective_pool_endpoint() const {
         if (pool_endpoint.type == EndpointType::UNIX_SOCKET) return pool_endpoint;

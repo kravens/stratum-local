@@ -38,7 +38,7 @@ struct Sv1DownstreamConfig {
     uint32_t inactivity_timeout_seconds{180};
     uint64_t nominal_hashrate{0};
     uint32_t magic{0}; // 0 = unconstrained; if non-zero, expected upstream magic
-    std::string server_identity;
+    std::string identity{"stratum-sv1-miner-gateway"};
     std::string user_agent{"stratum-sv1-miner-gateway/0.1.0"};
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};
@@ -115,6 +115,11 @@ private:
 
     // Upstream Stratum Local state
     kj::Own<kj::AsyncIoStream> m_upstream_stream;
+    std::string m_upstream_identity;
+    std::string m_upstream_agent;
+    std::string upstream_name() const {
+        return !m_upstream_identity.empty() ? m_upstream_identity : "Upstream";
+    }
     std::vector<uint8_t> m_session_extranonce;
     uint8_t m_upstream_extranonce2_len{4};
     std::unique_ptr<PrefixSlicer> m_slicer;

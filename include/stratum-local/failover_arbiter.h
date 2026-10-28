@@ -36,7 +36,6 @@ public:
     size_t activeUpstreamIndex() const { return m_active_upstream_idx.load(); }
     bool isUpstreamConnected(size_t idx) const;
 
-private:
     struct UpstreamState {
         size_t index{0};
         Endpoint endpoint;
@@ -48,7 +47,7 @@ private:
 
         std::string name() const {
             if (!server_identity.empty()) {
-                return "Upstream[" + std::to_string(index) + "] (" + server_identity + ")";
+                return server_identity;
             }
             return "Upstream[" + std::to_string(index) + "]";
         }
@@ -90,6 +89,7 @@ private:
         CachedJob cached_job;
     };
 
+private:
     struct VirtualJobMapping {
         size_t upstream_idx{0};
         uint32_t real_job_id{0};

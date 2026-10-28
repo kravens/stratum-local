@@ -38,21 +38,23 @@ kj::Promise<void> Sv1DownstreamGateway::start() {
 
 kj::Promise<void> Sv1DownstreamGateway::connectUpstream() {
     auto ep = m_config.effective_upstream_endpoint();
-    SL_LOG_INFO("[GATEWAY] Connecting upstream to stratum-locald at " << ep.to_string() << "...");
+    SL_LOG_INFO("[GATEWAY] Connecting to " << upstream_name() << " at " << ep.to_string() << "...");
 
     return ep.connect(m_context)
         .then([this](kj::Own<kj::AsyncIoStream> stream) mutable -> kj::Promise<void> {
             m_upstream_stream = kj::mv(stream);
-            SL_LOG_INFO("[GATEWAY] Connected upstream to stratum-locald!");
+            SL_LOG_INFO("[GATEWAY] Connected to " << upstream_name() << "!");
 
             UpstreamRegistrationConfig reg_cfg;
-            reg_cfg.user_identity = "stratum-sv1-miner-gateway";
+            reg_cfg.user_identity = !m_config.identity.empty() ? m_config.identity : "stratum-sv1-miner-gateway";
             reg_cfg.nominal_hashrate = m_config.nominal_hashrate;
             reg_cfg.user_agent = m_config.user_agent;
             reg_cfg.expected_magic = m_config.magic;
 
-            return performUpstreamRegistration(*m_upstream_stream, "[GATEWAY] Upstream", reg_cfg)
+            return performUpstreamRegistration(*m_upstream_stream, upstream_name(), reg_cfg)
                 .then([this](UpstreamSessionInfo info) {
+                    m_upstream_identity = std::move(info.server_identity);
+                    m_upstream_agent = std::move(info.server_agent);
                     m_session_extranonce = std::move(info.session_extranonce);
                     // The upstream session prefix is prepended by the gateway to its own
                     // downstream extranonce1, so it consumes part of the upstream budget.
@@ -64,13 +66,13 @@ kj::Promise<void> Sv1DownstreamGateway::connectUpstream() {
         })
         .then([this]() -> kj::Promise<void> {
             // Spawn upstream reader in background
-            upstreamReadLoop().detach([](kj::Exception&& e) {
-                SL_LOG_WARN("[GATEWAY] Upstream reader disconnected: " << e.getDescription().cStr());
+            upstreamReadLoop().detach([this](kj::Exception&& e) {
+                SL_LOG_WARN("[GATEWAY] " << upstream_name() << " reader disconnected: " << e.getDescription().cStr());
             });
             return kj::READY_NOW;
         })
         .catch_([this](kj::Exception&& e) -> kj::Promise<void> {
-            SL_LOG_WARN("[GATEWAY] Upstream connection failed: " << e.getDescription().cStr() << ". Retrying in 2s...");
+            SL_LOG_WARN("[GATEWAY] " << upstream_name() << " connection failed: " << e.getDescription().cStr() << ". Retrying in 2s...");
             return m_context.provider->getTimer().afterDelay(2 * kj::SECONDS).then([this]() {
                 return connectUpstream();
             });
@@ -82,7 +84,7 @@ kj::Promise<void> Sv1DownstreamGateway::upstreamReadLoop() {
         return kj::READY_NOW;
     }
 
-    return runFramedMessageLoop(*m_upstream_stream, "[GATEWAY]", [this]() {
+    return runFramedMessageLoop(*m_upstream_stream, upstream_name(), [this]() {
         return m_running.load() && m_upstream_stream.get() != nullptr;
     }, [this](const stratum::capnp::StratumMessage::Reader& msg) {
         handleUpstreamMessage(msg);
@@ -182,7 +184,7 @@ void Sv1DownstreamGateway::handleUpstreamMessage(const stratum::capnp::StratumMe
         std::memcpy(target.data(), st.getTarget().begin(), 32);
         double diff = difficulty_from_target(target);
         m_current_diff = diff;
-        SL_LOG_INFO("[GATEWAY] Upstream SetTarget: diff=" << diff);
+        SL_LOG_INFO("[GATEWAY] " << upstream_name() << " set target: diff " << format_difficulty(diff));
         broadcastDifficulty(diff);
 
     } else if (msg.isShareResponse()) {

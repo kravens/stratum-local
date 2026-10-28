@@ -70,7 +70,7 @@ Options specified under `[common]` apply as defaults across all companion servic
 | `dampening` | *(INI only)* | Float | `0.15` | Vardiff adjustment dampening factor (limits sharp difficulty oscillations). |
 | `timeout` | `--timeout <sec>` | Uint32 | `180` | Downstream client/miner inactivity timeout in seconds. |
 | `hashrate` | `--hashrate <rate>` | String/Uint64 | `0` (auto) | Nominal hashrate in H/s (e.g. `5TH`, `500GH`, `1000000000000`). |
-| `server_identity` | `--server-identity <str>` | String | *(empty)* | Logical server, pool, or proxy name (e.g. `ocean-primary`, `farm-node-01`). |
+| `identity` | `--identity <str>` | String | *(service default)* | Logical node, pool, or proxy name (populates downstream `serverIdentity` and upstream `userIdentity`; e.g. `stratum-locald`, `farm-node-01`). Aliases: `server_identity`, `--server-identity`. |
 | `server_agent` | `--server-agent <str>` | String | *(service banner)* | Custom server software banner string (e.g. `stratum-locald/0.1.0`). |
 | `user_agent` | `--user-agent <str>` | String | *(service banner)* | Custom upstream client User-Agent string. |
 | `loglevel` | `--loglevel <level>` | String | `info` | Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`, `off`). |
@@ -237,7 +237,7 @@ Section header: `[pool]`.
 | **All Services** | `[common]` | `initial_diff` | `--initial-diff` | `1.0` | Initial difficulty |
 | **All Services** | `[common]` | `timeout` | `--timeout` | `180` | Client timeout (sec) |
 | **All Services** | `[common]` | `hashrate` | `--hashrate` | `0` | Nominal hashrate (H/s) |
-| **All Services** | `[common]` | `server_identity` | `--server-identity` | *(none)* | Logical server/proxy name |
+| **All Services** | `[common]` | `identity` | `--identity` | *(service default)* | Logical node/service identity (alias: `server_identity`) |
 | **All Services** | `[common]` | `server_agent` | `--server-agent` | *(banner)* | Server software banner |
 | **All Services** | `[common]` | `user_agent` | `--user-agent` | *(banner)* | Client User-Agent |
 | **All Services** | `[common]` | `loglevel` | `--loglevel` | `info` | Log verbosity |

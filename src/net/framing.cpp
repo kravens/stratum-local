@@ -106,8 +106,8 @@ kj::Promise<UpstreamSessionInfo> performUpstreamRegistration(
             info.session_extranonce = std::move(vrr.session_extranonce);
             info.network_magic = vrr.network_magic;
 
-            SL_LOG_INFO(upstream_name << " registered! "
-                        << (!info.server_identity.empty() ? ("serverIdentity=" + info.server_identity + " ") : "")
+            std::string display_name = !info.server_identity.empty() ? info.server_identity : upstream_name;
+            SL_LOG_INFO(display_name << " registered! "
                         << (!info.server_agent.empty() ? ("serverAgent=" + info.server_agent + " ") : "")
                         << "networkMagic=0x" << std::hex << info.network_magic << std::dec
                         << " sessionExtranonce=" << to_hex(info.session_extranonce));

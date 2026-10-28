@@ -236,8 +236,8 @@ struct ServerInitOptions {
     std::string server_agent;
     uint32_t magic{0xD9B4BEF9};
     uint32_t inactivity_timeout_seconds{180};
-    std::shared_ptr<VardiffEngine> vardiff;
-    std::shared_ptr<StratumValidator> validator;
+    std::shared_ptr<VardiffEngine> vardiff{nullptr};
+    std::shared_ptr<StratumValidator> validator{nullptr};
     uint64_t max_hashrate{0};
     kj::Timer* timer{nullptr};
     bool enable_mining_ticker{true};

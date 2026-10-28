@@ -19,7 +19,7 @@ FailoverArbiter::FailoverArbiter(kj::AsyncIoContext& context, FailoverConfig con
 
     m_downstream_server = std::make_unique<StratumTcpServer>(m_config.listen_endpoint.port);
     init_stratum_server(*m_downstream_server, {
-        .server_identity = m_config.server_identity,
+        .server_identity = m_config.identity,
         .server_agent = m_config.server_agent,
         .magic = m_config.magic,
         .inactivity_timeout_seconds = m_config.inactivity_timeout_seconds,
@@ -79,7 +79,7 @@ kj::Promise<void> FailoverArbiter::connectUpstream(size_t idx) {
     }
 
     auto& u = *m_upstreams[idx];
-    SL_LOG_INFO("[FAILOVER] Connecting to upstream[" << idx << "]: " << u.endpoint.to_string());
+    SL_LOG_INFO("[FAILOVER] Connecting to " << u.name() << ": " << u.endpoint.to_string());
 
     return u.endpoint.connect(m_context)
         .then([this, idx](kj::Own<kj::AsyncIoStream> stream) mutable -> kj::Promise<void> {
@@ -88,10 +88,10 @@ kj::Promise<void> FailoverArbiter::connectUpstream(size_t idx) {
             u.connected = true;
             u.has_upstream_target = false;
             u.upstream_target = target_from_difficulty(1.0);
-            SL_LOG_INFO("[FAILOVER] Connected to upstream[" << idx << "]: " << u.endpoint.to_string());
+            SL_LOG_INFO("[FAILOVER] Connected to " << u.name() << ": " << u.endpoint.to_string());
 
             UpstreamRegistrationConfig reg_cfg;
-            reg_cfg.user_identity = "stratum-failover";
+            reg_cfg.user_identity = !m_config.identity.empty() ? m_config.identity : "stratum-failover";
             reg_cfg.nominal_hashrate = m_config.nominal_hashrate;
             reg_cfg.user_agent = m_config.user_agent;
             reg_cfg.expected_magic = m_config.magic;
@@ -330,7 +330,7 @@ void FailoverArbiter::evaluateFailoverOnDisconnect(size_t failed_idx) {
         return;
     }
 
-    SL_LOG_WARN("[FAILOVER] Active upstream[" << failed_idx << "] disconnected! Searching for healthy failover...");
+    SL_LOG_WARN("[FAILOVER] Active " << m_upstreams[failed_idx]->name() << " disconnected! Searching for healthy failover...");
 
     // Find next connected upstream in priority order
     for (size_t i = 0; i < m_upstreams.size(); ++i) {
@@ -338,7 +338,7 @@ void FailoverArbiter::evaluateFailoverOnDisconnect(size_t failed_idx) {
             m_active_upstream_idx.store(i);
             m_active_prev_hash = m_upstreams[i]->last_prev_hash;
             m_active_reward_sats = m_upstreams[i]->last_reward_sats;
-            SL_LOG_INFO("[FAILOVER] Switched active upstream to[" << i << "]: " << m_upstreams[i]->endpoint.to_string());
+            SL_LOG_INFO("[FAILOVER] Switched active upstream to " << m_upstreams[i]->name() << ": " << m_upstreams[i]->endpoint.to_string());
 
             if (m_upstreams[i]->has_job) {
                 broadcastJob(i, m_upstreams[i]->cached_job);
@@ -350,7 +350,7 @@ void FailoverArbiter::evaluateFailoverOnDisconnect(size_t failed_idx) {
     if (m_config.policy == FailoverPolicy::COLD_STANDBY) {
         // Cold standby: attempt to connect to next upstream
         size_t next_idx = (failed_idx + 1) % m_upstreams.size();
-        SL_LOG_INFO("[FAILOVER] Cold failover: activating upstream[" << next_idx << "]");
+        SL_LOG_INFO("[FAILOVER] Cold failover: activating " << m_upstreams[next_idx]->name());
         connectUpstream(next_idx).detach([](kj::Exception&&) {});
     }
 }

@@ -49,6 +49,11 @@ private:
     // Upstream Bitcoin node / template provider connection
     std::atomic<bool> m_upstream_connected{false};
     kj::Own<kj::AsyncIoStream> m_upstream_stream;
+    std::string m_upstream_identity;
+    std::string m_upstream_agent;
+    std::string upstream_name() const {
+        return !m_upstream_identity.empty() ? m_upstream_identity : "Upstream";
+    }
     std::vector<uint8_t> m_session_extranonce;
     uint8_t m_upstream_extranonce2_len{4};
 

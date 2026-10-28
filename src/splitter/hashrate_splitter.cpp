@@ -20,7 +20,7 @@ HashrateSplitter::HashrateSplitter(kj::AsyncIoContext& context, SplitterConfig c
 
     m_downstream_server = std::make_unique<StratumTcpServer>(m_config.listen_endpoint.port);
     init_stratum_server(*m_downstream_server, {
-        .server_identity = m_config.server_identity,
+        .server_identity = m_config.identity,
         .server_agent = m_config.server_agent,
         .magic = m_config.magic,
         .inactivity_timeout_seconds = m_config.inactivity_timeout_seconds,
@@ -99,17 +99,17 @@ kj::Promise<void> HashrateSplitter::connectUpstream(size_t idx) {
     }
 
     auto& u = *m_upstreams[idx];
-    SL_LOG_INFO("[SPLITTER] Connecting to upstream[" << idx << "]: " << u.config.endpoint.to_string());
+    SL_LOG_INFO("[SPLITTER] Connecting to " << u.name() << ": " << u.config.endpoint.to_string());
 
     return u.config.endpoint.connect(m_context)
         .then([this, idx](kj::Own<kj::AsyncIoStream> stream) mutable -> kj::Promise<void> {
             auto& u = *m_upstreams[idx];
             u.stream = kj::mv(stream);
             u.connected = true;
-            SL_LOG_INFO("[SPLITTER] Connected to upstream[" << idx << "]: " << u.config.endpoint.to_string());
+            SL_LOG_INFO("[SPLITTER] Connected to " << u.name() << ": " << u.config.endpoint.to_string());
 
             UpstreamRegistrationConfig reg_cfg;
-            reg_cfg.user_identity = "stratum-splitter";
+            reg_cfg.user_identity = !m_config.identity.empty() ? m_config.identity : "stratum-splitter";
             reg_cfg.nominal_hashrate = m_config.nominal_hashrate;
             reg_cfg.user_agent = m_config.user_agent;
             reg_cfg.expected_magic = m_config.magic;
@@ -218,6 +218,8 @@ void HashrateSplitter::handleUpstreamMessage(size_t idx, const stratum::capnp::S
         auto st = msg.getSetTarget();
         auto& u = *m_upstreams[idx];
         std::memcpy(u.target.data(), st.getTarget().begin(), 32);
+        SL_LOG_INFO("[SPLITTER] " << u.name() << " set target: diff "
+                    << format_difficulty(difficulty_from_target(u.target)));
 
     } else if (msg.isShareResponse()) {
         m_share_tracker.handleShareResponse(idx, msg.getShareResponse(), m_downstream_server.get());
@@ -313,7 +315,7 @@ void HashrateSplitter::onClientRegister(
 
     SL_LOG_INFO("[SPLITTER ROUTE] Client ID=" << session->session_id
                 << " user=" << identity
-                << " routed to Upstream[" << u_idx << "] ("
+                << " routed to " << u.name() << " ("
                 << (u.config.tag.empty() ? "weight=" + std::to_string(u.config.weight) : "tag=" + u.config.tag)
                 << ") workers_now=" << u.worker_count);
 }
@@ -345,8 +347,8 @@ void HashrateSplitter::onClientDisconnect(uint32_t session_id) {
             if (u.worker_count > 0) {
                 u.worker_count--;
             }
-            SL_LOG_INFO("[SPLITTER DISCONNECT] Client ID=" << session_id << " removed from Upstream[" << u_idx
-                        << "] workers_remaining=" << u.worker_count);
+            SL_LOG_INFO("[SPLITTER DISCONNECT] Client ID=" << session_id << " removed from " << u.name()
+                        << " workers_remaining=" << u.worker_count);
         }
         m_session_routes.erase(it);
     }

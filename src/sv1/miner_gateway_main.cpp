@@ -18,7 +18,7 @@ int main(int argc, char* argv[]) {
             auto listen_ep = config.effective_listen_endpoint();
 
             SL_LOG_INFO("=== Stratum SV1 Miner Gateway (Downstream Miner Gateway) ===");
-            SL_LOG_INFO("Upstream (stratum-locald): " << up_ep.to_string());
+            SL_LOG_INFO("Upstream:                 " << up_ep.to_string());
             SL_LOG_INFO("Listening (SV1 Miners):    " << listen_ep.to_string());
         });
 }

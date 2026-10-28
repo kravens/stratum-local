@@ -1344,31 +1344,69 @@ void test_server_identity_and_agent_config() {
 
     std::string err;
 
+    // 0. Default values verification across all services
+    {
+        stratum_local::ServerConfig def_srv;
+        assert(def_srv.identity == "stratum-locald");
+        assert(def_srv.server_agent == "stratum-locald/0.1.0");
+
+        stratum_local::FailoverConfig def_fo;
+        assert(def_fo.identity == "stratum-failover");
+        assert(def_fo.server_agent == "stratum-failover/0.1.0");
+
+        stratum_local::SplitterConfig def_sp;
+        assert(def_sp.identity == "stratum-splitter");
+        assert(def_sp.server_agent == "stratum-splitter/0.1.0");
+
+        stratum_local::PoolConfig def_pl;
+        assert(def_pl.identity == "stratum-pool");
+        assert(def_pl.server_agent == "stratum-pool/0.1.0");
+
+        stratum_local::Sv1MinerGatewayConfig def_gw;
+        assert(def_gw.identity == "stratum-sv1-miner-gateway");
+        assert(def_gw.user_agent == "stratum-sv1-miner-gateway/0.1.0");
+
+        stratum_local::Sv1PoolProxyConfig def_pp;
+        assert(def_pp.identity == "stratum-sv1-pool-proxy");
+        assert(def_pp.server_agent == "stratum-sv1-pool-proxy/0.1.0");
+
+        stratum_local::ObserverConfig def_obs;
+        assert(def_obs.identity == "stratum-observer");
+    }
+
     // 1. ServerConfig INI parsing and CLI overrides
     {
         std::string test_conf = "test_server_identity.conf";
         {
             std::ofstream f(test_conf);
             f << "[server]\n"
-              << "server_identity = farm-node-01\n"
+              << "identity = farm-node-01\n"
               << "server_agent = stratum-locald/0.1.0\n";
         }
         stratum_local::ServerConfig cfg;
         const char* argv[] = {"stratum-locald", "-c", test_conf.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), cfg, err));
-        assert(cfg.server_identity == "farm-node-01");
+        assert(cfg.identity == "farm-node-01");
         assert(cfg.server_agent == "stratum-locald/0.1.0");
 
-        // CLI overrides
+        // CLI overrides (--identity and --server-identity backward compatibility)
         const char* argv_cli[] = {
             "stratum-locald", "-c", test_conf.c_str(),
-            "--server-identity=ocean-primary",
+            "--identity=ocean-primary",
             "--server-agent=custom-locald/1.2.3"
         };
         stratum_local::ServerConfig cfg2;
         assert(stratum_local::load_server_config(5, const_cast<char**>(argv_cli), cfg2, err));
-        assert(cfg2.server_identity == "ocean-primary");
+        assert(cfg2.identity == "ocean-primary");
         assert(cfg2.server_agent == "custom-locald/1.2.3");
+
+        const char* argv_cli_compat[] = {
+            "stratum-locald", "-c", test_conf.c_str(),
+            "--server-identity=ocean-compat"
+        };
+        stratum_local::ServerConfig cfg3;
+        assert(stratum_local::load_server_config(4, const_cast<char**>(argv_cli_compat), cfg3, err));
+        assert(cfg3.identity == "ocean-compat");
 
         std::filesystem::remove(test_conf);
     }
@@ -1379,7 +1417,7 @@ void test_server_identity_and_agent_config() {
         {
             std::ofstream f(common_conf);
             f << "[common]\n"
-              << "server_identity = cluster-alpha\n"
+              << "identity = cluster-alpha\n"
               << "server_agent = stratum-cluster/2.0\n"
               << "[failover]\n"
               << "upstream = tcp://127.0.0.1:3332\n"
@@ -1388,6 +1426,10 @@ void test_server_identity_and_agent_config() {
               << "[pool]\n"
               << "upstream = tcp://127.0.0.1:3332\n"
               << "[sv1-miner-gateway]\n"
+              << "upstream = tcp://127.0.0.1:3332\n"
+              << "[sv1-pool-proxy]\n"
+              << "pool = tcp://127.0.0.1:3333\n"
+              << "[observer]\n"
               << "upstream = tcp://127.0.0.1:3332\n";
         }
 
@@ -1395,38 +1437,51 @@ void test_server_identity_and_agent_config() {
         stratum_local::FailoverConfig fo_cfg;
         const char* fo_argv[] = {"stratum-failover", "-c", common_conf.c_str()};
         assert(stratum_local::load_failover_config(3, const_cast<char**>(fo_argv), fo_cfg, err));
-        assert(fo_cfg.server_identity == "cluster-alpha");
+        assert(fo_cfg.identity == "cluster-alpha");
         assert(fo_cfg.server_agent == "stratum-cluster/2.0");
 
-        const char* fo_cli[] = {"stratum-failover", "-c", common_conf.c_str(), "--server-identity", "failover-override"};
+        const char* fo_cli[] = {"stratum-failover", "-c", common_conf.c_str(), "--identity", "failover-override"};
         assert(stratum_local::load_failover_config(5, const_cast<char**>(fo_cli), fo_cfg, err));
-        assert(fo_cfg.server_identity == "failover-override");
+        assert(fo_cfg.identity == "failover-override");
         assert(fo_cfg.server_agent == "stratum-cluster/2.0");
 
         // Splitter
         stratum_local::SplitterConfig sp_cfg;
         const char* sp_argv[] = {"stratum-splitter", "-c", common_conf.c_str()};
         assert(stratum_local::load_splitter_config(3, const_cast<char**>(sp_argv), sp_cfg, err));
-        assert(sp_cfg.server_identity == "cluster-alpha");
+        assert(sp_cfg.identity == "cluster-alpha");
         assert(sp_cfg.server_agent == "stratum-cluster/2.0");
 
         // Pool
         stratum_local::PoolConfig pl_cfg;
         const char* pl_argv[] = {"stratum-pool", "-c", common_conf.c_str()};
         assert(stratum_local::load_pool_config(3, const_cast<char**>(pl_argv), pl_cfg, err));
-        assert(pl_cfg.server_identity == "cluster-alpha");
+        assert(pl_cfg.identity == "cluster-alpha");
         assert(pl_cfg.server_agent == "stratum-cluster/2.0");
 
         // Sv1-Miner-Gateway (downstream config)
         stratum_local::Sv1MinerGatewayConfig gw_cfg;
         const char* gw_argv[] = {"stratum-sv1-miner-gateway", "-c", common_conf.c_str()};
         assert(stratum_local::load_sv1_miner_gateway_config(3, const_cast<char**>(gw_argv), gw_cfg, err));
-        assert(gw_cfg.server_identity == "cluster-alpha");
+        assert(gw_cfg.identity == "cluster-alpha");
+
+        // Sv1-Pool-Proxy (upstream config)
+        stratum_local::Sv1PoolProxyConfig pp_cfg;
+        const char* pp_argv[] = {"stratum-sv1-pool-proxy", "-c", common_conf.c_str()};
+        assert(stratum_local::load_sv1_pool_proxy_config(3, const_cast<char**>(pp_argv), pp_cfg, err));
+        assert(pp_cfg.identity == "cluster-alpha");
+        assert(pp_cfg.server_agent == "stratum-cluster/2.0");
+
+        // Observer
+        stratum_local::ObserverConfig obs_cfg;
+        const char* obs_argv[] = {"stratum-observer", "-c", common_conf.c_str()};
+        assert(stratum_local::load_observer_config(3, const_cast<char**>(obs_argv), obs_cfg, err));
+        assert(obs_cfg.identity == "cluster-alpha");
 
         std::filesystem::remove(common_conf);
     }
 
-    std::cout << "  [✓] server_identity and server_agent parsing across all services verified" << std::endl;
+    std::cout << "  [✓] identity and server_agent parsing across all services verified" << std::endl;
 }
 
 void test_version_mask_config() {

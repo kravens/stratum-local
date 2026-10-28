@@ -143,8 +143,9 @@ timeout=180
 # Nominal hashrate in H/s (0 = auto / relay mode)
 # hashrate=1000000000000
 
-# Logical server, pool, or proxy identifier for logging and handshake
-# server_identity=farm-node-01
+# Logical node, pool, or proxy identifier for logging and handshake
+# (Populates serverIdentity downstream and userIdentity in upstream registrations; defaults to component name)
+# identity=farm-node-01
 
 # Custom server software banner string
 # server_agent=stratum-locald/0.1.0

@@ -23,7 +23,7 @@ StratumPool::StratumPool(kj::AsyncIoContext& context, PoolConfig config)
 
     m_downstream_server = std::make_unique<StratumTcpServer>(m_config.listen_endpoint.port);
     init_stratum_server(*m_downstream_server, {
-        .server_identity = m_config.server_identity,
+        .server_identity = m_config.identity,
         .server_agent = m_config.server_agent,
         .magic = m_config.magic,
         .inactivity_timeout_seconds = m_config.inactivity_timeout_seconds,
@@ -87,13 +87,15 @@ kj::Promise<void> StratumPool::connectUpstream() {
             SL_LOG_INFO("[POOL] Connected to upstream: " << m_config.upstream_endpoint.to_string());
 
             UpstreamRegistrationConfig reg_cfg;
-            reg_cfg.user_identity = "stratum-pool";
+            reg_cfg.user_identity = !m_config.identity.empty() ? m_config.identity : "stratum-pool";
             reg_cfg.nominal_hashrate = m_config.nominal_hashrate;
             reg_cfg.user_agent = m_config.user_agent;
             reg_cfg.expected_magic = m_config.magic;
 
-            return performUpstreamRegistration(*m_upstream_stream, "[POOL] Upstream", reg_cfg)
+            return performUpstreamRegistration(*m_upstream_stream, upstream_name(), reg_cfg)
                 .then([this](UpstreamSessionInfo info) {
+                    m_upstream_identity = std::move(info.server_identity);
+                    m_upstream_agent = std::move(info.server_agent);
                     m_session_extranonce = std::move(info.session_extranonce);
                     uint32_t magic = info.network_magic;
                     if (m_downstream_server) {
@@ -104,7 +106,7 @@ kj::Promise<void> StratumPool::connectUpstream() {
         })
         .then([this]() -> kj::Promise<void> {
             upstreamReadLoop().detach([this](kj::Exception&& e) {
-                SL_LOG_WARN("[POOL] Upstream read loop terminated: " << e.getDescription().cStr());
+                SL_LOG_WARN("[POOL] " << upstream_name() << " read loop terminated: " << e.getDescription().cStr());
                 m_upstream_connected.store(false);
                 m_upstream_stream = nullptr;
             });
@@ -113,7 +115,7 @@ kj::Promise<void> StratumPool::connectUpstream() {
         .catch_([this](kj::Exception&& e) -> kj::Promise<void> {
             m_upstream_connected.store(false);
             m_upstream_stream = nullptr;
-            SL_LOG_WARN("[POOL] Upstream connection failed: " << e.getDescription().cStr() << ". Retrying in 2s...");
+            SL_LOG_WARN("[POOL] " << upstream_name() << " connection failed: " << e.getDescription().cStr() << ". Retrying in 2s...");
 
             if (!m_running.load()) return kj::READY_NOW;
             return m_context.provider->getTimer().afterDelay(2 * kj::SECONDS).then([this]() {
@@ -127,7 +129,7 @@ kj::Promise<void> StratumPool::upstreamReadLoop() {
         return kj::READY_NOW;
     }
 
-    return runFramedMessageLoop(*m_upstream_stream, "[POOL]", [this]() {
+    return runFramedMessageLoop(*m_upstream_stream, upstream_name(), [this]() {
         return m_running.load() && m_upstream_stream.get() != nullptr;
     }, [this](const stratum::capnp::StratumMessage::Reader& msg) {
         handleUpstreamMessage(msg);
@@ -142,6 +144,8 @@ void StratumPool::handleUpstreamMessage(const stratum::capnp::StratumMessage::Re
         auto st = msg.getSetTarget();
         std::lock_guard<std::mutex> lock(m_target_mutex);
         std::memcpy(m_upstream_target.data(), st.getTarget().begin(), 32);
+        SL_LOG_INFO("[POOL] " << upstream_name() << " set target: diff "
+                    << format_difficulty(difficulty_from_target(m_upstream_target)));
     }
 }
 
@@ -153,7 +157,7 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
 
     if (unallocated_sats == 0 || unallocated_sats < m_ledger.config().dust_threshold_sats || unallocated_sats > total_sats) {
         m_rejected_upstream_jobs.fetch_add(1);
-        SL_LOG_ERROR("[POOL] Rejecting upstream MiningJob ID=" << base_job.getJobId()
+        SL_LOG_ERROR("[POOL] Rejecting " << upstream_name() << " MiningJob ID=" << base_job.getJobId()
                      << ": insufficient or invalid unallocatedSats=" << unallocated_sats
                      << " (totalSats=" << total_sats << "; upstream allocated all funds)");
         return;

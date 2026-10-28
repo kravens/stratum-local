@@ -37,7 +37,6 @@ public:
     size_t activeWorkersOnUpstream(size_t idx) const;
     uint64_t allocatedHashrateOnUpstream(size_t idx) const;
 
-private:
     struct UpstreamState {
         size_t index{0};
         SplitterRouteConfig config;
@@ -48,11 +47,10 @@ private:
         std::string server_agent;
 
         std::string name() const {
-            std::string label = config.tag.empty() ? ("Upstream[" + std::to_string(index) + "]") : ("Upstream[" + std::to_string(index) + ":" + config.tag + "]");
             if (!server_identity.empty()) {
-                return label + " (" + server_identity + ")";
+                return server_identity;
             }
-            return label;
+            return config.tag.empty() ? ("Upstream[" + std::to_string(index) + "]") : ("Upstream[" + std::to_string(index) + ":" + config.tag + "]");
         }
 
         std::vector<uint8_t> session_extranonce;
@@ -64,6 +62,7 @@ private:
         size_t worker_count{0};
     };
 
+private:
     struct SessionRoute {
         size_t upstream_idx{0};
         uint64_t nominal_hashrate{0};
