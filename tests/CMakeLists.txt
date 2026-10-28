@@ -100,6 +100,11 @@ add_executable(test_pplns_ledger unit/test_pplns_ledger.cpp)
 target_link_libraries(test_pplns_ledger PRIVATE stratum_common stratum_proto)
 add_test(NAME test_pplns_ledger COMMAND test_pplns_ledger)
 
+# 20. Message Validator Unit Tests (BIP Section 1.1 Bounds & Defenses)
+add_executable(test_message_validator unit/test_message_validator.cpp)
+target_link_libraries(test_message_validator PRIVATE stratum_common stratum_proto)
+add_test(NAME test_message_validator COMMAND test_message_validator)
+
 # ==============================================================================
 # 2. Integration Tests (End-to-End Multi-Socket Asynchronous Topologies)
 # ==============================================================================

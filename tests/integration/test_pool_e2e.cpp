@@ -1,5 +1,6 @@
 #include "stratum-local/stratum_pool.h"
 #include "stratum-local/tcp_server.h"
+#include "stratum-local/common.h"
 #include "proto/stratum.capnp.h"
 
 #include <capnp/message.h>
@@ -74,6 +75,11 @@ std::vector<uint8_t> make_node_template_bytes(uint32_t job_id, uint64_t total_sa
     job.setCoinbaseVersion(2);
     job.setCoinbaseSequence(0xfffffffe);
     job.setCoinbaseLockTime(840001);
+    job.setTxCount(1);
+
+    auto head = stratum_local::encode_bip34_height(840002);
+    head.push_back(0x42);
+    job.setScriptSigHead(capnp::Data::Reader(head.data(), head.size()));
 
     std::vector<uint8_t> vouts_bytes;
     uint16_t vout_count = 0;

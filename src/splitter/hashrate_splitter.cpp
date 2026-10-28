@@ -1,4 +1,6 @@
 #include "stratum-local/hashrate_splitter.h"
+#include "stratum-local/common.h"
+#include "stratum-local/message_validator.h"
 #include <cstring>
 #include <algorithm>
 #include <limits>
@@ -165,22 +167,20 @@ kj::Promise<void> HashrateSplitter::connectUpstream(size_t idx) {
                     if (msg.isRegisterResponse()) {
                         auto resp = msg.getRegisterResponse();
                         auto& u = *m_upstreams[idx];
-                        if (resp.hasServerIdentity()) {
-                            u.server_identity = resp.getServerIdentity().cStr();
+                        ValidatedRegisterResponse vrr;
+                        std::string val_err;
+                        if (!MessageValidator::validateRegisterResponse(resp, vrr, val_err)) {
+                            SL_LOG_ERROR("[SPLITTER] " << u.name() << " invalid RegisterResponse: " << val_err);
+                            return KJ_EXCEPTION(FAILED, val_err.c_str());
                         }
-                        if (resp.hasServerAgent()) {
-                            u.server_agent = resp.getServerAgent().cStr();
-                        }
-                        if (resp.getStatus() != stratum::capnp::RegisterStatus::ACCEPTED) {
-                            SL_LOG_WARN("[SPLITTER] " << u.name() << " registration rejected: "
-                                        << resp.getRejectReason().cStr());
+                        u.server_identity = std::move(vrr.server_identity);
+                        u.server_agent = std::move(vrr.server_agent);
+                        if (vrr.status != stratum::capnp::RegisterStatus::ACCEPTED) {
+                            SL_LOG_WARN("[SPLITTER] " << u.name() << " registration rejected: " << vrr.reject_reason);
                             return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
                         }
-                        if (resp.hasSessionExtranonce()) {
-                            auto en1 = resp.getSessionExtranonce();
-                            u.extranonce1.assign(en1.begin(), en1.end());
-                        }
-                        uint32_t magic = resp.getNetworkMagic();
+                        u.extranonce1 = std::move(vrr.session_extranonce);
+                        uint32_t magic = vrr.network_magic;
                         if (magic != m_config.magic) {
                             SL_LOG_ERROR("[SPLITTER] " << u.name() << " networkMagic mismatch! Expected 0x"
                                          << std::hex << m_config.magic << " but upstream returned 0x" << magic << std::dec
@@ -248,6 +248,11 @@ void HashrateSplitter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessage
 
     if (msg.isMiningJob()) {
         auto job = msg.getMiningJob();
+        std::string err;
+        if (!MessageValidator::validateMiningJob(job, err)) {
+            SL_LOG_ERROR("[SPLITTER] " << m_upstreams[idx]->name() << " sent invalid MiningJob: " << err);
+            return;
+        }
         auto& u = *m_upstreams[idx];
         m_downstream_server->setNetworkTarget(target_from_nbits(job.getNbits()));
 
@@ -303,15 +308,21 @@ void HashrateSplitter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessage
 
     } else if (msg.isSetTarget()) {
         auto st = msg.getSetTarget();
-        auto tgt_data = st.getTarget();
-        if (tgt_data.size() == 32) {
-            auto& u = *m_upstreams[idx];
-            std::memcpy(u.target.data(), tgt_data.begin(), 32);
+        ValidatedSetTarget vst;
+        std::string err;
+        if (!MessageValidator::validateSetTarget(st, vst, err)) {
+            SL_LOG_ERROR("[SPLITTER] " << m_upstreams[idx]->name() << " sent invalid SetTarget: " << err);
+            return;
         }
+        auto& u = *m_upstreams[idx];
+        u.target = vst.target;
 
     } else if (msg.isShareResponse()) {
         auto sr = msg.getShareResponse();
-        uint8_t share_id = sr.getShareId();
+        ValidatedShareResponse vsr;
+        std::string err;
+        MessageValidator::validateShareResponse(sr, vsr, err);
+        uint8_t share_id = vsr.share_id;
         uint16_t key = (static_cast<uint16_t>(idx) << 8) | share_id;
 
         PendingShareReq req;
@@ -328,9 +339,9 @@ void HashrateSplitter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessage
 
         if (found && req.fulfiller.get() != nullptr) {
             StratumTcpServer::ShareResult res;
-            res.status = sr.getStatus();
-            res.block_found = sr.getBlockFound();
-            res.reason = sr.getReason().cStr();
+            res.status = vsr.status;
+            res.block_found = vsr.block_found;
+            res.reason = std::move(vsr.reason);
             if (res.status == stratum::capnp::ShareStatus::ACCEPTED) {
                 m_downstream_server->recordAcceptedShare();
             } else {

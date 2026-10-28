@@ -1,0 +1,343 @@
+#include "stratum-local/message_validator.h"
+#include <cstring>
+
+namespace stratum_local {
+
+bool MessageValidator::validateRegisterRequest(
+    const stratum::capnp::RegisterRequest::Reader& req,
+    ValidatedRegisterRequest& out,
+    std::string& err) {
+    (void)err;
+
+    std::string user_id = req.hasUserIdentity() ? req.getUserIdentity().cStr() : "";
+    if (user_id.size() > MAX_USER_IDENTITY_LEN) {
+        user_id.resize(MAX_USER_IDENTITY_LEN);
+    }
+    out.user_identity = std::move(user_id);
+
+    std::string agent = req.hasUserAgent() ? req.getUserAgent().cStr() : "";
+    if (agent.size() > MAX_USER_AGENT_LEN) {
+        agent.resize(MAX_USER_AGENT_LEN);
+    }
+    out.user_agent = std::move(agent);
+
+    out.nominal_hash_rate = req.getNominalHashRate();
+    return true;
+}
+
+bool MessageValidator::validateRegisterResponse(
+    const stratum::capnp::RegisterResponse::Reader& resp,
+    ValidatedRegisterResponse& out,
+    std::string& err) {
+
+    out.status = resp.getStatus();
+    out.network_magic = resp.getNetworkMagic();
+
+    std::string server_id = resp.hasServerIdentity() ? resp.getServerIdentity().cStr() : "";
+    if (server_id.size() > MAX_SERVER_IDENTITY_LEN) {
+        server_id.resize(MAX_SERVER_IDENTITY_LEN);
+    }
+    out.server_identity = std::move(server_id);
+
+    std::string server_agent = resp.hasServerAgent() ? resp.getServerAgent().cStr() : "";
+    if (server_agent.size() > MAX_SERVER_AGENT_LEN) {
+        server_agent.resize(MAX_SERVER_AGENT_LEN);
+    }
+    out.server_agent = std::move(server_agent);
+
+    std::string reason = resp.hasRejectReason() ? resp.getRejectReason().cStr() : "";
+    if (reason.size() > MAX_REJECT_REASON_LEN) {
+        reason.resize(MAX_REJECT_REASON_LEN);
+    }
+    out.reject_reason = std::move(reason);
+
+    out.session_extranonce.clear();
+    if (resp.hasSessionExtranonce()) {
+        auto en1 = resp.getSessionExtranonce();
+        out.session_extranonce.assign(en1.begin(), en1.end());
+    }
+
+    if (out.status == stratum::capnp::RegisterStatus::ACCEPTED) {
+        if (out.session_extranonce.empty() || out.session_extranonce.size() > MAX_MINER_EXTRANONCE_LEN) {
+            err = "Invalid sessionExtranonce length: " + std::to_string(out.session_extranonce.size())
+                + " (expected 1.." + std::to_string(MAX_MINER_EXTRANONCE_LEN) + ")";
+            return false;
+        }
+    } else {
+        if (out.session_extranonce.size() > MAX_MINER_EXTRANONCE_LEN) {
+            err = "Oversized sessionExtranonce in non-accepted RegisterResponse: "
+                + std::to_string(out.session_extranonce.size())
+                + " (max " + std::to_string(MAX_MINER_EXTRANONCE_LEN) + ")";
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool MessageValidator::validateSetTarget(
+    const stratum::capnp::SetTarget::Reader& st,
+    ValidatedSetTarget& out,
+    std::string& err) {
+
+    if (!st.hasTarget() || st.getTarget().size() != 32) {
+        size_t sz = st.hasTarget() ? st.getTarget().size() : 0;
+        err = "SetTarget target must be exactly 32 bytes (got " + std::to_string(sz) + ")";
+        return false;
+    }
+
+    std::memcpy(out.target.data(), st.getTarget().begin(), 32);
+    return true;
+}
+
+bool MessageValidator::validateSetTarget(
+    const stratum::capnp::SetTarget::Reader& st,
+    std::string& err) {
+
+    if (!st.hasTarget() || st.getTarget().size() != 32) {
+        size_t sz = st.hasTarget() ? st.getTarget().size() : 0;
+        err = "SetTarget target must be exactly 32 bytes (got " + std::to_string(sz) + ")";
+        return false;
+    }
+
+    return true;
+}
+
+bool MessageValidator::validateMiningJob(
+    const stratum::capnp::MiningJob::Reader& job,
+    std::string& err) {
+
+    // 1. prevHash MUST be exactly 32 bytes
+    if (!job.hasPrevHash() || job.getPrevHash().size() != 32) {
+        size_t sz = job.hasPrevHash() ? job.getPrevHash().size() : 0;
+        err = "MiningJob prevHash must be exactly 32 bytes (got " + std::to_string(sz) + ")";
+        return false;
+    }
+
+    // 2. Mandatory consensus fields MUST NOT be null or empty
+    if (!job.hasScriptSigHead() || job.getScriptSigHead().size() == 0) {
+        err = "MiningJob scriptSigHead must not be empty";
+        return false;
+    }
+
+    if (!job.hasTemplateVouts() || job.getTemplateVouts().size() == 0) {
+        err = "MiningJob templateVouts must not be empty";
+        return false;
+    }
+
+    // 3. Merkle path length MUST be a multiple of 32 bytes
+    if (job.hasMerklePath()) {
+        auto mp = job.getMerklePath();
+        if (mp.size() % 32 != 0) {
+            err = "MiningJob merklePath size must be a multiple of 32 bytes (got "
+                + std::to_string(mp.size()) + ")";
+            return false;
+        }
+    }
+
+    // 4. txCount consistency
+    if (job.getTxCount() == 0) {
+        err = "MiningJob txCount must be at least 1";
+        return false;
+    }
+
+    if (job.getTxCount() == 1 && job.hasMerklePath() && job.getMerklePath().size() > 0) {
+        err = "MiningJob merklePath must be empty for coinbase-only blocks (txCount == 1)";
+        return false;
+    }
+
+    // 5. Reward balance: unallocatedSats <= totalSats
+    if (job.getUnallocatedSats() > job.getTotalSats()) {
+        err = "MiningJob unallocatedSats (" + std::to_string(job.getUnallocatedSats())
+            + ") exceeds totalSats (" + std::to_string(job.getTotalSats()) + ")";
+        return false;
+    }
+
+    // 6. scriptSig length bounds
+    size_t head_len = job.hasScriptSigHead() ? job.getScriptSigHead().size() : 0;
+    size_t tg_len = job.hasTemplateGraffiti() ? job.getTemplateGraffiti().size() : 0;
+    size_t tail_len = job.hasScriptSigTail() ? job.getScriptSigTail().size() : 0;
+    size_t static_script_sig_len = head_len + tg_len + tail_len;
+
+    if (static_script_sig_len > 100) {
+        err = "MiningJob scriptSig static parts exceed consensus 100-byte limit (got "
+            + std::to_string(static_script_sig_len) + " bytes)";
+        return false;
+    }
+
+    // Closed mode checks
+    if (job.getScriptSigLen() > 0) {
+        if (job.getScriptSigLen() < 2 || job.getScriptSigLen() > 100) {
+            err = "MiningJob closed-mode scriptSigLen out of range [2, 100] (got "
+                + std::to_string(static_script_sig_len) + ")";
+            return false;
+        }
+        if (static_script_sig_len + job.getGraffitiBudget() > job.getScriptSigLen()) {
+            err = "MiningJob scriptSig static parts + graffitiBudget exceed scriptSigLen";
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool MessageValidator::validateMiningJob(
+    const stratum::capnp::MiningJob::Reader& job,
+    MiningJobData& out_job,
+    std::string& err) {
+
+    if (!validateMiningJob(job, err)) {
+        return false;
+    }
+
+    out_job.job_id = job.getJobId();
+    out_job.version_rolling_mask = job.getVersionRollingMask();
+    out_job.coinbase_version = job.getCoinbaseVersion();
+    out_job.coinbase_sequence = job.getCoinbaseSequence();
+    out_job.coinbase_lock_time = job.getCoinbaseLockTime();
+    out_job.version = job.getVersion();
+
+    std::memcpy(out_job.prev_hash.data(), job.getPrevHash().begin(), 32);
+
+    out_job.nbits = job.getNbits();
+    out_job.ntime = job.getNtime();
+    out_job.height = job.getHeight();
+    out_job.tx_count = job.getTxCount();
+    out_job.total_sats = job.getTotalSats();
+    out_job.unallocated_sats = job.getUnallocatedSats();
+    out_job.coinbase_weight_budget = job.getCoinbaseWeightBudget();
+    out_job.graffiti_budget = job.getGraffitiBudget();
+    out_job.script_sig_len = job.getScriptSigLen();
+    out_job.template_vout_count = job.getTemplateVoutCount();
+
+    auto ssh = job.getScriptSigHead();
+    out_job.script_sig_head.assign(ssh.begin(), ssh.end());
+
+    if (job.hasScriptSigTail()) {
+        auto sst = job.getScriptSigTail();
+        out_job.script_sig_tail.assign(sst.begin(), sst.end());
+    } else {
+        out_job.script_sig_tail.clear();
+    }
+
+    if (job.hasTemplateGraffiti()) {
+        auto tg = job.getTemplateGraffiti();
+        out_job.template_graffiti.assign(tg.begin(), tg.end());
+    } else {
+        out_job.template_graffiti.clear();
+    }
+
+    if (job.hasTemplateVouts()) {
+        auto tv = job.getTemplateVouts();
+        out_job.template_vouts.assign(tv.begin(), tv.end());
+    } else {
+        out_job.template_vouts.clear();
+    }
+
+    out_job.merkle_path.clear();
+    if (job.hasMerklePath()) {
+        auto mp = job.getMerklePath();
+        for (size_t off = 0; off + 32 <= mp.size(); off += 32) {
+            std::array<uint8_t, 32> h{};
+            std::memcpy(h.data(), mp.begin() + off, 32);
+            out_job.merkle_path.push_back(h);
+        }
+    }
+
+    return true;
+}
+
+bool MessageValidator::validateShareResponse(
+    const stratum::capnp::ShareResponse::Reader& sr,
+    ValidatedShareResponse& out,
+    std::string& err) {
+    (void)err;
+
+    out.share_id = sr.getShareId();
+    out.job_id = sr.getJobId();
+    out.status = sr.getStatus();
+    out.block_found = sr.getBlockFound();
+
+    std::string reason = sr.hasReason() ? sr.getReason().cStr() : "";
+    if (reason.size() > MAX_REJECT_REASON_LEN) {
+        reason.resize(MAX_REJECT_REASON_LEN);
+    }
+    out.reason = std::move(reason);
+
+    return true;
+}
+
+bool MessageValidator::validateSubmitShareWire(
+    const stratum::capnp::SubmitShare::Reader& share,
+    ValidatedSubmitShareWire& out,
+    std::string& err) {
+
+    if (!share.hasMinerExtranonce() || share.getMinerExtranonce().size() == 0 ||
+        share.getMinerExtranonce().size() > MAX_MINER_EXTRANONCE_LEN) {
+        size_t sz = share.hasMinerExtranonce() ? share.getMinerExtranonce().size() : 0;
+        err = "Invalid minerExtranonce length: " + std::to_string(sz)
+            + " (expected 1.." + std::to_string(MAX_MINER_EXTRANONCE_LEN) + ")";
+        return false;
+    }
+
+    out.share_id = share.getShareId();
+    out.job_id = share.getJobId();
+    out.nonce = share.getNonce();
+    out.ntime = share.getNtime();
+    out.version = share.getVersion();
+
+    auto en = share.getMinerExtranonce();
+    out.miner_extranonce.assign(en.begin(), en.end());
+
+    if (share.hasMinerGraffiti()) {
+        auto g = share.getMinerGraffiti();
+        out.miner_graffiti.assign(g.begin(), g.end());
+    } else {
+        out.miner_graffiti.clear();
+    }
+
+    out.miner_vout_count = share.getMinerVoutCount();
+    if (share.hasMinerVouts()) {
+        auto mv = share.getMinerVouts();
+        out.miner_vouts.assign(mv.begin(), mv.end());
+    } else {
+        out.miner_vouts.clear();
+    }
+
+    return true;
+}
+
+bool MessageValidator::validateMessage(
+    const stratum::capnp::StratumMessage::Reader& msg,
+    std::string& err) {
+
+    switch (msg.which()) {
+        case stratum::capnp::StratumMessage::REGISTER_REQUEST: {
+            ValidatedRegisterRequest out;
+            return validateRegisterRequest(msg.getRegisterRequest(), out, err);
+        }
+        case stratum::capnp::StratumMessage::REGISTER_RESPONSE: {
+            ValidatedRegisterResponse out;
+            return validateRegisterResponse(msg.getRegisterResponse(), out, err);
+        }
+        case stratum::capnp::StratumMessage::MINING_JOB: {
+            return validateMiningJob(msg.getMiningJob(), err);
+        }
+        case stratum::capnp::StratumMessage::SET_TARGET: {
+            return validateSetTarget(msg.getSetTarget(), err);
+        }
+        case stratum::capnp::StratumMessage::SHARE_RESPONSE: {
+            ValidatedShareResponse out;
+            return validateShareResponse(msg.getShareResponse(), out, err);
+        }
+        case stratum::capnp::StratumMessage::SUBMIT_SHARE: {
+            ValidatedSubmitShareWire out;
+            return validateSubmitShareWire(msg.getSubmitShare(), out, err);
+        }
+        default:
+            err = "Unknown StratumMessage union discriminant";
+            return false;
+    }
+}
+
+} // namespace stratum_local

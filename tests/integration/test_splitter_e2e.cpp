@@ -1,5 +1,6 @@
 #include "stratum-local/hashrate_splitter.h"
 #include "stratum-local/tcp_server.h"
+#include "stratum-local/common.h"
 #include "proto/stratum.capnp.h"
 
 #include <capnp/message.h>
@@ -74,6 +75,22 @@ std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats, uint8_
     job.setCoinbaseVersion(2);
     job.setCoinbaseSequence(0xfffffffe);
     job.setCoinbaseLockTime(840000);
+    job.setTxCount(1);
+
+    auto head = stratum_local::encode_bip34_height(840001);
+    head.push_back(0x42);
+    job.setScriptSigHead(capnp::Data::Reader(head.data(), head.size()));
+
+    std::vector<uint8_t> tvouts = {
+        0x00, 0xF2, 0x05, 0x2A, 0x01, 0x00, 0x00, 0x00,
+        0x19,
+        0x76, 0xa9, 0x14,
+        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a,
+        0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14,
+        0x88, 0xac
+    };
+    job.setTemplateVouts(capnp::Data::Reader(tvouts.data(), tvouts.size()));
+    job.setTemplateVoutCount(1);
 
     auto words = capnp::messageToFlatArray(msg);
     auto bytes = words.asBytes();

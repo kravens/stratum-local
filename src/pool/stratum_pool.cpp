@@ -1,4 +1,6 @@
 #include "stratum-local/stratum_pool.h"
+#include "stratum-local/common.h"
+#include "stratum-local/message_validator.h"
 #include <cstring>
 #include <algorithm>
 
@@ -131,17 +133,20 @@ kj::Promise<void> StratumPool::connectUpstream() {
                     auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
                     if (msg.isRegisterResponse()) {
                         auto resp = msg.getRegisterResponse();
-                        std::string server_identity = resp.hasServerIdentity() ? resp.getServerIdentity().cStr() : "";
-                        std::string server_agent = resp.hasServerAgent() ? resp.getServerAgent().cStr() : "";
-                        if (resp.getStatus() != stratum::capnp::RegisterStatus::ACCEPTED) {
-                            SL_LOG_WARN("[POOL] Upstream registration rejected: " << resp.getRejectReason().cStr());
+                        ValidatedRegisterResponse vrr;
+                        std::string val_err;
+                        if (!MessageValidator::validateRegisterResponse(resp, vrr, val_err)) {
+                            SL_LOG_ERROR("[POOL] Upstream invalid RegisterResponse: " << val_err);
+                            return KJ_EXCEPTION(FAILED, val_err.c_str());
+                        }
+                        std::string server_identity = std::move(vrr.server_identity);
+                        std::string server_agent = std::move(vrr.server_agent);
+                        if (vrr.status != stratum::capnp::RegisterStatus::ACCEPTED) {
+                            SL_LOG_WARN("[POOL] Upstream registration rejected: " << vrr.reject_reason);
                             return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
                         }
-                        if (resp.hasSessionExtranonce()) {
-                            auto en1 = resp.getSessionExtranonce();
-                            m_extranonce1.assign(en1.begin(), en1.end());
-                        }
-                        uint32_t magic = resp.getNetworkMagic();
+                        m_extranonce1 = std::move(vrr.session_extranonce);
+                        uint32_t magic = vrr.network_magic;
                         if (m_config.magic != 0 && magic != m_config.magic) {
                             SL_LOG_ERROR("[POOL] Upstream networkMagic mismatch! Expected 0x"
                                          << std::hex << m_config.magic << " but upstream returned 0x" << magic << std::dec);
@@ -208,15 +213,24 @@ void StratumPool::handleUpstreamMessage(capnp::FlatArrayMessageReader& reader) {
 
     if (msg.isMiningJob()) {
         auto job = msg.getMiningJob();
+        std::string err;
+        if (!MessageValidator::validateMiningJob(job, err)) {
+            m_rejected_upstream_jobs.fetch_add(1);
+            SL_LOG_ERROR("[POOL] Rejecting invalid upstream MiningJob ID=" << job.getJobId() << ": " << err);
+            return;
+        }
         synthesizeAndBroadcastJob(job);
 
     } else if (msg.isSetTarget()) {
         auto st = msg.getSetTarget();
-        auto tgt_data = st.getTarget();
-        if (tgt_data.size() == 32) {
-            std::lock_guard<std::mutex> lock(m_target_mutex);
-            std::memcpy(m_upstream_target.data(), tgt_data.begin(), 32);
+        ValidatedSetTarget vst;
+        std::string err;
+        if (!MessageValidator::validateSetTarget(st, vst, err)) {
+            SL_LOG_ERROR("[POOL] Rejecting invalid upstream SetTarget: " << err);
+            return;
         }
+        std::lock_guard<std::mutex> lock(m_target_mutex);
+        m_upstream_target = vst.target;
     }
 }
 

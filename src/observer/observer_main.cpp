@@ -1,6 +1,7 @@
 #include "stratum-local/ws_server.h"
 #include "stratum-local/config.h"
 #include "stratum-local/common.h"
+#include "stratum-local/message_validator.h"
 #include "stratum-local/endpoint.h"
 #include "stratum-local/logging.h"
 #include "proto/stratum.capnp.h"
@@ -137,22 +138,25 @@ private:
                             return KJ_EXCEPTION(FAILED, "Expected RegisterResponse");
                         }
                         auto resp = msg.getRegisterResponse();
-                        std::string server_identity = resp.hasServerIdentity() ? resp.getServerIdentity().cStr() : "";
-                        std::string server_agent = resp.hasServerAgent() ? resp.getServerAgent().cStr() : "";
-                        if (resp.getStatus() != stratum::capnp::RegisterStatus::ACCEPTED) {
-                            SL_LOG_WARN("[UPSTREAM] Registration rejected: " << resp.getRejectReason().cStr());
+                        stratum_local::ValidatedRegisterResponse vrr;
+                        std::string val_err;
+                        if (!stratum_local::MessageValidator::validateRegisterResponse(resp, vrr, val_err)) {
+                            SL_LOG_ERROR("[UPSTREAM] Invalid RegisterResponse: " << val_err);
+                            return KJ_EXCEPTION(FAILED, val_err.c_str());
+                        }
+                        std::string server_identity = std::move(vrr.server_identity);
+                        std::string server_agent = std::move(vrr.server_agent);
+                        if (vrr.status != stratum::capnp::RegisterStatus::ACCEPTED) {
+                            SL_LOG_WARN("[UPSTREAM] Registration rejected: " << vrr.reject_reason);
                             return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
                         }
-                        uint32_t magic = resp.getNetworkMagic();
+                        uint32_t magic = vrr.network_magic;
                         if (m_expected_magic != 0 && magic != m_expected_magic) {
                             SL_LOG_ERROR("[UPSTREAM] NetworkMagic mismatch! Expected 0x"
                                          << std::hex << m_expected_magic << " but upstream returned 0x" << magic << std::dec);
                             return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
                         }
-                        if (resp.hasSessionExtranonce()) {
-                            auto en1 = resp.getSessionExtranonce();
-                            m_extranonce1.assign(en1.begin(), en1.end());
-                        }
+                        m_extranonce1 = std::move(vrr.session_extranonce);
                         m_ws_server.setNetworkMagic(magic);
                         SL_LOG_INFO("[UPSTREAM] Registered successfully! "
                                     << (!server_identity.empty() ? ("serverIdentity=" + server_identity + " ") : "")
@@ -198,6 +202,11 @@ private:
 
                     if (msg.isMiningJob()) {
                         auto job = msg.getMiningJob();
+                        std::string err;
+                        if (!stratum_local::MessageValidator::validateMiningJob(job, err)) {
+                            SL_LOG_ERROR("[UPSTREAM] Invalid MiningJob: " << err);
+                            return readLoop();
+                        }
                         g_tip_height.store(job.getHeight());
                         SL_LOG_INFO("[UPSTREAM] Received MiningJob: height=" << job.getHeight()
                                     << " id=" << job.getJobId()
@@ -207,7 +216,13 @@ private:
                         m_ws_server.queueBroadcast(std::move(frame_bytes));
                         m_ws_server.processPendingBroadcasts();
                     } else if (msg.isSetTarget()) {
-                        SL_LOG_DEBUG("[UPSTREAM] Received SetTarget");
+                        auto st = msg.getSetTarget();
+                        std::string err;
+                        if (!stratum_local::MessageValidator::validateSetTarget(st, err)) {
+                            SL_LOG_ERROR("[UPSTREAM] Invalid SetTarget: " << err);
+                        } else {
+                            SL_LOG_DEBUG("[UPSTREAM] Received SetTarget");
+                        }
                     }
 
                     return readLoop();

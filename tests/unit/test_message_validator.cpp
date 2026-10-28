@@ -1,0 +1,410 @@
+#include "stratum-local/message_validator.h"
+#include <iostream>
+#include <cassert>
+#include <capnp/message.h>
+
+using namespace stratum_local;
+
+void test_validate_register_request() {
+    std::cout << "[TEST] Running test_validate_register_request..." << std::endl;
+
+    // Normal valid request
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto req = msg.initRoot<stratum::capnp::RegisterRequest>();
+        req.setUserIdentity("miner_worker_1");
+        req.setUserAgent("Bitaxe/2.15.0");
+        req.setNominalHashRate(500000000000ULL);
+
+        ValidatedRegisterRequest out;
+        std::string err;
+        assert(MessageValidator::validateRegisterRequest(req, out, err));
+        assert(out.user_identity == "miner_worker_1");
+        assert(out.user_agent == "Bitaxe/2.15.0");
+        assert(out.nominal_hash_rate == 500000000000ULL);
+    }
+
+    // Truncation on oversized user identity and agent
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto req = msg.initRoot<stratum::capnp::RegisterRequest>();
+        std::string long_id(100, 'u');
+        std::string long_agent(200, 'a');
+        req.setUserIdentity(long_id);
+        req.setUserAgent(long_agent);
+
+        ValidatedRegisterRequest out;
+        std::string err;
+        assert(MessageValidator::validateRegisterRequest(req, out, err));
+        assert(out.user_identity.size() == MAX_USER_IDENTITY_LEN);
+        assert(out.user_agent.size() == MAX_USER_AGENT_LEN);
+    }
+
+    std::cout << "  -> test_validate_register_request passed!" << std::endl;
+}
+
+void test_validate_register_response() {
+    std::cout << "[TEST] Running test_validate_register_response..." << std::endl;
+
+    // 1. Valid accepted response
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto resp = msg.initRoot<stratum::capnp::RegisterResponse>();
+        resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
+        resp.setServerIdentity("ocean-primary");
+        resp.setServerAgent("stratum-locald/0.1.0");
+        resp.setNetworkMagic(0xD9B4BEF9);
+        uint8_t en1_bytes[4] = {0x01, 0x02, 0x03, 0x04};
+        resp.setSessionExtranonce(::capnp::Data::Reader(en1_bytes, 4));
+
+        ValidatedRegisterResponse out;
+        std::string err;
+        assert(MessageValidator::validateRegisterResponse(resp, out, err));
+        assert(out.status == stratum::capnp::RegisterStatus::ACCEPTED);
+        assert(out.server_identity == "ocean-primary");
+        assert(out.server_agent == "stratum-locald/0.1.0");
+        assert(out.network_magic == 0xD9B4BEF9);
+        assert(out.session_extranonce.size() == 4);
+    }
+
+    // 2. Empty sessionExtranonce on ACCEPTED -> rejected
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto resp = msg.initRoot<stratum::capnp::RegisterResponse>();
+        resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
+
+        ValidatedRegisterResponse out;
+        std::string err;
+        assert(!MessageValidator::validateRegisterResponse(resp, out, err));
+        assert(!err.empty());
+    }
+
+    // 3. Oversized sessionExtranonce (e.g. 21 bytes from schema shift) -> rejected
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto resp = msg.initRoot<stratum::capnp::RegisterResponse>();
+        resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
+        const char* bad_en1 = "stratum-locald/0.1.0\0";
+        resp.setSessionExtranonce(::capnp::Data::Reader(reinterpret_cast<const uint8_t*>(bad_en1), 21));
+
+        ValidatedRegisterResponse out;
+        std::string err;
+        assert(!MessageValidator::validateRegisterResponse(resp, out, err));
+        assert(!err.empty());
+    }
+
+    // 4. Rejected status with empty sessionExtranonce -> valid
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto resp = msg.initRoot<stratum::capnp::RegisterResponse>();
+        resp.setStatus(stratum::capnp::RegisterStatus::REJECTED);
+        resp.setRejectReason("banned-worker");
+
+        ValidatedRegisterResponse out;
+        std::string err;
+        assert(MessageValidator::validateRegisterResponse(resp, out, err));
+        assert(out.status == stratum::capnp::RegisterStatus::REJECTED);
+        assert(out.reject_reason == "banned-worker");
+        assert(out.session_extranonce.empty());
+    }
+
+    // 5. String truncation on metadata fields
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto resp = msg.initRoot<stratum::capnp::RegisterResponse>();
+        resp.setStatus(stratum::capnp::RegisterStatus::REJECTED);
+        resp.setServerIdentity(std::string(100, 's'));
+        resp.setServerAgent(std::string(200, 'a'));
+        resp.setRejectReason(std::string(300, 'r'));
+
+        ValidatedRegisterResponse out;
+        std::string err;
+        assert(MessageValidator::validateRegisterResponse(resp, out, err));
+        assert(out.server_identity.size() == MAX_SERVER_IDENTITY_LEN);
+        assert(out.server_agent.size() == MAX_SERVER_AGENT_LEN);
+        assert(out.reject_reason.size() == MAX_REJECT_REASON_LEN);
+    }
+
+    std::cout << "  -> test_validate_register_response passed!" << std::endl;
+}
+
+void test_validate_set_target() {
+    std::cout << "[TEST] Running test_validate_set_target..." << std::endl;
+
+    // Valid 32-byte target
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto st = msg.initRoot<stratum::capnp::SetTarget>();
+        std::array<uint8_t, 32> tgt{};
+        tgt.fill(0x77);
+        st.setTarget(::capnp::Data::Reader(tgt.data(), tgt.size()));
+
+        ValidatedSetTarget out;
+        std::string err;
+        assert(MessageValidator::validateSetTarget(st, out, err));
+        assert(out.target == tgt);
+    }
+
+    // Invalid length (empty or != 32 bytes)
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto st = msg.initRoot<stratum::capnp::SetTarget>();
+
+        ValidatedSetTarget out;
+        std::string err;
+        assert(!MessageValidator::validateSetTarget(st, out, err));
+
+        uint8_t short_tgt[16] = {0};
+        st.setTarget(::capnp::Data::Reader(short_tgt, 16));
+        assert(!MessageValidator::validateSetTarget(st, out, err));
+
+        uint8_t long_tgt[33] = {0};
+        st.setTarget(::capnp::Data::Reader(long_tgt, 33));
+        assert(!MessageValidator::validateSetTarget(st, out, err));
+    }
+
+    std::cout << "  -> test_validate_set_target passed!" << std::endl;
+}
+
+void test_validate_mining_job() {
+    std::cout << "[TEST] Running test_validate_mining_job..." << std::endl;
+
+    std::array<uint8_t, 32> valid_hash{};
+    valid_hash.fill(0x12);
+    uint8_t dummy_head[] = {0x03, 0x01, 0x02, 0x03};
+    uint8_t dummy_vouts[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+    // 1. Valid MiningJob
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto job = msg.initRoot<stratum::capnp::MiningJob>();
+        job.setJobId(1);
+        job.setPrevHash(::capnp::Data::Reader(valid_hash.data(), valid_hash.size()));
+        job.setScriptSigHead(::capnp::Data::Reader(dummy_head, sizeof(dummy_head)));
+        job.setTemplateVouts(::capnp::Data::Reader(dummy_vouts, sizeof(dummy_vouts)));
+        job.setTemplateVoutCount(1);
+        job.setTxCount(2);
+        std::array<uint8_t, 32> mp_branch{};
+        mp_branch.fill(0xaa);
+        job.setMerklePath(::capnp::Data::Reader(mp_branch.data(), mp_branch.size()));
+        job.setTotalSats(312500000ULL);
+        job.setUnallocatedSats(100000ULL);
+
+        MiningJobData jd;
+        std::string err;
+        assert(MessageValidator::validateMiningJob(job, jd, err));
+        assert(jd.job_id == 1);
+        assert(jd.prev_hash == valid_hash);
+        assert(jd.script_sig_head.size() == sizeof(dummy_head));
+        assert(jd.template_vouts.size() == sizeof(dummy_vouts));
+        assert(jd.merkle_path.size() == 1);
+        assert(jd.merkle_path[0] == mp_branch);
+        assert(jd.unallocated_sats == 100000ULL);
+    }
+
+    // 2. Invalid prevHash length (!= 32)
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto job = msg.initRoot<stratum::capnp::MiningJob>();
+        uint8_t bad_hash[20] = {0};
+        job.setPrevHash(::capnp::Data::Reader(bad_hash, 20));
+        job.setScriptSigHead(::capnp::Data::Reader(dummy_head, sizeof(dummy_head)));
+        job.setTemplateVouts(::capnp::Data::Reader(dummy_vouts, sizeof(dummy_vouts)));
+
+        std::string err;
+        assert(!MessageValidator::validateMiningJob(job, err));
+    }
+
+    // 3. Empty scriptSigHead -> rejected
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto job = msg.initRoot<stratum::capnp::MiningJob>();
+        job.setPrevHash(::capnp::Data::Reader(valid_hash.data(), valid_hash.size()));
+        job.setTemplateVouts(::capnp::Data::Reader(dummy_vouts, sizeof(dummy_vouts)));
+
+        std::string err;
+        assert(!MessageValidator::validateMiningJob(job, err));
+    }
+
+    // 4. Empty templateVouts -> rejected
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto job = msg.initRoot<stratum::capnp::MiningJob>();
+        job.setPrevHash(::capnp::Data::Reader(valid_hash.data(), valid_hash.size()));
+        job.setScriptSigHead(::capnp::Data::Reader(dummy_head, sizeof(dummy_head)));
+
+        std::string err;
+        assert(!MessageValidator::validateMiningJob(job, err));
+    }
+
+    // 5. Merkle path not multiple of 32 -> rejected
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto job = msg.initRoot<stratum::capnp::MiningJob>();
+        job.setPrevHash(::capnp::Data::Reader(valid_hash.data(), valid_hash.size()));
+        job.setScriptSigHead(::capnp::Data::Reader(dummy_head, sizeof(dummy_head)));
+        job.setTemplateVouts(::capnp::Data::Reader(dummy_vouts, sizeof(dummy_vouts)));
+        uint8_t bad_mp[35] = {0};
+        job.setMerklePath(::capnp::Data::Reader(bad_mp, 35));
+
+        std::string err;
+        assert(!MessageValidator::validateMiningJob(job, err));
+    }
+
+    // 6. txCount == 1 with non-empty merklePath -> rejected
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto job = msg.initRoot<stratum::capnp::MiningJob>();
+        job.setPrevHash(::capnp::Data::Reader(valid_hash.data(), valid_hash.size()));
+        job.setScriptSigHead(::capnp::Data::Reader(dummy_head, sizeof(dummy_head)));
+        job.setTemplateVouts(::capnp::Data::Reader(dummy_vouts, sizeof(dummy_vouts)));
+        job.setTxCount(1);
+        std::array<uint8_t, 32> mp_branch{};
+        job.setMerklePath(::capnp::Data::Reader(mp_branch.data(), mp_branch.size()));
+
+        std::string err;
+        assert(!MessageValidator::validateMiningJob(job, err));
+    }
+
+    // 7. unallocatedSats > totalSats -> rejected
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto job = msg.initRoot<stratum::capnp::MiningJob>();
+        job.setPrevHash(::capnp::Data::Reader(valid_hash.data(), valid_hash.size()));
+        job.setScriptSigHead(::capnp::Data::Reader(dummy_head, sizeof(dummy_head)));
+        job.setTemplateVouts(::capnp::Data::Reader(dummy_vouts, sizeof(dummy_vouts)));
+        job.setTxCount(2);
+        job.setTotalSats(100);
+        job.setUnallocatedSats(101);
+
+        std::string err;
+        assert(!MessageValidator::validateMiningJob(job, err));
+    }
+
+    // 8. Static scriptSig > 100 bytes -> rejected
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto job = msg.initRoot<stratum::capnp::MiningJob>();
+        job.setPrevHash(::capnp::Data::Reader(valid_hash.data(), valid_hash.size()));
+        std::vector<uint8_t> huge_head(101, 0x01);
+        job.setScriptSigHead(::capnp::Data::Reader(huge_head.data(), huge_head.size()));
+        job.setTemplateVouts(::capnp::Data::Reader(dummy_vouts, sizeof(dummy_vouts)));
+
+        std::string err;
+        assert(!MessageValidator::validateMiningJob(job, err));
+    }
+
+    std::cout << "  -> test_validate_mining_job passed!" << std::endl;
+}
+
+void test_validate_share_response() {
+    std::cout << "[TEST] Running test_validate_share_response..." << std::endl;
+
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto sr = msg.initRoot<stratum::capnp::ShareResponse>();
+        sr.setShareId(42);
+        sr.setJobId(101);
+        sr.setStatus(stratum::capnp::ShareStatus::ACCEPTED);
+        sr.setBlockFound(true);
+
+        ValidatedShareResponse out;
+        std::string err;
+        assert(MessageValidator::validateShareResponse(sr, out, err));
+        assert(out.share_id == 42);
+        assert(out.job_id == 101);
+        assert(out.status == stratum::capnp::ShareStatus::ACCEPTED);
+        assert(out.block_found == true);
+        assert(out.reason.empty());
+    }
+
+    // Truncation on reason
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto sr = msg.initRoot<stratum::capnp::ShareResponse>();
+        sr.setStatus(stratum::capnp::ShareStatus::REJECTED);
+        sr.setReason(std::string(300, 'x'));
+
+        ValidatedShareResponse out;
+        std::string err;
+        assert(MessageValidator::validateShareResponse(sr, out, err));
+        assert(out.reason.size() == MAX_REJECT_REASON_LEN);
+    }
+
+    std::cout << "  -> test_validate_share_response passed!" << std::endl;
+}
+
+void test_validate_submit_share_wire() {
+    std::cout << "[TEST] Running test_validate_submit_share_wire..." << std::endl;
+
+    // Valid share wire
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto share = msg.initRoot<stratum::capnp::SubmitShare>();
+        share.setShareId(1);
+        share.setJobId(100);
+        share.setNonce(0x12345678);
+        uint8_t en[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+        share.setMinerExtranonce(::capnp::Data::Reader(en, 8));
+
+        ValidatedSubmitShareWire out;
+        std::string err;
+        assert(MessageValidator::validateSubmitShareWire(share, out, err));
+        assert(out.share_id == 1);
+        assert(out.job_id == 100);
+        assert(out.nonce == 0x12345678);
+        assert(out.miner_extranonce.size() == 8);
+    }
+
+    // Empty extranonce -> rejected
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto share = msg.initRoot<stratum::capnp::SubmitShare>();
+
+        ValidatedSubmitShareWire out;
+        std::string err;
+        assert(!MessageValidator::validateSubmitShareWire(share, out, err));
+    }
+
+    // Oversized extranonce (>16 bytes) -> rejected
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto share = msg.initRoot<stratum::capnp::SubmitShare>();
+        uint8_t huge_en[20] = {0};
+        share.setMinerExtranonce(::capnp::Data::Reader(huge_en, 20));
+
+        ValidatedSubmitShareWire out;
+        std::string err;
+        assert(!MessageValidator::validateSubmitShareWire(share, out, err));
+    }
+
+    std::cout << "  -> test_validate_submit_share_wire passed!" << std::endl;
+}
+
+void test_validate_message_envelope() {
+    std::cout << "[TEST] Running test_validate_message_envelope..." << std::endl;
+
+    ::capnp::MallocMessageBuilder msg;
+    auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+    auto st = root.initSetTarget();
+    std::array<uint8_t, 32> tgt{};
+    st.setTarget(::capnp::Data::Reader(tgt.data(), tgt.size()));
+
+    std::string err;
+    assert(MessageValidator::validateMessage(root.asReader(), err));
+
+    std::cout << "  -> test_validate_message_envelope passed!" << std::endl;
+}
+
+int main() {
+    test_validate_register_request();
+    test_validate_register_response();
+    test_validate_set_target();
+    test_validate_mining_job();
+    test_validate_share_response();
+    test_validate_submit_share_wire();
+    test_validate_message_envelope();
+
+    std::cout << "\n[SUCCESS] All MessageValidator tests completed successfully!" << std::endl;
+    return 0;
+}

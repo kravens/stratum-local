@@ -196,9 +196,80 @@ void test_register_and_share_cycle() {
     std::cout << "  -> Registration and Share cycle roundtrip serialization passed!" << std::endl;
 }
 
+void test_register_response_defensive_bounds() {
+    std::cout << "[TEST] Running test_register_response_defensive_bounds..." << std::endl;
+
+    // 1. Oversized sessionExtranonce (e.g. 21 bytes from schema shift "stratum-locald/0.1.0\0")
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+        auto resp = root.initRegisterResponse();
+        resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
+        const char* bad_en1 = "stratum-locald/0.1.0\0";
+        resp.setSessionExtranonce(::capnp::Data::Reader(reinterpret_cast<const uint8_t*>(bad_en1), 21));
+
+        auto words = capnp::messageToFlatArray(msg);
+        ::capnp::FlatArrayMessageReader reader(words);
+        auto r = reader.getRoot<stratum::capnp::StratumMessage>().getRegisterResponse();
+        auto en1 = r.getSessionExtranonce();
+
+        // Must violate 1 <= len <= MAX_MINER_EXTRANONCE_LEN (16)
+        bool valid_len = (en1.size() >= 1 && en1.size() <= stratum_local::MAX_MINER_EXTRANONCE_LEN);
+        assert(!valid_len);
+    }
+
+    // 2. Empty sessionExtranonce on ACCEPTED
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+        auto resp = root.initRegisterResponse();
+        resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
+        resp.setSessionExtranonce(::capnp::Data::Reader(nullptr, 0));
+
+        auto words = capnp::messageToFlatArray(msg);
+        ::capnp::FlatArrayMessageReader reader(words);
+        auto r = reader.getRoot<stratum::capnp::StratumMessage>().getRegisterResponse();
+        auto en1 = r.getSessionExtranonce();
+        bool valid_len = (en1.size() >= 1 && en1.size() <= stratum_local::MAX_MINER_EXTRANONCE_LEN);
+        assert(!valid_len);
+    }
+
+    // 3. Metadata string truncation verification
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+        auto resp = root.initRegisterResponse();
+        std::string long_id(100, 'x');
+        std::string long_agent(200, 'y');
+        std::string long_reason(300, 'z');
+        resp.setServerIdentity(long_id);
+        resp.setServerAgent(long_agent);
+        resp.setRejectReason(long_reason);
+
+        auto words = capnp::messageToFlatArray(msg);
+        ::capnp::FlatArrayMessageReader reader(words);
+        auto r = reader.getRoot<stratum::capnp::StratumMessage>().getRegisterResponse();
+
+        std::string id = r.getServerIdentity().cStr();
+        if (id.size() > stratum_local::MAX_SERVER_IDENTITY_LEN) id.resize(stratum_local::MAX_SERVER_IDENTITY_LEN);
+        assert(id.size() == stratum_local::MAX_SERVER_IDENTITY_LEN);
+
+        std::string agent = r.getServerAgent().cStr();
+        if (agent.size() > stratum_local::MAX_SERVER_AGENT_LEN) agent.resize(stratum_local::MAX_SERVER_AGENT_LEN);
+        assert(agent.size() == stratum_local::MAX_SERVER_AGENT_LEN);
+
+        std::string reason = r.getRejectReason().cStr();
+        if (reason.size() > stratum_local::MAX_REJECT_REASON_LEN) reason.resize(stratum_local::MAX_REJECT_REASON_LEN);
+        assert(reason.size() == stratum_local::MAX_REJECT_REASON_LEN);
+    }
+
+    std::cout << "  -> RegisterResponse defensive bounds & truncation tests passed!" << std::endl;
+}
+
 int main() {
     test_mining_job_wire_size_and_mtu();
     test_register_and_share_cycle();
+    test_register_response_defensive_bounds();
 
     std::cout << "[SUCCESS] test_capnp_wire completed successfully." << std::endl;
     return 0;

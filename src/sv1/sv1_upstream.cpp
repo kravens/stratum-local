@@ -252,6 +252,10 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             mj.setGraffitiBudget(job.graffiti_budget);
             mj.setScriptSigLen(job.script_sig_len);
             mj.setCoinbaseWeightBudget(0);
+            uint16_t tx_count = job.merkle_path.empty()
+                ? 1
+                : (job.merkle_path.size() >= 15 ? 0x7fff : static_cast<uint16_t>(1U << job.merkle_path.size()));
+            mj.setTxCount(tx_count);
 
             std::vector<uint8_t> mp_bytes;
             mp_bytes.reserve(job.merkle_path.size() * 32);

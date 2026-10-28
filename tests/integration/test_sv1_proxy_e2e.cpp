@@ -122,6 +122,7 @@ std::vector<uint8_t> make_dummy_job_bytes(uint32_t job_id) {
     };
     job.setTemplateVouts(capnp::Data::Reader(tvouts.data(), tvouts.size()));
     job.setTemplateVoutCount(1);
+    job.setTxCount(1);
 
     auto words = capnp::messageToFlatArray(msg);
     auto bytes = words.asBytes();

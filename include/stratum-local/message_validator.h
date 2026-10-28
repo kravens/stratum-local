@@ -1,0 +1,143 @@
+#pragma once
+
+#include <cstdint>
+#include <cstddef>
+#include <array>
+#include <vector>
+#include <string>
+
+#include "stratum-local/common.h"
+#include "stratum-local/job.h"
+#include "proto/stratum.capnp.h"
+
+namespace stratum_local {
+
+struct ValidatedRegisterRequest {
+    std::string user_identity;
+    std::string user_agent;
+    uint64_t nominal_hash_rate{0};
+};
+
+struct ValidatedRegisterResponse {
+    stratum::capnp::RegisterStatus status{stratum::capnp::RegisterStatus::REJECTED};
+    std::string server_identity;
+    std::string server_agent;
+    uint32_t network_magic{0};
+    std::vector<uint8_t> session_extranonce;
+    std::string reject_reason;
+};
+
+struct ValidatedSetTarget {
+    std::array<uint8_t, 32> target{};
+};
+
+struct ValidatedShareResponse {
+    uint8_t share_id{0};
+    uint32_t job_id{0};
+    stratum::capnp::ShareStatus status{stratum::capnp::ShareStatus::REJECTED};
+    bool block_found{false};
+    std::string reason;
+};
+
+struct ValidatedSubmitShareWire {
+    uint8_t share_id{0};
+    uint32_t job_id{0};
+    uint32_t nonce{0};
+    uint32_t ntime{0};
+    uint32_t version{0};
+    std::vector<uint8_t> miner_extranonce;
+    std::vector<uint8_t> miner_graffiti;
+    uint16_t miner_vout_count{0};
+    std::vector<uint8_t> miner_vouts;
+};
+
+/**
+ * Defensive message and bounds validator enforcing BIP Section 1.1 & 1.2 constraints.
+ * Protects downstream miners, proxies, and pools from schema shifts, malformed lengths,
+ * and malicious or out-of-bounds payloads across all Stratum Local protocol messages.
+ */
+class MessageValidator {
+public:
+    /**
+     * Validates and sanitizes a RegisterRequest.
+     * Enforces MAX_USER_IDENTITY_LEN (64) and MAX_USER_AGENT_LEN (128) truncation.
+     */
+    static bool validateRegisterRequest(
+        const stratum::capnp::RegisterRequest::Reader& req,
+        ValidatedRegisterRequest& out,
+        std::string& err);
+
+    /**
+     * Validates and sanitizes a RegisterResponse.
+     * Enforces MAX_SERVER_IDENTITY_LEN (64), MAX_SERVER_AGENT_LEN (128), and MAX_REJECT_REASON_LEN (128) truncation.
+     * Enforces sessionExtranonce bounds (1..16 bytes, mandatory when status == ACCEPTED).
+     */
+    static bool validateRegisterResponse(
+        const stratum::capnp::RegisterResponse::Reader& resp,
+        ValidatedRegisterResponse& out,
+        std::string& err);
+
+    /**
+     * Validates SetTarget message.
+     * Enforces target.size() == 32 (BIP Section 1.1).
+     */
+    static bool validateSetTarget(
+        const stratum::capnp::SetTarget::Reader& st,
+        ValidatedSetTarget& out,
+        std::string& err);
+
+    static bool validateSetTarget(
+        const stratum::capnp::SetTarget::Reader& st,
+        std::string& err);
+
+    /**
+     * Validates MiningJob wire fields.
+     * Enforces:
+     * - prevHash.size() == 32 (BIP Section 1.1)
+     * - !scriptSigHead.empty() (BIP Section 1.1 mandatory consensus field)
+     * - !templateVouts.empty() (BIP Section 1.1 mandatory consensus field)
+     * - merklePath.size() % 32 == 0 (BIP Section 1.1)
+     * - txCount >= 1; if txCount == 1 then merklePath must be empty
+     * - unallocatedSats <= totalSats
+     * - scriptSigHead + templateGraffiti + scriptSigTail total <= 100 bytes
+     * - Closed mode scriptSigLen: 2 <= scriptSigLen <= 100 and static parts <= scriptSigLen
+     */
+    static bool validateMiningJob(
+        const stratum::capnp::MiningJob::Reader& job,
+        std::string& err);
+
+    /**
+     * Validates MiningJob and populates MiningJobData.
+     */
+    static bool validateMiningJob(
+        const stratum::capnp::MiningJob::Reader& job,
+        MiningJobData& out_job,
+        std::string& err);
+
+    /**
+     * Validates and sanitizes ShareResponse.
+     * Enforces MAX_REJECT_REASON_LEN (128) truncation.
+     */
+    static bool validateShareResponse(
+        const stratum::capnp::ShareResponse::Reader& sr,
+        ValidatedShareResponse& out,
+        std::string& err);
+
+    /**
+     * Wire bounds pre-check for SubmitShare before full consensus validation.
+     * Enforces minerExtranonce bounds (1..16 bytes).
+     */
+    static bool validateSubmitShareWire(
+        const stratum::capnp::SubmitShare::Reader& share,
+        ValidatedSubmitShareWire& out,
+        std::string& err);
+
+    /**
+     * Validates top-level StratumMessage envelope based on its active union tag.
+     */
+    static bool validateMessage(
+        const stratum::capnp::StratumMessage::Reader& msg,
+        std::string& err);
+};
+
+} // namespace stratum_local

@@ -1,5 +1,6 @@
 #include "proto/stratum.capnp.h"
 #include "stratum-local/common.h"
+#include "stratum-local/message_validator.h"
 #include "stratum-local/endpoint.h"
 #include "stratum-local/prefix_slicer.h"
 
@@ -109,20 +110,27 @@ int main(int argc, char* argv[]) {
         }
 
         auto resp = msg.getRegisterResponse();
-        std::string server_identity = resp.hasServerIdentity() ? resp.getServerIdentity().cStr() : "";
-        std::string server_agent = resp.hasServerAgent() ? resp.getServerAgent().cStr() : "";
-        uint32_t magic = resp.getNetworkMagic();
+        stratum_local::ValidatedRegisterResponse vrr;
+        std::string val_err;
+        if (!stratum_local::MessageValidator::validateRegisterResponse(resp, vrr, val_err)) {
+            std::cerr << "[MINER ERROR] Invalid RegisterResponse: " << val_err << std::endl;
+            return 1;
+        }
+        std::string server_identity = std::move(vrr.server_identity);
+        std::string server_agent = std::move(vrr.server_agent);
+        if (vrr.status != stratum::capnp::RegisterStatus::ACCEPTED) {
+            std::cerr << "[MINER ERROR] Server rejected registration: " << vrr.reject_reason << std::endl;
+            return 1;
+        }
+        uint32_t magic = vrr.network_magic;
         if (expected_magic != 0 && magic != expected_magic) {
             std::cerr << "[MINER ERROR] Upstream networkMagic mismatch! Expected 0x"
                       << std::hex << expected_magic << " but server returned 0x" << magic << std::dec << std::endl;
             return 1;
         }
-        if (resp.hasSessionExtranonce()) {
-            auto en1 = resp.getSessionExtranonce();
-            extranonce1.assign(en1.begin(), en1.end());
-        }
+        extranonce1 = std::move(vrr.session_extranonce);
         std::cout << "[MINER] Registered successfully:"
-                  << " status=" << static_cast<int>(resp.getStatus())
+                  << " status=" << static_cast<int>(vrr.status)
                   << (!server_identity.empty() ? (" serverIdentity=" + server_identity) : "")
                   << (!server_agent.empty() ? (" serverAgent=" + server_agent) : "")
                   << " networkMagic=0x" << std::hex << magic << std::dec
@@ -146,7 +154,13 @@ int main(int argc, char* argv[]) {
         }
 
         auto st = msg.getSetTarget();
-        std::cout << "[MINER] Received initial SetTarget: target_len=" << st.getTarget().size() << std::endl;
+        stratum_local::ValidatedSetTarget vst;
+        std::string err;
+        if (!stratum_local::MessageValidator::validateSetTarget(st, vst, err)) {
+            std::cerr << "[MINER ERROR] Invalid SetTarget: " << err << std::endl;
+            return 1;
+        }
+        std::cout << "[MINER] Received initial SetTarget: target_len=" << vst.target.size() << std::endl;
     }
 
     // 4. Receive framed MiningJob
@@ -171,6 +185,11 @@ int main(int argc, char* argv[]) {
         }
 
         auto job = msg.getMiningJob();
+        std::string job_err;
+        if (!stratum_local::MessageValidator::validateMiningJob(job, job_err)) {
+            std::cerr << "[MINER ERROR] Invalid MiningJob: " << job_err << std::endl;
+            return 1;
+        }
         job_id = job.getJobId();
         version = job.getVersion();
         ntime = job.getNtime();
@@ -298,9 +317,12 @@ int main(int argc, char* argv[]) {
             }
 
             auto resp = msg.getShareResponse();
-            std::cout << "[MINER] Received ShareResponse: status=" << static_cast<int>(resp.getStatus())
-                      << " reason=" << resp.getReason().cStr()
-                      << " blockFound=" << (resp.getBlockFound() ? "true" : "false") << std::endl;
+            stratum_local::ValidatedShareResponse vsr;
+            std::string err;
+            stratum_local::MessageValidator::validateShareResponse(resp, vsr, err);
+            std::cout << "[MINER] Received ShareResponse: status=" << static_cast<int>(vsr.status)
+                      << " reason=" << vsr.reason
+                      << " blockFound=" << (vsr.block_found ? "true" : "false") << std::endl;
             break;
         }
     }

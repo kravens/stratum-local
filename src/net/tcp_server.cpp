@@ -1,4 +1,5 @@
 #include "stratum-local/tcp_server.h"
+#include "stratum-local/message_validator.h"
 
 #include <arpa/inet.h>
 #include <netinet/tcp.h>
@@ -382,15 +383,12 @@ kj::Promise<void> StratumServer::handleRegister(
         return kj::READY_NOW;
     }
 
-    std::string user_id = req.getUserIdentity().cStr();
-    if (user_id.size() > MAX_USER_IDENTITY_LEN) user_id.resize(MAX_USER_IDENTITY_LEN);
-    session->user_identity = std::move(user_id);
-
-    session->nominal_hash_rate = req.getNominalHashRate();
-
-    std::string agent = req.getUserAgent().cStr();
-    if (agent.size() > MAX_USER_AGENT_LEN) agent.resize(MAX_USER_AGENT_LEN);
-    session->user_agent = std::move(agent);
+    ValidatedRegisterRequest vreq;
+    std::string val_err;
+    MessageValidator::validateRegisterRequest(req, vreq, val_err);
+    session->user_identity = std::move(vreq.user_identity);
+    session->nominal_hash_rate = vreq.nominal_hash_rate;
+    session->user_agent = std::move(vreq.user_agent);
 
     // Enforce configured pool hashrate cap
     if (m_max_hashrate > 0 && session->nominal_hash_rate > m_max_hashrate) {

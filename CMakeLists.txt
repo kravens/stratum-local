@@ -259,6 +259,7 @@ target_link_libraries(stratum_core PUBLIC
 # 3b. Protocol & Share Validation Engine (Validator, Prefix Slicer, Vardiff, Codecs)
 add_library(stratum_protocol STATIC
     src/protocol/validator.cpp
+    src/protocol/message_validator.cpp
     src/protocol/prefix_slicer.cpp
     src/protocol/vardiff.cpp
     src/protocol/json_codec.cpp

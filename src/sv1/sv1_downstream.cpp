@@ -1,4 +1,6 @@
 #include "stratum-local/sv1_downstream.h"
+#include "stratum-local/common.h"
+#include "stratum-local/message_validator.h"
 #include <sstream>
 #include <iomanip>
 #include <unistd.h>
@@ -99,22 +101,25 @@ kj::Promise<void> Sv1DownstreamGateway::connectUpstream() {
                         return KJ_EXCEPTION(FAILED, "Expected RegisterResponse");
                     }
                     auto resp = msg.getRegisterResponse();
-                    std::string server_identity = resp.hasServerIdentity() ? resp.getServerIdentity().cStr() : "";
-                    std::string server_agent = resp.hasServerAgent() ? resp.getServerAgent().cStr() : "";
-                    if (resp.getStatus() != stratum::capnp::RegisterStatus::ACCEPTED) {
-                        SL_LOG_WARN("[GATEWAY] Upstream registration rejected: " << resp.getRejectReason().cStr());
+                    ValidatedRegisterResponse vrr;
+                    std::string val_err;
+                    if (!MessageValidator::validateRegisterResponse(resp, vrr, val_err)) {
+                        SL_LOG_ERROR("[GATEWAY] Upstream invalid RegisterResponse: " << val_err);
+                        return KJ_EXCEPTION(FAILED, val_err.c_str());
+                    }
+                    std::string server_identity = std::move(vrr.server_identity);
+                    std::string server_agent = std::move(vrr.server_agent);
+                    if (vrr.status != stratum::capnp::RegisterStatus::ACCEPTED) {
+                        SL_LOG_WARN("[GATEWAY] Upstream registration rejected: " << vrr.reject_reason);
                         return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
                     }
-                    uint32_t magic = resp.getNetworkMagic();
+                    uint32_t magic = vrr.network_magic;
                     if (m_config.magic != 0 && magic != m_config.magic) {
                         SL_LOG_ERROR("[GATEWAY] Upstream networkMagic mismatch! Expected 0x"
                                      << std::hex << m_config.magic << " but upstream returned 0x" << magic << std::dec);
                         return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
                     }
-                    if (resp.hasSessionExtranonce()) {
-                        auto en1 = resp.getSessionExtranonce();
-                        m_extranonce1.assign(en1.begin(), en1.end());
-                    }
+                    m_extranonce1 = std::move(vrr.session_extranonce);
                     // The upstream session prefix is prepended by the gateway to its own
                     // downstream extranonce1, so it consumes part of the upstream budget.
                     uint8_t initial_budget = (m_upstream_extranonce2_len > m_extranonce1.size())
@@ -175,28 +180,15 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
     if (msg.isMiningJob()) {
         auto job = msg.getMiningJob();
         MiningJobData jd;
-        jd.job_id = job.getJobId();
-        jd.coinbase_version = job.getCoinbaseVersion();
-        jd.coinbase_sequence = job.getCoinbaseSequence();
-        jd.coinbase_lock_time = job.getCoinbaseLockTime();
-        jd.version = job.getVersion();
-
-        auto ph_data = job.getPrevHash();
-        if (ph_data.size() == 32) {
-            std::memcpy(jd.prev_hash.data(), ph_data.begin(), 32);
+        std::string err;
+        if (!MessageValidator::validateMiningJob(job, jd, err)) {
+            SL_LOG_ERROR("[GATEWAY] Invalid upstream MiningJob ID=" << job.getJobId() << ": " << err);
+            return;
         }
-        jd.nbits = job.getNbits();
-        jd.ntime = job.getNtime();
-        jd.height = job.getHeight();
 
         auto head = job.getScriptSigHead();
-        jd.script_sig_head.assign(head.begin(), head.end());
         auto tail = job.getScriptSigTail();
-        jd.script_sig_tail.assign(tail.begin(), tail.end());
         auto tg = job.getTemplateGraffiti();
-        jd.template_graffiti.assign(tg.begin(), tg.end());
-        jd.script_sig_len = job.getScriptSigLen();
-        jd.graffiti_budget = job.getGraffitiBudget();
 
         // Derive available extranonce headroom for downstream miners. Any upstream
         // session prefix is part of the miner extranonce space, so subtract it.
@@ -274,19 +266,23 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
 
     } else if (msg.isSetTarget()) {
         auto st = msg.getSetTarget();
-        auto tgt_data = st.getTarget();
-        if (tgt_data.size() == 32) {
-            std::array<uint8_t, 32> tgt{};
-            std::memcpy(tgt.data(), tgt_data.begin(), 32);
-            double diff = difficulty_from_target(tgt);
-            m_current_diff = diff;
-            SL_LOG_INFO("[GATEWAY] Upstream SetTarget: diff=" << diff);
-            broadcastDifficulty(diff);
+        ValidatedSetTarget vst;
+        std::string err;
+        if (!MessageValidator::validateSetTarget(st, vst, err)) {
+            SL_LOG_ERROR("[GATEWAY] Invalid upstream SetTarget: " << err);
+            return;
         }
+        double diff = difficulty_from_target(vst.target);
+        m_current_diff = diff;
+        SL_LOG_INFO("[GATEWAY] Upstream SetTarget: diff=" << diff);
+        broadcastDifficulty(diff);
 
     } else if (msg.isShareResponse()) {
         auto sr = msg.getShareResponse();
-        uint8_t share_id = sr.getShareId();
+        ValidatedShareResponse vsr;
+        std::string err;
+        MessageValidator::validateShareResponse(sr, vsr, err);
+        uint8_t share_id = vsr.share_id;
 
         PendingShare ps;
         bool found = false;
@@ -310,7 +306,7 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
                 }
             }
             if (sess) {
-                bool accepted = (sr.getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
+                bool accepted = (vsr.status == stratum::capnp::ShareStatus::ACCEPTED);
                 if (accepted) {
                     m_total_shares_accepted.fetch_add(1, std::memory_order_relaxed);
                     std::lock_guard<std::mutex> lock(m_sessions_mutex);
@@ -320,15 +316,15 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
                 }
                 int err_code = 0;
                 if (!accepted) {
-                    if (sr.getStatus() == stratum::capnp::ShareStatus::STALE) {
+                    if (vsr.status == stratum::capnp::ShareStatus::STALE) {
                         err_code = 21;
                     } else {
-                        kj::StringPtr reason = sr.getReason();
-                        if (reason.startsWith("stale")) {
+                        const std::string& reason = vsr.reason;
+                        if (reason.rfind("stale", 0) == 0) {
                             err_code = 21;
-                        } else if (reason.startsWith("duplicate")) {
+                        } else if (reason.rfind("duplicate", 0) == 0) {
                             err_code = 22;
-                        } else if (reason.startsWith("low-difficulty") || reason.startsWith("pow-failure")) {
+                        } else if (reason.rfind("low-difficulty", 0) == 0 || reason.rfind("pow-failure", 0) == 0) {
                             err_code = 23;
                         } else {
                             err_code = 20;
@@ -336,7 +332,7 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
                     }
                 }
                 std::string resp_line = Sv1Protocol::format_submit_response(
-                    ps.req_id_str, accepted, err_code, sr.getReason().cStr());
+                    ps.req_id_str, accepted, err_code, vsr.reason.c_str());
                 sendToClient(*sess, std::move(resp_line)).detach([](kj::Exception&&) {});
             }
         }

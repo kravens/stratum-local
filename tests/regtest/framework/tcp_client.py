@@ -195,6 +195,8 @@ class StratumLocalTcpClient:
             reject_reason = str(resp.rejectReason)
             net_magic = resp.networkMagic
             self.session_extranonce = bytes(resp.sessionExtranonce)
+            if status == 0 and (len(self.session_extranonce) == 0 or len(self.session_extranonce) > 16):
+                raise ValueError(f"Invalid sessionExtranonce length: {len(self.session_extranonce)}")
             self.extranonce1 = self.session_extranonce
             self.session_extranonce1 = self.extranonce1
             self.session_id = 0
