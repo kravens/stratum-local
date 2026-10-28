@@ -49,7 +49,7 @@ private:
     // Upstream Bitcoin node / template provider connection
     std::atomic<bool> m_upstream_connected{false};
     kj::Own<kj::AsyncIoStream> m_upstream_stream;
-    std::vector<uint8_t> m_extranonce1;
+    std::vector<uint8_t> m_session_extranonce;
     uint8_t m_upstream_extranonce2_len{4};
 
     // Upstream raw template & synthesized pool vouts

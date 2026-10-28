@@ -39,7 +39,7 @@ struct WsClientSession {
     std::string user_identity;
     uint64_t nominal_hash_rate{0};
     std::string user_agent;
-    std::vector<uint8_t> extranonce1;
+    std::vector<uint8_t> session_extranonce;
     std::optional<SubAllocation> prefix_alloc;
     std::array<uint8_t, 32> target{};
 

@@ -42,13 +42,13 @@ static void test_split_and_assemble_mode_a() {
     assert(!split.coinb2.empty());
 
     // 2-byte extranonce1 + 2-byte extranonce2 = 4-byte extranonce
-    const uint8_t en1[2] = {0x12, 0x34};
+    const uint8_t extranonce1[2] = {0x12, 0x34};
     const uint8_t en2[2] = {0x56, 0x78};
     uint8_t full_en[4] = {0x12, 0x34, 0x56, 0x78};
 
     // Assembled via SV1 split
     auto sv1_cb = CoinbaseSplitter::assemble_coinbase_from_coinb(
-        split.coinb1, en1, en2, split.coinb2);
+        split.coinb1, extranonce1, en2, split.coinb2);
 
     // Assembled via standard Stratum Local consensus assembler
     auto local_cb = assemble_legacy_coinbase(
@@ -68,7 +68,7 @@ static void test_split_and_assemble_mode_a() {
     assert(sv1_cb == local_cb);
 
     // Verify txid calculation
-    auto txid1 = CoinbaseSplitter::compute_cb_txid(split.coinb1, en1, en2, split.coinb2);
+    auto txid1 = CoinbaseSplitter::compute_cb_txid(split.coinb1, extranonce1, en2, split.coinb2);
     auto txid2 = sha256d(local_cb);
     assert(txid1 == txid2);
 }
@@ -88,7 +88,7 @@ static void test_parse_mode_b() {
     original.template_vout_count = 1;
 
     // Upstream pool has 4-byte extranonce1 and 4-byte extranonce2
-    const uint8_t pool_en1[4] = {0xAA, 0xBB, 0xCC, 0xDD};
+    const uint8_t pool_extranonce1[4] = {0xAA, 0xBB, 0xCC, 0xDD};
     const uint8_t miner_en2[4] = {0x11, 0x22, 0x33, 0x44};
 
     Sv1CoinbaseSplit split;
@@ -96,7 +96,7 @@ static void test_parse_mode_b() {
 
     // Parse pool's template into Stratum Local MiningJobData
     MiningJobData parsed_job;
-    bool ok = CoinbaseSplitter::parse_coinb_to_job(split.coinb1, split.coinb2, pool_en1, 4, parsed_job);
+    bool ok = CoinbaseSplitter::parse_coinb_to_job(split.coinb1, split.coinb2, pool_extranonce1, 4, parsed_job);
     assert(ok);
     assert(parsed_job.coinbase_version == 2);
     assert(parsed_job.coinbase_sequence == 0xFFFFFFFE);
@@ -105,9 +105,9 @@ static void test_parse_mode_b() {
     assert(parsed_job.template_vouts == original.template_vouts);
     assert(parsed_job.script_sig_tail == original.script_sig_tail);
 
-    // Verify script_sig_head = original bip34 + pool_en1
+    // Verify script_sig_head = original bip34 + pool_extranonce1
     std::vector<uint8_t> expected_head = original.script_sig_head;
-    expected_head.insert(expected_head.end(), pool_en1, pool_en1 + 4);
+    expected_head.insert(expected_head.end(), pool_extranonce1, pool_extranonce1 + 4);
     assert(parsed_job.script_sig_head == expected_head);
 
     // Now assemble from Stratum Local with extranonce1 + miner_en2
@@ -126,7 +126,7 @@ static void test_parse_mode_b() {
 
     // Assemble via pool's SV1 concatenation
     auto pool_cb = CoinbaseSplitter::assemble_coinbase_from_coinb(
-        split.coinb1, pool_en1, miner_en2, split.coinb2);
+        split.coinb1, pool_extranonce1, miner_en2, split.coinb2);
 
     assert(local_cb == pool_cb);
 }

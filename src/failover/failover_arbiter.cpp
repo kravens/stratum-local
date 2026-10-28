@@ -99,7 +99,7 @@ kj::Promise<void> FailoverArbiter::connectUpstream(size_t idx) {
                     auto& u = *m_upstreams[idx];
                     u.server_identity = std::move(info.server_identity);
                     u.server_agent = std::move(info.server_agent);
-                    u.extranonce1 = std::move(info.session_extranonce);
+                    u.session_extranonce = std::move(info.session_extranonce);
                 });
         })
         .then([this, idx]() -> kj::Promise<void> {
@@ -210,8 +210,8 @@ void FailoverArbiter::broadcastJob(size_t idx, const UpstreamState::CachedJob& j
     out_job.setCoinbaseVersion(job.coinbase_version);
     std::vector<uint8_t> downstream_head = job.script_sig_head;
     const auto& u = *m_upstreams[idx];
-    if (!u.extranonce1.empty()) {
-        downstream_head.insert(downstream_head.end(), u.extranonce1.begin(), u.extranonce1.end());
+    if (!u.session_extranonce.empty()) {
+        downstream_head.insert(downstream_head.end(), u.session_extranonce.begin(), u.session_extranonce.end());
     }
     out_job.setScriptSigHead(capnp::Data::Reader(downstream_head.data(), downstream_head.size()));
     out_job.setScriptSigTail(capnp::Data::Reader(job.script_sig_tail.data(), job.script_sig_tail.size()));
@@ -480,12 +480,12 @@ kj::Promise<StratumTcpServer::ShareResult> FailoverArbiter::handleDownstreamShar
 
     auto m_en = share.getMinerExtranonce();
     std::span<const uint8_t> miner_en_span(m_en.begin(), m_en.size());
-    std::span<const uint8_t> sess_en1_span = session ? std::span<const uint8_t>(session->extranonce1) : std::span<const uint8_t>();
-    std::vector<uint8_t> full_miner_en = reconstruct_miner_extranonce(miner_en_span, sess_en1_span);
+    std::span<const uint8_t> sess_en_span = session ? std::span<const uint8_t>(session->session_extranonce) : std::span<const uint8_t>();
+    std::vector<uint8_t> full_miner_en = reconstruct_miner_extranonce(miner_en_span, sess_en_span);
 
     std::vector<uint8_t> downstream_head = job.script_sig_head;
-    if (!u.extranonce1.empty()) {
-        downstream_head.insert(downstream_head.end(), u.extranonce1.begin(), u.extranonce1.end());
+    if (!u.session_extranonce.empty()) {
+        downstream_head.insert(downstream_head.end(), u.session_extranonce.begin(), u.session_extranonce.end());
     }
 
     auto cb_tx = assemble_legacy_coinbase(
@@ -547,10 +547,10 @@ kj::Promise<StratumTcpServer::ShareResult> FailoverArbiter::handleDownstreamShar
     }
 
     // Construct forwarded SubmitShare with real_job_id and u_share_id
-    // Upstream recombination: prepend upstream sessionExtranonce (u.extranonce1) which was appended to downstream scriptSigHead
+    // Upstream recombination: prepend upstream sessionExtranonce (u.session_extranonce) which was appended to downstream scriptSigHead
     std::vector<uint8_t> fwd_miner_en;
-    if (!m_upstreams[u_idx]->extranonce1.empty()) {
-        fwd_miner_en.insert(fwd_miner_en.end(), m_upstreams[u_idx]->extranonce1.begin(), m_upstreams[u_idx]->extranonce1.end());
+    if (!m_upstreams[u_idx]->session_extranonce.empty()) {
+        fwd_miner_en.insert(fwd_miner_en.end(), m_upstreams[u_idx]->session_extranonce.begin(), m_upstreams[u_idx]->session_extranonce.end());
     }
     fwd_miner_en.insert(fwd_miner_en.end(), full_miner_en.begin(), full_miner_en.end());
 

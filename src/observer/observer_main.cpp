@@ -58,7 +58,7 @@ private:
     uint32_t m_expected_magic{0};
     kj::AsyncIoStream* m_stream{nullptr};
     kj::Own<kj::AsyncIoStream> m_stream_holder;
-    std::vector<uint8_t> m_extranonce1;
+    std::vector<uint8_t> m_session_extranonce;
 
     kj::Promise<void> connectAndRun() {
         if (!g_running.load()) return kj::READY_NOW;
@@ -89,7 +89,7 @@ private:
 
                 return stratum_local::performUpstreamRegistration(*m_stream, "[UPSTREAM]", reg_cfg)
                     .then([this](stratum_local::UpstreamSessionInfo info) {
-                        m_extranonce1 = std::move(info.session_extranonce);
+                        m_session_extranonce = std::move(info.session_extranonce);
                         m_ws_server.setNetworkMagic(info.network_magic);
                     });
             })

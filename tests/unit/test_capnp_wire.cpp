@@ -125,8 +125,8 @@ void test_register_and_share_cycle() {
         resp.setServerIdentity("local-pool-01");
         resp.setServerAgent("stratum-locald/0.1.0");
         resp.setNetworkMagic(0xD9B4BEF9);
-        uint8_t en1[2] = {0x12, 0x34};
-        resp.setSessionExtranonce(::capnp::Data::Reader(en1, 2));
+        uint8_t session_en[2] = {0x12, 0x34};
+        resp.setSessionExtranonce(::capnp::Data::Reader(session_en, 2));
         resp.setRejectReason("");
 
         auto words = capnp::messageToFlatArray(msg);
@@ -205,16 +205,16 @@ void test_register_response_defensive_bounds() {
         auto root = msg.initRoot<stratum::capnp::StratumMessage>();
         auto resp = root.initRegisterResponse();
         resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
-        const char* bad_en1 = "stratum-locald/0.1.0\0";
-        resp.setSessionExtranonce(::capnp::Data::Reader(reinterpret_cast<const uint8_t*>(bad_en1), 21));
+        const char* bad_session_en = "stratum-locald/0.1.0\0";
+        resp.setSessionExtranonce(::capnp::Data::Reader(reinterpret_cast<const uint8_t*>(bad_session_en), 21));
 
         auto words = capnp::messageToFlatArray(msg);
         ::capnp::FlatArrayMessageReader reader(words);
         auto r = reader.getRoot<stratum::capnp::StratumMessage>().getRegisterResponse();
-        auto en1 = r.getSessionExtranonce();
+        auto session_en = r.getSessionExtranonce();
 
         // Must violate 1 <= len <= MAX_MINER_EXTRANONCE_LEN (16)
-        bool valid_len = (en1.size() >= 1 && en1.size() <= stratum_local::MAX_MINER_EXTRANONCE_LEN);
+        bool valid_len = (session_en.size() >= 1 && session_en.size() <= stratum_local::MAX_MINER_EXTRANONCE_LEN);
         assert(!valid_len);
     }
 
@@ -229,8 +229,8 @@ void test_register_response_defensive_bounds() {
         auto words = capnp::messageToFlatArray(msg);
         ::capnp::FlatArrayMessageReader reader(words);
         auto r = reader.getRoot<stratum::capnp::StratumMessage>().getRegisterResponse();
-        auto en1 = r.getSessionExtranonce();
-        bool valid_len = (en1.size() >= 1 && en1.size() <= stratum_local::MAX_MINER_EXTRANONCE_LEN);
+        auto session_en = r.getSessionExtranonce();
+        bool valid_len = (session_en.size() >= 1 && session_en.size() <= stratum_local::MAX_MINER_EXTRANONCE_LEN);
         assert(!valid_len);
     }
 

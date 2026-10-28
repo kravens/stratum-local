@@ -60,8 +60,8 @@ static void test_subscribe_response_parsing() {
     ok = Sv1Protocol::parse_subscribe_response(msg, res);
     assert(ok);
     assert(res.extranonce2_size == 4);
-    std::vector<uint8_t> expected_en1 = {0x01, 0x02, 0x03, 0x04};
-    assert(res.extranonce1 == expected_en1);
+    std::vector<uint8_t> expected_extranonce1 = {0x01, 0x02, 0x03, 0x04};
+    assert(res.extranonce1 == expected_extranonce1);
 }
 
 static void test_notify_parsing() {

@@ -10,26 +10,26 @@
 namespace stratum_local {
 
 struct SubAllocation {
-    std::vector<uint8_t> extranonce1;
+    std::vector<uint8_t> session_extranonce;
     uint8_t extranonce2_len{4};
     uint32_t slot_id{0};
 };
 
 /**
  * Thread-safe hierarchical extranonce byte partitioner.
- * Allocates unique extranonce prefixes (extranonce1)
+ * Allocates unique session extranonce prefixes (session_extranonce)
  * to downstream sessions, tracking the remaining rolling extranonce2_len budget.
  */
 class PrefixSlicer {
 public:
     explicit PrefixSlicer(
-        std::vector<uint8_t> base_extranonce1 = {},
+        std::vector<uint8_t> base_session_extranonce = {},
         uint8_t base_extranonce2_len = 8,
         uint8_t min_child_budget = 1,
         uint8_t slot_bytes = 0);
 
     void set_base(
-        std::vector<uint8_t> base_extranonce1,
+        std::vector<uint8_t> base_session_extranonce,
         uint8_t base_extranonce2_len = 8,
         uint8_t min_child_budget = 1,
         uint8_t slot_bytes = 0);
@@ -37,7 +37,8 @@ public:
     std::optional<SubAllocation> allocate(std::optional<uint8_t> min_child_budget_override = std::nullopt);
     void release(const SubAllocation& alloc);
 
-    const std::vector<uint8_t>& base_extranonce1() const;
+    const std::vector<uint8_t>& base_session_extranonce() const;
+    const std::vector<uint8_t>& base_extranonce1() const { return base_session_extranonce(); }
     uint8_t base_extranonce2_len() const;
     size_t active_count() const;
     size_t max_slots() const;
@@ -80,7 +81,7 @@ public:
 
 private:
     mutable std::mutex m_mutex;
-    std::vector<uint8_t> m_base_extranonce1;
+    std::vector<uint8_t> m_base_session_extranonce;
     uint8_t m_base_extranonce2_len{8};
     uint8_t m_min_child_budget{1};
     uint8_t m_slot_bytes{1};

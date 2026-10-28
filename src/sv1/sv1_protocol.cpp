@@ -199,13 +199,13 @@ std::string Sv1Protocol::format_subscribe_response(
     std::span<const uint8_t> extranonce1,
     uint8_t extranonce2_size) {
 
-    std::string en1_hex = to_hex(extranonce1);
-    if (en1_hex.empty()) en1_hex = "00000000";
+    std::string extranonce1_hex = to_hex(extranonce1);
+    if (extranonce1_hex.empty()) extranonce1_hex = "00000000";
 
     std::ostringstream ss;
     ss << "{\"id\":" << (id_str.empty() ? "null" : id_str)
        << ",\"result\":[[[\"mining.set_difficulty\",\"01\"],[\"mining.notify\",\"01\"]],\""
-       << en1_hex << "\"," << static_cast<unsigned int>(extranonce2_size) << "],\"error\":null}\n";
+       << extranonce1_hex << "\"," << static_cast<unsigned int>(extranonce2_size) << "],\"error\":null}\n";
     return ss.str();
 }
 
@@ -282,12 +282,12 @@ std::string Sv1Protocol::format_set_extranonce(
     std::span<const uint8_t> extranonce1,
     uint8_t extranonce2_size) {
 
-    std::string en1_hex = to_hex(extranonce1);
-    if (en1_hex.empty()) en1_hex = "00000000";
+    std::string extranonce1_hex = to_hex(extranonce1);
+    if (extranonce1_hex.empty()) extranonce1_hex = "00000000";
 
     std::ostringstream ss;
     ss << "{\"id\":null,\"method\":\"mining.set_extranonce\",\"params\":[\""
-       << en1_hex << "\"," << static_cast<unsigned int>(extranonce2_size) << "]}\n";
+       << extranonce1_hex << "\"," << static_cast<unsigned int>(extranonce2_size) << "]}\n";
     return ss.str();
 }
 

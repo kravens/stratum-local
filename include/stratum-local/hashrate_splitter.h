@@ -54,7 +54,7 @@ private:
             return label;
         }
 
-        std::vector<uint8_t> extranonce1;
+        std::vector<uint8_t> session_extranonce;
 
         std::vector<uint8_t> current_job;
         std::array<uint8_t, 32> target{};

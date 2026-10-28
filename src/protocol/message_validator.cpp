@@ -53,8 +53,8 @@ bool MessageValidator::validateRegisterResponse(
 
     out.session_extranonce.clear();
     if (resp.hasSessionExtranonce()) {
-        auto en1 = resp.getSessionExtranonce();
-        out.session_extranonce.assign(en1.begin(), en1.end());
+        auto session_en = resp.getSessionExtranonce();
+        out.session_extranonce.assign(session_en.begin(), session_en.end());
     }
 
     if (out.status == stratum::capnp::RegisterStatus::ACCEPTED) {

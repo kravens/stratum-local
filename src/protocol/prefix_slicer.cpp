@@ -5,22 +5,22 @@
 namespace stratum_local {
 
 PrefixSlicer::PrefixSlicer(
-    std::vector<uint8_t> base_extranonce1,
+    std::vector<uint8_t> base_session_extranonce,
     uint8_t base_extranonce2_len,
     uint8_t min_child_budget,
     uint8_t slot_bytes)
-    : m_base_extranonce1(std::move(base_extranonce1)),
+    : m_base_session_extranonce(std::move(base_session_extranonce)),
       m_base_extranonce2_len(base_extranonce2_len),
       m_min_child_budget(min_child_budget),
       m_slot_bytes(slot_bytes) {}
 
 void PrefixSlicer::set_base(
-    std::vector<uint8_t> base_extranonce1,
+    std::vector<uint8_t> base_session_extranonce,
     uint8_t base_extranonce2_len,
     uint8_t min_child_budget,
     uint8_t slot_bytes) {
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_base_extranonce1 = std::move(base_extranonce1);
+    m_base_session_extranonce = std::move(base_session_extranonce);
     m_base_extranonce2_len = base_extranonce2_len;
     m_min_child_budget = min_child_budget;
     m_slot_bytes = slot_bytes;
@@ -134,23 +134,23 @@ std::optional<SubAllocation> PrefixSlicer::allocate(std::optional<uint8_t> min_c
     m_bitmap[word_idx] |= (1ULL << bit_idx);
     m_active_count++;
 
-    // Construct extranonce1
-    std::vector<uint8_t> child_en1 = m_base_extranonce1;
+    // Construct session_extranonce
+    std::vector<uint8_t> child_session_en = m_base_session_extranonce;
     if (m_slot_bytes == 0) {
         auto enc = encode_slot(slot);
-        child_en1.insert(child_en1.end(), enc.begin(), enc.end());
+        child_session_en.insert(child_session_en.end(), enc.begin(), enc.end());
     } else if (slot_bytes == 1) {
-        child_en1.push_back(static_cast<uint8_t>(slot & 0xff));
+        child_session_en.push_back(static_cast<uint8_t>(slot & 0xff));
     } else {
         for (int b = static_cast<int>(slot_bytes) - 1; b >= 0; --b) {
-            child_en1.push_back(static_cast<uint8_t>((slot >> (8 * b)) & 0xff));
+            child_session_en.push_back(static_cast<uint8_t>((slot >> (8 * b)) & 0xff));
         }
     }
 
     uint8_t child_budget = m_base_extranonce2_len - slot_bytes;
 
     return SubAllocation{
-        .extranonce1 = std::move(child_en1),
+        .session_extranonce = std::move(child_session_en),
         .extranonce2_len = child_budget,
         .slot_id = slot
     };
@@ -174,9 +174,9 @@ void PrefixSlicer::release(const SubAllocation& alloc) {
     }
 }
 
-const std::vector<uint8_t>& PrefixSlicer::base_extranonce1() const {
+const std::vector<uint8_t>& PrefixSlicer::base_session_extranonce() const {
     std::lock_guard<std::mutex> lock(m_mutex);
-    return m_base_extranonce1;
+    return m_base_session_extranonce;
 }
 
 uint8_t PrefixSlicer::base_extranonce2_len() const {

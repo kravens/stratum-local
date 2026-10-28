@@ -113,7 +113,7 @@ private:
 
     // Upstream Stratum Local state
     kj::Own<kj::AsyncIoStream> m_upstream_stream;
-    std::vector<uint8_t> m_extranonce1;
+    std::vector<uint8_t> m_session_extranonce;
     uint8_t m_upstream_extranonce2_len{4};
     std::unique_ptr<PrefixSlicer> m_slicer;
 

@@ -82,8 +82,8 @@ void test_perform_upstream_registration() {
         resp.setNetworkMagic(0xD9B4BEF9);
         resp.setServerIdentity("test-mock-server");
         resp.setServerAgent("mock/1.0.0");
-        std::vector<uint8_t> en1 = {0xaa, 0xbb, 0xcc};
-        resp.setSessionExtranonce(capnp::Data::Reader(en1.data(), en1.size()));
+        std::vector<uint8_t> session_en = {0xaa, 0xbb, 0xcc};
+        resp.setSessionExtranonce(capnp::Data::Reader(session_en.data(), session_en.size()));
 
         return writeFrame(*pipe.ends[1], resp_builder);
     });

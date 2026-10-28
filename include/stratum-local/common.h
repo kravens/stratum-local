@@ -155,13 +155,13 @@ std::vector<uint8_t> assemble_legacy_coinbase(
 
 /**
  * Reconstructs the complete miner extranonce from a received SubmitShare.minerExtranonce
- * and the session's allocated extranonce1.
- * If minerExtranonce does not already start with session_extranonce1, session_extranonce1
+ * and the session's allocated session_extranonce.
+ * If minerExtranonce does not already start with session_extranonce, session_extranonce
  * is prepended.
  */
 std::vector<uint8_t> reconstruct_miner_extranonce(
     std::span<const uint8_t> miner_en,
-    std::span<const uint8_t> session_en1);
+    std::span<const uint8_t> session_extranonce);
 
 /**
  * Serializes extended BIP 141 witness coinbase transaction (BIP Section 3.2).
@@ -203,11 +203,11 @@ std::vector<uint8_t> assemble_raw_block(
     size_t vtx1_offset);
 
 /**
- * Computes validation caching key: SHA256(jobId || extranonce1 || minerVouts) (BIP Section 5.1).
+ * Computes validation caching key: SHA256(jobId || sessionExtranonce || minerVouts) (BIP Section 5.1).
  */
 std::array<uint8_t, 32> compute_validation_key(
     uint64_t job_id,
-    std::span<const uint8_t> extranonce1,
+    std::span<const uint8_t> session_extranonce,
     std::span<const uint8_t> miner_vouts);
 
 /**

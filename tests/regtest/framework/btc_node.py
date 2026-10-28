@@ -103,7 +103,10 @@ port={self.p2p_port}
         try:
             self.rpc("createwallet", ["regtest_wallet", False, False, "", False, True])
         except Exception:
-            pass
+            try:
+                self.rpc("loadwallet", ["regtest_wallet"])
+            except Exception:
+                pass
 
         self.payout_address = self.rpc("getnewaddress", ["payout", "bech32"])
         log_info(f"Derived initial payout address: {self.payout_address}")

@@ -83,11 +83,11 @@ kj::Promise<void> StratumPool::connectUpstream() {
 
             return performUpstreamRegistration(*m_upstream_stream, "[POOL] Upstream", reg_cfg)
                 .then([this](UpstreamSessionInfo info) {
-                    m_extranonce1 = std::move(info.session_extranonce);
+                    m_session_extranonce = std::move(info.session_extranonce);
                     uint32_t magic = info.network_magic;
                     if (m_downstream_server) {
                         m_downstream_server->setNetworkMagic(magic);
-                        m_downstream_server->slicer().set_base(m_extranonce1, m_upstream_extranonce2_len);
+                        m_downstream_server->slicer().set_base(m_session_extranonce, m_upstream_extranonce2_len);
                     }
                 });
         })
@@ -280,7 +280,7 @@ void StratumPool::onClientRegister(
 
     SL_LOG_INFO("[POOL CLIENT] Registered: ID=" << session->session_id
                 << " identity=" << identity
-                << " sessionExtranonce len=" << session->extranonce1.size());
+                << " sessionExtranonce len=" << session->session_extranonce.size());
 }
 
 std::vector<uint8_t> StratumPool::onClientGetJob(const ClientSession&) {
@@ -384,14 +384,14 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
                 combined_miner_vouts.insert(combined_miner_vouts.end(), pool_vouts.begin(), pool_vouts.end());
                 uint16_t combined_vout_count = static_cast<uint16_t>(miner_vout_count + pool_vout_count);
 
-                // Build forwarded minerExtranonce: ensure downstream suffix beyond m_extranonce1 is included
+                // Build forwarded minerExtranonce: ensure downstream suffix beyond m_session_extranonce is included
                 std::vector<uint8_t> fwd_en;
-                if (session && session->extranonce1.size() > m_extranonce1.size()) {
-                    if (miner_extranonce.size() < session->extranonce1.size() ||
-                        !std::equal(session->extranonce1.begin(), session->extranonce1.end(), miner_extranonce.begin())) {
+                if (session && session->session_extranonce.size() > m_session_extranonce.size()) {
+                    if (miner_extranonce.size() < session->session_extranonce.size() ||
+                        !std::equal(session->session_extranonce.begin(), session->session_extranonce.end(), miner_extranonce.begin())) {
                         fwd_en.insert(fwd_en.end(),
-                                       session->extranonce1.begin() + static_cast<std::ptrdiff_t>(m_extranonce1.size()),
-                                       session->extranonce1.end());
+                                       session->session_extranonce.begin() + static_cast<std::ptrdiff_t>(m_session_extranonce.size()),
+                                       session->session_extranonce.end());
                     }
                 }
                 fwd_en.insert(fwd_en.end(), miner_extranonce.begin(), miner_extranonce.end());

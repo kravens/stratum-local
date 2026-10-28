@@ -61,7 +61,7 @@ def run_test():
         log_pass(f"stratum-locald listening on Direct Framed TCP port {TCP_PORT}")
 
         # Step 2: Concurrent Miners & Prefix Allocation
-        log_step(3, "Registering Concurrent Miners (ExtraNonce1 Allocation)")
+        log_step(3, "Registering Concurrent Miners (Session Extranonce Allocation)")
         miner_a = StratumLocalTcpClient(port=TCP_PORT)
         miner_a.connect()
         ack_a = miner_a.register(user_identity="worker_A", vendor="Bitaxe Ultra")
@@ -213,7 +213,7 @@ def run_test():
         legacy_cb_test = assemble_legacy_coinbase(
             job1["scriptSigHead"],
             job1["scriptSigTail"],
-            miner_a.extranonce1 + b"\x00\x00\x00\x00",
+            miner_a.session_extranonce + b"\x00\x00\x00\x00",
             job1.get("templateGraffiti", b""),
             b"",
             [build_p2wpkh_payout(job1["unallocatedSats"])],
@@ -244,7 +244,7 @@ def run_test():
             nonce=bad_nonce,
             ntime=job1["minNtime"],
             version=job1["version"],
-            miner_extranonce=miner_a.extranonce1 + b"\x00\x00\x00\x00",
+            miner_extranonce=miner_a.session_extranonce + b"\x00\x00\x00\x00",
             local_counter=1
         )
         assert ack_diff["status"] == SHARE_STATUS_REJECTED, f"Expected REJECTED (2), got {ack_diff['status']}"

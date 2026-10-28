@@ -53,7 +53,7 @@ private:
             return "Upstream[" + std::to_string(index) + "]";
         }
 
-        std::vector<uint8_t> extranonce1;
+        std::vector<uint8_t> session_extranonce;
         std::array<uint8_t, 32> upstream_target{};
         bool has_upstream_target{false};
 

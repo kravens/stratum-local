@@ -94,7 +94,7 @@ void StratumValidator::logShareReject(
 
 ValidatedShare StratumValidator::validateShare(
     const stratum::capnp::SubmitShare::Reader& share,
-    std::span<const uint8_t> extranonce1,
+    std::span<const uint8_t> session_extranonce,
     const std::array<uint8_t, 32>& session_target,
     const VardiffSessionState* vardiff_state,
     const std::shared_ptr<VardiffEngine>& vardiff,
@@ -140,9 +140,9 @@ ValidatedShare StratumValidator::validateShare(
     }
 
     // Verify session extranonce prefix (ensures search space partition)
-    if (!extranonce1.empty()) {
-        if (miner_extranonce.size() < extranonce1.size() ||
-            !std::equal(extranonce1.begin(), extranonce1.end(), miner_extranonce.begin())) {
+    if (!session_extranonce.empty()) {
+        if (miner_extranonce.size() < session_extranonce.size() ||
+            !std::equal(session_extranonce.begin(), session_extranonce.end(), miner_extranonce.begin())) {
             return reject(stratum::capnp::ShareStatus::REJECTED, "invalid-extranonce-prefix");
         }
     }

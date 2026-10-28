@@ -272,13 +272,13 @@ kj::Promise<StratumTcpServer::ShareResult> Sv1UpstreamBridge::handleDownstreamSh
     std::shared_ptr<ClientSession> session) {
 
     std::vector<uint8_t> full_en2;
-    if (session && !session->extranonce1.empty()) {
-        full_en2.insert(full_en2.end(), session->extranonce1.begin(), session->extranonce1.end());
+    if (session && !session->session_extranonce.empty()) {
+        full_en2.insert(full_en2.end(), session->session_extranonce.begin(), session->session_extranonce.end());
     }
     if (share.hasMinerExtranonce()) {
         auto en_data = share.getMinerExtranonce();
-        if (session && !session->extranonce1.empty() && en_data.size() >= session->extranonce1.size() &&
-            std::equal(session->extranonce1.begin(), session->extranonce1.end(), en_data.begin())) {
+        if (session && !session->session_extranonce.empty() && en_data.size() >= session->session_extranonce.size() &&
+            std::equal(session->session_extranonce.begin(), session->session_extranonce.end(), en_data.begin())) {
             full_en2.assign(en_data.begin(), en_data.end());
         } else {
             full_en2.insert(full_en2.end(), en_data.begin(), en_data.end());

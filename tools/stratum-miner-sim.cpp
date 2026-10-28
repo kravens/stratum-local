@@ -39,7 +39,7 @@ int main(int argc, char* argv[]) {
     auto stream = ep.connect(ioContext).wait(waitScope);
     std::cout << "[MINER] Connection established!" << std::endl;
 
-    std::vector<uint8_t> extranonce1;
+    std::vector<uint8_t> session_extranonce;
     try {
         auto session_info = stratum_local::performUpstreamRegistration(
             *stream,
@@ -51,7 +51,7 @@ int main(int argc, char* argv[]) {
                 .expected_magic = expected_magic
             }
         ).wait(waitScope);
-        extranonce1 = std::move(session_info.session_extranonce);
+        session_extranonce = std::move(session_info.session_extranonce);
     } catch (const kj::Exception& e) {
         std::cerr << "[MINER ERROR] Registration failed: " << e.getDescription().cStr() << std::endl;
         return 1;
@@ -162,7 +162,7 @@ int main(int argc, char* argv[]) {
         submit.setNtime(ntime);
         submit.setVersion(version);
 
-        std::vector<uint8_t> miner_extranonce = extranonce1;
+        std::vector<uint8_t> miner_extranonce = session_extranonce;
         miner_extranonce.push_back(0x01);
         miner_extranonce.push_back(0x02);
         miner_extranonce.push_back(0x03);

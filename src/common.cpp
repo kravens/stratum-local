@@ -255,12 +255,12 @@ std::vector<uint8_t> assemble_legacy_coinbase(
 
 std::vector<uint8_t> reconstruct_miner_extranonce(
     std::span<const uint8_t> miner_en,
-    std::span<const uint8_t> session_en1) {
+    std::span<const uint8_t> session_extranonce) {
     std::vector<uint8_t> full_en;
-    if (!session_en1.empty()) {
-        if (miner_en.size() < session_en1.size() ||
-            std::memcmp(miner_en.data(), session_en1.data(), session_en1.size()) != 0) {
-            full_en.insert(full_en.end(), session_en1.begin(), session_en1.end());
+    if (!session_extranonce.empty()) {
+        if (miner_en.size() < session_extranonce.size() ||
+            std::memcmp(miner_en.data(), session_extranonce.data(), session_extranonce.size()) != 0) {
+            full_en.insert(full_en.end(), session_extranonce.begin(), session_extranonce.end());
             full_en.insert(full_en.end(), miner_en.begin(), miner_en.end());
             return full_en;
         }
@@ -395,14 +395,14 @@ std::vector<uint8_t> assemble_raw_block(
 
 std::array<uint8_t, 32> compute_validation_key(
     uint64_t job_id,
-    std::span<const uint8_t> extranonce1,
+    std::span<const uint8_t> session_extranonce,
     std::span<const uint8_t> miner_vouts) {
 
     std::vector<uint8_t> data;
     for (int i = 0; i < 8; ++i) {
         data.push_back(static_cast<uint8_t>((job_id >> (8 * i)) & 0xff));
     }
-    data.insert(data.end(), extranonce1.begin(), extranonce1.end());
+    data.insert(data.end(), session_extranonce.begin(), session_extranonce.end());
     data.insert(data.end(), miner_vouts.begin(), miner_vouts.end());
 
     std::array<uint8_t, 32> out{};

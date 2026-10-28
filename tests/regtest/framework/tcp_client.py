@@ -127,6 +127,7 @@ class StratumLocalTcpClient:
         self.use_tls = use_tls
         self.sock: Optional[socket.socket] = None
         self.session_id: int = 0
+        self.session_extranonce: bytes = b""
         self.extranonce1: bytes = b""
         self.session_extranonce1: bytes = b""
         self.extra_nonce2_len: int = 0
@@ -297,7 +298,7 @@ class StratumLocalTcpClient:
         if miner_extranonce is None:
             if extra_nonce2 is None:
                 extra_nonce2 = local_counter.to_bytes(4, byteorder="big")
-            miner_extranonce = self.extranonce1 + extra_nonce2
+            miner_extranonce = self.session_extranonce + extra_nonce2
 
         if miner_graffiti is None:
             miner_graffiti = graffiti
@@ -404,7 +405,7 @@ class StratumLocalTcpClient:
         if miner_extranonce is None:
             if extra_nonce2 is None:
                 extra_nonce2 = local_counter.to_bytes(4, byteorder="big")
-            miner_extranonce = self.extranonce1 + extra_nonce2
+            miner_extranonce = self.session_extranonce + extra_nonce2
 
         if miner_graffiti is None:
             miner_graffiti = graffiti

@@ -139,9 +139,9 @@ kj::Promise<void> StratumServer::acceptSession(kj::Own<kj::AsyncIoStream> stream
     session->session_id = static_cast<uint32_t>(client_num);
     if (auto alloc = m_slicer.allocate()) {
         session->prefix_alloc = *alloc;
-        session->extranonce1 = alloc->extranonce1;
+        session->session_extranonce = alloc->session_extranonce;
     } else {
-        session->extranonce1.clear();
+        session->session_extranonce.clear();
     }
 
     std::array<uint8_t, 32> net_target;
@@ -386,7 +386,7 @@ kj::Promise<void> StratumServer::handleRegister(
         return writeFrame(stream, msg);
     }
 
-    if (!session->prefix_alloc.has_value() || session->extranonce1.empty()) {
+    if (!session->prefix_alloc.has_value() || session->session_extranonce.empty()) {
         SL_LOG_WARN("[CLIENT REGISTER REJECT] conn=" << session->session_id
                     << " no extranonce prefix available");
         capnp::MallocMessageBuilder msg;
@@ -422,14 +422,14 @@ kj::Promise<void> StratumServer::handleRegister(
 
     if (session->nominal_hash_rate > 0) {
         SL_LOG_INFO("[CLIENT REGISTER] conn=" << session->session_id
-                    << (session->prefix_alloc ? (" slot=" + std::to_string(session->prefix_alloc->slot_id) + " en1=" + to_hex(session->extranonce1)) : "")
+                    << (session->prefix_alloc ? (" slot=" + std::to_string(session->prefix_alloc->slot_id) + " en=" + to_hex(session->session_extranonce)) : "")
                     << " user=" << session->user_identity
                     << " nominal=" << format_hashrate(static_cast<double>(session->nominal_hash_rate))
                     << " agent=" << session->user_agent
                     << " initial_diff=" << format_difficulty(vardiff ? session->vardiff_state.current_difficulty : 1.0));
     } else {
         SL_LOG_INFO("[CLIENT REGISTER] conn=" << session->session_id
-                    << (session->prefix_alloc ? (" slot=" + std::to_string(session->prefix_alloc->slot_id) + " en1=" + to_hex(session->extranonce1)) : "")
+                    << (session->prefix_alloc ? (" slot=" + std::to_string(session->prefix_alloc->slot_id) + " en=" + to_hex(session->session_extranonce)) : "")
                     << " user=" << session->user_identity
                     << " (dynamic/proxy)"
                     << " agent=" << session->user_agent
@@ -447,7 +447,7 @@ kj::Promise<void> StratumServer::handleRegister(
     }
     resp.setServerAgent(m_server_agent);
     resp.setNetworkMagic(m_network_magic);
-    resp.setSessionExtranonce(capnp::Data::Reader(session->extranonce1.data(), session->extranonce1.size()));
+    resp.setSessionExtranonce(capnp::Data::Reader(session->session_extranonce.data(), session->session_extranonce.size()));
     resp.setRejectReason("");
 
     auto resp_words = capnp::messageToFlatArray(msg);
@@ -609,7 +609,7 @@ kj::Promise<void> StratumServer::handleSubmitShare(
         } else {
             auto val = validator->validateShare(
                 share,
-                session->extranonce1,
+                session->session_extranonce,
                 session->target,
                 &session->vardiff_state,
                 vardiff,

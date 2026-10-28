@@ -51,13 +51,13 @@ kj::Promise<void> Sv1DownstreamGateway::connectUpstream() {
 
             return performUpstreamRegistration(*m_upstream_stream, "[GATEWAY] Upstream", reg_cfg)
                 .then([this](UpstreamSessionInfo info) {
-                    m_extranonce1 = std::move(info.session_extranonce);
+                    m_session_extranonce = std::move(info.session_extranonce);
                     // The upstream session prefix is prepended by the gateway to its own
                     // downstream extranonce1, so it consumes part of the upstream budget.
-                    uint8_t initial_budget = (m_upstream_extranonce2_len > m_extranonce1.size())
-                        ? static_cast<uint8_t>(m_upstream_extranonce2_len - m_extranonce1.size())
+                    uint8_t initial_budget = (m_upstream_extranonce2_len > m_session_extranonce.size())
+                        ? static_cast<uint8_t>(m_upstream_extranonce2_len - m_session_extranonce.size())
                         : 0;
-                    m_slicer = std::make_unique<PrefixSlicer>(m_extranonce1, initial_budget, 1, 1);
+                    m_slicer = std::make_unique<PrefixSlicer>(m_session_extranonce, initial_budget, 1, 1);
                 });
         })
         .then([this]() -> kj::Promise<void> {
@@ -100,7 +100,7 @@ void Sv1DownstreamGateway::handleUpstreamMessage(const stratum::capnp::StratumMe
 
         // Derive available extranonce headroom for downstream miners. Any upstream
         // session prefix is part of the miner extranonce space, so subtract it.
-        size_t upstream_prefix_len = m_extranonce1.size();
+        size_t upstream_prefix_len = m_session_extranonce.size();
         if (job.getScriptSigLen() > 0) {
             size_t consumed = head.size() + tail.size() + tg.size() + job.getGraffitiBudget();
             if (job.getScriptSigLen() > consumed) {
@@ -126,19 +126,19 @@ void Sv1DownstreamGateway::handleUpstreamMessage(const stratum::capnp::StratumMe
             min_budget = m_config.extranonce2_size;
         }
         if (m_slicer) {
-            m_slicer->set_base(m_extranonce1, m_upstream_extranonce2_len, min_budget, slot_bytes);
+            m_slicer->set_base(m_session_extranonce, m_upstream_extranonce2_len, min_budget, slot_bytes);
         }
 
         auto tvouts = job.getTemplateVouts();
         jd.template_vouts.assign(tvouts.begin(), tvouts.end());
         jd.template_vout_count = job.getTemplateVoutCount();
 
-        uint8_t en1_len = static_cast<uint8_t>(m_extranonce1.size() + (m_slicer ? slot_bytes : 0));
+        uint8_t extranonce1_len = static_cast<uint8_t>(m_session_extranonce.size() + (m_slicer ? slot_bytes : 0));
         uint8_t en2_len = (m_upstream_extranonce2_len >= slot_bytes)
             ? static_cast<uint8_t>(m_upstream_extranonce2_len - slot_bytes)
             : ((m_config.extranonce2_size > 0) ? m_config.extranonce2_size : 4);
         Sv1CoinbaseSplit split;
-        if (!CoinbaseSplitter::split_job_to_coinb(jd, en1_len, en2_len, split)) {
+        if (!CoinbaseSplitter::split_job_to_coinb(jd, extranonce1_len, en2_len, split)) {
             SL_LOG_ERROR("[GATEWAY] Failed to split coinbase for job " << jd.job_id);
             return;
         }
@@ -270,7 +270,7 @@ kj::Promise<void> Sv1DownstreamGateway::handleClient(kj::Own<kj::AsyncIoStream> 
         auto alloc = m_slicer->allocate();
         if (alloc.has_value()) {
             session->prefix_alloc = *alloc;
-            session->extranonce1 = alloc->extranonce1;
+            session->extranonce1 = alloc->session_extranonce;
             session->extranonce2_size = alloc->extranonce2_len;
         }
     }
