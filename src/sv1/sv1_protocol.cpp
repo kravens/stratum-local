@@ -8,10 +8,6 @@
 
 namespace stratum_local {
 
-inline size_t find_key_value(std::string_view json, std::string_view key, std::string_view& out_val) {
-    return find_json_value(json, key, out_val);
-}
-
 static bool parse_hex_mask(std::string_view str, uint32_t& out_mask) {
     auto mask = parse_uint32(str, false);
     if (!mask) return false;
@@ -29,7 +25,7 @@ bool Sv1Protocol::parse_line(std::string_view line, Sv1Message& out_msg) {
 
     // 1. Extract "id"
     std::string_view id_val;
-    if (find_key_value(line, "id", id_val) != std::string_view::npos) {
+    if (find_json_value(line, "id", id_val) != std::string_view::npos) {
         out_msg.id_str = std::string(id_val);
         if (id_val != "null" && !id_val.empty()) {
             out_msg.has_id = true;
@@ -40,7 +36,7 @@ bool Sv1Protocol::parse_line(std::string_view line, Sv1Message& out_msg) {
 
     // 2. Extract "method"
     std::string_view method_val;
-    if (find_key_value(line, "method", method_val) != std::string_view::npos && !method_val.empty()) {
+    if (find_json_value(line, "method", method_val) != std::string_view::npos && !method_val.empty()) {
         out_msg.method_str = std::string(method_val);
         if (method_val == "mining.subscribe") out_msg.method = Sv1Method::SUBSCRIBE;
         else if (method_val == "mining.authorize") out_msg.method = Sv1Method::AUTHORIZE;
@@ -62,7 +58,7 @@ bool Sv1Protocol::parse_line(std::string_view line, Sv1Message& out_msg) {
 
     // 3. Extract "params"
     std::string_view params_val;
-    if (find_key_value(line, "params", params_val) != std::string_view::npos) {
+    if (find_json_value(line, "params", params_val) != std::string_view::npos) {
         auto param_elems = split_json_array(params_val);
         for (const auto& elem : param_elems) {
             out_msg.params.emplace_back(elem);
@@ -71,7 +67,7 @@ bool Sv1Protocol::parse_line(std::string_view line, Sv1Message& out_msg) {
 
     // 4. Extract "result" (if response)
     std::string_view result_val;
-    if (find_key_value(line, "result", result_val) != std::string_view::npos) {
+    if (find_json_value(line, "result", result_val) != std::string_view::npos) {
         out_msg.is_response = true;
         out_msg.result_raw = std::string(result_val);
         if (result_val == "true") {
@@ -85,7 +81,7 @@ bool Sv1Protocol::parse_line(std::string_view line, Sv1Message& out_msg) {
 
     // 5. Extract "error"
     std::string_view error_val;
-    if (find_key_value(line, "error", error_val) != std::string_view::npos) {
+    if (find_json_value(line, "error", error_val) != std::string_view::npos) {
         if (error_val != "null" && !error_val.empty()) {
             out_msg.has_error = true;
             // Parse array e.g. [20, "message", null]
@@ -301,7 +297,7 @@ bool Sv1Protocol::parse_configure_mask(
 
     for (const auto& param : msg.params) {
         std::string_view val;
-        if (find_key_value(param, "version-rolling.mask", val) != std::string_view::npos) {
+        if (find_json_value(param, "version-rolling.mask", val) != std::string_view::npos) {
             return parse_hex_mask(val, out_mask);
         }
     }
@@ -317,7 +313,7 @@ bool Sv1Protocol::parse_configure_response(
     }
 
     std::string_view val;
-    if (find_key_value(msg.result_raw, "version-rolling.mask", val) == std::string_view::npos) {
+    if (find_json_value(msg.result_raw, "version-rolling.mask", val) == std::string_view::npos) {
         return false;
     }
     return parse_hex_mask(val, out_mask);

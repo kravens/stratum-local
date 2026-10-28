@@ -23,7 +23,7 @@ It bridges Bitcoin Core v32+ (and v31.1) multiprocess Cap'n Proto IPC (`interfac
                                                  └──────────────────────> Local UNIX Domain Socket
                                                                           (/run/stratum-local/stratum.sock)
                                                                           (Consumed by stratum-observer,
-                                                                           stratum-sv1-gateway, etc.)
+                                                                           stratum-sv1-miner-gateway, etc.)
 ```
 
 Observability, browser WebSockets, Prometheus metrics, and REST polling are decoupled from `stratum-locald` into the companion daemon [stratum-observer](../observer/README.md), ensuring that web traffic and dashboard scrapers cannot block or add latency to hardware mining loops.
@@ -36,7 +36,7 @@ Observability, browser WebSockets, Prometheus metrics, and REST polling are deco
    - Serves clients on default port `3332` with a 4-byte big-endian length prefix and unpacked Cap'n Proto serialization.
    - Cleanly decoupled from TLS; public endpoints encapsulate port `4332` via standard reverse proxies (HAProxy, Caddy, nginx).
 2. **Local UNIX Domain Socket (`stratum-local+unix://`)**:
-   - Listens on `/run/stratum-local/stratum.sock` for zero-overhead, sub-millisecond local IPC with companion daemons (`stratum-observer`, `stratum-sv1-gateway`, `stratum-pool`).
+   - Listens on `/run/stratum-local/stratum.sock` for zero-overhead, sub-millisecond local IPC with companion daemons (`stratum-observer`, `stratum-sv1-miner-gateway`, `stratum-pool`).
 3. **Consensus Pre-Validation**:
    - Leverages Bitcoin Core's `Mining.checkBlock(checkPow = false)` IPC interface to validate custom coinbase constructions, BIP 34 height commitments, and BIP 141 SegWit commitments on lower-difficulty shares before a block is solved.
 4. **Decoupled Search-Space Partitioning (`PrefixSlicer`)**:

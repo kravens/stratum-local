@@ -767,13 +767,13 @@ bool handle_pool_param(
     return true;
 }
 
-bool handle_sv1_gateway_param(
-    Sv1GatewayConfig& config,
+bool handle_sv1_miner_gateway_param(
+    Sv1MinerGatewayConfig& config,
     const ConfigEntry& entry,
     bool is_dedicated,
     std::string& err_msg) {
 
-    if (!section_matches(entry.section, {"sv1gateway", "sv1-gateway", "gateway"}, is_dedicated)) return true;
+    if (!section_matches(entry.section, {"sv1minergateway", "sv1-miner-gateway"}, is_dedicated)) return true;
 
     if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.server_identity, nullptr)) {
         config.initial_difficulty = config.vardiff.initial_difficulty;
@@ -802,13 +802,13 @@ bool handle_sv1_gateway_param(
     return true;
 }
 
-bool handle_sv1_bridge_param(
-    Sv1BridgeConfig& config,
+bool handle_sv1_pool_proxy_param(
+    Sv1PoolProxyConfig& config,
     const ConfigEntry& entry,
     bool is_dedicated,
     std::string& err_msg) {
 
-    if (!section_matches(entry.section, {"sv1bridge", "sv1-bridge", "bridge"}, is_dedicated)) return true;
+    if (!section_matches(entry.section, {"sv1poolproxy", "sv1-pool-proxy"}, is_dedicated)) return true;
 
     uint32_t dummy_inactivity = 0;
     uint64_t dummy_hashrate = 0;
@@ -1177,18 +1177,18 @@ bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& e
         });
 }
 
-static constexpr const char* SV1_GATEWAY_HELP_TEXT =
-    "Usage: stratum-sv1-gateway [options]\n\n"
-    "Stratum V1 Downstream ASIC Gateway (Legacy Miners -> Stratum Local)\n\n"
+static constexpr const char* SV1_MINER_GATEWAY_HELP_TEXT =
+    "Usage: stratum-sv1-miner-gateway [options]\n\n"
+    "Stratum V1 Downstream Miner Gateway (Legacy Miners -> Stratum Local)\n\n"
     "Configuration File (Bitcoin Core INI style):\n"
     "  -c, -conf, --config <path>   Path to configuration file\n"
-    "                               (default search: ./stratum-sv1-gateway.conf,\n"
-    "                                ~/.stratum-local/stratum-sv1-gateway.conf,\n"
-    "                                /etc/stratum-local/stratum-sv1-gateway.conf,\n"
-    "                                /etc/stratum-sv1-gateway.conf)\n\n"
+    "                               (default search: ./stratum-sv1-miner-gateway.conf,\n"
+    "                                ~/.stratum-local/stratum-sv1-miner-gateway.conf,\n"
+    "                                /etc/stratum-local/stratum-sv1-miner-gateway.conf,\n"
+    "                                /etc/stratum-sv1-miner-gateway.conf)\n\n"
     "Options:\n"
     "  --upstream <endpoint>        stratum-locald upstream address or UNIX socket (default: 127.0.0.1:3332)\n"
-    "  --listen <endpoint>          SV1 ASIC listening address/port or UNIX socket (default: 0.0.0.0:3333)\n"
+    "  --listen <endpoint>          SV1 miner listening address/port or UNIX socket (default: 0.0.0.0:3333)\n"
     "  --extranonce2-size <bytes>   Extranonce2 byte size allocated to SV1 miners: 2 or 4 (default: 2)\n"
     "  --version-mask <mask>        Fallback nVersion rolling mask before the first job (default: 0x1fffffe0)\n"
     "  --initial-diff <d>           Initial difficulty for downstream miners (default: 1.0)\n"
@@ -1198,24 +1198,24 @@ static constexpr const char* SV1_GATEWAY_HELP_TEXT =
     "  -q, --quiet                  Quiet logging (alias for --loglevel warn)\n"
     "  -h, --help                   Display this help message\n";
 
-bool load_sv1_gateway_config(int argc, char* argv[], Sv1GatewayConfig& config, std::string& err_msg) {
+bool load_sv1_miner_gateway_config(int argc, char* argv[], Sv1MinerGatewayConfig& config, std::string& err_msg) {
     return load_component_config_impl(
-        argc, argv, "stratum-sv1-gateway.conf", SV1_GATEWAY_HELP_TEXT,
+        argc, argv, "stratum-sv1-miner-gateway.conf", SV1_MINER_GATEWAY_HELP_TEXT,
         config.config_file_path, err_msg,
         [&](const ConfigEntry& entry, bool is_dedicated, std::string& err) {
-            return handle_sv1_gateway_param(config, entry, is_dedicated, err);
+            return handle_sv1_miner_gateway_param(config, entry, is_dedicated, err);
         });
 }
 
-static constexpr const char* SV1_BRIDGE_HELP_TEXT =
-    "Usage: stratum-sv1-bridge [options]\n\n"
-    "Stratum V1 Upstream Pool Bridge (Stratum Local Miners -> Legacy SV1 Pool)\n\n"
+static constexpr const char* SV1_POOL_PROXY_HELP_TEXT =
+    "Usage: stratum-sv1-pool-proxy [options]\n\n"
+    "Stratum V1 Upstream Pool Proxy (Stratum Local Miners -> Legacy SV1 Pool)\n\n"
     "Configuration File (Bitcoin Core INI style):\n"
     "  -c, -conf, --config <path>   Path to configuration file\n"
-    "                               (default search: ./stratum-sv1-bridge.conf,\n"
-    "                                ~/.stratum-local/stratum-sv1-bridge.conf,\n"
-    "                                /etc/stratum-local/stratum-sv1-bridge.conf,\n"
-    "                                /etc/stratum-sv1-bridge.conf)\n\n"
+    "                               (default search: ./stratum-sv1-pool-proxy.conf,\n"
+    "                                ~/.stratum-local/stratum-sv1-pool-proxy.conf,\n"
+    "                                /etc/stratum-local/stratum-sv1-pool-proxy.conf,\n"
+    "                                /etc/stratum-sv1-pool-proxy.conf)\n\n"
     "Options:\n"
     "  --pool, --upstream <endpoint> Remote legacy SV1 pool host:port (default: 127.0.0.1:3333)\n"
     "  --listen <endpoint>           Stratum Local listening address/port or UNIX socket (default: 0.0.0.0:3332)\n"
@@ -1227,12 +1227,12 @@ static constexpr const char* SV1_BRIDGE_HELP_TEXT =
     "  -q, --quiet                   Quiet logging (alias for --loglevel warn)\n"
     "  -h, --help                    Display this help message\n";
 
-bool load_sv1_bridge_config(int argc, char* argv[], Sv1BridgeConfig& config, std::string& err_msg) {
+bool load_sv1_pool_proxy_config(int argc, char* argv[], Sv1PoolProxyConfig& config, std::string& err_msg) {
     return load_component_config_impl(
-        argc, argv, "stratum-sv1-bridge.conf", SV1_BRIDGE_HELP_TEXT,
+        argc, argv, "stratum-sv1-pool-proxy.conf", SV1_POOL_PROXY_HELP_TEXT,
         config.config_file_path, err_msg,
         [&](const ConfigEntry& entry, bool is_dedicated, std::string& err) {
-            return handle_sv1_bridge_param(config, entry, is_dedicated, err);
+            return handle_sv1_pool_proxy_param(config, entry, is_dedicated, err);
         });
 }
 

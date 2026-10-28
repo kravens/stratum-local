@@ -192,8 +192,8 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
 bool load_failover_config(int argc, char* argv[], FailoverConfig& config, std::string& err_msg);
 bool load_splitter_config(int argc, char* argv[], SplitterConfig& config, std::string& err_msg);
 bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& err_msg);
-bool load_sv1_gateway_config(int argc, char* argv[], Sv1GatewayConfig& config, std::string& err_msg);
-bool load_sv1_bridge_config(int argc, char* argv[], Sv1BridgeConfig& config, std::string& err_msg);
+bool load_sv1_miner_gateway_config(int argc, char* argv[], Sv1MinerGatewayConfig& config, std::string& err_msg);
+bool load_sv1_pool_proxy_config(int argc, char* argv[], Sv1PoolProxyConfig& config, std::string& err_msg);
 bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::string& err_msg);
 
 } // namespace stratum_local

@@ -52,7 +52,7 @@ USER stratum
 # 3332: Direct Framed TCP (stratum-locald)
 # 4332: Native Framed TLS
 # 8080: Web/REST/WS/Prometheus (stratum-observer)
-# 3333: Stratum V1 Gateway (stratum-sv1-gateway)
+# 3333: Stratum V1 Gateway (stratum-sv1-miner-gateway)
 EXPOSE 3332 4332 8080 3333
 
 ENTRYPOINT ["/usr/local/bin/stratum-locald"]

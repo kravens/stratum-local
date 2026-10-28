@@ -385,20 +385,20 @@ target_link_libraries(stratum-observer PRIVATE
 )
 
 
-# Stratum V1 Downstream ASIC Gateway (stratum-sv1-gateway)
-add_executable(stratum-sv1-gateway
-    src/sv1/gateway_main.cpp
+# Stratum V1 Downstream Miner Gateway (stratum-sv1-miner-gateway)
+add_executable(stratum-sv1-miner-gateway
+    src/sv1/miner_gateway_main.cpp
 )
-target_link_libraries(stratum-sv1-gateway PRIVATE
+target_link_libraries(stratum-sv1-miner-gateway PRIVATE
     stratum_common
     stratum_proto
 )
 
-# Stratum V1 Upstream Pool Bridge (stratum-sv1-bridge)
-add_executable(stratum-sv1-bridge
-    src/sv1/bridge_main.cpp
+# Stratum V1 Upstream Pool Proxy (stratum-sv1-pool-proxy)
+add_executable(stratum-sv1-pool-proxy
+    src/sv1/pool_proxy_main.cpp
 )
-target_link_libraries(stratum-sv1-bridge PRIVATE
+target_link_libraries(stratum-sv1-pool-proxy PRIVATE
     stratum_common
     stratum_proto
 )
@@ -445,8 +445,8 @@ include(GNUInstallDirs)
 install(TARGETS
     stratum-locald
     stratum-observer
-    stratum-sv1-gateway
-    stratum-sv1-bridge
+    stratum-sv1-miner-gateway
+    stratum-sv1-pool-proxy
     stratum-failover
     stratum-splitter
     stratum-pool

@@ -44,7 +44,7 @@ kj::Promise<void> Sv1DownstreamGateway::connectUpstream() {
             SL_LOG_INFO("[GATEWAY] Connected upstream to stratum-locald!");
 
             UpstreamRegistrationConfig reg_cfg;
-            reg_cfg.user_identity = "stratum-sv1-gateway";
+            reg_cfg.user_identity = "stratum-sv1-miner-gateway";
             reg_cfg.nominal_hashrate = m_config.nominal_hashrate;
             reg_cfg.user_agent = m_config.user_agent;
             reg_cfg.expected_magic = m_config.magic;

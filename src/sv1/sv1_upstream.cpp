@@ -62,7 +62,7 @@ kj::Promise<void> Sv1UpstreamBridge::connectPool() {
             SL_LOG_INFO("[BRIDGE] Connected to upstream SV1 pool!");
 
             // Send mining.subscribe
-            std::string sub_req = Sv1Protocol::format_subscribe_request(1, "stratum-sv1-bridge/0.1.0");
+            std::string sub_req = Sv1Protocol::format_subscribe_request(1, "stratum-sv1-pool-proxy/0.1.0");
             return sendToPool(std::move(sub_req));
         })
         .then([this]() -> kj::Promise<void> {

@@ -2,12 +2,10 @@
 
 #include "stratum-local/sv1_protocol.h"
 #include "stratum-local/prefix_slicer.h"
-#include "stratum-local/coinbase_splitter.h"
 #include "stratum-local/vardiff.h"
 #include "stratum-local/common.h"
 #include "stratum-local/logging.h"
 #include "stratum-local/endpoint.h"
-#include "stratum-local/framing.h"
 #include "proto/stratum.capnp.h"
 
 #include <kj/async-io.h>
@@ -41,7 +39,7 @@ struct Sv1DownstreamConfig {
     uint64_t nominal_hashrate{0};
     uint32_t magic{0}; // 0 = unconstrained; if non-zero, expected upstream magic
     std::string server_identity;
-    std::string user_agent{"stratum-sv1-gateway/0.1.0"};
+    std::string user_agent{"stratum-sv1-miner-gateway/0.1.0"};
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};
 
@@ -74,7 +72,7 @@ struct Sv1DownstreamConfig {
     }
 };
 
-using Sv1GatewayConfig = Sv1DownstreamConfig;
+using Sv1MinerGatewayConfig = Sv1DownstreamConfig;
 
 class Sv1DownstreamGateway : public kj::AsyncObject {
 public:

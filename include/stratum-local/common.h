@@ -525,7 +525,7 @@ std::string format_mining_ticker(
 /**
  * State tracker for periodic mining telemetry logging.
  * Any component receiving mining shares (stratum-locald, stratum-pool, stratum-failover,
- * stratum-splitter, stratum-sv1-gateway, stratum-sv1-bridge) uses this to emit
+ * stratum-splitter, stratum-sv1-miner-gateway, stratum-sv1-pool-proxy) uses this to emit
  * uniform mining status updates.
  */
 class MiningTickerTracker {

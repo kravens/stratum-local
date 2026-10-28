@@ -1,6 +1,6 @@
 # Stratum Local: Comprehensive Configuration Guide
 
-This document provides a complete reference for configuring **Stratum Local** (`stratum-locald`) and all companion daemons (`stratum-observer`, `stratum-sv1-gateway`, `stratum-sv1-bridge`, `stratum-failover`, `stratum-splitter`, and `stratum-pool`).
+This document provides a complete reference for configuring **Stratum Local** (`stratum-locald`) and all companion daemons (`stratum-observer`, `stratum-sv1-miner-gateway`, `stratum-sv1-pool-proxy`, `stratum-failover`, `stratum-splitter`, and `stratum-pool`).
 
 ---
 
@@ -13,15 +13,15 @@ This document provides a complete reference for configuring **Stratum Local** (`
 3. [Component Configuration Reference](#3-component-configuration-reference)
    - [Core Mining Daemon (`stratum-locald`)](#31-core-mining-daemon-stratum-locald)
    - [Observability Gateway (`stratum-observer`)](#32-observability-gateway-stratum-observer)
-   - [SV1 ASIC Gateway (`stratum-sv1-gateway`)](#33-sv1-asic-gateway-stratum-sv1-gateway)
-   - [SV1 Pool Bridge (`stratum-sv1-bridge`)](#34-sv1-pool-bridge-stratum-sv1-bridge)
+   - [SV1 Miner Gateway (`stratum-sv1-miner-gateway`)](#33-sv1-miner-gateway-stratum-sv1-miner-gateway)
+   - [SV1 Pool Proxy (`stratum-sv1-pool-proxy`)](#34-sv1-pool-proxy-stratum-sv1-pool-proxy)
    - [Failover Arbiter (`stratum-failover`)](#35-failover-arbiter-stratum-failover)
    - [Hashrate Splitter (`stratum-splitter`)](#36-hashrate-splitter-stratum-splitter)
    - [PPLNS Micro-Pool (`stratum-pool`)](#37-pplns-micro-pool-stratum-pool)
 4. [Master Configuration Matrix](#4-master-configuration-matrix)
 5. [Quickstart Configuration Snippets](#5-quickstart-configuration-snippets)
    - [5.1 Solo Sovereign Mining (`stratum-locald` + `stratum-observer`)](#51-solo-sovereign-mining-stratum-locald--stratum-observer)
-   - [5.2 Legacy SV1 ASIC Gateway (`stratum-sv1-gateway`)](#52-legacy-sv1-asic-gateway-stratum-sv1-gateway)
+   - [5.2 Legacy SV1 Miner Gateway (`stratum-sv1-miner-gateway`)](#52-legacy-sv1-miner-gateway-stratum-sv1-miner-gateway)
    - [5.3 High-Availability Failover (`stratum-failover`)](#53-high-availability-failover-stratum-failover)
    - [5.4 Hashrate Splitter (`stratum-splitter`)](#54-hashrate-splitter-stratum-splitter)
    - [5.5 Accountless PPLNS Micro-Pool (`stratum-pool`)](#55-accountless-pplns-micro-pool-stratum-pool)
@@ -37,7 +37,7 @@ Configuration files use **Bitcoin Core INI-style syntax**:
 * Directives are expressed as `key=value` (whitespace surrounding `=` is ignored).
 * Directives placed before any section header belong to the default `[server]` section.
 * **Boolean values** accept: `1` / `0`, `true` / `false`, `yes` / `no`, `y` / `n`, `on` / `off`, or bare key (`allowunallocated`) vs. negation (`noallowunallocated`).
-* **Section headers** demarcate component configurations: `[server]`, `[common]`, `[observer]`, `[sv1-gateway]`, `[sv1-bridge]`, `[failover]`, `[splitter]`, and `[pool]`.
+* **Section headers** demarcate component configurations: `[server]`, `[common]`, `[observer]`, `[sv1-miner-gateway]`, `[sv1-pool-proxy]`, `[failover]`, `[splitter]`, and `[pool]`.
 
 ### Search Hierarchy
 When launched without an explicit path, each daemon searches for its configuration in the following order (first match wins):
@@ -56,7 +56,7 @@ When launched without an explicit path, each daemon searches for its configurati
 
 ## 2. Shared Companion Settings (`[common]`)
 
-Options specified under `[common]` apply as defaults across all companion services (`stratum-sv1-gateway`, `stratum-sv1-bridge`, `stratum-failover`, `stratum-splitter`, and `stratum-pool`) unless explicitly overridden in that service's specific section:
+Options specified under `[common]` apply as defaults across all companion services (`stratum-sv1-miner-gateway`, `stratum-sv1-pool-proxy`, `stratum-failover`, `stratum-splitter`, and `stratum-pool`) unless explicitly overridden in that service's specific section:
 
 | INI Key | CLI Flag | Type | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
@@ -137,10 +137,10 @@ Section header: `[observer]`.
 
 ---
 
-### 3.3 SV1 ASIC Gateway (`stratum-sv1-gateway`)
-Section header: `[sv1-gateway]`.
+### 3.3 SV1 Miner Gateway (`stratum-sv1-miner-gateway`)
+Section header: `[sv1-miner-gateway]`.
 
-`stratum-sv1-gateway` connects legacy Stratum V1 ASIC hardware (Antminer, Whatsminer, Avalon) to an upstream Stratum Local node.
+`stratum-sv1-miner-gateway` connects legacy Stratum V1 miners (ASICs, Bitaxe, ESP32) to an upstream Stratum Local node.
 
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -153,10 +153,10 @@ Section header: `[sv1-gateway]`.
 
 ---
 
-### 3.4 SV1 Pool Bridge (`stratum-sv1-bridge`)
-Section header: `[sv1-bridge]`.
+### 3.4 SV1 Pool Proxy (`stratum-sv1-pool-proxy`)
+Section header: `[sv1-pool-proxy]`.
 
-`stratum-sv1-bridge` connects native Stratum Local miners to legacy external Stratum V1 mining pools.
+`stratum-sv1-pool-proxy` connects native Stratum Local miners to legacy external Stratum V1 mining pools.
 
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -164,7 +164,7 @@ Section header: `[sv1-bridge]`.
 | `listen` | `--listen <endpoint>` | `0.0.0.0:3332` | Downstream listener for Stratum Local miners. |
 | `user` | `--user <username>` | `proxy_worker` | Upstream pool username / worker identifier. |
 | `pass` | `--pass <password>` | `x` | Upstream pool worker password. |
-| `versionmask` | `--version-mask <mask>` | `0x1fffffe0` | Rolling mask requested during the bridge's `mining.configure` handshake. The pool's response is intersected with this value; if the pool does not negotiate, this value is used as-is. The result is set on downstream `MiningJob.versionRollingMask`. |
+| `versionmask` | `--version-mask <mask>` | `0x1fffffe0` | Rolling mask requested during the proxy's `mining.configure` handshake. The pool's response is intersected with this value; if the pool does not negotiate, this value is used as-is. The result is set on downstream `MiningJob.versionRollingMask`. |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
 ---
@@ -260,12 +260,12 @@ Section header: `[pool]`.
 | **`stratum-observer`**| `[observer]` | `bind`, `port` | `--bind`, `--port` | `0.0.0.0:8080` | Web & telemetry listener |
 | **`stratum-observer`**| `[observer]` | `acceptshares` | `--accept-shares` | `false` | Accept WS share submissions |
 | **`stratum-observer`**| `[observer]` | `allowedorigins`| `--allowed-origins` | *(empty)* | CSWSH allowed origins |
-| **`stratum-sv1-gateway`**| `[sv1-gateway]` | `upstream` | `--upstream` | `127.0.0.1:3332` | Upstream target |
-| **`stratum-sv1-gateway`**| `[sv1-gateway]` | `listen` | `--listen` | `0.0.0.0:3333` | Downstream SV1 listener |
-| **`stratum-sv1-gateway`**| `[sv1-gateway]` | `extranonce2size`| `--extranonce2-size` | `2` | Extranonce2 byte size |
-| **`stratum-sv1-bridge`** | `[sv1-bridge]` | `pool` | `--pool` | `127.0.0.1:3333` | Upstream SV1 pool URI |
-| **`stratum-sv1-bridge`** | `[sv1-bridge]` | `listen` | `--listen` | `0.0.0.0:3332` | Downstream listener |
-| **`stratum-sv1-bridge`** | `[sv1-bridge]` | `user` / `pass` | `--user` / `--pass` | `proxy_worker` / `x` | SV1 pool credentials |
+| **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `upstream` | `--upstream` | `127.0.0.1:3332` | Upstream target |
+| **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `listen` | `--listen` | `0.0.0.0:3333` | Downstream SV1 listener |
+| **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `extranonce2size`| `--extranonce2-size` | `2` | Extranonce2 byte size |
+| **`stratum-sv1-pool-proxy`** | `[sv1-pool-proxy]` | `pool` | `--pool` | `127.0.0.1:3333` | Upstream SV1 pool URI |
+| **`stratum-sv1-pool-proxy`** | `[sv1-pool-proxy]` | `listen` | `--listen` | `0.0.0.0:3332` | Downstream listener |
+| **`stratum-sv1-pool-proxy`** | `[sv1-pool-proxy]` | `user` / `pass` | `--user` / `--pass` | `proxy_worker` / `x` | SV1 pool credentials |
 | **`stratum-failover`** | `[failover]` | `listen` | `-l, --listen` | `tcp://0.0.0.0:3332` | Downstream listener |
 | **`stratum-failover`** | `[failover]` | `upstream` | `-u, --upstream` | *(repeatable)* | Priority upstreams |
 | **`stratum-failover`** | `[failover]` | `policy` | `-p, --policy` | `hot` | Failover arbiter policy |
@@ -307,11 +307,11 @@ upstream=unix:///run/stratum-local/stratum.sock
 listen=0.0.0.0:8080
 ```
 
-### 5.2 Legacy SV1 ASIC Gateway (`stratum-sv1-gateway`)
-Bridge stock SV1 Antminer/Whatsminer ASICs into a local Stratum Local daemon over a UNIX socket:
+### 5.2 Legacy SV1 Miner Gateway (`stratum-sv1-miner-gateway`)
+Bridge stock SV1 miners (ASICs, Bitaxe, ESP32) into a local Stratum Local daemon over a UNIX socket:
 
 ```ini
-[sv1-gateway]
+[sv1-miner-gateway]
 upstream=unix:///run/stratum-local/stratum.sock
 listen=0.0.0.0:3333
 extranonce2size=4

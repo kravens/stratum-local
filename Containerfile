@@ -44,8 +44,8 @@ WORKDIR /app
 # Copy production executables and tools
 COPY --from=builder /workspace/build/stratum-locald /usr/local/bin/stratum-locald
 COPY --from=builder /workspace/build/stratum-observer /usr/local/bin/stratum-observer
-COPY --from=builder /workspace/build/stratum-sv1-gateway /usr/local/bin/stratum-sv1-gateway
-COPY --from=builder /workspace/build/stratum-sv1-bridge /usr/local/bin/stratum-sv1-bridge
+COPY --from=builder /workspace/build/stratum-sv1-miner-gateway /usr/local/bin/stratum-sv1-miner-gateway
+COPY --from=builder /workspace/build/stratum-sv1-pool-proxy /usr/local/bin/stratum-sv1-pool-proxy
 COPY --from=builder /workspace/build/stratum-failover /usr/local/bin/stratum-failover
 COPY --from=builder /workspace/build/stratum-splitter /usr/local/bin/stratum-splitter
 COPY --from=builder /workspace/build/stratum-pool /usr/local/bin/stratum-pool

@@ -65,7 +65,7 @@ struct Sv1UpstreamConfig {
     }
 };
 
-using Sv1BridgeConfig = Sv1UpstreamConfig;
+using Sv1PoolProxyConfig = Sv1UpstreamConfig;
 
 class Sv1UpstreamBridge : public kj::AsyncObject {
 public:
