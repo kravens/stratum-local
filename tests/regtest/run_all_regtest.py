@@ -7,6 +7,8 @@ import sys
 import subprocess
 import os
 
+import time
+
 REGTEST_DIR = os.path.dirname(os.path.abspath(__file__))
 
 TESTS = [
@@ -29,6 +31,7 @@ def main():
         if res.returncode != 0:
             print(f"\n[FAILED] {test} failed with exit code {res.returncode}")
             sys.exit(res.returncode)
+        time.sleep(1.0)
 
     print("\n======================================================================")
     print(" 🎉 ALL STRATUM LOCAL REGTEST INTEGRATION TESTS PASSED 100%! 🎉       ")

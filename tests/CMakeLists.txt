@@ -55,6 +55,11 @@ add_executable(test_json_codec unit/test_json_codec.cpp)
 target_link_libraries(test_json_codec PRIVATE stratum_common stratum_proto)
 add_test(NAME test_json_codec COMMAND test_json_codec)
 
+# 10b. Zero-Alloc JSON Utilities Unit Tests
+add_executable(test_json_utils unit/test_json_utils.cpp)
+target_link_libraries(test_json_utils PRIVATE stratum_common)
+add_test(NAME test_json_utils COMMAND test_json_utils)
+
 # 11. MetaEnricher Downstream Annotation Tests
 add_executable(test_meta_enricher unit/test_meta_enricher.cpp)
 target_link_libraries(test_meta_enricher PRIVATE stratum_common stratum_proto)

@@ -1,5 +1,6 @@
 #include "stratum-local/pplns_ledger.h"
 #include "stratum-local/common.h"
+#include "stratum-local/json_utils.h"
 #include <cmath>
 #include <chrono>
 #include <cstring>

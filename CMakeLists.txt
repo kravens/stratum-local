@@ -242,6 +242,7 @@ endif()
 # 3a. Core Engine (Common utils, logging, config parser)
 add_library(stratum_core STATIC
     src/common.cpp
+    src/json_utils.cpp
     src/logging.cpp
     src/config_parser.cpp
 )
