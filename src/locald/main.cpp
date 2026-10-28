@@ -54,6 +54,8 @@ struct SubmissionTask {
     std::vector<uint8_t> coinbase;
     std::shared_ptr<std::promise<bool>> promise;
     uint32_t attempts{0};
+    std::string last_reason;
+    std::string last_debug;
     std::chrono::steady_clock::time_point first_attempt{};
     std::chrono::steady_clock::time_point next_attempt{};
 };
@@ -346,6 +348,8 @@ int main(int argc, char* argv[]) {
                     val.extended_cb,
                     nullptr,
                     0,
+                    {},
+                    {},
                     now,
                     now
                 });
@@ -832,7 +836,9 @@ int main(int argc, char* argv[]) {
                 // Expire if 15 seconds elapsed since first attempt
                 if (now_sol - it->first_attempt >= std::chrono::seconds(15)) {
                     SL_LOG_WARN("[SOLUTION QUEUE] Solution submission timed out after 15s ("
-                                << it->attempts << " attempts) at height " << it->height);
+                                << it->attempts << " attempts) at height " << it->height
+                                << " last_reason=" << it->last_reason
+                                << " last_debug=" << it->last_debug);
                     if (it->promise) it->promise->set_value(false);
                     it = active_solution_queue.erase(it);
                     continue;
@@ -845,22 +851,43 @@ int main(int argc, char* argv[]) {
                 }
 
                 it->attempts++;
-                bool res = false;
+                stratum_local::SubmitSolutionResult result;
                 try {
-                    res = templateClient.submitSolution(it->job_id, it->version, it->timestamp, it->nonce, it->coinbase);
-                } catch (const std::exception&) {
-                    res = false;
+                    result = templateClient.submitSolution(it->job_id, it->version, it->timestamp, it->nonce, it->coinbase);
+                } catch (const std::exception& e) {
+                    result.status = stratum_local::SubmitStatus::IPC_ERROR;
+                    result.reason = std::string("exception: ") + e.what();
                 }
+                it->last_reason = result.reason;
+                it->last_debug = result.debug;
 
-                if (res) {
+                switch (result.status) {
+                case stratum_local::SubmitStatus::ACCEPTED:
                     SL_LOG_INFO("🏆 [WINNING BLOCK] Solution accepted by Bitcoin Core and relayed to P2P network!");
                     if (it->promise) it->promise->set_value(true);
                     it = active_solution_queue.erase(it);
-                } else {
-                    SL_LOG_WARN("[SOLUTION QUEUE] Upstream submitSolution inconclusive/pending. Retrying (attempt "
-                                << it->attempts << ")...");
+                    break;
+                case stratum_local::SubmitStatus::DUPLICATE:
+                    SL_LOG_INFO("🏆 [WINNING BLOCK] Solution already accepted by Bitcoin Core (duplicate); "
+                                "no retry needed.");
+                    if (it->promise) it->promise->set_value(true);
+                    it = active_solution_queue.erase(it);
+                    break;
+                case stratum_local::SubmitStatus::REJECTED:
+                    SL_LOG_ERROR("[SOLUTION QUEUE] Bitcoin Core rejected the solution at height "
+                                 << it->height << " (reason=" << result.reason
+                                 << ", debug=" << result.debug << "); not retrying.");
+                    if (it->promise) it->promise->set_value(false);
+                    it = active_solution_queue.erase(it);
+                    break;
+                case stratum_local::SubmitStatus::INCONCLUSIVE:
+                case stratum_local::SubmitStatus::IPC_ERROR:
+                    SL_LOG_WARN("[SOLUTION QUEUE] Upstream submitSolution inconclusive/pending (reason="
+                                << result.reason << ", debug=" << result.debug
+                                << "). Retrying (attempt " << it->attempts << ")...");
                     it->next_attempt = now_sol + std::chrono::milliseconds(150 * it->attempts);
                     ++it;
+                    break;
                 }
             }
 

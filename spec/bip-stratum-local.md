@@ -476,6 +476,15 @@ The server populates the BIP 141 witness reserved value directly from the node's
 
 * **Consensus Invariant Preservation:** Because `nVersion`, `nSequence`, and `nLockTime` are hashed into the legacy transaction serialization that determines the Leaf 0 `txid` and block header `hashMerkleRoot`, the server MUST construct the final block coinbase using the exact `coinbaseVersion`, `coinbaseSequence`, and `coinbaseLockTime` values provided in the corresponding `MiningJob`. The server MUST NOT alter version, sequence, or locktime values post-solve, as any discrepancy mutates `txid` and causes the node to reject the block with `bad-txnmrklroot`. Similarly, server-side pre-validation (`checkBlock(checkPow=false)`) MUST evaluate the exact coinbase shape defined by the job so that the template cache remains valid.
 
+Submission outcomes are handled by the server without changing the immediate `ShareResponse`, which reports only that the share met the network target:
+
+| Node result | Server behavior |
+| :--- | :--- |
+| Accepted | Log the winning block and stop tracking the solution. |
+| Duplicate | Treat the block as already accepted and stop tracking it; no retry. |
+| Concrete rejection (for example `bad-txnmrklroot` or `bad-cb-height`) | Log the reason and debug text and stop retrying; the block is invalid. |
+| Inconclusive (validation still in progress, node or transport unavailable) | Retain the solution and retry with backoff until the tip advances two blocks or a 15-second deadline expires. |
+
 #### 3.3 SegWit Witness Commitment Verification
 Under BIP 141, the coinbase transaction MUST commit to the witness root:
 `witnessCommitment = SHA256d(witnessRoot || witnessReservedValue)`

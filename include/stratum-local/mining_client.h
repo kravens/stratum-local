@@ -21,6 +21,23 @@
 
 namespace stratum_local {
 
+enum class SubmitStatus {
+    ACCEPTED,
+    DUPLICATE,
+    INCONCLUSIVE,
+    REJECTED,
+    IPC_ERROR
+};
+
+struct SubmitSolutionResult {
+    SubmitStatus status{SubmitStatus::INCONCLUSIVE};
+    std::string reason;
+    std::string debug;
+};
+
+// Maps a BlockTemplate.submitSolution @10 result to a queue-friendly status.
+SubmitSolutionResult classify_submit_response(bool accepted, std::string reason, std::string debug);
+
 class MiningClient {
 public:
     explicit MiningClient(std::string socket_path = "/run/bitcoind/mining.sock");
@@ -41,11 +58,15 @@ public:
 
     // Solution verification and submission
     CheckBlockResult checkBlock(const std::vector<uint8_t>& raw_block, bool check_pow = false);
-    bool submitSolution(uint32_t job_id, uint32_t version, uint32_t timestamp, uint32_t nonce, const std::vector<uint8_t>& coinbase_tx);
+    SubmitSolutionResult submitSolution(uint32_t job_id, uint32_t version, uint32_t timestamp, uint32_t nonce, const std::vector<uint8_t>& coinbase_tx);
     void retainTemplates(const std::unordered_set<uint32_t>& keep_job_ids);
 
     void setBlockReservedWeight(uint32_t weight) { m_block_reserved_weight = weight; }
     uint32_t getBlockReservedWeight() const { return m_block_reserved_weight; }
+
+    // True once a Bitcoin Core 31.x node rejected submitSolution @10 and the client
+    // switched to the legacy @7 method for this connection.
+    bool usesLegacySubmit() const { return m_legacy_submit; }
 
 private:
     std::string m_socket_path;
@@ -55,6 +76,7 @@ private:
     std::atomic<bool> m_has_template{false};
     std::atomic<bool> m_was_reconnected{false};
     std::atomic<uint32_t> m_next_job_id{1};
+    bool m_legacy_submit{false}; // Bitcoin Core 31.x implements submitSolution @7 only
 
     std::unique_ptr<capnp::EzRpcClient> m_rpc_client;
     mp::ThreadMap::Client m_our_threadmap{nullptr};

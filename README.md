@@ -4,7 +4,7 @@
 
 `stratum-local` is the reference implementation and companion daemon suite for the **Stratum Local** mining protocol specified in [BIP: Stratum Local](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md).
 
-It bridges Bitcoin Core v32+ (and v31.1) multiprocess Cap'n Proto IPC (`interfaces::Mining` via `mining.capnp`) to autonomous local miners (such as the Bitaxe, ESP32 microcontrollers, and ASIC control boards) using a lightweight, zero-allocation binary wire protocol.
+It bridges Bitcoin Core v31.1 and v32.x multiprocess Cap'n Proto IPC (`interfaces::Mining` via `mining.capnp`) to autonomous local miners (such as the Bitaxe, ESP32 microcontrollers, and ASIC control boards) using a lightweight, zero-allocation binary wire protocol.
 
 ---
 
@@ -101,6 +101,12 @@ cmake .. -DCMAKE_BUILD_TYPE=Release
 cmake --build . -j$(nproc)
 ctest --output-on-failure
 ```
+
+### Bitcoin Core Requirements
+
+Requires the multiprocess `bitcoin-node` binary (not the standard `bitcoind`) started with `-ipcbind=unix:/run/bitcoind/mining.sock`. Bitcoin Core v31.1 and v32.x are supported; `stratum-locald` selects the available submission method automatically, with no configuration.
+
+Bitcoin Core 32+ validates Mining IPC template options instead of clamping them, and refuses to start when `-blockmaxweight < -blockreservedweight`. Ensure the node's `-blockmaxweight` covers `stratum-locald`'s `blockreservedweight` (default `8000` WU, range `2000`–`4000000`). Use `-debug=mining` for node-side template diagnostics.
 
 ### Build Configuration Options
 | CMake Option | Default | Description |

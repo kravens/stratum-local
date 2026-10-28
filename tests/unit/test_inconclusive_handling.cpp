@@ -68,8 +68,11 @@ protected:
     }
 
     kj::Promise<void> submitSolution(SubmitSolutionContext context) override {
-        // Return false to simulate inconclusive / contention
-        context.getResults().setResult(false);
+        // Simulate inconclusive node-side validation.
+        auto results = context.getResults();
+        results.setResult(false);
+        results.setReason("inconclusive");
+        results.setDebug("validation still in progress");
         return kj::READY_NOW;
     }
 
@@ -294,12 +297,13 @@ void test_mock_ipc_check_block_inconclusive() {
     assert(res.reason == "inconclusive-not-best-prevblk");
     assert(stratum_local::is_inconclusive_error(res.reason));
 
-    // Client mock submitSolution returns false (simulating transient contention)
+    // Client mock submitSolution reports inconclusive (simulating transient contention)
     auto job_opt = client.createNewBlock();
     assert(job_opt.has_value());
     std::vector<uint8_t> dummy_cb(40, 0x22);
-    bool sub_res = client.submitSolution(job_opt->job_id, job_opt->version, job_opt->ntime, 9999, dummy_cb);
-    assert(!sub_res); // Should return false gracefully without exception
+    auto sub_res = client.submitSolution(job_opt->job_id, job_opt->version, job_opt->ntime, 9999, dummy_cb);
+    assert(sub_res.status == stratum_local::SubmitStatus::INCONCLUSIVE);
+    assert(sub_res.reason == "inconclusive");
 
     client.disconnect();
     ::kill(child_pid, SIGTERM);

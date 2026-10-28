@@ -3,6 +3,8 @@
 
 #include <kj/debug.h>
 #include <sys/stat.h>
+#include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <iostream>
 
@@ -48,7 +50,35 @@ uint32_t readU32LE(const uint8_t* p) {
           (static_cast<uint32_t>(p[3]) << 24);
 }
 
+bool is_unimplemented_method(const kj::Exception& e) {
+    if (e.getType() == kj::Exception::Type::UNIMPLEMENTED) {
+        return true;
+    }
+    std::string desc = e.getDescription().cStr();
+    std::transform(desc.begin(), desc.end(), desc.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return desc.find("not implemented") != std::string::npos ||
+           desc.find("unknown method") != std::string::npos ||
+           desc.find("unimplemented") != std::string::npos;
+}
+
 } // anonymous namespace
+
+SubmitSolutionResult classify_submit_response(bool accepted, std::string reason, std::string debug) {
+    SubmitSolutionResult result;
+    result.reason = std::move(reason);
+    result.debug = std::move(debug);
+    if (accepted) {
+        result.status = SubmitStatus::ACCEPTED;
+    } else if (result.reason == "duplicate") {
+        result.status = SubmitStatus::DUPLICATE;
+    } else if (result.reason.empty() || result.reason == "inconclusive") {
+        result.status = SubmitStatus::INCONCLUSIVE;
+    } else {
+        result.status = SubmitStatus::REJECTED;
+    }
+    return result;
+}
 
 MiningClient::MiningClient(std::string socket_path)
     : m_socket_path(std::move(socket_path)) {}
@@ -105,6 +135,7 @@ void MiningClient::disconnect() {
     m_have_mining.store(false);
     m_has_template.store(false);
     m_was_reconnected.store(true);
+    m_legacy_submit = false;
     m_templates.clear();
     m_latest_job_id = 0;
     m_mining = nullptr;
@@ -183,7 +214,12 @@ std::optional<MiningJobData> MiningClient::createNewBlock() {
         m_has_template.store(true);
 
         return extractJobData(tpl, job_id);
-    } catch (const kj::Exception&) {
+    } catch (const kj::Exception& e) {
+        // Bitcoin Core 32+ rejects out-of-range IPC template options instead of clamping
+        // them, so surface the reason rather than silently reconnecting in a loop.
+        SL_LOG_ERROR("[IPC ERROR] createNewBlock: " << e.getDescription().cStr()
+                     << " (check node -blockreservedweight/-blockmaxweight; the node requires "
+                        "-blockmaxweight >= -blockreservedweight)");
         disconnect();
         return std::nullopt;
     }
@@ -270,7 +306,11 @@ CheckBlockResult MiningClient::checkBlock(const std::vector<uint8_t>& raw_block,
     }
 }
 
-bool MiningClient::submitSolution(uint32_t job_id, uint32_t version, uint32_t timestamp, uint32_t nonce, const std::vector<uint8_t>& coinbase_tx) {
+SubmitSolutionResult MiningClient::submitSolution(uint32_t job_id, uint32_t version, uint32_t timestamp, uint32_t nonce, const std::vector<uint8_t>& coinbase_tx) {
+    if (!isConnected()) {
+        return {SubmitStatus::IPC_ERROR, "not-connected", ""};
+    }
+
     auto it = m_templates.find(job_id);
     if (it == m_templates.end() && m_was_reconnected.load()) {
         // Fallback to latest active template if exact job was cleared by an IPC reconnection
@@ -284,12 +324,37 @@ bool MiningClient::submitSolution(uint32_t job_id, uint32_t version, uint32_t ti
 
     if (it == m_templates.end()) {
         SL_LOG_WARN("[IPC] Cannot submit solution: no active template found for job " << job_id);
-        return false;
+        return {SubmitStatus::INCONCLUSIVE, "no-active-template", ""};
+    }
+
+    auto& ws = m_rpc_client->getWaitScope();
+
+    if (!m_legacy_submit) {
+        try {
+            auto req = it->second.submitSolutionRequest();
+            fillContext(req.initContext());
+
+            req.setVersion(version);
+            req.setTimestamp(timestamp);
+            req.setNonce(nonce);
+            req.setCoinbase(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(coinbase_tx.data()), coinbase_tx.size()));
+
+            auto resp = req.send().wait(ws);
+            return classify_submit_response(resp.getResult(), resp.getReason().cStr(), resp.getDebug().cStr());
+        } catch (const kj::Exception& e) {
+            if (!is_unimplemented_method(e)) {
+                SL_LOG_ERROR("[IPC ERROR] submitSolution for job " << job_id << " failed: " << e.getDescription().cStr());
+                return {SubmitStatus::IPC_ERROR, std::string("ipc-exception: ") + e.getDescription().cStr(), ""};
+            }
+            // Bitcoin Core 31.x implements only submitSolution @7. Fall back once
+            // and keep using the legacy method for this connection.
+            m_legacy_submit = true;
+            SL_LOG_INFO("[IPC] Node uses legacy submitSolution (@7); switching to compatibility path");
+        }
     }
 
     try {
-        auto& ws = m_rpc_client->getWaitScope();
-        auto req = it->second.submitSolutionRequest();
+        auto req = it->second.submitSolutionOld7Request();
         fillContext(req.initContext());
 
         req.setVersion(version);
@@ -298,10 +363,10 @@ bool MiningClient::submitSolution(uint32_t job_id, uint32_t version, uint32_t ti
         req.setCoinbase(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(coinbase_tx.data()), coinbase_tx.size()));
 
         auto resp = req.send().wait(ws);
-        return resp.getResult();
+        return {resp.getResult() ? SubmitStatus::ACCEPTED : SubmitStatus::INCONCLUSIVE, "", ""};
     } catch (const kj::Exception& e) {
-        SL_LOG_ERROR("[IPC ERROR] submitSolution for job " << job_id << " failed: " << e.getDescription().cStr());
-        return false;
+        SL_LOG_ERROR("[IPC ERROR] legacy submitSolution for job " << job_id << " failed: " << e.getDescription().cStr());
+        return {SubmitStatus::IPC_ERROR, std::string("ipc-exception: ") + e.getDescription().cStr(), ""};
     }
 }
 
