@@ -2,6 +2,7 @@
 #include <iostream>
 #include <cassert>
 #include <capnp/message.h>
+#include <capnp/serialize.h>
 
 using namespace stratum_local;
 
@@ -356,14 +357,15 @@ void test_validate_submit_share_wire() {
         assert(out.miner_extranonce.size() == 8);
     }
 
-    // Empty extranonce -> rejected
+    // Empty extranonce -> valid (miner does not roll coinbase extranonce)
     {
         ::capnp::MallocMessageBuilder msg;
         auto share = msg.initRoot<stratum::capnp::SubmitShare>();
 
         ValidatedSubmitShareWire out;
         std::string err;
-        assert(!MessageValidator::validateSubmitShareWire(share, out, err));
+        assert(MessageValidator::validateSubmitShareWire(share, out, err));
+        assert(out.miner_extranonce.empty());
     }
 
     // Oversized extranonce (>16 bytes) -> rejected
@@ -396,6 +398,49 @@ void test_validate_message_envelope() {
     std::cout << "  -> test_validate_message_envelope passed!" << std::endl;
 }
 
+void test_validate_reader_hook() {
+    std::cout << "[TEST] Running test_validate_reader_hook..." << std::endl;
+
+    // 1. Valid message through FlatArrayMessageReader
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+        auto st = root.initSetTarget();
+        std::array<uint8_t, 32> tgt{};
+        tgt.fill(0x55);
+        st.setTarget(::capnp::Data::Reader(tgt.data(), tgt.size()));
+
+        auto words = capnp::messageToFlatArray(msg);
+        capnp::FlatArrayMessageReader reader(words);
+
+        stratum::capnp::StratumMessage::Reader out_msg;
+        std::string err;
+        assert(MessageValidator::validateReader(reader, out_msg, err));
+        assert(out_msg.isSetTarget());
+        assert(out_msg.getSetTarget().getTarget().size() == 32);
+        assert(out_msg.getSetTarget().getTarget()[0] == 0x55);
+    }
+
+    // 2. Structurally invalid message (target size != 32) rejected at post-deserialization hook
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+        auto st = root.initSetTarget();
+        std::array<uint8_t, 16> short_tgt{};
+        st.setTarget(::capnp::Data::Reader(short_tgt.data(), short_tgt.size()));
+
+        auto words = capnp::messageToFlatArray(msg);
+        capnp::FlatArrayMessageReader reader(words);
+
+        stratum::capnp::StratumMessage::Reader out_msg;
+        std::string err;
+        assert(!MessageValidator::validateReader(reader, out_msg, err));
+        assert(err.find("exactly 32 bytes (got 16)") != std::string::npos);
+    }
+
+    std::cout << "  -> test_validate_reader_hook passed!" << std::endl;
+}
+
 int main() {
     test_validate_register_request();
     test_validate_register_response();
@@ -404,6 +449,7 @@ int main() {
     test_validate_share_response();
     test_validate_submit_share_wire();
     test_validate_message_envelope();
+    test_validate_reader_hook();
 
     std::cout << "\n[SUCCESS] All MessageValidator tests completed successfully!" << std::endl;
     return 0;

@@ -9,6 +9,7 @@
 #include "stratum-local/common.h"
 #include "stratum-local/job.h"
 #include "proto/stratum.capnp.h"
+#include <capnp/message.h>
 
 namespace stratum_local {
 
@@ -137,6 +138,16 @@ public:
      */
     static bool validateMessage(
         const stratum::capnp::StratumMessage::Reader& msg,
+        std::string& err);
+
+    /**
+     * Post-deserialization hook: validates a deserialized MessageReader's StratumMessage root.
+     * Catches any Cap'n Proto traversal/corrupt pointer exceptions and validates all BIP Section 1.1 bounds.
+     * Returns true and populates out_msg on success; returns false and populates err on failure.
+     */
+    static bool validateReader(
+        capnp::MessageReader& reader,
+        stratum::capnp::StratumMessage::Reader& out_msg,
         std::string& err);
 };
 

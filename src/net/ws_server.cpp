@@ -473,20 +473,21 @@ kj::Promise<void> StratumWsServer::dispatchBinaryMessage(
 
     kj::ArrayPtr<const capnp::word> words(reinterpret_cast<const capnp::word*>(bytes.begin()), bytes.size() / sizeof(capnp::word));
 
-    try {
-        capnp::FlatArrayMessageReader reader(words);
-        auto stratum_msg = reader.getRoot<stratum::capnp::StratumMessage>();
+    capnp::FlatArrayMessageReader reader(words);
+    stratum::capnp::StratumMessage::Reader stratum_msg;
+    std::string val_err;
+    if (!MessageValidator::validateReader(reader, stratum_msg, val_err)) {
+        SL_LOG_WARN("[WS DISPATCH] Invalid message from conn=" << session->session_id << ": " << val_err);
+        return ws.close(1003, val_err.c_str());
+    }
 
-        switch (stratum_msg.which()) {
-            case stratum::capnp::StratumMessage::REGISTER_REQUEST:
-                return handleRegister(ws, session, stratum_msg.getRegisterRequest());
-            case stratum::capnp::StratumMessage::SUBMIT_SHARE:
-                return handleSubmitShare(ws, session, stratum_msg.getSubmitShare());
-            default:
-                return kj::READY_NOW;
-        }
-    } catch (const kj::Exception&) {
-        return ws.close(1002, "Malformed Cap'n Proto message");
+    switch (stratum_msg.which()) {
+        case stratum::capnp::StratumMessage::REGISTER_REQUEST:
+            return handleRegister(ws, session, stratum_msg.getRegisterRequest());
+        case stratum::capnp::StratumMessage::SUBMIT_SHARE:
+            return handleSubmitShare(ws, session, stratum_msg.getSubmitShare());
+        default:
+            return kj::READY_NOW;
     }
 }
 
@@ -632,18 +633,6 @@ kj::Promise<void> StratumWsServer::handleRegisterJson(
         out_target.is_json = true;
         out_target.text = std::make_shared<const std::string>(std::move(enriched_target_json));
         enqueueMessage(session, std::move(out_target), false);
-    }
-
-    std::shared_ptr<const std::string> current_job_json;
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        current_job_json = m_current_job_json_ptr;
-    }
-    if (current_job_json) {
-        OutboundWsMessage out_job;
-        out_job.is_json = true;
-        out_job.text = current_job_json;
-        enqueueMessage(session, std::move(out_job), false);
     }
 
     return kj::READY_NOW;

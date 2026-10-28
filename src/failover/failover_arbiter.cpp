@@ -228,43 +228,34 @@ kj::Promise<void> FailoverArbiter::upstreamReadLoop(size_t idx) {
         return readExact(*u.stream, bytes_ptr, length)
             .then([this, idx, words = kj::mv(words)]() mutable -> kj::Promise<void> {
                 capnp::FlatArrayMessageReader reader(words);
-                handleUpstreamMessage(idx, reader);
+                stratum::capnp::StratumMessage::Reader msg;
+                std::string val_err;
+                if (!MessageValidator::validateReader(reader, msg, val_err)) {
+                    SL_LOG_ERROR("[FAILOVER] " << m_upstreams[idx]->name() << " sent invalid message: " << val_err);
+                    return upstreamReadLoop(idx);
+                }
+                handleUpstreamMessage(idx, msg);
                 return upstreamReadLoop(idx);
             });
     });
 }
 
-void FailoverArbiter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessageReader& reader) {
-    auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
-
+void FailoverArbiter::handleUpstreamMessage(size_t idx, const stratum::capnp::StratumMessage::Reader& msg) {
     if (msg.isMiningJob()) {
-        auto job = msg.getMiningJob();
-        std::string err;
-        if (!MessageValidator::validateMiningJob(job, err)) {
-            SL_LOG_ERROR("[FAILOVER] " << m_upstreams[idx]->name() << " sent invalid MiningJob: " << err);
-            return;
-        }
-        evaluateSwitchOnJob(idx, job);
+        evaluateSwitchOnJob(idx, msg.getMiningJob());
 
     } else if (msg.isSetTarget()) {
         auto st = msg.getSetTarget();
-        ValidatedSetTarget vst;
-        std::string err;
-        if (!MessageValidator::validateSetTarget(st, vst, err)) {
-            SL_LOG_ERROR("[FAILOVER] " << m_upstreams[idx]->name() << " sent invalid SetTarget: " << err);
-            return;
-        }
-        m_upstreams[idx]->upstream_target = vst.target;
+        std::array<uint8_t, 32> target{};
+        std::memcpy(target.data(), st.getTarget().begin(), 32);
+        m_upstreams[idx]->upstream_target = target;
         m_upstreams[idx]->has_upstream_target = true;
         SL_LOG_INFO("[FAILOVER] " << m_upstreams[idx]->name() << " set target: diff "
                     << format_difficulty(difficulty_from_target(m_upstreams[idx]->upstream_target)));
 
     } else if (msg.isShareResponse()) {
         auto sr = msg.getShareResponse();
-        ValidatedShareResponse vsr;
-        std::string err;
-        MessageValidator::validateShareResponse(sr, vsr, err);
-        uint8_t share_id = vsr.share_id;
+        uint8_t share_id = sr.getShareId();
         uint16_t key = (static_cast<uint16_t>(idx) << 8) | share_id;
 
         PendingShareReq req;
@@ -281,9 +272,9 @@ void FailoverArbiter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessageR
 
         if (found && req.fulfiller.get() != nullptr) {
             StratumTcpServer::ShareResult res;
-            res.status = vsr.status;
-            res.block_found = vsr.block_found;
-            res.reason = std::move(vsr.reason);
+            res.status = sr.getStatus();
+            res.block_found = sr.getBlockFound();
+            res.reason = sr.hasReason() ? sr.getReason().cStr() : "";
             if (res.status == stratum::capnp::ShareStatus::ACCEPTED) {
                 m_downstream_server->recordAcceptedShare();
             } else {

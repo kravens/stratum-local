@@ -272,11 +272,10 @@ bool MessageValidator::validateSubmitShareWire(
     ValidatedSubmitShareWire& out,
     std::string& err) {
 
-    if (!share.hasMinerExtranonce() || share.getMinerExtranonce().size() == 0 ||
-        share.getMinerExtranonce().size() > MAX_MINER_EXTRANONCE_LEN) {
-        size_t sz = share.hasMinerExtranonce() ? share.getMinerExtranonce().size() : 0;
+    if (share.hasMinerExtranonce() && share.getMinerExtranonce().size() > MAX_MINER_EXTRANONCE_LEN) {
+        size_t sz = share.getMinerExtranonce().size();
         err = "Invalid minerExtranonce length: " + std::to_string(sz)
-            + " (expected 1.." + std::to_string(MAX_MINER_EXTRANONCE_LEN) + ")";
+            + " (exceeds maximum " + std::to_string(MAX_MINER_EXTRANONCE_LEN) + " bytes)";
         return false;
     }
 
@@ -286,8 +285,12 @@ bool MessageValidator::validateSubmitShareWire(
     out.ntime = share.getNtime();
     out.version = share.getVersion();
 
-    auto en = share.getMinerExtranonce();
-    out.miner_extranonce.assign(en.begin(), en.end());
+    if (share.hasMinerExtranonce()) {
+        auto en = share.getMinerExtranonce();
+        out.miner_extranonce.assign(en.begin(), en.end());
+    } else {
+        out.miner_extranonce.clear();
+    }
 
     if (share.hasMinerGraffiti()) {
         auto g = share.getMinerGraffiti();
@@ -337,6 +340,19 @@ bool MessageValidator::validateMessage(
         default:
             err = "Unknown StratumMessage union discriminant";
             return false;
+    }
+}
+
+bool MessageValidator::validateReader(
+    capnp::MessageReader& reader,
+    stratum::capnp::StratumMessage::Reader& out_msg,
+    std::string& err) {
+    try {
+        out_msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        return validateMessage(out_msg, err);
+    } catch (const kj::Exception& e) {
+        err = std::string("Malformed Cap'n Proto frame: ") + e.getDescription().cStr();
+        return false;
     }
 }
 

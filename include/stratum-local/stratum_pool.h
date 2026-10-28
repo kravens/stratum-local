@@ -83,7 +83,7 @@ private:
     // Upstream methods
     kj::Promise<void> connectUpstream();
     kj::Promise<void> upstreamReadLoop();
-    void handleUpstreamMessage(capnp::FlatArrayMessageReader& reader);
+    void handleUpstreamMessage(const stratum::capnp::StratumMessage::Reader& msg);
 
     // Dynamic Job synthesis
     void synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Reader& base_job);

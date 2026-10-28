@@ -237,22 +237,21 @@ kj::Promise<void> HashrateSplitter::upstreamReadLoop(size_t idx) {
         return readExact(*u.stream, bytes_ptr, length)
             .then([this, idx, words = kj::mv(words)]() mutable -> kj::Promise<void> {
                 capnp::FlatArrayMessageReader reader(words);
-                handleUpstreamMessage(idx, reader, words.asBytes());
+                stratum::capnp::StratumMessage::Reader msg;
+                std::string val_err;
+                if (!MessageValidator::validateReader(reader, msg, val_err)) {
+                    SL_LOG_ERROR("[SPLITTER] " << m_upstreams[idx]->name() << " sent invalid message: " << val_err);
+                    return upstreamReadLoop(idx);
+                }
+                handleUpstreamMessage(idx, msg);
                 return upstreamReadLoop(idx);
             });
     });
 }
 
-void HashrateSplitter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessageReader& reader, kj::ArrayPtr<const uint8_t> /*raw_bytes*/) {
-    auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
-
+void HashrateSplitter::handleUpstreamMessage(size_t idx, const stratum::capnp::StratumMessage::Reader& msg) {
     if (msg.isMiningJob()) {
         auto job = msg.getMiningJob();
-        std::string err;
-        if (!MessageValidator::validateMiningJob(job, err)) {
-            SL_LOG_ERROR("[SPLITTER] " << m_upstreams[idx]->name() << " sent invalid MiningJob: " << err);
-            return;
-        }
         auto& u = *m_upstreams[idx];
         m_downstream_server->setNetworkTarget(target_from_nbits(job.getNbits()));
 
@@ -308,21 +307,12 @@ void HashrateSplitter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessage
 
     } else if (msg.isSetTarget()) {
         auto st = msg.getSetTarget();
-        ValidatedSetTarget vst;
-        std::string err;
-        if (!MessageValidator::validateSetTarget(st, vst, err)) {
-            SL_LOG_ERROR("[SPLITTER] " << m_upstreams[idx]->name() << " sent invalid SetTarget: " << err);
-            return;
-        }
         auto& u = *m_upstreams[idx];
-        u.target = vst.target;
+        std::memcpy(u.target.data(), st.getTarget().begin(), 32);
 
     } else if (msg.isShareResponse()) {
         auto sr = msg.getShareResponse();
-        ValidatedShareResponse vsr;
-        std::string err;
-        MessageValidator::validateShareResponse(sr, vsr, err);
-        uint8_t share_id = vsr.share_id;
+        uint8_t share_id = sr.getShareId();
         uint16_t key = (static_cast<uint16_t>(idx) << 8) | share_id;
 
         PendingShareReq req;
@@ -339,9 +329,9 @@ void HashrateSplitter::handleUpstreamMessage(size_t idx, capnp::FlatArrayMessage
 
         if (found && req.fulfiller.get() != nullptr) {
             StratumTcpServer::ShareResult res;
-            res.status = vsr.status;
-            res.block_found = vsr.block_found;
-            res.reason = std::move(vsr.reason);
+            res.status = sr.getStatus();
+            res.block_found = sr.getBlockFound();
+            res.reason = sr.hasReason() ? sr.getReason().cStr() : "";
             if (res.status == stratum::capnp::ShareStatus::ACCEPTED) {
                 m_downstream_server->recordAcceptedShare();
             } else {

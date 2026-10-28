@@ -355,21 +355,22 @@ kj::Promise<void> StratumServer::dispatchMessage(
     std::shared_ptr<ClientSession> session,
     kj::ArrayPtr<const capnp::word> words) {
 
-    try {
-        capnp::FlatArrayMessageReader reader(words);
-        auto stratum_msg = reader.getRoot<stratum::capnp::StratumMessage>();
+    capnp::FlatArrayMessageReader reader(words);
+    stratum::capnp::StratumMessage::Reader stratum_msg;
+    std::string val_err;
+    if (!MessageValidator::validateReader(reader, stratum_msg, val_err)) {
+        SL_LOG_WARN("[CLIENT DISPATCH] Dropping invalid message from conn=" << session->session_id << ": " << val_err);
+        return kj::READY_NOW;
+    }
 
-        switch (stratum_msg.which()) {
-            case stratum::capnp::StratumMessage::REGISTER_REQUEST:
-                return handleRegister(stream, session, stratum_msg.getRegisterRequest());
-            case stratum::capnp::StratumMessage::SUBMIT_SHARE:
-                return handleSubmitShare(stream, session, stratum_msg.getSubmitShare());
-            default:
-                // Ignore unhandled messages for forward compatibility
-                return kj::READY_NOW;
-        }
-    } catch (const kj::Exception& e) {
-        return KJ_EXCEPTION(FAILED, "Malformed Cap'n Proto frame");
+    switch (stratum_msg.which()) {
+        case stratum::capnp::StratumMessage::REGISTER_REQUEST:
+            return handleRegister(stream, session, stratum_msg.getRegisterRequest());
+        case stratum::capnp::StratumMessage::SUBMIT_SHARE:
+            return handleSubmitShare(stream, session, stratum_msg.getSubmitShare());
+        default:
+            // Ignore unhandled messages for forward compatibility
+            return kj::READY_NOW;
     }
 }
 

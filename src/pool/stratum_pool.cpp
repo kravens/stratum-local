@@ -202,35 +202,27 @@ kj::Promise<void> StratumPool::upstreamReadLoop() {
         return readExact(*m_upstream_stream, bytes_ptr, length)
             .then([this, words = kj::mv(words)]() mutable -> kj::Promise<void> {
                 capnp::FlatArrayMessageReader reader(words);
-                handleUpstreamMessage(reader);
+                stratum::capnp::StratumMessage::Reader msg;
+                std::string val_err;
+                if (!MessageValidator::validateReader(reader, msg, val_err)) {
+                    m_rejected_upstream_jobs.fetch_add(1);
+                    SL_LOG_ERROR("[POOL] Rejecting invalid upstream message: " << val_err);
+                    return upstreamReadLoop();
+                }
+                handleUpstreamMessage(msg);
                 return upstreamReadLoop();
             });
     });
 }
 
-void StratumPool::handleUpstreamMessage(capnp::FlatArrayMessageReader& reader) {
-    auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
-
+void StratumPool::handleUpstreamMessage(const stratum::capnp::StratumMessage::Reader& msg) {
     if (msg.isMiningJob()) {
-        auto job = msg.getMiningJob();
-        std::string err;
-        if (!MessageValidator::validateMiningJob(job, err)) {
-            m_rejected_upstream_jobs.fetch_add(1);
-            SL_LOG_ERROR("[POOL] Rejecting invalid upstream MiningJob ID=" << job.getJobId() << ": " << err);
-            return;
-        }
-        synthesizeAndBroadcastJob(job);
+        synthesizeAndBroadcastJob(msg.getMiningJob());
 
     } else if (msg.isSetTarget()) {
         auto st = msg.getSetTarget();
-        ValidatedSetTarget vst;
-        std::string err;
-        if (!MessageValidator::validateSetTarget(st, vst, err)) {
-            SL_LOG_ERROR("[POOL] Rejecting invalid upstream SetTarget: " << err);
-            return;
-        }
         std::lock_guard<std::mutex> lock(m_target_mutex);
-        m_upstream_target = vst.target;
+        std::memcpy(m_upstream_target.data(), st.getTarget().begin(), 32);
     }
 }
 

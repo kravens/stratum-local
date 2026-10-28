@@ -178,18 +178,18 @@ int main(int argc, char* argv[]) {
         readExact(*stream, reinterpret_cast<uint8_t*>(words.begin()), length).wait(waitScope);
 
         capnp::FlatArrayMessageReader reader(words);
-        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        stratum::capnp::StratumMessage::Reader msg;
+        std::string val_err;
+        if (!stratum_local::MessageValidator::validateReader(reader, msg, val_err)) {
+            std::cerr << "[MINER ERROR] Invalid message from server: " << val_err << std::endl;
+            return 1;
+        }
         if (!msg.isMiningJob()) {
             std::cerr << "[MINER ERROR] Expected MiningJob, got: " << static_cast<int>(msg.which()) << std::endl;
             return 1;
         }
 
         auto job = msg.getMiningJob();
-        std::string job_err;
-        if (!stratum_local::MessageValidator::validateMiningJob(job, job_err)) {
-            std::cerr << "[MINER ERROR] Invalid MiningJob: " << job_err << std::endl;
-            return 1;
-        }
         job_id = job.getJobId();
         version = job.getVersion();
         ntime = job.getNtime();
@@ -305,7 +305,12 @@ int main(int argc, char* argv[]) {
             readExact(*stream, reinterpret_cast<uint8_t*>(words.begin()), length).wait(waitScope);
 
             capnp::FlatArrayMessageReader reader(words);
-            auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+            stratum::capnp::StratumMessage::Reader msg;
+            std::string val_err;
+            if (!stratum_local::MessageValidator::validateReader(reader, msg, val_err)) {
+                std::cerr << "[MINER ERROR] Invalid message from server: " << val_err << std::endl;
+                return 1;
+            }
             if (msg.isSetTarget()) {
                 auto target = msg.getSetTarget().getTarget();
                 std::cout << "[MINER] Received SetTarget frame: len=" << target.size() << std::endl;
@@ -317,12 +322,10 @@ int main(int argc, char* argv[]) {
             }
 
             auto resp = msg.getShareResponse();
-            stratum_local::ValidatedShareResponse vsr;
-            std::string err;
-            stratum_local::MessageValidator::validateShareResponse(resp, vsr, err);
-            std::cout << "[MINER] Received ShareResponse: status=" << static_cast<int>(vsr.status)
-                      << " reason=" << vsr.reason
-                      << " blockFound=" << (vsr.block_found ? "true" : "false") << std::endl;
+            std::string reason_str = resp.hasReason() ? resp.getReason().cStr() : "";
+            std::cout << "[MINER] Received ShareResponse: status=" << static_cast<int>(resp.getStatus())
+                      << " reason=" << reason_str
+                      << " blockFound=" << (resp.getBlockFound() ? "true" : "false") << std::endl;
             break;
         }
     }

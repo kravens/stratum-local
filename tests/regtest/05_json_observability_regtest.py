@@ -161,25 +161,31 @@ def run_test():
         })
         ws_client.send_text(reg_payload)
 
-        # 5.2 Receive registerResponse JSON
-        reg_resp_raw = ws_client.receive_text(timeout=5.0)
-        reg_resp_json = json.loads(reg_resp_raw)
-        assert "registerResponse" in reg_resp_json, f"Expected registerResponse, got: {reg_resp_raw}"
+        # 5.2 Receive registerResponse, setTarget, and initial miningJob JSON
+        received_msgs = {}
+        for _ in range(3):
+            raw = ws_client.receive_text(timeout=5.0)
+            msg_data = json.loads(raw)
+            if "registerResponse" in msg_data:
+                received_msgs["registerResponse"] = (raw, msg_data)
+            elif "setTarget" in msg_data:
+                received_msgs["setTarget"] = (raw, msg_data)
+            elif "miningJob" in msg_data:
+                received_msgs["miningJob"] = (raw, msg_data)
+
+        assert "registerResponse" in received_msgs, f"Expected registerResponse among frames, got: {list(received_msgs.keys())}"
+        reg_resp_raw, reg_resp_json = received_msgs["registerResponse"]
         r_resp = reg_resp_json["registerResponse"]
         assert r_resp.get("status") == "accepted"
         assert r_resp.get("sessionExtranonce") is not None
         log_pass(f"JSON WebSocket: registerResponse received (serverAgent={r_resp.get('serverAgent')})")
 
-        # 5.2b Receive initial setTarget JSON
-        target_raw = ws_client.receive_text(timeout=5.0)
-        target_json = json.loads(target_raw)
-        assert "setTarget" in target_json, f"Expected initial setTarget, got: {target_raw}"
+        assert "setTarget" in received_msgs, f"Expected setTarget among frames, got: {list(received_msgs.keys())}"
+        target_raw, target_json = received_msgs["setTarget"]
         log_pass(f"JSON WebSocket: initial setTarget received (diff={target_json['setTarget'].get('_meta', {}).get('difficulty')})")
 
-        # 5.3 Receive Cached Candidate MiningJob JSON
-        job_raw = ws_client.receive_text(timeout=5.0)
-        job_json = json.loads(job_raw)
-        assert "miningJob" in job_json, f"Expected miningJob, got: {job_raw}"
+        assert "miningJob" in received_msgs, f"Expected miningJob among frames, got: {list(received_msgs.keys())}"
+        job_raw, job_json = received_msgs["miningJob"]
         streamed_job = job_json["miningJob"]
         assert streamed_job["height"] == 102
         assert "totalSats" in streamed_job

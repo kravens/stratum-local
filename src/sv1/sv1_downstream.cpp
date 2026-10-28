@@ -168,23 +168,24 @@ kj::Promise<void> Sv1DownstreamGateway::upstreamReadLoop() {
         return readExact(*m_upstream_stream, bytes_ptr, length)
             .then([this, words = kj::mv(words)]() mutable -> kj::Promise<void> {
                 capnp::FlatArrayMessageReader reader(words);
-                handleUpstreamMessage(reader);
+                stratum::capnp::StratumMessage::Reader msg;
+                std::string val_err;
+                if (!MessageValidator::validateReader(reader, msg, val_err)) {
+                    SL_LOG_ERROR("[GATEWAY] Rejecting invalid upstream message: " << val_err);
+                    return upstreamReadLoop();
+                }
+                handleUpstreamMessage(msg);
                 return upstreamReadLoop();
             });
     });
 }
 
-void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& reader) {
-    auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
-
+void Sv1DownstreamGateway::handleUpstreamMessage(const stratum::capnp::StratumMessage::Reader& msg) {
     if (msg.isMiningJob()) {
         auto job = msg.getMiningJob();
         MiningJobData jd;
-        std::string err;
-        if (!MessageValidator::validateMiningJob(job, jd, err)) {
-            SL_LOG_ERROR("[GATEWAY] Invalid upstream MiningJob ID=" << job.getJobId() << ": " << err);
-            return;
-        }
+        std::string val_err;
+        MessageValidator::validateMiningJob(job, jd, val_err);
 
         auto head = job.getScriptSigHead();
         auto tail = job.getScriptSigTail();
@@ -266,23 +267,16 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
 
     } else if (msg.isSetTarget()) {
         auto st = msg.getSetTarget();
-        ValidatedSetTarget vst;
-        std::string err;
-        if (!MessageValidator::validateSetTarget(st, vst, err)) {
-            SL_LOG_ERROR("[GATEWAY] Invalid upstream SetTarget: " << err);
-            return;
-        }
-        double diff = difficulty_from_target(vst.target);
+        std::array<uint8_t, 32> target{};
+        std::memcpy(target.data(), st.getTarget().begin(), 32);
+        double diff = difficulty_from_target(target);
         m_current_diff = diff;
         SL_LOG_INFO("[GATEWAY] Upstream SetTarget: diff=" << diff);
         broadcastDifficulty(diff);
 
     } else if (msg.isShareResponse()) {
         auto sr = msg.getShareResponse();
-        ValidatedShareResponse vsr;
-        std::string err;
-        MessageValidator::validateShareResponse(sr, vsr, err);
-        uint8_t share_id = vsr.share_id;
+        uint8_t share_id = sr.getShareId();
 
         PendingShare ps;
         bool found = false;
@@ -306,7 +300,7 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
                 }
             }
             if (sess) {
-                bool accepted = (vsr.status == stratum::capnp::ShareStatus::ACCEPTED);
+                bool accepted = (sr.getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
                 if (accepted) {
                     m_total_shares_accepted.fetch_add(1, std::memory_order_relaxed);
                     std::lock_guard<std::mutex> lock(m_sessions_mutex);
@@ -315,16 +309,16 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
                     m_total_shares_rejected.fetch_add(1, std::memory_order_relaxed);
                 }
                 int err_code = 0;
+                std::string reason_str = sr.hasReason() ? sr.getReason().cStr() : "";
                 if (!accepted) {
-                    if (vsr.status == stratum::capnp::ShareStatus::STALE) {
+                    if (sr.getStatus() == stratum::capnp::ShareStatus::STALE) {
                         err_code = 21;
                     } else {
-                        const std::string& reason = vsr.reason;
-                        if (reason.rfind("stale", 0) == 0) {
+                        if (reason_str.rfind("stale", 0) == 0) {
                             err_code = 21;
-                        } else if (reason.rfind("duplicate", 0) == 0) {
+                        } else if (reason_str.rfind("duplicate", 0) == 0) {
                             err_code = 22;
-                        } else if (reason.rfind("low-difficulty", 0) == 0 || reason.rfind("pow-failure", 0) == 0) {
+                        } else if (reason_str.rfind("low-difficulty", 0) == 0 || reason_str.rfind("pow-failure", 0) == 0) {
                             err_code = 23;
                         } else {
                             err_code = 20;
@@ -332,7 +326,7 @@ void Sv1DownstreamGateway::handleUpstreamMessage(capnp::FlatArrayMessageReader& 
                     }
                 }
                 std::string resp_line = Sv1Protocol::format_submit_response(
-                    ps.req_id_str, accepted, err_code, vsr.reason.c_str());
+                    ps.req_id_str, accepted, err_code, reason_str.c_str());
                 sendToClient(*sess, std::move(resp_line)).detach([](kj::Exception&&) {});
             }
         }

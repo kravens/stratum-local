@@ -100,7 +100,7 @@ private:
     // Upstream methods
     kj::Promise<void> connectUpstream(size_t idx);
     kj::Promise<void> upstreamReadLoop(size_t idx);
-    void handleUpstreamMessage(size_t idx, capnp::FlatArrayMessageReader& reader, kj::ArrayPtr<const uint8_t> raw_bytes);
+    void handleUpstreamMessage(size_t idx, const stratum::capnp::StratumMessage::Reader& msg);
 
     // Downstream listener & dispatch
     kj::Promise<void> listenDownstream();

@@ -198,15 +198,15 @@ private:
                                                     reinterpret_cast<const uint8_t*>(words.begin()) + length);
 
                     capnp::FlatArrayMessageReader reader(words);
-                    auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+                    stratum::capnp::StratumMessage::Reader msg;
+                    std::string err;
+                    if (!stratum_local::MessageValidator::validateReader(reader, msg, err)) {
+                        SL_LOG_ERROR("[UPSTREAM] Invalid message: " << err);
+                        return readLoop();
+                    }
 
                     if (msg.isMiningJob()) {
                         auto job = msg.getMiningJob();
-                        std::string err;
-                        if (!stratum_local::MessageValidator::validateMiningJob(job, err)) {
-                            SL_LOG_ERROR("[UPSTREAM] Invalid MiningJob: " << err);
-                            return readLoop();
-                        }
                         g_tip_height.store(job.getHeight());
                         SL_LOG_INFO("[UPSTREAM] Received MiningJob: height=" << job.getHeight()
                                     << " id=" << job.getJobId()
@@ -216,13 +216,7 @@ private:
                         m_ws_server.queueBroadcast(std::move(frame_bytes));
                         m_ws_server.processPendingBroadcasts();
                     } else if (msg.isSetTarget()) {
-                        auto st = msg.getSetTarget();
-                        std::string err;
-                        if (!stratum_local::MessageValidator::validateSetTarget(st, err)) {
-                            SL_LOG_ERROR("[UPSTREAM] Invalid SetTarget: " << err);
-                        } else {
-                            SL_LOG_DEBUG("[UPSTREAM] Received SetTarget");
-                        }
+                        SL_LOG_DEBUG("[UPSTREAM] Received SetTarget");
                     }
 
                     return readLoop();
