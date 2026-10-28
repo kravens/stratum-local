@@ -178,14 +178,13 @@ Section header: `[failover]`.
 | :--- | :--- | :--- | :--- |
 | `listen` | `-l, --listen <uri>` | `tcp://0.0.0.0:3332` | Downstream listener endpoint (`tcp://` or `unix://`). |
 | `upstream` | `-u, --upstream <uri>` | *(repeatable)* | Upstream endpoints in priority order (`tcp://` or `unix://`). |
-| `policy` | `-p, --policy <policy>` | `hot` | Arbitration policy: `hot`, `cold`, `race-to-tip`, or `highest-reward`. |
+| `policy` | `-p, --policy <policy>` | `hot` | Arbitration policy: `hot`, `cold`, or `highest-reward`. |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
 **Policy Descriptions:**
 * `hot`: Maintains active connections with all upstreams. Fails over immediately with zero reconnection delay.
 * `cold`: Connects to backup nodes only on-demand when the active link drops.
-* `race-to-tip`: Concurrently watches all upstreams and serves candidate templates from whichever node delivers a new block tip first.
-* `highest-reward`: Selects the upstream template providing the highest fee reward for the matching tip.
+* `highest-reward`: Concurrently watches all upstreams, immediately switching to whichever node announces a new block height first, and selecting the highest fee reward (`totalSats`) among templates matching the active tip (`prevHash`).
 
 ---
 

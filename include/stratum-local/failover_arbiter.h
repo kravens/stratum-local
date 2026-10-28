@@ -103,6 +103,7 @@ private:
     // Upstream connection states
     std::vector<std::unique_ptr<UpstreamState>> m_upstreams;
     std::atomic<size_t> m_active_upstream_idx{0};
+    uint32_t m_active_height{0};
     std::array<uint8_t, 32> m_active_prev_hash{};
     uint64_t m_active_reward_sats{0};
 

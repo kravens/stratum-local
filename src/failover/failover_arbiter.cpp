@@ -63,7 +63,7 @@ kj::Promise<void> FailoverArbiter::start() {
             connectUpstream(0).detach([](kj::Exception&&) {});
         }
     } else {
-        // HOT_STANDBY, RACE_TO_TIP, HIGHEST_REWARD connect all upstreams concurrently
+        // HOT_STANDBY and HIGHEST_REWARD connect all upstreams concurrently
         for (size_t i = 0; i < m_upstreams.size(); ++i) {
             connectUpstream(i).detach([](kj::Exception&&) {});
         }
@@ -287,25 +287,17 @@ void FailoverArbiter::evaluateSwitchOnJob(
             // Higher priority upstream reconnected and is sending a job
             should_switch = true;
         }
-    } else if (m_config.policy == FailoverPolicy::RACE_TO_TIP) {
-        // If prevHash differs from currently active prevHash, this upstream has a new tip!
-        if (u.last_prev_hash != m_active_prev_hash) {
-            should_switch = true;
-            SL_LOG_INFO("[FAILOVER RACE] " << u.name() << " won tip race! height=" << u.last_height);
-        } else if (idx == current_active) {
-            should_switch = true;
-        } else if (!m_upstreams[current_active]->connected) {
-            should_switch = true;
-        }
     } else if (m_config.policy == FailoverPolicy::HIGHEST_REWARD) {
-        if (u.last_prev_hash != m_active_prev_hash) {
-            // Tip changed: immediately follow the new tip
+        if (u.last_height > m_active_height) {
+            // Tip advanced: immediately follow the new tip even if its initial fee template is smaller
             should_switch = true;
             SL_LOG_INFO("[FAILOVER REWARD] " << u.name() << " new tip! height=" << u.last_height);
         } else if (!m_upstreams[current_active]->connected) {
             should_switch = true;
-        } else if (u.last_reward_sats > m_active_reward_sats || idx == current_active) {
-            // Same tip, but higher fees/reward!
+        } else if (u.last_height == m_active_height &&
+                   (idx == current_active ||
+                    (u.last_prev_hash == m_active_prev_hash && u.last_reward_sats > m_active_reward_sats))) {
+            // Same tip and prevHash with higher fees/reward (or refresh from current active upstream)
             should_switch = true;
             SL_LOG_INFO("[FAILOVER REWARD] " << u.name() << " optimal reward=" << u.last_reward_sats << " sats");
         }
@@ -316,6 +308,7 @@ void FailoverArbiter::evaluateSwitchOnJob(
             SL_LOG_INFO("[FAILOVER] Switched active upstream to " << m_upstreams[idx]->name() << ": " << m_upstreams[idx]->endpoint.to_string());
         }
         m_active_upstream_idx.store(idx);
+        m_active_height = u.last_height;
         m_active_prev_hash = u.last_prev_hash;
         m_active_reward_sats = u.last_reward_sats;
 
@@ -336,6 +329,7 @@ void FailoverArbiter::evaluateFailoverOnDisconnect(size_t failed_idx) {
     for (size_t i = 0; i < m_upstreams.size(); ++i) {
         if (i != failed_idx && m_upstreams[i]->connected) {
             m_active_upstream_idx.store(i);
+            m_active_height = m_upstreams[i]->last_height;
             m_active_prev_hash = m_upstreams[i]->last_prev_hash;
             m_active_reward_sats = m_upstreams[i]->last_reward_sats;
             SL_LOG_INFO("[FAILOVER] Switched active upstream to " << m_upstreams[i]->name() << ": " << m_upstreams[i]->endpoint.to_string());

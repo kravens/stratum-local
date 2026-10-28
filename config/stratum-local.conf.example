@@ -215,7 +215,7 @@ listen=tcp://0.0.0.0:3332
 upstream=tcp://127.0.0.1:3332
 # upstream=unix:///run/stratum-local/stratum.sock
 # upstream=tcp://backup-node.local:3332
-# Arbitration policy: hot, cold, race-to-tip, highest-reward (default: hot)
+# Arbitration policy: hot, cold, highest-reward (default: hot)
 policy=hot
 loglevel=info
 

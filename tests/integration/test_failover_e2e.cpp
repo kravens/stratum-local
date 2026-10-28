@@ -21,13 +21,13 @@ using stratum_local::writeFrame;
 using stratum_local::readFrame;
 using stratum_local::runServerAcceptLoop;
 
-std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats, uint8_t fill_byte = 0x11) {
+std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats, uint8_t fill_byte = 0x11, uint32_t height = 840001) {
     ::capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
     auto job = root.initMiningJob();
 
     job.setJobId(job_id);
-    job.setHeight(840001);
+    job.setHeight(height);
     job.setVersion(0x20000000);
     std::array<uint8_t, 32> prevhash{};
     prevhash.fill(fill_byte);
@@ -37,10 +37,10 @@ std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats, uint8_
     job.setTotalSats(total_sats);
     job.setCoinbaseVersion(2);
     job.setCoinbaseSequence(0xfffffffe);
-    job.setCoinbaseLockTime(840000);
+    job.setCoinbaseLockTime(height > 0 ? height - 1 : 0);
     job.setTxCount(1);
 
-    auto head = stratum_local::encode_bip34_height(840001);
+    auto head = stratum_local::encode_bip34_height(height);
     head.push_back(0x42);
     job.setScriptSigHead(capnp::Data::Reader(head.data(), head.size()));
 
@@ -404,6 +404,40 @@ void test_failover_highest_reward_policy() {
         assert(u2_share_received);
         std::cout << "  [PASS] Share correctly forwarded to highest-yield upstream!" << std::endl;
     }
+
+    // Verify that when Upstream 1 advances to a new block height (840002) with a smaller
+    // empty-block reward (3.125 BTC), it immediately preempts Upstream 2's old height (840001),
+    // and a subsequent lagging update from Upstream 2 still on height 840001 is ignored.
+    auto u1_new_tip = make_job_bytes(11, 312500000ULL, 0xbb, 840002);
+    u1_server.queueBroadcast(u1_new_tip);
+    u1_server.processPendingBroadcasts();
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
+    assert(arbiter->activeUpstreamIndex() == 0);
+
+    // Lagging mempool refresh from Upstream 2 still on old height 840001 with even higher fees
+    auto u2_lagging = make_job_bytes(21, 350000000ULL, 0xaa, 840001);
+    u2_server.queueBroadcast(u2_lagging);
+    u2_server.processPendingBroadcasts();
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
+    assert(arbiter->activeUpstreamIndex() == 0);
+    std::cout << "  [PASS] New tip preempted old height and ignored lagging old-height refresh!" << std::endl;
+
+    // Competing fork at the same height 840002 (different prevHash 0xcc != 0xbb) with higher fees
+    // must NOT preempt the first-seen tip at height 840002.
+    auto u2_competing_fork = make_job_bytes(22, 360000000ULL, 0xcc, 840002);
+    u2_server.queueBroadcast(u2_competing_fork);
+    u2_server.processPendingBroadcasts();
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
+    assert(arbiter->activeUpstreamIndex() == 0);
+    std::cout << "  [PASS] Competing fork at same height with different prevHash ignored!" << std::endl;
+
+    // Same height 840002 AND same prevHash (0xbb) with higher fees DOES switch to Upstream 2.
+    auto u2_same_tip_higher_fee = make_job_bytes(23, 360000000ULL, 0xbb, 840002);
+    u2_server.queueBroadcast(u2_same_tip_higher_fee);
+    u2_server.processPendingBroadcasts();
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
+    assert(arbiter->activeUpstreamIndex() == 1);
+    std::cout << "  [PASS] Higher-reward template on matching prevHash and height selected!" << std::endl;
 
     arbiter->stop();
     std::cout << "  [PASS] Highest reward policy test completed successfully!" << std::endl;

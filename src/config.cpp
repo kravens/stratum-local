@@ -667,7 +667,6 @@ bool handle_failover_param(
         std::string p = normalize_key(val);
         if (p == "hot") config.policy = FailoverPolicy::HOT_STANDBY;
         else if (p == "cold") config.policy = FailoverPolicy::COLD_STANDBY;
-        else if (p == "racetotip") config.policy = FailoverPolicy::RACE_TO_TIP;
         else if (p == "highestreward") config.policy = FailoverPolicy::HIGHEST_REWARD;
         else {
             err_msg = "unknown policy: " + val;
@@ -1084,7 +1083,7 @@ static constexpr const char* FAILOVER_HELP_TEXT =
     "Options:\n"
     "  --listen <endpoint>          Downstream listener endpoint (default: tcp://0.0.0.0:3332)\n"
     "  --upstream <endpoint>        Upstream Stratum Local endpoint (repeatable, priority order)\n"
-    "  --policy <policy>            Failover policy: hot, cold, race-to-tip, highest-reward (default: hot)\n"
+    "  --policy <policy>            Failover policy: hot, cold, highest-reward (default: hot)\n"
     "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
     "  --identity, --server-identity <name> Failover arbiter logical identity for registration and logging\n"
     "  --server-agent <string>      Server software banner string (default: stratum-failover/0.1.0)\n"

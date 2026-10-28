@@ -632,7 +632,7 @@ void test_service_config_loaders() {
             f << "upstream = tcp://10.0.0.1:3332\n"
               << "upstream = tcp://10.0.0.2:3332\n"
               << "listen = tcp://0.0.0.0:3332\n"
-              << "policy = race-to-tip\n"
+              << "policy = highest-reward\n"
               << "loglevel = error\n";
         }
         stratum_local::FailoverConfig config;
@@ -642,7 +642,7 @@ void test_service_config_loaders() {
         assert(config.upstreams[0].host_or_path == "10.0.0.1");
         assert(config.upstreams[1].host_or_path == "10.0.0.2");
         assert(config.listen_endpoint.port == 3332);
-        assert(config.policy == stratum_local::FailoverPolicy::RACE_TO_TIP);
+        assert(config.policy == stratum_local::FailoverPolicy::HIGHEST_REWARD);
         assert(config.log_level == stratum_local::LogLevel::ERROR);
         std::filesystem::remove(conf_file);
     }

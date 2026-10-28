@@ -92,8 +92,7 @@ struct ServerConfig {
 enum class FailoverPolicy {
     HOT_STANDBY,     // Active priority index; switches on disconnect
     COLD_STANDBY,    // Connects to backup only if primary fails
-    RACE_TO_TIP,     // First upstream to deliver a new prevHash wins
-    HIGHEST_REWARD,  // Highest fee reward on matching tip wins
+    HIGHEST_REWARD,  // Fastest to new tip; highest fee reward on matching tip wins
 };
 
 struct FailoverConfig {

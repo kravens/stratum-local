@@ -26,8 +26,7 @@ A high-availability upstream failover arbiter and template multiplexer for Bitco
 | :--- | :--- | :--- |
 | **Hot Standby** (Default) | `-p hot` | Maintains active connections and state with all configured upstreams simultaneously. Seamlessly fails over to the next priority upstream with zero reconnection delay upon primary failure. |
 | **Cold Standby** | `-p cold` | Only maintains an open connection to the primary upstream. Connects to secondary and tertiary upstreams on-demand when the active link fails. |
-| **Race to Tip** | `-p race-to-tip` | Monitors block template notifications from all upstreams concurrently. Automatically selects whichever node reports a new chain tip (`prevHash` / `height`) first, reducing stale-block hash waste across the farm. |
-| **Highest Reward** | `-p highest-reward` | Compares candidate block reward values (`totalSats` / `unallocatedSats`) across connected upstreams, serving the template with the highest payout. |
+| **Highest Reward** | `-p highest-reward` | Monitors block template notifications from all upstreams concurrently. Immediately follows whichever node reports a new block height first, and compares candidate block rewards (`totalSats`) on the matching `prevHash` to serve the highest-paying template. |
 
 ---
 
@@ -49,7 +48,7 @@ stratum-failover [options]
 - `-c, --config <path>`: Path to configuration file (default search: `./stratum-failover.conf`, `~/.stratum-local/stratum-failover.conf`, `/etc/stratum-local/stratum-failover.conf`, or `[failover]` in `stratum-local.conf`).
 - `-u, --upstream <uri>`: Upstream endpoint (can be specified multiple times in priority order).
 - `-l, --listen <uri>`: Downstream miner listening endpoint (default: `tcp://0.0.0.0:3332`).
-- `-p, --policy <policy>`: Arbitration policy: `hot`, `cold`, `race-to-tip`, or `highest-reward` (default: `hot`).
+- `-p, --policy <policy>`: Arbitration policy: `hot`, `cold`, or `highest-reward` (default: `hot`).
 - `--magic <hex|dec>`: 4-byte Bitcoin network magic (default: `0xD9B4BEF9`).
 - `--user-agent <string>`: Upstream client user agent string.
 - `--timeout <sec>`: Client inactivity timeout in seconds (default: `180s`).
@@ -70,12 +69,12 @@ Connects to a primary local `stratum-locald` and a secondary backup server with 
   -p hot
 ```
 
-#### 2. Race to Tip Across Geographically Distributed Nodes:
-Routes work from whichever node receives the latest block template first:
+#### 2. Highest Reward & Tip Race Across Geographically Distributed Nodes:
+Routes work from whichever node receives the latest block height first, and selects the highest-fee template on the active tip:
 ```bash
 ./build/stratum-failover \
   -u tcp://us-node.internal:3332 \
   -u tcp://eu-node.internal:3332 \
   -l tcp://0.0.0.0:3332 \
-  -p race-to-tip
+  -p highest-reward
 ```
