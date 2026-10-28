@@ -230,4 +230,22 @@ private:
 
 using StratumTcpServer = StratumServer;
 
+struct ServerInitOptions {
+    std::string server_identity;
+    std::string server_agent;
+    uint32_t magic{0xD9B4BEF9};
+    uint32_t inactivity_timeout_seconds{180};
+    std::shared_ptr<VardiffEngine> vardiff;
+    std::shared_ptr<StratumValidator> validator;
+    uint64_t max_hashrate{0};
+    kj::Timer* timer{nullptr};
+    bool enable_mining_ticker{true};
+    bool init_default_slicer{false};
+};
+
+/**
+ * Initializes and configures a StratumServer instance from unified options.
+ */
+void init_stratum_server(StratumServer& server, const ServerInitOptions& opts);
+
 } // namespace stratum_local

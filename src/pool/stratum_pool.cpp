@@ -18,12 +18,15 @@ StratumPool::StratumPool(kj::AsyncIoContext& context, PoolConfig config)
     vcfg.initial_difficulty = std::max(vcfg.min_difficulty, vcfg.initial_difficulty);
 
     m_downstream_server = std::make_unique<StratumTcpServer>(m_config.listen_endpoint.port);
-    m_downstream_server->setServerIdentity(m_config.server_identity);
-    m_downstream_server->setServerAgent(m_config.server_agent);
-    m_downstream_server->setTimer(&m_context.provider->getTimer());
-    m_downstream_server->enablePeriodicMiningTicker();
-    m_downstream_server->setVardiffEngine(std::make_shared<VardiffEngine>(vcfg));
-    m_downstream_server->setInactivityTimeout(m_config.inactivity_timeout_seconds);
+    init_stratum_server(*m_downstream_server, {
+        .server_identity = m_config.server_identity,
+        .server_agent = m_config.server_agent,
+        .magic = m_config.magic,
+        .inactivity_timeout_seconds = m_config.inactivity_timeout_seconds,
+        .vardiff = std::make_shared<VardiffEngine>(vcfg),
+        .timer = &m_context.provider->getTimer(),
+        .enable_mining_ticker = true,
+    });
 
     m_downstream_server->setRegisterCallback([this](std::shared_ptr<ClientSession> session, const stratum::capnp::RegisterRequest::Reader& req) {
         onClientRegister(session, req);
@@ -42,10 +45,6 @@ StratumPool::StratumPool(kj::AsyncIoContext& context, PoolConfig config)
         std::shared_ptr<ClientSession> session) -> kj::Promise<StratumTcpServer::ShareResult> {
         return handleDownstreamShare(share, session);
     });
-
-    if (m_config.magic != 0) {
-        m_downstream_server->setNetworkMagic(m_config.magic);
-    }
 }
 
 StratumPool::~StratumPool() {
@@ -345,7 +344,9 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
                 reinterpret_cast<const uint8_t*>(en_reader.begin()),
                 en_reader.size());
 
-            auto cb_tx = assemble_legacy_coinbase(
+            uint32_t ver = share.getVersion() != 0 ? share.getVersion() : job_snapshot.version;
+            uint32_t ntime = share.getNtime() != 0 ? share.getNtime() : job_snapshot.ntime;
+            auto pow = evaluate_share_pow(
                 job_snapshot.coinbase_version,
                 job_snapshot.script_sig_head,
                 job_snapshot.script_sig_tail,
@@ -357,13 +358,14 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
                 job_snapshot.template_vouts,
                 job_snapshot.template_vout_count,
                 job_snapshot.coinbase_sequence,
-                job_snapshot.coinbase_lock_time);
-            auto cb_txid = sha256d(cb_tx);
-            auto merkle_root = fold_merkle_root(cb_txid, job_snapshot.merkle_path);
-            uint32_t ver = share.getVersion() != 0 ? share.getVersion() : job_snapshot.version;
-            uint32_t ntime = share.getNtime() != 0 ? share.getNtime() : job_snapshot.ntime;
-            auto header = assemble_block_header(ver, job_snapshot.prev_hash, merkle_root, ntime, job_snapshot.nbits, share.getNonce());
-            auto header_hash = sha256d(header);
+                job_snapshot.coinbase_lock_time,
+                job_snapshot.merkle_path,
+                ver,
+                job_snapshot.prev_hash,
+                ntime,
+                job_snapshot.nbits,
+                share.getNonce());
+            auto header_hash = pow.header_hash;
 
             std::array<uint8_t, 32> up_target;
             std::array<uint8_t, 32> net_target;

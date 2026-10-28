@@ -60,32 +60,6 @@ std::array<uint8_t, 32> target_from_difficulty(double difficulty, const std::arr
     return target;
 }
 
-double difficulty_from_target(const std::array<uint8_t, 32>& target) {
-    int highest = -1;
-    for (int i = 31; i >= 0; --i) {
-        if (target[static_cast<size_t>(i)] != 0) {
-            highest = i;
-            break;
-        }
-    }
-    if (highest < 0) {
-        return 1e18; // Infinitely hard
-    }
-
-    uint64_t val = 0;
-    int count = std::min(8, highest + 1);
-    for (int i = 0; i < count; ++i) {
-        val = (val << 8) | target[static_cast<size_t>(highest - i)];
-    }
-    if (val == 0) return 1e18;
-
-    double dval = static_cast<double>(val);
-    int lowest_byte = highest - count + 1;
-    double shift_bytes = 26.0 - static_cast<double>(lowest_byte);
-    double diff = (65535.0 / dval) * std::pow(256.0, shift_bytes);
-    return diff;
-}
-
 double difficulty_for_hashrate(double hashrate_h_s, double target_interval_s) {
     if (hashrate_h_s <= 0.0 || target_interval_s <= 0.0) {
         return 1.0;

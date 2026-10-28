@@ -917,4 +917,37 @@ void StratumServer::disconnectAllSessions() {
     }
 }
 
+void init_stratum_server(StratumServer& server, const ServerInitOptions& opts) {
+    if (!opts.server_identity.empty()) {
+        server.setServerIdentity(opts.server_identity);
+    }
+    if (!opts.server_agent.empty()) {
+        server.setServerAgent(opts.server_agent);
+    }
+    if (opts.magic != 0) {
+        server.setNetworkMagic(opts.magic);
+    }
+    if (opts.inactivity_timeout_seconds != 0) {
+        server.setInactivityTimeout(opts.inactivity_timeout_seconds);
+    }
+    if (opts.vardiff) {
+        server.setVardiffEngine(opts.vardiff);
+    }
+    if (opts.validator) {
+        server.setValidator(opts.validator);
+    }
+    if (opts.max_hashrate != 0) {
+        server.setMaxHashrate(opts.max_hashrate);
+    }
+    if (opts.timer != nullptr) {
+        server.setTimer(opts.timer);
+    }
+    if (opts.enable_mining_ticker) {
+        server.enablePeriodicMiningTicker();
+    }
+    if (opts.init_default_slicer) {
+        server.slicer().set_base({}, 8, 1, 1);
+    }
+}
+
 } // namespace stratum_local

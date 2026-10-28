@@ -232,8 +232,8 @@ ValidatedShare StratumValidator::validateShare(
     }
     out.payout_total_sats = payout_total_sats;
 
-    // 4. Construct Candidate Legacy Coinbase, Verify BIP 141 Weight, and Compute Merkle Root
-    auto legacy_cb = assemble_legacy_coinbase(
+    // 4. Construct Candidate Legacy Coinbase, Verify BIP 141 Weight, and Compute Merkle Root & PoW
+    auto pow = evaluate_share_pow(
         job.coinbase_version,
         job.script_sig_head,
         job.script_sig_tail,
@@ -245,7 +245,13 @@ ValidatedShare StratumValidator::validateShare(
         job.template_vouts,
         job.template_vout_count,
         job.coinbase_sequence,
-        job.coinbase_lock_time
+        job.coinbase_lock_time,
+        job.merkle_path,
+        share.getVersion(),
+        job.prev_hash,
+        share.getNtime(),
+        job.nbits,
+        share.getNonce()
     );
 
     size_t miner_additions_bytes = miner_extranonce.size() + miner_graffiti.size() + miner_vouts.size();
@@ -257,26 +263,16 @@ ValidatedShare StratumValidator::validateShare(
     }
 
     uint32_t effective_max_cb_weight = (job.max_coinbase_weight > 0) ? job.max_coinbase_weight : 8000;
-    size_t cb_weight = compute_coinbase_weight(legacy_cb.size(), job.witness_reserved);
+    size_t cb_weight = compute_coinbase_weight(pow.legacy_coinbase.size(), job.witness_reserved);
     if (cb_weight > effective_max_cb_weight) {
         return reject(stratum::capnp::ShareStatus::REJECTED, "coinbase-weight-exceeded",
                       "weight=" + std::to_string(cb_weight) + " max=" + std::to_string(effective_max_cb_weight));
     }
 
-    auto cb_txid = sha256d(legacy_cb);
-    auto merkle_root = fold_merkle_root(cb_txid, job.merkle_path);
-
     // 5. Assemble 80-Byte Block Header and Verify SHA-256d Proof-of-Work
-    out.header = assemble_block_header(
-        share.getVersion(),
-        job.prev_hash,
-        merkle_root,
-        share.getNtime(),
-        job.nbits,
-        share.getNonce()
-    );
-    out.header_hash = sha256d(out.header);
-    out.net_target = target_from_nbits(job.nbits);
+    out.header = pow.header;
+    out.header_hash = pow.header_hash;
+    out.net_target = pow.net_target;
 
     bool meets_worker = false;
     double effective_target_diff = 1.0;

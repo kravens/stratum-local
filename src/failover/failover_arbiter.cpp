@@ -18,20 +18,21 @@ FailoverArbiter::FailoverArbiter(kj::AsyncIoContext& context, FailoverConfig con
     }
 
     m_downstream_server = std::make_unique<StratumTcpServer>(m_config.listen_endpoint.port);
-    m_downstream_server->setServerIdentity(m_config.server_identity);
-    m_downstream_server->setServerAgent(m_config.server_agent);
-    m_downstream_server->setTimer(&m_context.provider->getTimer());
-    m_downstream_server->enablePeriodicMiningTicker();
-    m_downstream_server->setVardiffEngine(std::make_shared<VardiffEngine>(m_config.vardiff));
-    m_downstream_server->setInactivityTimeout(m_config.inactivity_timeout_seconds);
+    init_stratum_server(*m_downstream_server, {
+        .server_identity = m_config.server_identity,
+        .server_agent = m_config.server_agent,
+        .magic = m_config.magic,
+        .inactivity_timeout_seconds = m_config.inactivity_timeout_seconds,
+        .vardiff = std::make_shared<VardiffEngine>(m_config.vardiff),
+        .timer = &m_context.provider->getTimer(),
+        .enable_mining_ticker = true,
+        .init_default_slicer = true,
+    });
     m_downstream_server->setAsyncShareCallback([this](
         const stratum::capnp::SubmitShare::Reader& share,
         std::shared_ptr<ClientSession> session) -> kj::Promise<StratumTcpServer::ShareResult> {
         return handleDownstreamShare(share, session);
     });
-
-    m_downstream_server->setNetworkMagic(m_config.magic);
-    m_downstream_server->slicer().set_base({}, 8, 1, 1);
 }
 
 FailoverArbiter::~FailoverArbiter() {
@@ -40,6 +41,7 @@ FailoverArbiter::~FailoverArbiter() {
 
 void FailoverArbiter::stop() {
     m_running.store(false);
+    m_share_tracker.clear();
     for (auto& u : m_upstreams) {
         u->connected = false;
         u->stream = nullptr;
@@ -160,34 +162,7 @@ void FailoverArbiter::handleUpstreamMessage(size_t idx, const stratum::capnp::St
                     << format_difficulty(difficulty_from_target(m_upstreams[idx]->upstream_target)));
 
     } else if (msg.isShareResponse()) {
-        auto sr = msg.getShareResponse();
-        uint8_t share_id = sr.getShareId();
-        uint16_t key = (static_cast<uint16_t>(idx) << 8) | share_id;
-
-        PendingShareReq req;
-        bool found = false;
-        {
-            std::lock_guard<std::mutex> lock(m_pending_shares_mutex);
-            auto it = m_pending_shares.find(key);
-            if (it != m_pending_shares.end()) {
-                req = std::move(it->second);
-                m_pending_shares.erase(it);
-                found = true;
-            }
-        }
-
-        if (found && req.fulfiller.get() != nullptr) {
-            StratumTcpServer::ShareResult res;
-            res.status = sr.getStatus();
-            res.block_found = sr.getBlockFound();
-            res.reason = sr.hasReason() ? sr.getReason().cStr() : "";
-            if (res.status == stratum::capnp::ShareStatus::ACCEPTED) {
-                m_downstream_server->recordAcceptedShare();
-            } else {
-                m_downstream_server->recordRejectedShare();
-            }
-            req.fulfiller->fulfill(std::move(res));
-        }
+        m_share_tracker.handleShareResponse(idx, msg.getShareResponse(), m_downstream_server.get());
     }
 }
 
@@ -350,6 +325,7 @@ void FailoverArbiter::evaluateSwitchOnJob(
 }
 
 void FailoverArbiter::evaluateFailoverOnDisconnect(size_t failed_idx) {
+    m_share_tracker.cancelUpstreamShares(failed_idx);
     if (failed_idx != m_active_upstream_idx.load()) {
         return;
     }
@@ -488,7 +464,9 @@ kj::Promise<StratumTcpServer::ShareResult> FailoverArbiter::handleDownstreamShar
         downstream_head.insert(downstream_head.end(), u.session_extranonce.begin(), u.session_extranonce.end());
     }
 
-    auto cb_tx = assemble_legacy_coinbase(
+    uint32_t ver = share.getVersion() != 0 ? share.getVersion() : job.version;
+    uint32_t ntime = share.getNtime() != 0 ? share.getNtime() : job.ntime;
+    auto pow = evaluate_share_pow(
         job.coinbase_version,
         downstream_head,
         job.script_sig_tail,
@@ -500,28 +478,17 @@ kj::Promise<StratumTcpServer::ShareResult> FailoverArbiter::handleDownstreamShar
         job.template_vouts,
         job.template_vout_count,
         job.coinbase_sequence,
-        job.coinbase_lock_time);
-    auto cb_txid = sha256d(cb_tx);
-
-    std::vector<std::array<uint8_t, 32>> merkle_branches;
-    for (size_t off = 0; off + 32 <= job.merkle_path.size(); off += 32) {
-        std::array<uint8_t, 32> h{};
-        std::memcpy(h.data(), job.merkle_path.data() + off, 32);
-        merkle_branches.push_back(h);
-    }
-    auto merkle_root = fold_merkle_root(cb_txid, merkle_branches);
-
-    uint32_t ver = share.getVersion() != 0 ? share.getVersion() : job.version;
-    uint32_t ntime = share.getNtime() != 0 ? share.getNtime() : job.ntime;
-    auto header = assemble_block_header(ver, job.prev_hash, merkle_root, ntime, job.nbits, share.getNonce());
-    auto header_hash = sha256d(header);
-
-    auto net_target = target_from_nbits(job.nbits);
-    bool block_found = check_target(header_hash, net_target);
+        job.coinbase_lock_time,
+        job.merkle_path,
+        ver,
+        job.prev_hash,
+        ntime,
+        job.nbits,
+        share.getNonce());
 
     // Filter against upstream target:
     // If upstream target is active and share does not meet upstream target, absorb locally!
-    bool meets_upstream = block_found || (u.has_upstream_target ? check_target(header_hash, u.upstream_target) : true);
+    bool meets_upstream = pow.block_found || (u.has_upstream_target ? check_target(pow.header_hash, u.upstream_target) : true);
     if (!meets_upstream) {
         // Sub-upstream share: satisfies downstream worker target, but not upstream target.
         // Acknowledge locally as ACCEPTED without forwarding to upstream.
@@ -532,19 +499,8 @@ kj::Promise<StratumTcpServer::ShareResult> FailoverArbiter::handleDownstreamShar
         return kj::Promise<StratumTcpServer::ShareResult>(res);
     }
 
-    auto paf = kj::newPromiseAndFulfiller<StratumTcpServer::ShareResult>();
-
-    uint8_t u_share_id = 0;
-    {
-        std::lock_guard<std::mutex> lock(m_pending_shares_mutex);
-        u_share_id = m_next_upstream_share_id++;
-        uint16_t key = (static_cast<uint16_t>(u_idx) << 8) | u_share_id;
-        m_pending_shares[key] = PendingShareReq{
-            share.getShareId(),
-            session ? session->session_id : 0,
-            kj::mv(paf.fulfiller)
-        };
-    }
+    auto tracked = m_share_tracker.trackShare(u_idx, share.getShareId(), session ? session->session_id : 0);
+    uint8_t u_share_id = tracked.upstream_share_id;
 
     // Construct forwarded SubmitShare with real_job_id and u_share_id
     // Upstream recombination: prepend upstream sessionExtranonce (u.session_extranonce) which was appended to downstream scriptSigHead
@@ -570,22 +526,10 @@ kj::Promise<StratumTcpServer::ShareResult> FailoverArbiter::handleDownstreamShar
     }
 
     writeFrame(*m_upstreams[u_idx]->stream, fwd_msg).detach([this, u_idx, u_share_id](kj::Exception&&) {
-        // On write failure, fulfill with error
-        std::lock_guard<std::mutex> lock(m_pending_shares_mutex);
-        uint16_t key = (static_cast<uint16_t>(u_idx) << 8) | u_share_id;
-        auto it = m_pending_shares.find(key);
-        if (it != m_pending_shares.end()) {
-            if (it->second.fulfiller.get() != nullptr) {
-                StratumTcpServer::ShareResult res;
-                res.status = stratum::capnp::ShareStatus::REJECTED;
-                res.reason = "upstream-write-failed";
-                it->second.fulfiller->fulfill(std::move(res));
-            }
-            m_pending_shares.erase(it);
-        }
+        m_share_tracker.handleWriteFailure(u_idx, u_share_id);
     });
 
-    return kj::mv(paf.promise);
+    return kj::mv(tracked.promise);
 }
 
 } // namespace stratum_local

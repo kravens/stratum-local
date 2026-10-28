@@ -398,13 +398,16 @@ int main(int argc, char* argv[]) {
         auto worker = std::make_unique<WorkerReactor>();
         worker->id = i;
         worker->server = std::make_shared<stratum_local::StratumServer>(config.tcp_port);
-        worker->server->setNetworkMagic(config.magic);
-        worker->server->setServerIdentity(config.server_identity);
-        worker->server->setServerAgent(config.server_agent);
-        worker->server->setVardiffEngine(shared_vardiff);
-        worker->server->setValidator(shared_validator);
-        worker->server->setMaxHashrate(config.max_hashrate);
-        worker->server->setInactivityTimeout(config.inactivity_timeout_seconds);
+        init_stratum_server(*worker->server, {
+            .server_identity = config.server_identity,
+            .server_agent = config.server_agent,
+            .magic = config.magic,
+            .inactivity_timeout_seconds = config.inactivity_timeout_seconds,
+            .vardiff = shared_vardiff,
+            .validator = shared_validator,
+            .max_hashrate = config.max_hashrate,
+            .enable_mining_ticker = false,
+        });
 
         worker->server->setValidatedShareCallback(handle_validated_share);
 

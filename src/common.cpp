@@ -159,6 +159,32 @@ std::array<uint8_t, 32> target_from_nbits(uint32_t nbits) {
     return target;
 }
 
+double difficulty_from_target(const std::array<uint8_t, 32>& target) {
+    int highest = -1;
+    for (int i = 31; i >= 0; --i) {
+        if (target[static_cast<size_t>(i)] != 0) {
+            highest = i;
+            break;
+        }
+    }
+    if (highest < 0) {
+        return 1e18; // Infinitely hard
+    }
+
+    uint64_t val = 0;
+    int count = std::min(8, highest + 1);
+    for (int i = 0; i < count; ++i) {
+        val = (val << 8) | target[static_cast<size_t>(highest - i)];
+    }
+    if (val == 0) return 1e18;
+
+    double dval = static_cast<double>(val);
+    int lowest_byte = highest - count + 1;
+    double shift_bytes = 26.0 - static_cast<double>(lowest_byte);
+    double diff = (65535.0 / dval) * std::pow(256.0, shift_bytes);
+    return diff;
+}
+
 void sv1_prevhash_to_wire(std::span<const uint8_t, 32> sv1_in, std::span<uint8_t, 32> wire_out) {
     for (size_t i = 0; i < 8; ++i) {
         wire_out[i * 4 + 0] = sv1_in[i * 4 + 3];
@@ -374,6 +400,103 @@ std::array<uint8_t, 80> assemble_block_header(
     hdr[79] = static_cast<uint8_t>((nonce >> 24) & 0xff);
 
     return hdr;
+}
+
+std::vector<std::array<uint8_t, 32>> parse_merkle_branches(std::span<const uint8_t> merkle_path_bytes) {
+    std::vector<std::array<uint8_t, 32>> branches;
+    branches.reserve(merkle_path_bytes.size() / 32);
+    for (size_t off = 0; off + 32 <= merkle_path_bytes.size(); off += 32) {
+        std::array<uint8_t, 32> h{};
+        std::memcpy(h.data(), merkle_path_bytes.data() + off, 32);
+        branches.push_back(h);
+    }
+    return branches;
+}
+
+ValidatedSharePoW evaluate_share_pow(
+    uint32_t coinbase_version,
+    std::span<const uint8_t> script_sig_head,
+    std::span<const uint8_t> script_sig_tail,
+    std::span<const uint8_t> miner_extranonce,
+    std::span<const uint8_t> template_graffiti,
+    std::span<const uint8_t> miner_graffiti,
+    std::span<const uint8_t> miner_vouts,
+    uint16_t miner_vout_count,
+    std::span<const uint8_t> template_vouts,
+    uint16_t template_vout_count,
+    uint32_t coinbase_sequence,
+    uint32_t coinbase_lock_time,
+    const std::vector<std::array<uint8_t, 32>>& merkle_path,
+    uint32_t version,
+    const std::array<uint8_t, 32>& prev_hash,
+    uint32_t ntime,
+    uint32_t nbits,
+    uint32_t nonce) {
+
+    ValidatedSharePoW out;
+    out.legacy_coinbase = assemble_legacy_coinbase(
+        coinbase_version,
+        script_sig_head,
+        script_sig_tail,
+        miner_extranonce,
+        template_graffiti,
+        miner_graffiti,
+        miner_vouts,
+        miner_vout_count,
+        template_vouts,
+        template_vout_count,
+        coinbase_sequence,
+        coinbase_lock_time);
+    out.coinbase_txid = sha256d(out.legacy_coinbase);
+    out.merkle_root = fold_merkle_root(out.coinbase_txid, merkle_path);
+    out.header = assemble_block_header(version, prev_hash, out.merkle_root, ntime, nbits, nonce);
+    out.header_hash = sha256d(out.header);
+    out.net_target = target_from_nbits(nbits);
+    out.block_found = check_target(out.header_hash, out.net_target);
+    out.share_diff = difficulty_from_target(out.header_hash);
+    return out;
+}
+
+ValidatedSharePoW evaluate_share_pow(
+    uint32_t coinbase_version,
+    std::span<const uint8_t> script_sig_head,
+    std::span<const uint8_t> script_sig_tail,
+    std::span<const uint8_t> miner_extranonce,
+    std::span<const uint8_t> template_graffiti,
+    std::span<const uint8_t> miner_graffiti,
+    std::span<const uint8_t> miner_vouts,
+    uint16_t miner_vout_count,
+    std::span<const uint8_t> template_vouts,
+    uint16_t template_vout_count,
+    uint32_t coinbase_sequence,
+    uint32_t coinbase_lock_time,
+    std::span<const uint8_t> merkle_path_bytes,
+    uint32_t version,
+    const std::array<uint8_t, 32>& prev_hash,
+    uint32_t ntime,
+    uint32_t nbits,
+    uint32_t nonce) {
+
+    auto branches = parse_merkle_branches(merkle_path_bytes);
+    return evaluate_share_pow(
+        coinbase_version,
+        script_sig_head,
+        script_sig_tail,
+        miner_extranonce,
+        template_graffiti,
+        miner_graffiti,
+        miner_vouts,
+        miner_vout_count,
+        template_vouts,
+        template_vout_count,
+        coinbase_sequence,
+        coinbase_lock_time,
+        branches,
+        version,
+        prev_hash,
+        ntime,
+        nbits,
+        nonce);
 }
 
 std::vector<uint8_t> assemble_raw_block(

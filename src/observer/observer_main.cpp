@@ -18,19 +18,14 @@
 #include <vector>
 #include <memory>
 #include <atomic>
-#include <csignal>
+#include "stratum-local/daemon_runner.h"
 #include <sstream>
 
 namespace {
 
-std::atomic<bool> g_running{true};
 std::atomic<uint32_t> g_tip_height{0};
 std::atomic<uint64_t> g_total_shares_accepted{0};
 std::atomic<uint64_t> g_total_shares_rejected{0};
-
-void handle_signal(int) {
-    g_running.store(false);
-}
 
 class UpstreamBridge : public kj::AsyncObject {
 public:
@@ -61,7 +56,7 @@ private:
     std::vector<uint8_t> m_session_extranonce;
 
     kj::Promise<void> connectAndRun() {
-        if (!g_running.load()) return kj::READY_NOW;
+        if (!stratum_local::DaemonSignalWatcher::is_running()) return kj::READY_NOW;
 
         SL_LOG_INFO("[UPSTREAM] Connecting to stratum-locald at " << m_endpoint.to_string() << "...");
 
@@ -106,7 +101,7 @@ private:
     }
 
     kj::Promise<void> readLoop() {
-        if (!g_running.load() || m_stream == nullptr) {
+        if (!stratum_local::DaemonSignalWatcher::is_running() || m_stream == nullptr) {
             return kj::READY_NOW;
         }
 
@@ -154,8 +149,7 @@ int main(int argc, char* argv[]) {
 
     stratum_local::set_log_level(config.log_level);
 
-    std::signal(SIGINT, handle_signal);
-    std::signal(SIGTERM, handle_signal);
+    stratum_local::DaemonSignalWatcher::install();
 
     std::cout << "========================================================================\n"
               << " Stratum Local Observability & Telemetry Gateway (stratum-observer)     \n"
@@ -212,7 +206,7 @@ int main(int argc, char* argv[]) {
     });
 
     // Wait until interrupted
-    while (g_running.load()) {
+    while (stratum_local::DaemonSignalWatcher::is_running()) {
         ioContext.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(waitScope);
         wsServer.processPendingBroadcasts();
     }

@@ -19,12 +19,16 @@ HashrateSplitter::HashrateSplitter(kj::AsyncIoContext& context, SplitterConfig c
     }
 
     m_downstream_server = std::make_unique<StratumTcpServer>(m_config.listen_endpoint.port);
-    m_downstream_server->setServerIdentity(m_config.server_identity);
-    m_downstream_server->setServerAgent(m_config.server_agent);
-    m_downstream_server->setTimer(&m_context.provider->getTimer());
-    m_downstream_server->enablePeriodicMiningTicker();
-    m_downstream_server->setVardiffEngine(std::make_shared<VardiffEngine>(m_config.vardiff));
-    m_downstream_server->setInactivityTimeout(m_config.inactivity_timeout_seconds);
+    init_stratum_server(*m_downstream_server, {
+        .server_identity = m_config.server_identity,
+        .server_agent = m_config.server_agent,
+        .magic = m_config.magic,
+        .inactivity_timeout_seconds = m_config.inactivity_timeout_seconds,
+        .vardiff = std::make_shared<VardiffEngine>(m_config.vardiff),
+        .timer = &m_context.provider->getTimer(),
+        .enable_mining_ticker = true,
+        .init_default_slicer = true,
+    });
 
     m_downstream_server->setRegisterCallback([this](std::shared_ptr<ClientSession> session, const stratum::capnp::RegisterRequest::Reader& req) {
         onClientRegister(session, req);
@@ -43,9 +47,6 @@ HashrateSplitter::HashrateSplitter(kj::AsyncIoContext& context, SplitterConfig c
         std::shared_ptr<ClientSession> session) -> kj::Promise<StratumTcpServer::ShareResult> {
         return handleDownstreamShare(share, session);
     });
-
-    m_downstream_server->setNetworkMagic(m_config.magic);
-    m_downstream_server->slicer().set_base({}, 8, 1, 1);
 }
 
 HashrateSplitter::~HashrateSplitter() {
@@ -54,6 +55,7 @@ HashrateSplitter::~HashrateSplitter() {
 
 void HashrateSplitter::stop() {
     m_running.store(false);
+    m_share_tracker.clear();
     for (auto& u : m_upstreams) {
         u->connected = false;
         u->stream = nullptr;
@@ -126,6 +128,7 @@ kj::Promise<void> HashrateSplitter::connectUpstream(size_t idx) {
                 auto& u = *m_upstreams[idx];
                 u.connected = false;
                 u.stream = nullptr;
+                m_share_tracker.cancelUpstreamShares(idx);
             });
             return kj::READY_NOW;
         })
@@ -217,34 +220,7 @@ void HashrateSplitter::handleUpstreamMessage(size_t idx, const stratum::capnp::S
         std::memcpy(u.target.data(), st.getTarget().begin(), 32);
 
     } else if (msg.isShareResponse()) {
-        auto sr = msg.getShareResponse();
-        uint8_t share_id = sr.getShareId();
-        uint16_t key = (static_cast<uint16_t>(idx) << 8) | share_id;
-
-        PendingShareReq req;
-        bool found = false;
-        {
-            std::lock_guard<std::mutex> lock(m_pending_shares_mutex);
-            auto it = m_pending_shares.find(key);
-            if (it != m_pending_shares.end()) {
-                req = std::move(it->second);
-                m_pending_shares.erase(it);
-                found = true;
-            }
-        }
-
-        if (found && req.fulfiller.get() != nullptr) {
-            StratumTcpServer::ShareResult res;
-            res.status = sr.getStatus();
-            res.block_found = sr.getBlockFound();
-            res.reason = sr.hasReason() ? sr.getReason().cStr() : "";
-            if (res.status == stratum::capnp::ShareStatus::ACCEPTED) {
-                m_downstream_server->recordAcceptedShare();
-            } else {
-                m_downstream_server->recordRejectedShare();
-            }
-            req.fulfiller->fulfill(std::move(res));
-        }
+        m_share_tracker.handleShareResponse(idx, msg.getShareResponse(), m_downstream_server.get());
     }
 }
 
@@ -402,19 +378,8 @@ kj::Promise<StratumTcpServer::ShareResult> HashrateSplitter::handleDownstreamSha
         return kj::Promise<StratumTcpServer::ShareResult>(res);
     }
 
-    auto paf = kj::newPromiseAndFulfiller<StratumTcpServer::ShareResult>();
-
-    uint8_t u_share_id = 0;
-    {
-        std::lock_guard<std::mutex> lock(m_pending_shares_mutex);
-        u_share_id = m_next_upstream_share_id++;
-        uint16_t key = (static_cast<uint16_t>(u_idx) << 8) | u_share_id;
-        m_pending_shares[key] = PendingShareReq{
-            share.getShareId(),
-            sid,
-            kj::mv(paf.fulfiller)
-        };
-    }
+    auto tracked = m_share_tracker.trackShare(u_idx, share.getShareId(), sid);
+    uint8_t u_share_id = tracked.upstream_share_id;
 
     ::capnp::MallocMessageBuilder fwd_msg;
     auto root = fwd_msg.initRoot<stratum::capnp::StratumMessage>();
@@ -445,21 +410,10 @@ kj::Promise<StratumTcpServer::ShareResult> HashrateSplitter::handleDownstreamSha
     }
 
     writeFrame(*m_upstreams[u_idx]->stream, fwd_msg).detach([this, u_idx, u_share_id](kj::Exception&&) {
-        std::lock_guard<std::mutex> lock(m_pending_shares_mutex);
-        uint16_t key = (static_cast<uint16_t>(u_idx) << 8) | u_share_id;
-        auto it = m_pending_shares.find(key);
-        if (it != m_pending_shares.end()) {
-            if (it->second.fulfiller.get() != nullptr) {
-                StratumTcpServer::ShareResult res;
-                res.status = stratum::capnp::ShareStatus::REJECTED;
-                res.reason = "upstream-write-failed";
-                it->second.fulfiller->fulfill(std::move(res));
-            }
-            m_pending_shares.erase(it);
-        }
+        m_share_tracker.handleWriteFailure(u_idx, u_share_id);
     });
 
-    return kj::mv(paf.promise);
+    return kj::mv(tracked.promise);
 }
 
 kj::Promise<void> HashrateSplitter::listenDownstream() {

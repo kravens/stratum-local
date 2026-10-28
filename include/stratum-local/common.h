@@ -123,6 +123,11 @@ inline size_t compute_coinbase_weight(size_t legacy_cb_size, std::span<const uin
 std::array<uint8_t, 32> target_from_nbits(uint32_t nbits);
 
 /**
+ * Derives floating-point difficulty from a 32-byte target (LE).
+ */
+double difficulty_from_target(const std::array<uint8_t, 32>& target);
+
+/**
  * Swaps endianness between legacy SV1 prevhash (8 32-bit big-endian words)
  * and consensus wire order (32 bytes little-endian).
  */
@@ -188,6 +193,69 @@ std::array<uint8_t, 80> assemble_block_header(
     uint32_t version,
     const std::array<uint8_t, 32>& prev_hash,
     const std::array<uint8_t, 32>& merkle_root,
+    uint32_t ntime,
+    uint32_t nbits,
+    uint32_t nonce);
+
+/**
+ * Result of Proof-of-Work evaluation pipeline for a share candidate.
+ */
+struct ValidatedSharePoW {
+    std::vector<uint8_t> legacy_coinbase;
+    std::array<uint8_t, 32> coinbase_txid{};
+    std::array<uint8_t, 32> merkle_root{};
+    std::array<uint8_t, 80> header{};
+    std::array<uint8_t, 32> header_hash{};
+    std::array<uint8_t, 32> net_target{};
+    bool block_found{false};
+    double share_diff{0.0};
+};
+
+/**
+ * Parses raw concatenated 32-byte merkle path branches.
+ */
+std::vector<std::array<uint8_t, 32>> parse_merkle_branches(std::span<const uint8_t> merkle_path_bytes);
+
+/**
+ * Evaluates Proof-of-Work pipeline for a share candidate:
+ * legacy coinbase assembly -> txid -> merkle root fold -> 80-byte header -> SHA-256d hash -> target check.
+ */
+ValidatedSharePoW evaluate_share_pow(
+    uint32_t coinbase_version,
+    std::span<const uint8_t> script_sig_head,
+    std::span<const uint8_t> script_sig_tail,
+    std::span<const uint8_t> miner_extranonce,
+    std::span<const uint8_t> template_graffiti,
+    std::span<const uint8_t> miner_graffiti,
+    std::span<const uint8_t> miner_vouts,
+    uint16_t miner_vout_count,
+    std::span<const uint8_t> template_vouts,
+    uint16_t template_vout_count,
+    uint32_t coinbase_sequence,
+    uint32_t coinbase_lock_time,
+    const std::vector<std::array<uint8_t, 32>>& merkle_path,
+    uint32_t version,
+    const std::array<uint8_t, 32>& prev_hash,
+    uint32_t ntime,
+    uint32_t nbits,
+    uint32_t nonce);
+
+ValidatedSharePoW evaluate_share_pow(
+    uint32_t coinbase_version,
+    std::span<const uint8_t> script_sig_head,
+    std::span<const uint8_t> script_sig_tail,
+    std::span<const uint8_t> miner_extranonce,
+    std::span<const uint8_t> template_graffiti,
+    std::span<const uint8_t> miner_graffiti,
+    std::span<const uint8_t> miner_vouts,
+    uint16_t miner_vout_count,
+    std::span<const uint8_t> template_vouts,
+    uint16_t template_vout_count,
+    uint32_t coinbase_sequence,
+    uint32_t coinbase_lock_time,
+    std::span<const uint8_t> merkle_path_bytes,
+    uint32_t version,
+    const std::array<uint8_t, 32>& prev_hash,
     uint32_t ntime,
     uint32_t nbits,
     uint32_t nonce);

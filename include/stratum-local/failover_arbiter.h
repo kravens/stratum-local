@@ -21,7 +21,7 @@
 #include <chrono>
 
 #include "stratum-local/config.h"
-#include "stratum-local/framing.h"
+#include "stratum-local/upstream_share_tracker.h"
 
 namespace stratum_local {
 
@@ -95,11 +95,6 @@ private:
         uint32_t real_job_id{0};
     };
 
-    struct PendingShareReq {
-        uint8_t downstream_share_id{0};
-        uint32_t session_id{0};
-        kj::Own<kj::PromiseFulfiller<StratumTcpServer::ShareResult>> fulfiller;
-    };
 
     kj::AsyncIoContext& m_context;
     FailoverConfig m_config;
@@ -116,10 +111,8 @@ private:
     uint32_t m_next_virtual_job_id{1};
     std::unordered_map<uint32_t, VirtualJobMapping> m_virtual_jobs;
 
-    // Pending shares per upstream: (upstream_idx, upstream_share_id) -> PendingShareReq
-    std::mutex m_pending_shares_mutex;
-    uint8_t m_next_upstream_share_id{1};
-    std::unordered_map<uint16_t, PendingShareReq> m_pending_shares; // key: (upstream_idx << 8) | share_id
+    // Upstream share tracker
+    UpstreamShareTracker m_share_tracker;
 
     // Downstream server
     std::unique_ptr<StratumTcpServer> m_downstream_server;
