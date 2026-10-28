@@ -12,229 +12,6 @@
 
 namespace stratum_local {
 
-namespace {
-
-std::string escape_json(std::string_view s) {
-    std::string out;
-    out.reserve(s.size() + 8);
-    for (char c : s) {
-        if (c == '"') out += "\\\"";
-        else if (c == '\\') out += "\\\\";
-        else if (c == '\b') out += "\\b";
-        else if (c == '\f') out += "\\f";
-        else if (c == '\n') out += "\\n";
-        else if (c == '\r') out += "\\r";
-        else if (c == '\t') out += "\\t";
-        else if (static_cast<unsigned char>(c) < 0x20) {
-            char buf[8];
-            std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned char>(c));
-            out += buf;
-        } else {
-            out += c;
-        }
-    }
-    return out;
-}
-
-struct JsonValue {
-    enum Type { NUL, BOOL, NUM, STR, ARR, OBJ } type{NUL};
-    bool b{false};
-    double num{0.0};
-    std::string str;
-    std::vector<JsonValue> arr;
-    std::unordered_map<std::string, JsonValue> obj;
-
-    const JsonValue* get(const std::string& key) const {
-        if (type != OBJ) return nullptr;
-        auto it = obj.find(key);
-        return (it != obj.end()) ? &it->second : nullptr;
-    }
-    bool is_obj() const { return type == OBJ; }
-    bool is_arr() const { return type == ARR; }
-    bool is_str() const { return type == STR; }
-    bool is_num() const { return type == NUM; }
-    double as_num(double def = 0.0) const { return (type == NUM) ? num : def; }
-    uint64_t as_uint64(uint64_t def = 0) const { return (type == NUM) ? static_cast<uint64_t>(num) : def; }
-    uint32_t as_uint32(uint32_t def = 0) const { return (type == NUM) ? static_cast<uint32_t>(num) : def; }
-    std::string as_str(const std::string& def = "") const { return (type == STR) ? str : def; }
-    bool as_bool(bool def = false) const { return (type == BOOL) ? b : def; }
-};
-
-class SimpleJsonParser {
-public:
-    explicit SimpleJsonParser(std::string_view src) : m_src(src) {}
-
-    bool parse(JsonValue& out) {
-        skip_ws();
-        if (!parse_value(out)) return false;
-        skip_ws();
-        return m_pos >= m_src.size();
-    }
-
-private:
-    std::string_view m_src;
-    size_t m_pos{0};
-
-    void skip_ws() {
-        while (m_pos < m_src.size() && std::isspace(static_cast<unsigned char>(m_src[m_pos]))) {
-            m_pos++;
-        }
-    }
-
-    char peek() const {
-        return (m_pos < m_src.size()) ? m_src[m_pos] : '\0';
-    }
-
-    char get() {
-        return (m_pos < m_src.size()) ? m_src[m_pos++] : '\0';
-    }
-
-    bool parse_value(JsonValue& val) {
-        skip_ws();
-        char c = peek();
-        if (c == '"') return parse_string(val);
-        if (c == '{') return parse_object(val);
-        if (c == '[') return parse_array(val);
-        if (c == 't' || c == 'f') return parse_bool(val);
-        if (c == 'n') return parse_null(val);
-        if (c == '-' || (c >= '0' && c <= '9')) return parse_number(val);
-        return false;
-    }
-
-    bool parse_string(JsonValue& val) {
-        if (get() != '"') return false;
-        std::string s;
-        while (m_pos < m_src.size()) {
-            char c = get();
-            if (c == '"') {
-                val.type = JsonValue::STR;
-                val.str = std::move(s);
-                return true;
-            }
-            if (c == '\\') {
-                if (m_pos >= m_src.size()) return false;
-                char esc = get();
-                if (esc == '"') s += '"';
-                else if (esc == '\\') s += '\\';
-                else if (esc == '/') s += '/';
-                else if (esc == 'b') s += '\b';
-                else if (esc == 'f') s += '\f';
-                else if (esc == 'n') s += '\n';
-                else if (esc == 'r') s += '\r';
-                else if (esc == 't') s += '\t';
-                else if (esc == 'u') {
-                    if (m_pos + 4 > m_src.size()) return false;
-                    m_pos += 4; // skip hex escape representation
-                    s += '?';
-                } else s += esc;
-            } else {
-                s += c;
-            }
-        }
-        return false;
-    }
-
-    bool parse_number(JsonValue& val) {
-        size_t start = m_pos;
-        if (peek() == '-') m_pos++;
-        while (m_pos < m_src.size() && (std::isdigit(static_cast<unsigned char>(m_src[m_pos])) ||
-               m_src[m_pos] == '.' || m_src[m_pos] == 'e' || m_src[m_pos] == 'E' ||
-               m_src[m_pos] == '+' || m_src[m_pos] == '-')) {
-            m_pos++;
-        }
-        std::string num_str(m_src.substr(start, m_pos - start));
-        try {
-            val.type = JsonValue::NUM;
-            val.num = std::stod(num_str);
-            return true;
-        } catch (...) {
-            return false;
-        }
-    }
-
-    bool parse_bool(JsonValue& val) {
-        if (m_src.substr(m_pos, 4) == "true") {
-            m_pos += 4;
-            val.type = JsonValue::BOOL;
-            val.b = true;
-            return true;
-        }
-        if (m_src.substr(m_pos, 5) == "false") {
-            m_pos += 5;
-            val.type = JsonValue::BOOL;
-            val.b = false;
-            return true;
-        }
-        return false;
-    }
-
-    bool parse_null(JsonValue& val) {
-        if (m_src.substr(m_pos, 4) == "null") {
-            m_pos += 4;
-            val.type = JsonValue::NUL;
-            return true;
-        }
-        return false;
-    }
-
-    bool parse_array(JsonValue& val) {
-        if (get() != '[') return false;
-        val.type = JsonValue::ARR;
-        val.arr.clear();
-        skip_ws();
-        if (peek() == ']') {
-            get();
-            return true;
-        }
-        while (true) {
-            JsonValue elem;
-            if (!parse_value(elem)) return false;
-            val.arr.push_back(std::move(elem));
-            skip_ws();
-            char c = peek();
-            if (c == ']') {
-                get();
-                return true;
-            }
-            if (c != ',') return false;
-            get();
-            skip_ws();
-        }
-    }
-
-    bool parse_object(JsonValue& val) {
-        if (get() != '{') return false;
-        val.type = JsonValue::OBJ;
-        val.obj.clear();
-        skip_ws();
-        if (peek() == '}') {
-            get();
-            return true;
-        }
-        while (true) {
-            skip_ws();
-            JsonValue k;
-            if (!parse_string(k)) return false;
-            skip_ws();
-            if (get() != ':') return false;
-            skip_ws();
-            JsonValue v;
-            if (!parse_value(v)) return false;
-            val.obj[k.str] = std::move(v);
-            skip_ws();
-            char c = peek();
-            if (c == '}') {
-                get();
-                return true;
-            }
-            if (c != ',') return false;
-            get();
-            skip_ws();
-        }
-    }
-};
-
-} // anonymous namespace
 
 PplnsLedger::PplnsLedger(PplnsConfig config)
     : m_config(std::move(config)) {
@@ -1019,88 +796,114 @@ bool PplnsLedger::deserializeStateJson(std::string_view json_str) {
 }
 
 bool PplnsLedger::deserializeStateJsonLocked(std::string_view json_str) {
-    SimpleJsonParser parser(json_str);
-    JsonValue root;
-    if (!parser.parse(root) || !root.is_obj()) {
+    json_str = trim_whitespace(json_str);
+    if (json_str.empty() || json_str.front() != '{' || json_str.back() != '}') {
         return false;
     }
 
-    if (auto* cfg = root.get("config"); cfg && cfg->is_obj()) {
-        if (auto* m = cfg->get("mode")) {
-            auto parsed = parse_accounting_mode(m->as_str());
-            if (parsed) m_config.mode = *parsed;
+    std::string_view val;
+    if (find_json_value(json_str, "total_shares_accepted", val) != std::string_view::npos) {
+        m_total_shares_accepted = std::strtoull(std::string(val).c_str(), nullptr, 10);
+    }
+    if (find_json_value(json_str, "total_shares_rejected", val) != std::string_view::npos) {
+        m_total_shares_rejected = std::strtoull(std::string(val).c_str(), nullptr, 10);
+    }
+    if (find_json_value(json_str, "total_difficulty_accepted", val) != std::string_view::npos) {
+        m_total_difficulty_accepted = std::strtod(std::string(val).c_str(), nullptr);
+    }
+
+    std::string_view cfg_val;
+    if (find_json_value(json_str, "config", cfg_val) != std::string_view::npos) {
+        if (find_json_value(cfg_val, "mode", val) != std::string_view::npos) {
+            auto m = parse_accounting_mode(val);
+            if (m) m_config.mode = *m;
         }
-        if (auto* wm = cfg->get("window_multiplier")) m_config.window_multiplier = wm->as_num(m_config.window_multiplier);
-        if (auto* wd = cfg->get("window_total_difficulty")) m_config.window_total_difficulty = wd->as_num(m_config.window_total_difficulty);
-        if (auto* fee = cfg->get("pool_fee_percent")) m_config.pool_fee_percent = fee->as_num(m_config.pool_fee_percent);
-        if (auto* fa = cfg->get("pool_fee_address")) m_config.pool_fee_address = fa->as_str(m_config.pool_fee_address);
-    } else if (auto* v = root.get("mode")) {
-        auto m = parse_accounting_mode(v->as_str());
+        if (find_json_value(cfg_val, "window_multiplier", val) != std::string_view::npos) {
+            m_config.window_multiplier = std::strtod(std::string(val).c_str(), nullptr);
+        }
+        if (find_json_value(cfg_val, "window_total_difficulty", val) != std::string_view::npos) {
+            m_config.window_total_difficulty = std::strtod(std::string(val).c_str(), nullptr);
+        }
+        if (find_json_value(cfg_val, "pool_fee_percent", val) != std::string_view::npos) {
+            m_config.pool_fee_percent = std::strtod(std::string(val).c_str(), nullptr);
+        }
+        if (find_json_value(cfg_val, "pool_fee_address", val) != std::string_view::npos) {
+            m_config.pool_fee_address = unescape_json(val);
+        }
+    } else if (find_json_value(json_str, "mode", val) != std::string_view::npos) {
+        auto m = parse_accounting_mode(val);
         if (m) m_config.mode = *m;
     }
 
-    if (auto* v = root.get("total_shares_accepted")) m_total_shares_accepted = v->as_uint64();
-    if (auto* v = root.get("total_shares_rejected")) m_total_shares_rejected = v->as_uint64();
-    if (auto* v = root.get("total_difficulty_accepted")) m_total_difficulty_accepted = v->as_num();
-
     // Parse blocks_found
-    if (auto* arr = root.get("blocks_found"); arr && arr->is_arr()) {
+    std::string_view blocks_val;
+    if (find_json_value(json_str, "blocks_found", blocks_val) != std::string_view::npos) {
         m_blocks_found.clear();
-        for (const auto& elem : arr->arr) {
+        for (auto elem : split_json_array(blocks_val)) {
             FoundBlockRecord b;
-            if (auto* h = elem.get("height")) b.height = h->as_uint32();
-            if (auto* ha = elem.get("hash")) b.hash_hex = ha->as_str();
-            if (auto* f = elem.get("finder")) b.finder_address = f->as_str();
-            if (auto* r = elem.get("reward_sats")) b.total_reward_sats = r->as_uint64();
-            if (auto* p = elem.get("pool_fee_sats")) b.pool_fee_sats = p->as_uint64();
-            if (auto* t = elem.get("timestamp_ms")) b.timestamp_ms = t->as_uint64();
+            std::string_view field;
+            if (find_json_value(elem, "height", field) != std::string_view::npos) b.height = static_cast<uint32_t>(std::strtoul(std::string(field).c_str(), nullptr, 10));
+            if (find_json_value(elem, "hash", field) != std::string_view::npos) b.hash_hex = unescape_json(field);
+            if (find_json_value(elem, "finder", field) != std::string_view::npos) b.finder_address = unescape_json(field);
+            if (find_json_value(elem, "reward_sats", field) != std::string_view::npos) b.total_reward_sats = std::strtoull(std::string(field).c_str(), nullptr, 10);
+            if (find_json_value(elem, "pool_fee_sats", field) != std::string_view::npos) b.pool_fee_sats = std::strtoull(std::string(field).c_str(), nullptr, 10);
+            if (find_json_value(elem, "timestamp_ms", field) != std::string_view::npos) b.timestamp_ms = std::strtoull(std::string(field).c_str(), nullptr, 10);
             m_blocks_found.push_back(std::move(b));
         }
     }
 
     // Parse contributors
-    if (auto* contribs = root.get("contributors"); contribs && contribs->is_obj()) {
+    std::string_view contribs_val;
+    if (find_json_value(json_str, "contributors", contribs_val) != std::string_view::npos) {
         m_contributor_stats.clear();
-        for (const auto& [k, v] : contribs->obj) {
+        for (const auto& [k, v] : split_json_object(contribs_val)) {
+            std::string key_str(k);
             ContributorStats cs;
-            if (auto* a = v.get("address")) cs.address = a->as_str();
-            if (auto* d = v.get("total_diff")) cs.total_difficulty = d->as_num();
-            if (auto* s = v.get("shares_accepted")) cs.shares_accepted = s->as_uint64();
-            if (auto* fs = v.get("first_seen_ms")) cs.first_seen_ms = fs->as_uint64();
-            if (auto* ls = v.get("last_seen_ms")) cs.last_seen_ms = ls->as_uint64();
-            m_contributor_stats[k] = cs;
+            std::string_view field;
+            if (find_json_value(v, "address", field) != std::string_view::npos) cs.address = unescape_json(field);
+            if (find_json_value(v, "total_diff", field) != std::string_view::npos) cs.total_difficulty = std::strtod(std::string(field).c_str(), nullptr);
+            if (find_json_value(v, "shares_accepted", field) != std::string_view::npos) cs.shares_accepted = std::strtoull(std::string(field).c_str(), nullptr, 10);
+            if (find_json_value(v, "first_seen_ms", field) != std::string_view::npos) cs.first_seen_ms = std::strtoull(std::string(field).c_str(), nullptr, 10);
+            if (find_json_value(v, "last_seen_ms", field) != std::string_view::npos) cs.last_seen_ms = std::strtoull(std::string(field).c_str(), nullptr, 10);
+            m_contributor_stats[key_str] = cs;
 
-            m_script_bytes[k] = from_hex(k);
-            m_script_labels[k] = cs.address.empty() ? k : cs.address;
+            m_script_bytes[key_str] = from_hex(key_str);
+            m_script_labels[key_str] = cs.address.empty() ? key_str : cs.address;
         }
     }
 
     // Parse ema_state
-    if (auto* ema = root.get("ema_state"); ema && ema->is_obj()) {
-        if (auto* tw = ema->get("total_weight")) m_ema_total_weight = tw->as_num();
-        if (auto* w = ema->get("weights"); w && w->is_obj()) {
+    std::string_view ema_val;
+    if (find_json_value(json_str, "ema_state", ema_val) != std::string_view::npos) {
+        if (find_json_value(ema_val, "total_weight", val) != std::string_view::npos) m_ema_total_weight = std::strtod(std::string(val).c_str(), nullptr);
+        std::string_view weights_val;
+        if (find_json_value(ema_val, "weights", weights_val) != std::string_view::npos) {
             m_ema_weights.clear();
-            for (const auto& [k, wv] : w->obj) {
-                m_ema_weights[k] = wv.as_num();
-                if (m_script_bytes.find(k) == m_script_bytes.end()) {
-                    m_script_bytes[k] = from_hex(k);
-                    m_script_labels[k] = k;
+            for (const auto& [k, wv] : split_json_object(weights_val)) {
+                std::string key_str(k);
+                m_ema_weights[key_str] = std::strtod(std::string(wv).c_str(), nullptr);
+                if (m_script_bytes.find(key_str) == m_script_bytes.end()) {
+                    m_script_bytes[key_str] = from_hex(key_str);
+                    m_script_labels[key_str] = key_str;
                 }
             }
         }
     }
 
     // Parse fifo_state
-    if (auto* fifo = root.get("fifo_state"); fifo && fifo->is_obj()) {
-        if (auto* cd = fifo->get("cumulative_diff")) m_fifo_cumulative_diff = cd->as_num();
-        if (auto* s_arr = fifo->get("shares"); s_arr && s_arr->is_arr()) {
+    std::string_view fifo_val;
+    if (find_json_value(json_str, "fifo_state", fifo_val) != std::string_view::npos) {
+        if (find_json_value(fifo_val, "cumulative_diff", val) != std::string_view::npos) m_fifo_cumulative_diff = std::strtod(std::string(val).c_str(), nullptr);
+        std::string_view shares_val;
+        if (find_json_value(fifo_val, "shares", shares_val) != std::string_view::npos) {
             m_fifo_window.clear();
             m_fifo_diff_sum.clear();
-            for (const auto& se : s_arr->arr) {
-                std::string k = se.get("key") ? se.get("key")->as_str() : "";
-                double diff = se.get("diff") ? se.get("diff")->as_num() : 0.0;
-                uint64_t ts = se.get("timestamp_ms") ? se.get("timestamp_ms")->as_uint64() : 0;
-                std::string label = se.get("label") ? se.get("label")->as_str() : k;
+            for (auto elem : split_json_array(shares_val)) {
+                std::string_view k_sv, diff_sv, ts_sv, label_sv;
+                std::string k = (find_json_value(elem, "key", k_sv) != std::string_view::npos) ? std::string(k_sv) : "";
+                double diff = (find_json_value(elem, "diff", diff_sv) != std::string_view::npos) ? std::strtod(std::string(diff_sv).c_str(), nullptr) : 0.0;
+                uint64_t ts = (find_json_value(elem, "timestamp_ms", ts_sv) != std::string_view::npos) ? std::strtoull(std::string(ts_sv).c_str(), nullptr, 10) : 0;
+                std::string label = (find_json_value(elem, "label", label_sv) != std::string_view::npos) ? unescape_json(label_sv) : k;
                 if (!k.empty() && diff > 0.0) {
                     auto script_bytes = from_hex(k);
                     m_fifo_window.push_back(PplnsShare{k, label, script_bytes, diff, ts});
@@ -1113,16 +916,19 @@ bool PplnsLedger::deserializeStateJsonLocked(std::string_view json_str) {
     }
 
     // Parse prop_state
-    if (auto* prop = root.get("prop_state"); prop && prop->is_obj()) {
-        if (auto* rn = prop->get("round_number")) m_round_number = rn->as_uint64(1);
-        if (auto* rtd = prop->get("round_total_diff")) m_round_total_diff = rtd->as_num();
-        if (auto* w = prop->get("weights"); w && w->is_obj()) {
+    std::string_view prop_val;
+    if (find_json_value(json_str, "prop_state", prop_val) != std::string_view::npos) {
+        if (find_json_value(prop_val, "round_number", val) != std::string_view::npos) m_round_number = std::strtoull(std::string(val).c_str(), nullptr, 10);
+        if (find_json_value(prop_val, "round_total_diff", val) != std::string_view::npos) m_round_total_diff = std::strtod(std::string(val).c_str(), nullptr);
+        std::string_view weights_val;
+        if (find_json_value(prop_val, "weights", weights_val) != std::string_view::npos) {
             m_round_diff_sum.clear();
-            for (const auto& [k, wv] : w->obj) {
-                m_round_diff_sum[k] = wv.as_num();
-                if (m_script_bytes.find(k) == m_script_bytes.end()) {
-                    m_script_bytes[k] = from_hex(k);
-                    m_script_labels[k] = k;
+            for (const auto& [k, wv] : split_json_object(weights_val)) {
+                std::string key_str(k);
+                m_round_diff_sum[key_str] = std::strtod(std::string(wv).c_str(), nullptr);
+                if (m_script_bytes.find(key_str) == m_script_bytes.end()) {
+                    m_script_bytes[key_str] = from_hex(key_str);
+                    m_script_labels[key_str] = key_str;
                 }
             }
         }
