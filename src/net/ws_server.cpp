@@ -1,4 +1,5 @@
 #include "stratum-local/ws_server.h"
+#include "stratum-local/message_validator.h"
 
 #include <capnp/serialize.h>
 #include <kj/debug.h>
@@ -327,12 +328,62 @@ kj::Promise<void> StratumWsServer::acceptSession(kj::Own<kj::WebSocket> ws, Sess
     session->target[30] = 0x01; // Initial share target
 
     uint32_t sid = session->session_id;
+    std::shared_ptr<const std::string> initial_job_json;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions[sid] = session;
+        if (type == SessionType::JSON) {
+            initial_job_json = m_current_job_json_ptr;
+        }
     }
 
-    return handleConnection(kj::mv(ws), sid);
+    auto promise = handleConnection(kj::mv(ws), sid);
+
+    if (initial_job_json) {
+        OutboundWsMessage msg;
+        msg.is_json = true;
+        msg.text = initial_job_json;
+        enqueueMessage(session, std::move(msg), false);
+    }
+
+    return promise;
+}
+
+kj::Promise<void> StratumWsServer::enqueueMessage(
+    const std::shared_ptr<WsClientSession>& session,
+    OutboundWsMessage msg,
+    bool want_promise) {
+
+    if (session->ws == nullptr || session->is_closed) {
+        return kj::READY_NOW;
+    }
+
+    auto next_step = session->outbound_chain.then([this, session, msg = std::move(msg)]() mutable -> kj::Promise<void> {
+        if (session->ws == nullptr || session->is_closed) {
+            return kj::READY_NOW;
+        }
+
+        if (msg.is_json && msg.text) {
+            kj::ArrayPtr<const char> slice(msg.text->data(), msg.text->size());
+            return session->ws->send(slice).attach(std::move(msg.text));
+        } else if (!msg.is_json && msg.binary) {
+            kj::ArrayPtr<const kj::byte> slice(reinterpret_cast<const kj::byte*>(msg.binary->data()), msg.binary->size());
+            return session->ws->send(slice).attach(std::move(msg.binary));
+        }
+
+        return kj::READY_NOW;
+    }).catch_([session](kj::Exception&&) {
+        session->is_closed = true;
+    });
+
+    if (want_promise) {
+        auto forked = next_step.fork();
+        session->outbound_chain = forked.addBranch().eagerlyEvaluate(nullptr);
+        return forked.addBranch();
+    } else {
+        session->outbound_chain = next_step.eagerlyEvaluate(nullptr);
+        return kj::READY_NOW;
+    }
 }
 
 kj::Promise<void> StratumWsServer::handleConnection(kj::Own<kj::WebSocket> ws, uint32_t session_id) {
@@ -355,6 +406,7 @@ kj::Promise<void> StratumWsServer::handleConnection(kj::Own<kj::WebSocket> ws, u
 
         kj::Promise<void> loop() {
             return ws->receive(65536).then([this](kj::WebSocket::Message msg) mutable -> kj::Promise<void> {
+                if (session->is_closed) return kj::READY_NOW;
                 if (msg.is<kj::Array<kj::byte>>()) {
                     if (session->type == SessionType::CAPNP) {
                         auto& array = msg.get<kj::Array<kj::byte>>();
@@ -382,9 +434,16 @@ kj::Promise<void> StratumWsServer::handleConnection(kj::Own<kj::WebSocket> ws, u
     };
 
     auto state = kj::heap<ConnectionState>(ConnectionState{kj::mv(ws), session_id, session, this});
-    auto promise = state->loop();
-    return promise.then([this, session, session_id]() {
+    auto loop_promise = state->loop();
+    return loop_promise.then([session]() {
+        session->is_closed = true;
+        return kj::mv(session->outbound_chain);
+    }).catch_([session](kj::Exception&&) {
+        session->is_closed = true;
+        return kj::mv(session->outbound_chain);
+    }).then([this, session, session_id]() {
         session->ws = nullptr;
+        session->outbound_chain = kj::READY_NOW;
         if (session->prefix_alloc) {
             m_slicer.release(*session->prefix_alloc);
             session->prefix_alloc.reset();
@@ -393,6 +452,7 @@ kj::Promise<void> StratumWsServer::handleConnection(kj::Own<kj::WebSocket> ws, u
         m_sessions.erase(session_id);
     }).catch_([this, session, session_id](kj::Exception&&) {
         session->ws = nullptr;
+        session->outbound_chain = kj::READY_NOW;
         if (session->prefix_alloc) {
             m_slicer.release(*session->prefix_alloc);
             session->prefix_alloc.reset();
@@ -458,17 +518,16 @@ kj::Promise<void> StratumWsServer::dispatchJsonMessage(
 }
 
 kj::Promise<void> StratumWsServer::handleRegister(
-    kj::WebSocket& ws,
+    kj::WebSocket& /*ws*/,
     std::shared_ptr<WsClientSession> session,
     const stratum::capnp::RegisterRequest::Reader& req) {
 
-    std::string user_id = req.getUserIdentity().cStr();
-    if (user_id.size() > MAX_USER_IDENTITY_LEN) user_id.resize(MAX_USER_IDENTITY_LEN);
-    session->user_identity = std::move(user_id);
-    session->nominal_hash_rate = req.getNominalHashRate();
-    std::string agent = req.getUserAgent().cStr();
-    if (agent.size() > MAX_USER_AGENT_LEN) agent.resize(MAX_USER_AGENT_LEN);
-    session->user_agent = std::move(agent);
+    ValidatedRegisterRequest vreq;
+    std::string val_err;
+    MessageValidator::validateRegisterRequest(req, vreq, val_err);
+    session->user_identity = std::move(vreq.user_identity);
+    session->nominal_hash_rate = vreq.nominal_hash_rate;
+    session->user_agent = std::move(vreq.user_agent);
 
     capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
@@ -484,7 +543,14 @@ kj::Promise<void> StratumWsServer::handleRegister(
     resp.setRejectReason("");
 
     auto flat = capnp::messageToFlatArray(msg);
-    kj::Promise<void> send_resp = ws.send(flat.asBytes()).attach(kj::mv(flat));
+    auto bytes_vec = std::make_shared<const std::vector<uint8_t>>(
+        reinterpret_cast<const uint8_t*>(flat.asBytes().begin()),
+        reinterpret_cast<const uint8_t*>(flat.asBytes().end())
+    );
+    OutboundWsMessage out_resp;
+    out_resp.is_json = false;
+    out_resp.binary = bytes_vec;
+    enqueueMessage(session, std::move(out_resp), false);
 
     if (session->nominal_hash_rate > 0) {
         capnp::MallocMessageBuilder target_msg;
@@ -493,9 +559,14 @@ kj::Promise<void> StratumWsServer::handleRegister(
         set_target.setTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
 
         auto target_flat = capnp::messageToFlatArray(target_msg);
-        send_resp = send_resp.then([&ws, target_flat = kj::mv(target_flat)]() mutable {
-            return ws.send(target_flat.asBytes()).attach(kj::mv(target_flat));
-        });
+        auto target_bytes = std::make_shared<const std::vector<uint8_t>>(
+            reinterpret_cast<const uint8_t*>(target_flat.asBytes().begin()),
+            reinterpret_cast<const uint8_t*>(target_flat.asBytes().end())
+        );
+        OutboundWsMessage out_target;
+        out_target.is_json = false;
+        out_target.binary = target_bytes;
+        enqueueMessage(session, std::move(out_target), false);
     }
 
     std::vector<uint8_t> current_job;
@@ -504,17 +575,18 @@ kj::Promise<void> StratumWsServer::handleRegister(
         current_job = m_current_job;
     }
     if (!current_job.empty()) {
-        return send_resp.then([&ws, job = std::move(current_job)]() mutable {
-            kj::ArrayPtr<const kj::byte> slice(reinterpret_cast<const kj::byte*>(job.data()), job.size());
-            return ws.send(slice).attach(kj::mv(job));
-        });
+        auto job_bytes = std::make_shared<const std::vector<uint8_t>>(std::move(current_job));
+        OutboundWsMessage out_job;
+        out_job.is_json = false;
+        out_job.binary = job_bytes;
+        enqueueMessage(session, std::move(out_job), false);
     }
 
-    return send_resp;
+    return kj::READY_NOW;
 }
 
 kj::Promise<void> StratumWsServer::handleRegisterJson(
-    kj::WebSocket& ws,
+    kj::WebSocket& /*ws*/,
     std::shared_ptr<WsClientSession> session,
     const stratum::capnp::RegisterRequest::Reader& req) {
 
@@ -542,8 +614,10 @@ kj::Promise<void> StratumWsServer::handleRegisterJson(
     kj::String base_json = m_json_transcoder.encodeMessage(root.asReader());
     std::string enriched_json = m_meta_enricher.enrichMessage(root.asReader(), std::string(base_json.cStr(), base_json.size()));
 
-    kj::ArrayPtr<const char> json_slice(enriched_json.data(), enriched_json.size());
-    kj::Promise<void> send_resp = ws.send(json_slice).attach(kj::mv(enriched_json));
+    OutboundWsMessage out_resp;
+    out_resp.is_json = true;
+    out_resp.text = std::make_shared<const std::string>(std::move(enriched_json));
+    enqueueMessage(session, std::move(out_resp), false);
 
     if (session->nominal_hash_rate > 0) {
         capnp::MallocMessageBuilder target_msg;
@@ -554,29 +628,29 @@ kj::Promise<void> StratumWsServer::handleRegisterJson(
         kj::String base_target_json = m_json_transcoder.encodeMessage(target_root.asReader());
         std::string enriched_target_json = m_meta_enricher.enrichMessage(target_root.asReader(), std::string(base_target_json.cStr(), base_target_json.size()));
 
-        send_resp = send_resp.then([&ws, target_json = std::move(enriched_target_json)]() mutable {
-            kj::ArrayPtr<const char> slice(target_json.data(), target_json.size());
-            return ws.send(slice).attach(kj::mv(target_json));
-        });
+        OutboundWsMessage out_target;
+        out_target.is_json = true;
+        out_target.text = std::make_shared<const std::string>(std::move(enriched_target_json));
+        enqueueMessage(session, std::move(out_target), false);
     }
 
-    std::string current_job_json;
+    std::shared_ptr<const std::string> current_job_json;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        current_job_json = m_current_job_json;
+        current_job_json = m_current_job_json_ptr;
     }
-    if (!current_job_json.empty()) {
-        return send_resp.then([&ws, job = std::move(current_job_json)]() mutable {
-            kj::ArrayPtr<const char> slice(job.data(), job.size());
-            return ws.send(slice).attach(kj::mv(job));
-        });
+    if (current_job_json) {
+        OutboundWsMessage out_job;
+        out_job.is_json = true;
+        out_job.text = current_job_json;
+        enqueueMessage(session, std::move(out_job), false);
     }
 
-    return send_resp;
+    return kj::READY_NOW;
 }
 
 kj::Promise<void> StratumWsServer::handleSubmitShare(
-    kj::WebSocket& ws,
+    kj::WebSocket& /*ws*/,
     std::shared_ptr<WsClientSession> session,
     const stratum::capnp::SubmitShare::Reader& share) {
 
@@ -602,11 +676,19 @@ kj::Promise<void> StratumWsServer::handleSubmitShare(
     resp.setReason(reason);
 
     auto flat = capnp::messageToFlatArray(msg);
-    return ws.send(flat.asBytes()).attach(kj::mv(flat));
+    auto bytes_vec = std::make_shared<const std::vector<uint8_t>>(
+        reinterpret_cast<const uint8_t*>(flat.asBytes().begin()),
+        reinterpret_cast<const uint8_t*>(flat.asBytes().end())
+    );
+    OutboundWsMessage out_resp;
+    out_resp.is_json = false;
+    out_resp.binary = bytes_vec;
+    enqueueMessage(session, std::move(out_resp), false);
+    return kj::READY_NOW;
 }
 
 kj::Promise<void> StratumWsServer::handleSubmitShareJson(
-    kj::WebSocket& ws,
+    kj::WebSocket& /*ws*/,
     std::shared_ptr<WsClientSession> session,
     const stratum::capnp::SubmitShare::Reader& share) {
 
@@ -640,8 +722,11 @@ kj::Promise<void> StratumWsServer::handleSubmitShareJson(
         share_hash_rpc
     );
 
-    kj::ArrayPtr<const char> slice(enriched_json.data(), enriched_json.size());
-    return ws.send(slice).attach(kj::mv(enriched_json));
+    OutboundWsMessage out_resp;
+    out_resp.is_json = true;
+    out_resp.text = std::make_shared<const std::string>(std::move(enriched_json));
+    enqueueMessage(session, std::move(out_resp), false);
+    return kj::READY_NOW;
 }
 
 void StratumWsServer::setCurrentJob(std::vector<uint8_t> job_bytes) {
@@ -666,6 +751,7 @@ void StratumWsServer::setCurrentJob(std::vector<uint8_t> job_bytes) {
                     stratum_msg.getMiningJob(),
                     std::string(base_json.cStr(), base_json.size())
                 );
+                m_current_job_json_ptr = std::make_shared<const std::string>(m_current_job_json);
             }
         } catch (...) {}
     }
@@ -679,6 +765,7 @@ std::vector<uint8_t> StratumWsServer::getCurrentJob() const {
 void StratumWsServer::setCurrentJobJson(std::string job_json) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_current_job_json = std::move(job_json);
+    m_current_job_json_ptr = std::make_shared<const std::string>(m_current_job_json);
 }
 
 std::string StratumWsServer::getCurrentJobJson() const {
@@ -693,12 +780,13 @@ void StratumWsServer::queueBroadcast(std::vector<uint8_t> job_bytes) {
     }
     std::lock_guard<std::mutex> lock(m_mutex);
     m_current_job = job_bytes;
-    m_pending_broadcasts.push_back(job_bytes);
+    auto capnp_shared = std::make_shared<const std::vector<uint8_t>>(std::move(job_bytes));
+    m_pending_broadcasts.push_back(capnp_shared);
 
-    if (job_bytes.size() % sizeof(capnp::word) == 0 && !job_bytes.empty()) {
+    if (capnp_shared->size() % sizeof(capnp::word) == 0 && !capnp_shared->empty()) {
         kj::ArrayPtr<const capnp::word> words(
-            reinterpret_cast<const capnp::word*>(job_bytes.data()),
-            job_bytes.size() / sizeof(capnp::word)
+            reinterpret_cast<const capnp::word*>(capnp_shared->data()),
+            capnp_shared->size() / sizeof(capnp::word)
         );
         try {
             capnp::FlatArrayMessageReader reader(words);
@@ -709,15 +797,16 @@ void StratumWsServer::queueBroadcast(std::vector<uint8_t> job_bytes) {
                     stratum_msg.getMiningJob(),
                     std::string(base_json.cStr(), base_json.size())
                 );
-                m_pending_json_broadcasts.push_back(m_current_job_json);
+                m_current_job_json_ptr = std::make_shared<const std::string>(m_current_job_json);
+                m_pending_json_broadcasts.push_back(m_current_job_json_ptr);
             }
         } catch (...) {}
     }
 }
 
 void StratumWsServer::processPendingBroadcasts() {
-    std::vector<std::vector<uint8_t>> pending_capnp;
-    std::vector<std::string> pending_json;
+    std::vector<std::shared_ptr<const std::vector<uint8_t>>> pending_capnp;
+    std::vector<std::shared_ptr<const std::string>> pending_json;
     std::vector<std::shared_ptr<WsClientSession>> sessions_snapshot;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -729,23 +818,27 @@ void StratumWsServer::processPendingBroadcasts() {
 
         sessions_snapshot.reserve(m_sessions.size());
         for (const auto& [sid, session] : m_sessions) {
-            if (session->ws != nullptr) {
+            if (session->ws != nullptr && !session->is_closed) {
                 sessions_snapshot.push_back(session);
             }
         }
     }
 
     for (const auto& session : sessions_snapshot) {
-        if (session->ws == nullptr) continue;
+        if (session->ws == nullptr || session->is_closed) continue;
         if (session->type == SessionType::CAPNP) {
-            for (const auto& job : pending_capnp) {
-                kj::ArrayPtr<const kj::byte> slice(reinterpret_cast<const kj::byte*>(job.data()), job.size());
-                session->ws->send(slice).detach([](kj::Exception&&) {});
+            for (const auto& job_ptr : pending_capnp) {
+                OutboundWsMessage msg;
+                msg.is_json = false;
+                msg.binary = job_ptr;
+                enqueueMessage(session, std::move(msg), false);
             }
         } else if (session->type == SessionType::JSON) {
-            for (const auto& json_str : pending_json) {
-                kj::ArrayPtr<const char> slice(json_str.data(), json_str.size());
-                session->ws->send(slice).detach([](kj::Exception&&) {});
+            for (const auto& json_ptr : pending_json) {
+                OutboundWsMessage msg;
+                msg.is_json = true;
+                msg.text = json_ptr;
+                enqueueMessage(session, std::move(msg), false);
             }
         }
     }
@@ -754,15 +847,18 @@ void StratumWsServer::processPendingBroadcasts() {
 kj::Promise<void> StratumWsServer::broadcastMiningJob(const std::vector<uint8_t>& serialized_capnp_job) {
     queueBroadcast(serialized_capnp_job);
 
-    std::vector<uint8_t> job_copy = serialized_capnp_job;
-    std::string json_copy;
+    auto capnp_shared = std::make_shared<const std::vector<uint8_t>>(serialized_capnp_job);
+    std::shared_ptr<const std::string> json_shared;
     std::vector<std::shared_ptr<WsClientSession>> sessions_snapshot;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        json_copy = m_current_job_json;
+        json_shared = m_current_job_json_ptr;
+        m_pending_broadcasts.clear();
+        m_pending_json_broadcasts.clear();
+
         sessions_snapshot.reserve(m_sessions.size());
         for (const auto& [sid, session] : m_sessions) {
-            if (session->ws != nullptr) {
+            if (session->ws != nullptr && !session->is_closed) {
                 sessions_snapshot.push_back(session);
             }
         }
@@ -770,18 +866,21 @@ kj::Promise<void> StratumWsServer::broadcastMiningJob(const std::vector<uint8_t>
 
     kj::Vector<kj::Promise<void>> sends;
     for (const auto& session : sessions_snapshot) {
-        if (session->ws != nullptr) {
-            if (session->type == SessionType::CAPNP) {
-                kj::ArrayPtr<const kj::byte> slice(reinterpret_cast<const kj::byte*>(job_copy.data()), job_copy.size());
-                sends.add(session->ws->send(slice));
-            } else if (session->type == SessionType::JSON && !json_copy.empty()) {
-                kj::ArrayPtr<const char> slice(json_copy.data(), json_copy.size());
-                sends.add(session->ws->send(slice));
-            }
+        if (session->ws == nullptr || session->is_closed) continue;
+        if (session->type == SessionType::CAPNP) {
+            OutboundWsMessage msg;
+            msg.is_json = false;
+            msg.binary = capnp_shared;
+            sends.add(enqueueMessage(session, std::move(msg), true));
+        } else if (session->type == SessionType::JSON && json_shared) {
+            OutboundWsMessage msg;
+            msg.is_json = true;
+            msg.text = json_shared;
+            sends.add(enqueueMessage(session, std::move(msg), true));
         }
     }
 
-    return kj::joinPromises(sends.releaseAsArray()).attach(kj::mv(job_copy), kj::mv(json_copy));
+    return kj::joinPromises(sends.releaseAsArray());
 }
 
 size_t StratumWsServer::activeClientCount() const {

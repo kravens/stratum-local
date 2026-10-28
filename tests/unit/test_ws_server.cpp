@@ -299,6 +299,75 @@ void test_websocket_zero_hashrate_registration() {
         assert(job_stratum_msg.getMiningJob().getJobId() == 999);
         std::cout << "  [PASS] WebSocket client with nominalHashRate=0 received MiningJob without SetTarget." << std::endl;
     }
+
+    // Clean up
+    client_ws->close(1000, "Normal closure").wait(waitScope);
+    server_promise.wait(waitScope);
+}
+
+void test_websocket_json_broadcast() {
+    std::cout << "[RUN] test_websocket_json_broadcast..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    stratum_local::StratumWsServer server(0);
+
+    // 1. Pre-set an initial job
+    ::capnp::MallocMessageBuilder job_msg;
+    auto job_root = job_msg.initRoot<stratum::capnp::StratumMessage>();
+    auto job = job_root.initMiningJob();
+    job.setJobId(12345);
+    job.setHeight(850000);
+    auto flat_job = capnp::messageToFlatArray(job_msg);
+    std::vector<uint8_t> job_buf(reinterpret_cast<const uint8_t*>(flat_job.asBytes().begin()), reinterpret_cast<const uint8_t*>(flat_job.asBytes().end()));
+    server.setCurrentJob(job_buf);
+
+    auto ws_pipe = kj::newWebSocketPipe();
+    auto server_promise = server.acceptSession(kj::mv(ws_pipe.ends[0]), stratum_local::SessionType::JSON).eagerlyEvaluate(nullptr);
+    auto client_ws = kj::mv(ws_pipe.ends[1]);
+
+    assert(server.activeClientCount() == 1);
+    assert(server.activeJsonClientCount() == 1);
+
+    // Client receives initial job JSON upon connecting
+    {
+        auto msg = client_ws->receive(65536).wait(waitScope);
+        assert(msg.is<kj::String>());
+        std::string str(msg.get<kj::String>().cStr());
+        assert(str.find("12345") != std::string::npos);
+        assert(str.find("850000") != std::string::npos);
+        std::cout << "  [PASS] Initial JSON job received upon connection." << std::endl;
+    }
+
+    // 2. Server queues a new broadcast and calls processPendingBroadcasts()
+    {
+        ::capnp::MallocMessageBuilder job_msg2;
+        auto job_root2 = job_msg2.initRoot<stratum::capnp::StratumMessage>();
+        auto job2 = job_root2.initMiningJob();
+        job2.setJobId(12346);
+        job2.setHeight(850001);
+        auto flat_job2 = capnp::messageToFlatArray(job_msg2);
+        std::vector<uint8_t> job_buf2(reinterpret_cast<const uint8_t*>(flat_job2.asBytes().begin()), reinterpret_cast<const uint8_t*>(flat_job2.asBytes().end()));
+
+        server.queueBroadcast(std::move(job_buf2));
+        server.processPendingBroadcasts();
+
+        // Client receives broadcasted JSON job
+        auto msg = client_ws->receive(65536).wait(waitScope);
+        assert(msg.is<kj::String>());
+        std::string str2(msg.get<kj::String>().cStr());
+        assert(str2.find("12346") != std::string::npos);
+        assert(str2.find("850001") != std::string::npos);
+        std::cout << "  [PASS] Broadcasted JSON job received via processPendingBroadcasts." << std::endl;
+    }
+
+    // Clean up
+    client_ws->close(1000, "Normal closure").wait(waitScope);
+    server_promise.wait(waitScope);
+    assert(server.activeClientCount() == 0);
+    assert(server.activeJsonClientCount() == 0);
+    std::cout << "  [PASS] JSON session cleaned up cleanly." << std::endl;
 }
 
 int main() {
@@ -310,6 +379,7 @@ int main() {
     test_websocket_session_lifecycle();
     test_websocket_subprotocol_negotiation();
     test_websocket_zero_hashrate_registration();
+    test_websocket_json_broadcast();
 
     std::cout << "All Stratum-Local Phase 3 tests passed successfully!" << std::endl;
     return 0;

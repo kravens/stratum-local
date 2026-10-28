@@ -62,7 +62,11 @@
 
       // 2. Connect WebSocket
       if (ws) {
-        try { ws.close(); } catch(e) {}
+        try {
+          ws.onclose = null;
+          ws.onerror = null;
+          ws.close();
+        } catch(e) {}
       }
       ws = new WebSocket('ws://' + host + '/ws/json');
 
@@ -81,11 +85,13 @@
       };
 
       ws.onclose = () => {
-        status.textContent = 'WebSocket closed';
+        status.textContent = 'WebSocket disconnected. Reconnecting in 2s...';
+        setTimeout(start, 2000);
       };
 
-      ws.onerror = () => {
-        status.textContent = 'WebSocket error';
+      ws.onerror = (err) => {
+        status.textContent = 'WebSocket error. Reconnecting in 2s...';
+        try { ws.close(); } catch(e) {}
       };
     }
 

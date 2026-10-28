@@ -18,12 +18,19 @@
 #include <vector>
 #include <string>
 #include <optional>
+#include <deque>
 
 namespace stratum_local {
 
 enum class SessionType {
     CAPNP, // Opcode 0x2 binary
     JSON   // Opcode 0x1 text
+};
+
+struct OutboundWsMessage {
+    bool is_json{false};
+    std::shared_ptr<const std::string> text;
+    std::shared_ptr<const std::vector<uint8_t>> binary;
 };
 
 struct WsClientSession {
@@ -37,6 +44,8 @@ struct WsClientSession {
     std::array<uint8_t, 32> target{};
 
     kj::WebSocket* ws{nullptr};
+    bool is_closed{false};
+    kj::Promise<void> outbound_chain{kj::READY_NOW};
 };
 
 struct WsShareResult {
@@ -162,8 +171,9 @@ private:
     std::unordered_map<uint32_t, std::shared_ptr<WsClientSession>> m_sessions;
     std::vector<uint8_t> m_current_job;
     std::string m_current_job_json;
-    std::vector<std::vector<uint8_t>> m_pending_broadcasts;
-    std::vector<std::string> m_pending_json_broadcasts;
+    std::shared_ptr<const std::string> m_current_job_json_ptr;
+    std::vector<std::shared_ptr<const std::vector<uint8_t>>> m_pending_broadcasts;
+    std::vector<std::shared_ptr<const std::string>> m_pending_json_broadcasts;
     ShareCallback m_share_callback;
     StatsProvider m_stats_provider;
 
@@ -172,6 +182,12 @@ private:
     uint32_t m_network_magic{0xD9B4BEF9};
     std::string m_server_identity;
     std::string m_server_agent{"stratum-locald/0.1.0"};
+
+    // Outbound message queue and serialization helper
+    kj::Promise<void> enqueueMessage(
+        const std::shared_ptr<WsClientSession>& session,
+        OutboundWsMessage msg,
+        bool want_promise = false);
 
     // Handle an individual established WebSocket connection
     kj::Promise<void> handleConnection(kj::Own<kj::WebSocket> ws, uint32_t session_id);
