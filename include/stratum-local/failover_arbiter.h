@@ -21,6 +21,7 @@
 #include <chrono>
 
 #include "stratum-local/config.h"
+#include "stratum-local/framing.h"
 
 namespace stratum_local {
 
@@ -41,7 +42,6 @@ private:
         Endpoint endpoint;
         kj::Own<kj::AsyncIoStream> stream;
         bool connected{false};
-        uint8_t len_buf[4]{};
 
         std::string server_identity;
         std::string server_agent;
@@ -132,7 +132,6 @@ private:
 
     // Downstream listener & dispatch
     kj::Promise<void> listenDownstream();
-    kj::Promise<void> acceptLoop(kj::ConnectionReceiver& receiver);
 
     // Share submission callback from downstream miners
     kj::Promise<StratumTcpServer::ShareResult> handleDownstreamShare(

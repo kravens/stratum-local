@@ -5,6 +5,7 @@
 #include "stratum-local/mining_client.h"
 #include "stratum-local/common.h"
 #include "stratum-local/config.h"
+#include "stratum-local/framing.h"
 #include "proto/stratum.capnp.h"
 
 #include <kj/async-io.h>
@@ -430,18 +431,6 @@ int main(int argc, char* argv[]) {
                 WorkerErrorHandler errorHandler(idx);
                 kj::TaskSet tasks(errorHandler);
 
-                struct AcceptLoop {
-                    kj::ConnectionReceiver& listener;
-                    stratum_local::StratumServer& server;
-                    kj::TaskSet& tasks;
-                    kj::Promise<void> loop() {
-                        return listener.accept().then([this](kj::Own<kj::AsyncIoStream> stream) mutable {
-                            tasks.add(server.acceptSession(kj::mv(stream)));
-                            return loop();
-                        });
-                    }
-                };
-
                 // 1. Create SO_REUSEPORT cleartext TCP listener (if enabled)
                 kj::Own<kj::ConnectionReceiver> listener;
                 kj::Promise<void> acceptPromise = kj::NEVER_DONE;
@@ -450,10 +439,10 @@ int main(int argc, char* argv[]) {
                         *ioCtx.lowLevelProvider, config.bind_address, config.tcp_port
                     );
 
-                    auto acceptLoop = kj::heap<AcceptLoop>(AcceptLoop{*listener, *w_ptr->server, tasks});
-                    acceptPromise = acceptLoop->loop().eagerlyEvaluate([idx](kj::Exception&& e) {
-                        SL_LOG_ERROR("[WORKER " << idx << " TCP ACCEPT ERROR] " << e.getDescription().cStr());
-                    }).attach(kj::mv(acceptLoop));
+                    acceptPromise = stratum_local::runServerAcceptLoop(*listener, *w_ptr->server, &tasks)
+                        .eagerlyEvaluate([idx](kj::Exception&& e) {
+                            SL_LOG_ERROR("[WORKER " << idx << " TCP ACCEPT ERROR] " << e.getDescription().cStr());
+                        });
                 }
 
                 // 2. Create UNIX domain socket listener (Worker 0 only)
@@ -475,10 +464,10 @@ int main(int argc, char* argv[]) {
                             chmod(config.listen_socket.c_str(), 0666);
                         }
 
-                        auto unixAcceptLoop = kj::heap<AcceptLoop>(AcceptLoop{*unix_listener, *w_ptr->server, tasks});
-                        unixAcceptPromise = unixAcceptLoop->loop().eagerlyEvaluate([idx](kj::Exception&& e) {
-                            SL_LOG_ERROR("[WORKER " << idx << " UNIX ACCEPT ERROR] " << e.getDescription().cStr());
-                        }).attach(kj::mv(unixAcceptLoop));
+                        unixAcceptPromise = stratum_local::runServerAcceptLoop(*unix_listener, *w_ptr->server, &tasks)
+                            .eagerlyEvaluate([idx](kj::Exception&& e) {
+                                SL_LOG_ERROR("[WORKER " << idx << " UNIX ACCEPT ERROR] " << e.getDescription().cStr());
+                            });
                         SL_LOG_INFO("[NET] Local UNIX domain socket listener active at " << config.listen_socket);
                     } catch (const std::exception& e) {
                         SL_LOG_WARN("[NET] Failed to bind UNIX domain socket " << config.listen_socket << ": " << e.what());

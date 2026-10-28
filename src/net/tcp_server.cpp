@@ -13,25 +13,9 @@
 #include <iomanip>
 #include <iostream>
 #include <cstring>
-#include <ctime>
+#include "stratum-local/framing.h"
 
 namespace stratum_local {
-
-namespace {
-
-kj::Promise<void> readExact(kj::AsyncInputStream& stream, uint8_t* buffer, size_t remaining) {
-    return stream.read(buffer, 1, remaining).then([&stream, buffer, remaining](size_t amount) mutable -> kj::Promise<void> {
-        if (amount == 0) {
-            return KJ_EXCEPTION(DISCONNECTED, "Peer disconnected");
-        }
-        if (amount >= remaining) {
-            return kj::READY_NOW;
-        }
-        return readExact(stream, buffer + amount, remaining - amount);
-    });
-}
-
-} // anonymous namespace
 
 StratumServer::StratumServer(uint16_t port)
     : m_port(port), m_vardiff(std::make_shared<VardiffEngine>()) {
@@ -114,19 +98,11 @@ bool StratumServer::maybeTickMining(uint32_t tip_height) {
 }
 
 kj::Promise<void> StratumServer::writeFrame(kj::AsyncOutputStream& stream, const void* data, size_t size) {
-    uint32_t len_be = htonl(static_cast<uint32_t>(size));
-    auto buffer = kj::heapArray<uint8_t>(4 + size);
-    std::memcpy(buffer.begin(), &len_be, 4);
-    std::memcpy(buffer.begin() + 4, data, size);
-
-    auto slice = buffer.asPtr();
-    return stream.write(slice.begin(), slice.size()).attach(kj::mv(buffer));
+    return ::stratum_local::writeFrame(stream, data, size);
 }
 
 kj::Promise<void> StratumServer::writeFrame(kj::AsyncOutputStream& stream, capnp::MessageBuilder& msg) {
-    auto words = capnp::messageToFlatArray(msg);
-    auto bytes = words.asBytes();
-    return writeFrame(stream, bytes.begin(), bytes.size());
+    return ::stratum_local::writeFrame(stream, msg);
 }
 
 kj::Promise<void> StratumServer::acceptSession(kj::Own<kj::AsyncIoStream> stream) {

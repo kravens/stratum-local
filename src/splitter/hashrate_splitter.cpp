@@ -7,36 +7,6 @@
 
 namespace stratum_local {
 
-namespace {
-
-kj::Promise<void> readExact(kj::AsyncInputStream& stream, uint8_t* buffer, size_t remaining) {
-    return stream.read(buffer, 1, remaining).then([&stream, buffer, remaining](size_t amount) mutable -> kj::Promise<void> {
-        if (amount == 0) {
-            return KJ_EXCEPTION(DISCONNECTED, "Stream disconnected unexpectedly");
-        }
-        if (amount >= remaining) {
-            return kj::READY_NOW;
-        }
-        return readExact(stream, buffer + amount, remaining - amount);
-    });
-}
-
-kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, capnp::MessageBuilder& msg) {
-    auto words = capnp::messageToFlatArray(msg);
-    auto bytes = words.asBytes();
-    uint32_t len = static_cast<uint32_t>(bytes.size());
-    uint32_t len_be = htonl(len);
-
-    auto buffer = kj::heapArray<uint8_t>(4 + len);
-    std::memcpy(buffer.begin(), &len_be, 4);
-    std::memcpy(buffer.begin() + 4, bytes.begin(), len);
-
-    auto slice = buffer.asPtr();
-    return stream.write(slice.begin(), slice.size()).attach(kj::mv(buffer));
-}
-
-} // anonymous namespace
-
 HashrateSplitter::HashrateSplitter(kj::AsyncIoContext& context, SplitterConfig config)
     : m_context(context),
       m_config(std::move(config)) {
@@ -136,64 +106,18 @@ kj::Promise<void> HashrateSplitter::connectUpstream(size_t idx) {
             u.connected = true;
             SL_LOG_INFO("[SPLITTER] Connected to upstream[" << idx << "]: " << u.config.endpoint.to_string());
 
-            // Send RegisterRequest
-            ::capnp::MallocMessageBuilder reg_msg;
-            auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
-            auto req = root.initRegisterRequest();
-            req.setUserIdentity("stratum-splitter");
-            req.setNominalHashRate(m_config.nominal_hashrate);
-            req.setUserAgent(m_config.user_agent);
+            UpstreamRegistrationConfig reg_cfg;
+            reg_cfg.user_identity = "stratum-splitter";
+            reg_cfg.nominal_hashrate = m_config.nominal_hashrate;
+            reg_cfg.user_agent = m_config.user_agent;
+            reg_cfg.expected_magic = m_config.magic;
 
-            return writeFrame(*u.stream, reg_msg);
-        })
-        .then([this, idx]() -> kj::Promise<void> {
-            auto& u = *m_upstreams[idx];
-            return readExact(*u.stream, u.len_buf, 4);
-        })
-        .then([this, idx]() -> kj::Promise<void> {
-            auto& u = *m_upstreams[idx];
-            uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(u.len_buf));
-            if (length == 0 || length > MAX_FRAME_SIZE || length % sizeof(capnp::word) != 0) {
-                return KJ_EXCEPTION(FAILED, "Invalid frame length from upstream");
-            }
-
-            auto words = kj::heapArray<capnp::word>(length / sizeof(capnp::word));
-            auto bytes_ptr = reinterpret_cast<uint8_t*>(words.begin());
-
-            return readExact(*u.stream, bytes_ptr, length)
-                .then([this, idx, words = kj::mv(words)]() mutable -> kj::Promise<void> {
-                    capnp::FlatArrayMessageReader reader(words);
-                    auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
-                    if (msg.isRegisterResponse()) {
-                        auto resp = msg.getRegisterResponse();
-                        auto& u = *m_upstreams[idx];
-                        ValidatedRegisterResponse vrr;
-                        std::string val_err;
-                        if (!MessageValidator::validateRegisterResponse(resp, vrr, val_err)) {
-                            SL_LOG_ERROR("[SPLITTER] " << u.name() << " invalid RegisterResponse: " << val_err);
-                            return KJ_EXCEPTION(FAILED, val_err.c_str());
-                        }
-                        u.server_identity = std::move(vrr.server_identity);
-                        u.server_agent = std::move(vrr.server_agent);
-                        if (vrr.status != stratum::capnp::RegisterStatus::ACCEPTED) {
-                            SL_LOG_WARN("[SPLITTER] " << u.name() << " registration rejected: " << vrr.reject_reason);
-                            return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
-                        }
-                        u.extranonce1 = std::move(vrr.session_extranonce);
-                        uint32_t magic = vrr.network_magic;
-                        if (magic != m_config.magic) {
-                            SL_LOG_ERROR("[SPLITTER] " << u.name() << " networkMagic mismatch! Expected 0x"
-                                         << std::hex << m_config.magic << " but upstream returned 0x" << magic << std::dec
-                                         << ". Rejecting upstream connection.");
-                            return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
-                        }
-                        SL_LOG_INFO("[SPLITTER] " << u.name() << " registered! "
-                                    << (!u.server_identity.empty() ? ("serverIdentity=" + u.server_identity + " ") : "")
-                                    << (!u.server_agent.empty() ? ("serverAgent=" + u.server_agent + " ") : "")
-                                    << "networkMagic=0x" << std::hex << magic << " sessionExtranonce="
-                                    << to_hex(u.extranonce1) << std::dec);
-                    }
-                    return kj::READY_NOW;
+            return performUpstreamRegistration(*u.stream, u.name(), reg_cfg)
+                .then([this, idx](UpstreamSessionInfo info) {
+                    auto& u = *m_upstreams[idx];
+                    u.server_identity = std::move(info.server_identity);
+                    u.server_agent = std::move(info.server_agent);
+                    u.extranonce1 = std::move(info.session_extranonce);
                 });
         })
         .then([this, idx]() -> kj::Promise<void> {
@@ -224,28 +148,10 @@ kj::Promise<void> HashrateSplitter::upstreamReadLoop(size_t idx) {
     }
 
     auto& u = *m_upstreams[idx];
-    return readExact(*u.stream, u.len_buf, 4).then([this, idx]() -> kj::Promise<void> {
-        auto& u = *m_upstreams[idx];
-        uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(u.len_buf));
-        if (length == 0 || length > MAX_FRAME_SIZE || length % sizeof(capnp::word) != 0) {
-            return KJ_EXCEPTION(FAILED, "Invalid frame length from upstream");
-        }
-
-        auto words = kj::heapArray<capnp::word>(length / sizeof(capnp::word));
-        auto bytes_ptr = reinterpret_cast<uint8_t*>(words.begin());
-
-        return readExact(*u.stream, bytes_ptr, length)
-            .then([this, idx, words = kj::mv(words)]() mutable -> kj::Promise<void> {
-                capnp::FlatArrayMessageReader reader(words);
-                stratum::capnp::StratumMessage::Reader msg;
-                std::string val_err;
-                if (!MessageValidator::validateReader(reader, msg, val_err)) {
-                    SL_LOG_ERROR("[SPLITTER] " << m_upstreams[idx]->name() << " sent invalid message: " << val_err);
-                    return upstreamReadLoop(idx);
-                }
-                handleUpstreamMessage(idx, msg);
-                return upstreamReadLoop(idx);
-            });
+    return runFramedMessageLoop(*u.stream, u.name(), [this, idx]() {
+        return m_running.load() && idx < m_upstreams.size() && m_upstreams[idx]->stream.get() != nullptr;
+    }, [this, idx](const stratum::capnp::StratumMessage::Reader& msg) {
+        handleUpstreamMessage(idx, msg);
     });
 }
 
@@ -516,20 +422,10 @@ kj::Promise<StratumTcpServer::ShareResult> HashrateSplitter::handleDownstreamSha
     fwd_share.setShareId(u_share_id);
     fwd_share.setJobId(share.getJobId());
 
-    std::vector<uint8_t> full_miner_en;
-    if (session && !session->extranonce1.empty()) {
-        auto m_en = share.getMinerExtranonce();
-        if (m_en.size() < session->extranonce1.size() ||
-            std::memcmp(m_en.begin(), session->extranonce1.data(), session->extranonce1.size()) != 0) {
-            full_miner_en.insert(full_miner_en.end(), session->extranonce1.begin(), session->extranonce1.end());
-            full_miner_en.insert(full_miner_en.end(), m_en.begin(), m_en.end());
-        } else {
-            full_miner_en.assign(m_en.begin(), m_en.end());
-        }
-    } else {
-        auto m_en = share.getMinerExtranonce();
-        full_miner_en.assign(m_en.begin(), m_en.end());
-    }
+    auto m_en = share.getMinerExtranonce();
+    std::span<const uint8_t> miner_en_span(m_en.begin(), m_en.size());
+    std::span<const uint8_t> sess_en1_span = session ? std::span<const uint8_t>(session->extranonce1) : std::span<const uint8_t>();
+    std::vector<uint8_t> full_miner_en = reconstruct_miner_extranonce(miner_en_span, sess_en1_span);
 
     // Upstream recombination: prepend upstream sessionExtranonce (u.extranonce1) which was appended to downstream scriptSigHead
     std::vector<uint8_t> fwd_miner_en;
@@ -572,15 +468,8 @@ kj::Promise<void> HashrateSplitter::listenDownstream() {
     return m_config.listen_endpoint.listen(m_context)
         .then([this](kj::Own<kj::ConnectionReceiver> receiver) {
             m_downstream_receiver = kj::mv(receiver);
-            return acceptLoop(*m_downstream_receiver);
+            return runServerAcceptLoop(*m_downstream_receiver, *m_downstream_server);
         });
-}
-
-kj::Promise<void> HashrateSplitter::acceptLoop(kj::ConnectionReceiver& receiver) {
-    return receiver.accept().then([this, &receiver](kj::Own<kj::AsyncIoStream> client_stream) {
-        m_downstream_server->acceptSession(kj::mv(client_stream)).detach([](kj::Exception&&) {});
-        return acceptLoop(receiver);
-    });
 }
 
 } // namespace stratum_local

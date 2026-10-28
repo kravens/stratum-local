@@ -253,6 +253,22 @@ std::vector<uint8_t> assemble_legacy_coinbase(
     return tx;
 }
 
+std::vector<uint8_t> reconstruct_miner_extranonce(
+    std::span<const uint8_t> miner_en,
+    std::span<const uint8_t> session_en1) {
+    std::vector<uint8_t> full_en;
+    if (!session_en1.empty()) {
+        if (miner_en.size() < session_en1.size() ||
+            std::memcmp(miner_en.data(), session_en1.data(), session_en1.size()) != 0) {
+            full_en.insert(full_en.end(), session_en1.begin(), session_en1.end());
+            full_en.insert(full_en.end(), miner_en.begin(), miner_en.end());
+            return full_en;
+        }
+    }
+    full_en.assign(miner_en.begin(), miner_en.end());
+    return full_en;
+}
+
 std::vector<uint8_t> assemble_extended_coinbase(
     uint32_t coinbase_version,
     std::span<const uint8_t> script_sig_head,

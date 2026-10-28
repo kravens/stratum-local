@@ -6,6 +6,7 @@
 #include "stratum-local/tcp_server.h"
 #include "stratum-local/common.h"
 #include "stratum-local/endpoint.h"
+#include "stratum-local/framing.h"
 #include "proto/stratum.capnp.h"
 
 #include <kj/async-io.h>

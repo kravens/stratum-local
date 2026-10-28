@@ -10,19 +10,11 @@
 #include <cassert>
 #include <iostream>
 
+#include "stratum-local/framing.h"
+
 namespace {
 
-kj::Promise<void> readExact(kj::AsyncInputStream& stream, uint8_t* buffer, size_t remaining) {
-    return stream.read(buffer, 1, remaining).then([&stream, buffer, remaining](size_t amount) mutable -> kj::Promise<void> {
-        if (amount == 0) {
-            return KJ_EXCEPTION(DISCONNECTED, "Peer disconnected");
-        }
-        if (amount >= remaining) {
-            return kj::READY_NOW;
-        }
-        return readExact(stream, buffer + amount, remaining - amount);
-    });
-}
+using stratum_local::readExact;
 
 } // anonymous namespace
 

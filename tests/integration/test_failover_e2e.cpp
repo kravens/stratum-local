@@ -1,5 +1,6 @@
 #include "stratum-local/failover_arbiter.h"
 #include "stratum-local/tcp_server.h"
+#include "stratum-local/framing.h"
 #include "stratum-local/common.h"
 #include "proto/stratum.capnp.h"
 
@@ -15,48 +16,10 @@
 
 namespace {
 
-kj::Promise<void> readExact(kj::AsyncInputStream& stream, uint8_t* buffer, size_t remaining) {
-    return stream.read(buffer, 1, remaining).then([&stream, buffer, remaining](size_t amount) mutable -> kj::Promise<void> {
-        if (amount == 0) {
-            return KJ_EXCEPTION(DISCONNECTED, "Stream disconnected unexpectedly");
-        }
-        if (amount >= remaining) {
-            return kj::READY_NOW;
-        }
-        return readExact(stream, buffer + amount, remaining - amount);
-    });
-}
-
-kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, capnp::MessageBuilder& msg) {
-    auto words = capnp::messageToFlatArray(msg);
-    auto bytes = words.asBytes();
-    uint32_t len = static_cast<uint32_t>(bytes.size());
-    uint32_t len_be = htonl(len);
-
-    auto buffer = kj::heapArray<uint8_t>(4 + len);
-    std::memcpy(buffer.begin(), &len_be, 4);
-    std::memcpy(buffer.begin() + 4, bytes.begin(), len);
-
-    auto slice = buffer.asPtr();
-    return stream.write(slice.begin(), slice.size()).attach(kj::mv(buffer));
-}
-
-kj::Promise<kj::Array<capnp::word>> readFrame(kj::AsyncInputStream& stream) {
-    auto len_buf = kj::heapArray<uint8_t>(4);
-    auto len_ptr = len_buf.begin();
-    return readExact(stream, len_ptr, 4).then([&stream, len_buf = kj::mv(len_buf)]() mutable -> kj::Promise<kj::Array<capnp::word>> {
-        uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(len_buf.begin()));
-        if (length == 0 || length > 16 * 1024 || length % sizeof(capnp::word) != 0) {
-            return KJ_EXCEPTION(FAILED, "Invalid frame length");
-        }
-        size_t word_count = length / sizeof(capnp::word);
-        auto words = kj::heapArray<capnp::word>(word_count);
-        auto bytes_ptr = reinterpret_cast<uint8_t*>(words.begin());
-        return readExact(stream, bytes_ptr, length).then([words = kj::mv(words)]() mutable {
-            return kj::mv(words);
-        });
-    });
-}
+using stratum_local::readExact;
+using stratum_local::writeFrame;
+using stratum_local::readFrame;
+using stratum_local::runServerAcceptLoop;
 
 std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats, uint8_t fill_byte = 0x11) {
     ::capnp::MallocMessageBuilder msg;
@@ -147,15 +110,7 @@ void test_failover_hot_standby_e2e() {
     auto primary_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", primary_port).wait(waitScope);
     auto primary_receiver = primary_addr->listen();
 
-    struct UpstreamLoop {
-        static kj::Promise<void> loop(stratum_local::StratumTcpServer& s, kj::ConnectionReceiver& r) {
-            return r.accept().then([&s, &r](kj::Own<kj::AsyncIoStream> stream) {
-                s.acceptSession(kj::mv(stream)).detach([](kj::Exception&&) {});
-                return loop(s, r);
-            });
-        }
-    };
-    UpstreamLoop::loop(primary_server, *primary_receiver).detach([](kj::Exception&&) {});
+    runServerAcceptLoop(*primary_receiver, primary_server).detach([](kj::Exception&&) {});
 
     // 2. Start Backup Upstream Server
     stratum_local::StratumTcpServer backup_server(backup_port);
@@ -175,7 +130,7 @@ void test_failover_hot_standby_e2e() {
 
     auto backup_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", backup_port).wait(waitScope);
     auto backup_receiver = backup_addr->listen();
-    UpstreamLoop::loop(backup_server, *backup_receiver).detach([](kj::Exception&&) {});
+    runServerAcceptLoop(*backup_receiver, backup_server).detach([](kj::Exception&&) {});
 
     // 3. Start Failover Arbiter
     stratum_local::FailoverConfig arbiter_cfg;
@@ -384,16 +339,8 @@ void test_failover_highest_reward_policy() {
     auto u2_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", u2_port).wait(waitScope);
     auto u2_receiver = u2_addr->listen();
 
-    struct Loop {
-        static kj::Promise<void> loop(stratum_local::StratumTcpServer& s, kj::ConnectionReceiver& r) {
-            return r.accept().then([&s, &r](kj::Own<kj::AsyncIoStream> stream) {
-                s.acceptSession(kj::mv(stream)).detach([](kj::Exception&&) {});
-                return loop(s, r);
-            });
-        }
-    };
-    Loop::loop(u1_server, *u1_receiver).detach([](kj::Exception&&) {});
-    Loop::loop(u2_server, *u2_receiver).detach([](kj::Exception&&) {});
+    runServerAcceptLoop(*u1_receiver, u1_server).detach([](kj::Exception&&) {});
+    runServerAcceptLoop(*u2_receiver, u2_server).detach([](kj::Exception&&) {});
 
     // Start Arbiter with HIGHEST_REWARD
     stratum_local::FailoverConfig arbiter_cfg;
@@ -479,15 +426,7 @@ void test_failover_network_magic_mismatch_rejection() {
     auto primary_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", primary_port).wait(waitScope);
     auto primary_receiver = primary_addr->listen();
 
-    struct UpstreamLoop {
-        static kj::Promise<void> loop(stratum_local::StratumTcpServer& s, kj::ConnectionReceiver& r) {
-            return r.accept().then([&s, &r](kj::Own<kj::AsyncIoStream> stream) {
-                s.acceptSession(kj::mv(stream)).detach([](kj::Exception&&) {});
-                return loop(s, r);
-            });
-        }
-    };
-    UpstreamLoop::loop(primary_server, *primary_receiver).detach([](kj::Exception&&) {});
+    runServerAcceptLoop(*primary_receiver, primary_server).detach([](kj::Exception&&) {});
 
     // 2. Backup server on mismatched network (0x11223344)
     stratum_local::StratumTcpServer backup_server(backup_port);
@@ -496,7 +435,7 @@ void test_failover_network_magic_mismatch_rejection() {
 
     auto backup_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", backup_port).wait(waitScope);
     auto backup_receiver = backup_addr->listen();
-    UpstreamLoop::loop(backup_server, *backup_receiver).detach([](kj::Exception&&) {});
+    runServerAcceptLoop(*backup_receiver, backup_server).detach([](kj::Exception&&) {});
 
     // 3. Start Failover Arbiter
     stratum_local::FailoverConfig arbiter_cfg;

@@ -39,17 +39,7 @@ kj::Promise<void> Sv1UpstreamBridge::start() {
     auto listen_promise = listen_ep.listen(m_context)
         .then([this](kj::Own<kj::ConnectionReceiver> receiver) {
             auto receiver_ptr = receiver.get();
-
-            struct AcceptLoop {
-                static kj::Promise<void> loop(StratumTcpServer& server, kj::ConnectionReceiver& r) {
-                    return r.accept().then([&server, &r](kj::Own<kj::AsyncIoStream> stream) {
-                        server.acceptSession(kj::mv(stream)).detach([](kj::Exception&&) {});
-                        return loop(server, r);
-                    });
-                }
-            };
-
-            return AcceptLoop::loop(*m_tcp_server, *receiver_ptr).attach(kj::mv(receiver));
+            return runServerAcceptLoop(*receiver_ptr, *m_tcp_server).attach(kj::mv(receiver));
         });
 
     listen_promise.detach([](kj::Exception&& e) {

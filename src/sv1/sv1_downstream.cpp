@@ -9,32 +9,6 @@ namespace stratum_local {
 
 namespace {
 
-kj::Promise<void> readExact(kj::AsyncInputStream& stream, uint8_t* buffer, size_t remaining) {
-    return stream.read(buffer, 1, remaining).then([&stream, buffer, remaining](size_t amount) mutable -> kj::Promise<void> {
-        if (amount == 0) {
-            return KJ_EXCEPTION(DISCONNECTED, "Stream disconnected unexpectedly");
-        }
-        if (amount >= remaining) {
-            return kj::READY_NOW;
-        }
-        return readExact(stream, buffer + amount, remaining - amount);
-    });
-}
-
-kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, capnp::MessageBuilder& msg) {
-    auto words = capnp::messageToFlatArray(msg);
-    auto bytes = words.asBytes();
-    uint32_t len = static_cast<uint32_t>(bytes.size());
-    uint32_t len_be = htonl(len);
-
-    auto buffer = kj::heapArray<uint8_t>(4 + len);
-    std::memcpy(buffer.begin(), &len_be, 4);
-    std::memcpy(buffer.begin() + 4, bytes.begin(), len);
-
-    auto slice = buffer.asPtr();
-    return stream.write(slice.begin(), slice.size()).attach(kj::mv(buffer));
-}
-
 std::string hex32(uint32_t val) {
     std::ostringstream ss;
     ss << std::hex << std::setfill('0') << std::setw(8) << val;
@@ -69,71 +43,21 @@ kj::Promise<void> Sv1DownstreamGateway::connectUpstream() {
             m_upstream_stream = kj::mv(stream);
             SL_LOG_INFO("[GATEWAY] Connected upstream to stratum-locald!");
 
-            // Send RegisterRequest
-            ::capnp::MallocMessageBuilder reg_msg;
-            auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
-            auto req = root.initRegisterRequest();
-            req.setUserIdentity("stratum-sv1-gateway");
-            req.setNominalHashRate(m_config.nominal_hashrate);
-            req.setUserAgent(m_config.user_agent);
+            UpstreamRegistrationConfig reg_cfg;
+            reg_cfg.user_identity = "stratum-sv1-gateway";
+            reg_cfg.nominal_hashrate = m_config.nominal_hashrate;
+            reg_cfg.user_agent = m_config.user_agent;
+            reg_cfg.expected_magic = m_config.magic;
 
-            return writeFrame(*m_upstream_stream, reg_msg);
-        })
-        .then([this]() -> kj::Promise<void> {
-            // Read 4-byte frame length of RegisterResponse
-            return readExact(*m_upstream_stream, m_len_buf, 4);
-        })
-        .then([this]() -> kj::Promise<void> {
-            uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(m_len_buf));
-            if (length == 0 || length > MAX_FRAME_SIZE || length % sizeof(capnp::word) != 0) {
-                return KJ_EXCEPTION(FAILED, "Invalid RegisterResponse frame length from upstream");
-            }
-
-            auto words = kj::heapArray<capnp::word>(length / sizeof(capnp::word));
-            auto bytes_ptr = reinterpret_cast<uint8_t*>(words.begin());
-
-            return readExact(*m_upstream_stream, bytes_ptr, length)
-                .then([this, words = kj::mv(words)]() mutable -> kj::Promise<void> {
-                    capnp::FlatArrayMessageReader reader(words);
-                    auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
-                    if (!msg.isRegisterResponse()) {
-                        SL_LOG_WARN("[GATEWAY] Expected RegisterResponse, got another message");
-                        return KJ_EXCEPTION(FAILED, "Expected RegisterResponse");
-                    }
-                    auto resp = msg.getRegisterResponse();
-                    ValidatedRegisterResponse vrr;
-                    std::string val_err;
-                    if (!MessageValidator::validateRegisterResponse(resp, vrr, val_err)) {
-                        SL_LOG_ERROR("[GATEWAY] Upstream invalid RegisterResponse: " << val_err);
-                        return KJ_EXCEPTION(FAILED, val_err.c_str());
-                    }
-                    std::string server_identity = std::move(vrr.server_identity);
-                    std::string server_agent = std::move(vrr.server_agent);
-                    if (vrr.status != stratum::capnp::RegisterStatus::ACCEPTED) {
-                        SL_LOG_WARN("[GATEWAY] Upstream registration rejected: " << vrr.reject_reason);
-                        return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
-                    }
-                    uint32_t magic = vrr.network_magic;
-                    if (m_config.magic != 0 && magic != m_config.magic) {
-                        SL_LOG_ERROR("[GATEWAY] Upstream networkMagic mismatch! Expected 0x"
-                                     << std::hex << m_config.magic << " but upstream returned 0x" << magic << std::dec);
-                        return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
-                    }
-                    m_extranonce1 = std::move(vrr.session_extranonce);
+            return performUpstreamRegistration(*m_upstream_stream, "[GATEWAY] Upstream", reg_cfg)
+                .then([this](UpstreamSessionInfo info) {
+                    m_extranonce1 = std::move(info.session_extranonce);
                     // The upstream session prefix is prepended by the gateway to its own
                     // downstream extranonce1, so it consumes part of the upstream budget.
                     uint8_t initial_budget = (m_upstream_extranonce2_len > m_extranonce1.size())
                         ? static_cast<uint8_t>(m_upstream_extranonce2_len - m_extranonce1.size())
                         : 0;
                     m_slicer = std::make_unique<PrefixSlicer>(m_extranonce1, initial_budget, 1, 1);
-
-                    SL_LOG_INFO("[GATEWAY] Registered upstream! "
-                                << (!server_identity.empty() ? ("serverIdentity=" + server_identity + " ") : "")
-                                << (!server_agent.empty() ? ("serverAgent=" + server_agent + " ") : "")
-                                << "networkMagic=0x"
-                                << std::hex << magic << " sessionExtranonce="
-                                << to_hex(m_extranonce1) << std::dec);
-                    return kj::READY_NOW;
                 });
         })
         .then([this]() -> kj::Promise<void> {
@@ -156,27 +80,10 @@ kj::Promise<void> Sv1DownstreamGateway::upstreamReadLoop() {
         return kj::READY_NOW;
     }
 
-    return readExact(*m_upstream_stream, m_len_buf, 4).then([this]() -> kj::Promise<void> {
-        uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(m_len_buf));
-        if (length == 0 || length > MAX_FRAME_SIZE || length % sizeof(capnp::word) != 0) {
-            return KJ_EXCEPTION(FAILED, "Invalid frame length from upstream");
-        }
-
-        auto words = kj::heapArray<capnp::word>(length / sizeof(capnp::word));
-        auto bytes_ptr = reinterpret_cast<uint8_t*>(words.begin());
-
-        return readExact(*m_upstream_stream, bytes_ptr, length)
-            .then([this, words = kj::mv(words)]() mutable -> kj::Promise<void> {
-                capnp::FlatArrayMessageReader reader(words);
-                stratum::capnp::StratumMessage::Reader msg;
-                std::string val_err;
-                if (!MessageValidator::validateReader(reader, msg, val_err)) {
-                    SL_LOG_ERROR("[GATEWAY] Rejecting invalid upstream message: " << val_err);
-                    return upstreamReadLoop();
-                }
-                handleUpstreamMessage(msg);
-                return upstreamReadLoop();
-            });
+    return runFramedMessageLoop(*m_upstream_stream, "[GATEWAY]", [this]() {
+        return m_running.load() && m_upstream_stream.get() != nullptr;
+    }, [this](const stratum::capnp::StratumMessage::Reader& msg) {
+        handleUpstreamMessage(msg);
     });
 }
 

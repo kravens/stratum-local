@@ -20,6 +20,7 @@
 #include <atomic>
 
 #include "stratum-local/config.h"
+#include "stratum-local/framing.h"
 
 namespace stratum_local {
 
@@ -41,7 +42,6 @@ private:
         SplitterRouteConfig config;
         kj::Own<kj::AsyncIoStream> stream;
         bool connected{false};
-        uint8_t len_buf[4]{};
 
         std::string server_identity;
         std::string server_agent;
@@ -104,7 +104,6 @@ private:
 
     // Downstream listener & dispatch
     kj::Promise<void> listenDownstream();
-    kj::Promise<void> acceptLoop(kj::ConnectionReceiver& receiver);
 
     // Downstream event hooks
     void onClientRegister(std::shared_ptr<ClientSession> session, const stratum::capnp::RegisterRequest::Reader& req);

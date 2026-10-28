@@ -1,5 +1,6 @@
 #include "stratum-local/hashrate_splitter.h"
 #include "stratum-local/tcp_server.h"
+#include "stratum-local/framing.h"
 #include "stratum-local/common.h"
 #include "proto/stratum.capnp.h"
 
@@ -15,48 +16,10 @@
 
 namespace {
 
-kj::Promise<void> readExact(kj::AsyncInputStream& stream, uint8_t* buffer, size_t remaining) {
-    return stream.read(buffer, 1, remaining).then([&stream, buffer, remaining](size_t amount) mutable -> kj::Promise<void> {
-        if (amount == 0) {
-            return KJ_EXCEPTION(DISCONNECTED, "Stream disconnected unexpectedly");
-        }
-        if (amount >= remaining) {
-            return kj::READY_NOW;
-        }
-        return readExact(stream, buffer + amount, remaining - amount);
-    });
-}
-
-kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, capnp::MessageBuilder& msg) {
-    auto words = capnp::messageToFlatArray(msg);
-    auto bytes = words.asBytes();
-    uint32_t len = static_cast<uint32_t>(bytes.size());
-    uint32_t len_be = htonl(len);
-
-    auto buffer = kj::heapArray<uint8_t>(4 + len);
-    std::memcpy(buffer.begin(), &len_be, 4);
-    std::memcpy(buffer.begin() + 4, bytes.begin(), len);
-
-    auto slice = buffer.asPtr();
-    return stream.write(slice.begin(), slice.size()).attach(kj::mv(buffer));
-}
-
-kj::Promise<kj::Array<capnp::word>> readFrame(kj::AsyncInputStream& stream) {
-    auto len_buf = kj::heapArray<uint8_t>(4);
-    auto len_ptr = len_buf.begin();
-    return readExact(stream, len_ptr, 4).then([&stream, len_buf = kj::mv(len_buf)]() mutable -> kj::Promise<kj::Array<capnp::word>> {
-        uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(len_buf.begin()));
-        if (length == 0 || length > 16 * 1024 || length % sizeof(capnp::word) != 0) {
-            return KJ_EXCEPTION(FAILED, "Invalid frame length");
-        }
-        size_t word_count = length / sizeof(capnp::word);
-        auto words = kj::heapArray<capnp::word>(word_count);
-        auto bytes_ptr = reinterpret_cast<uint8_t*>(words.begin());
-        return readExact(stream, bytes_ptr, length).then([words = kj::mv(words)]() mutable {
-            return kj::mv(words);
-        });
-    });
-}
+using stratum_local::readExact;
+using stratum_local::writeFrame;
+using stratum_local::readFrame;
+using stratum_local::runServerAcceptLoop;
 
 std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats, uint8_t fill_byte = 0x11) {
     ::capnp::MallocMessageBuilder msg;
@@ -97,14 +60,7 @@ std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats, uint8_
     return std::vector<uint8_t>(bytes.begin(), bytes.end());
 }
 
-struct AcceptLoop {
-    static kj::Promise<void> loop(stratum_local::StratumTcpServer& s, kj::ConnectionReceiver& r) {
-        return r.accept().then([&s, &r](kj::Own<kj::AsyncIoStream> stream) {
-            s.acceptSession(kj::mv(stream)).detach([](kj::Exception&&) {});
-            return loop(s, r);
-        });
-    }
-};
+
 
 } // anonymous namespace
 
@@ -134,7 +90,7 @@ void test_splitter_tag_routing_e2e() {
     });
     auto solo_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", solo_port).wait(waitScope);
     auto solo_rx = solo_addr->listen();
-    AcceptLoop::loop(solo_server, *solo_rx).detach([](kj::Exception&&) {});
+    runServerAcceptLoop(*solo_rx, solo_server).detach([](kj::Exception&&) {});
 
     // Upstream 1: Ocean Pool (job 200)
     stratum_local::StratumTcpServer ocean_server(ocean_port);
@@ -152,7 +108,7 @@ void test_splitter_tag_routing_e2e() {
     });
     auto ocean_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", ocean_port).wait(waitScope);
     auto ocean_rx = ocean_addr->listen();
-    AcceptLoop::loop(ocean_server, *ocean_rx).detach([](kj::Exception&&) {});
+    runServerAcceptLoop(*ocean_rx, ocean_server).detach([](kj::Exception&&) {});
 
     // Splitter configuration
     stratum_local::SplitterConfig cfg;
@@ -275,13 +231,13 @@ void test_splitter_hashrate_weights_e2e() {
     p1_server.setCurrentJob(make_job_bytes(1, 312500000ULL));
     auto p1_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", p1_port).wait(waitScope);
     auto p1_rx = p1_addr->listen();
-    AcceptLoop::loop(p1_server, *p1_rx).detach([](kj::Exception&&) {});
+    runServerAcceptLoop(*p1_rx, p1_server).detach([](kj::Exception&&) {});
 
     stratum_local::StratumTcpServer p2_server(p2_port);
     p2_server.setCurrentJob(make_job_bytes(2, 312500000ULL));
     auto p2_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", p2_port).wait(waitScope);
     auto p2_rx = p2_addr->listen();
-    AcceptLoop::loop(p2_server, *p2_rx).detach([](kj::Exception&&) {});
+    runServerAcceptLoop(*p2_rx, p2_server).detach([](kj::Exception&&) {});
 
     // Splitter with 70% / 30% weight
     stratum_local::SplitterConfig cfg;

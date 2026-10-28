@@ -273,12 +273,13 @@ target_link_libraries(stratum_protocol PUBLIC
     stratum_core
 )
 
-# 3c. Network Transports (TCP Server, WebSocket Server, Multicast, Endpoint)
+# 3c. Network Transports (TCP Server, WebSocket Server, Multicast, Endpoint, Framing)
 add_library(stratum_net STATIC
     src/net/tcp_server.cpp
     src/net/ws_server.cpp
     src/net/multicast.cpp
     src/net/endpoint.cpp
+    src/net/framing.cpp
 )
 target_include_directories(stratum_net PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include

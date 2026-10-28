@@ -21,6 +21,7 @@
 #include <atomic>
 
 #include "stratum-local/config.h"
+#include "stratum-local/framing.h"
 
 namespace stratum_local {
 
@@ -48,7 +49,6 @@ private:
     // Upstream Bitcoin node / template provider connection
     std::atomic<bool> m_upstream_connected{false};
     kj::Own<kj::AsyncIoStream> m_upstream_stream;
-    uint8_t m_len_buf[4]{};
     std::vector<uint8_t> m_extranonce1;
     uint8_t m_upstream_extranonce2_len{4};
 
@@ -90,7 +90,6 @@ private:
 
     // Downstream listener & dispatch
     kj::Promise<void> listenDownstream();
-    kj::Promise<void> acceptLoop(kj::ConnectionReceiver& receiver);
 
     // Downstream event hooks
     void onClientRegister(std::shared_ptr<ClientSession> session, const stratum::capnp::RegisterRequest::Reader& req);

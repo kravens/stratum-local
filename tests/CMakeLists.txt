@@ -105,6 +105,11 @@ add_executable(test_message_validator unit/test_message_validator.cpp)
 target_link_libraries(test_message_validator PRIVATE stratum_common stratum_proto)
 add_test(NAME test_message_validator COMMAND test_message_validator)
 
+# 21. Unified Transport Framing & Stream I/O Tests
+add_executable(test_framing unit/test_framing.cpp)
+target_link_libraries(test_framing PRIVATE stratum_common stratum_proto)
+add_test(NAME test_framing COMMAND test_framing)
+
 # ==============================================================================
 # 2. Integration Tests (End-to-End Multi-Socket Asynchronous Topologies)
 # ==============================================================================

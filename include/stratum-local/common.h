@@ -154,6 +154,16 @@ std::vector<uint8_t> assemble_legacy_coinbase(
     uint32_t coinbase_lock_time = 0);
 
 /**
+ * Reconstructs the complete miner extranonce from a received SubmitShare.minerExtranonce
+ * and the session's allocated extranonce1.
+ * If minerExtranonce does not already start with session_extranonce1, session_extranonce1
+ * is prepended.
+ */
+std::vector<uint8_t> reconstruct_miner_extranonce(
+    std::span<const uint8_t> miner_en,
+    std::span<const uint8_t> session_en1);
+
+/**
  * Serializes extended BIP 141 witness coinbase transaction (BIP Section 3.2).
  */
 std::vector<uint8_t> assemble_extended_coinbase(

@@ -7,6 +7,7 @@
 #include "stratum-local/common.h"
 #include "stratum-local/logging.h"
 #include "stratum-local/endpoint.h"
+#include "stratum-local/framing.h"
 #include "proto/stratum.capnp.h"
 
 #include <kj/async-io.h>
@@ -112,7 +113,6 @@ private:
 
     // Upstream Stratum Local state
     kj::Own<kj::AsyncIoStream> m_upstream_stream;
-    uint8_t m_len_buf[4];
     std::vector<uint8_t> m_extranonce1;
     uint8_t m_upstream_extranonce2_len{4};
     std::unique_ptr<PrefixSlicer> m_slicer;

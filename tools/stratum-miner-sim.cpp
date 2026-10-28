@@ -3,46 +3,7 @@
 #include "stratum-local/message_validator.h"
 #include "stratum-local/endpoint.h"
 #include "stratum-local/prefix_slicer.h"
-
-#include <kj/async-io.h>
-#include <capnp/message.h>
-#include <capnp/serialize.h>
-#include <arpa/inet.h>
-
-#include <iostream>
-#include <string>
-#include <vector>
-#include <cstring>
-
-namespace {
-
-kj::Promise<void> readExact(kj::AsyncInputStream& stream, uint8_t* buffer, size_t remaining) {
-    return stream.read(buffer, 1, remaining).then([&stream, buffer, remaining](size_t amount) mutable -> kj::Promise<void> {
-        if (amount == 0) {
-            return KJ_EXCEPTION(DISCONNECTED, "Server disconnected unexpectedly");
-        }
-        if (amount >= remaining) {
-            return kj::READY_NOW;
-        }
-        return readExact(stream, buffer + amount, remaining - amount);
-    });
-}
-
-kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, capnp::MessageBuilder& msg) {
-    auto words = capnp::messageToFlatArray(msg);
-    auto bytes = words.asBytes();
-    uint32_t len = static_cast<uint32_t>(bytes.size());
-    uint32_t len_be = htonl(len);
-
-    auto buffer = kj::heapArray<uint8_t>(4 + len);
-    std::memcpy(buffer.begin(), &len_be, 4);
-    std::memcpy(buffer.begin() + 4, bytes.begin(), len);
-
-    auto slice = buffer.asPtr();
-    return stream.write(slice.begin(), slice.size()).attach(kj::mv(buffer));
-}
-
-} // anonymous namespace
+#include "stratum-local/framing.h"
 
 int main(int argc, char* argv[]) {
     std::string endpoint_uri = "stratum-local://127.0.0.1:3332";
@@ -78,74 +39,27 @@ int main(int argc, char* argv[]) {
     auto stream = ep.connect(ioContext).wait(waitScope);
     std::cout << "[MINER] Connection established!" << std::endl;
 
-    // 1. Send framed RegisterRequest (BIP Section 9.1: 4-byte BE length + Cap'n Proto)
-    {
-        ::capnp::MallocMessageBuilder reg_msg;
-        auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
-        auto reg_req = root.initRegisterRequest();
-        reg_req.setUserIdentity(identity);
-        reg_req.setNominalHashRate(500e9f);
-        reg_req.setUserAgent("Bitaxe Ultra Regtest");
-
-        writeFrame(*stream, reg_msg).wait(waitScope);
-        std::cout << "[MINER] Sent RegisterRequest for worker: " << identity << std::endl;
-    }
-
     std::vector<uint8_t> extranonce1;
-
-    // 2. Receive framed RegisterResponse
-    {
-        uint8_t len_buf[4];
-        readExact(*stream, len_buf, 4).wait(waitScope);
-        uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
-
-        auto words = kj::heapArray<capnp::word>(length / sizeof(capnp::word));
-        readExact(*stream, reinterpret_cast<uint8_t*>(words.begin()), length).wait(waitScope);
-
-        capnp::FlatArrayMessageReader reader(words);
-        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
-        if (!msg.isRegisterResponse()) {
-            std::cerr << "[MINER ERROR] Expected RegisterResponse, got: " << static_cast<int>(msg.which()) << std::endl;
-            return 1;
-        }
-
-        auto resp = msg.getRegisterResponse();
-        stratum_local::ValidatedRegisterResponse vrr;
-        std::string val_err;
-        if (!stratum_local::MessageValidator::validateRegisterResponse(resp, vrr, val_err)) {
-            std::cerr << "[MINER ERROR] Invalid RegisterResponse: " << val_err << std::endl;
-            return 1;
-        }
-        std::string server_identity = std::move(vrr.server_identity);
-        std::string server_agent = std::move(vrr.server_agent);
-        if (vrr.status != stratum::capnp::RegisterStatus::ACCEPTED) {
-            std::cerr << "[MINER ERROR] Server rejected registration: " << vrr.reject_reason << std::endl;
-            return 1;
-        }
-        uint32_t magic = vrr.network_magic;
-        if (expected_magic != 0 && magic != expected_magic) {
-            std::cerr << "[MINER ERROR] Upstream networkMagic mismatch! Expected 0x"
-                      << std::hex << expected_magic << " but server returned 0x" << magic << std::dec << std::endl;
-            return 1;
-        }
-        extranonce1 = std::move(vrr.session_extranonce);
-        std::cout << "[MINER] Registered successfully:"
-                  << " status=" << static_cast<int>(vrr.status)
-                  << (!server_identity.empty() ? (" serverIdentity=" + server_identity) : "")
-                  << (!server_agent.empty() ? (" serverAgent=" + server_agent) : "")
-                  << " networkMagic=0x" << std::hex << magic << std::dec
-                  << " sessionExtranonce len=" << extranonce1.size() << std::endl;
+    try {
+        auto session_info = stratum_local::performUpstreamRegistration(
+            *stream,
+            "MINER",
+            {
+                .user_identity = identity,
+                .nominal_hashrate = 500000000000ULL,
+                .user_agent = "Bitaxe Ultra Regtest",
+                .expected_magic = expected_magic
+            }
+        ).wait(waitScope);
+        extranonce1 = std::move(session_info.session_extranonce);
+    } catch (const kj::Exception& e) {
+        std::cerr << "[MINER ERROR] Registration failed: " << e.getDescription().cStr() << std::endl;
+        return 1;
     }
 
-    // 3. Receive initial framed SetTarget
+    // 2. Receive initial framed SetTarget
     {
-        uint8_t len_buf[4];
-        readExact(*stream, len_buf, 4).wait(waitScope);
-        uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
-
-        auto words = kj::heapArray<capnp::word>(length / sizeof(capnp::word));
-        readExact(*stream, reinterpret_cast<uint8_t*>(words.begin()), length).wait(waitScope);
-
+        auto words = stratum_local::readFrame(*stream).wait(waitScope);
         capnp::FlatArrayMessageReader reader(words);
         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
         if (!msg.isSetTarget()) {
@@ -163,19 +77,14 @@ int main(int argc, char* argv[]) {
         std::cout << "[MINER] Received initial SetTarget: target_len=" << vst.target.size() << std::endl;
     }
 
-    // 4. Receive framed MiningJob
+    // 3. Receive framed MiningJob
     uint32_t job_id = 0;
     uint32_t version = 0;
     uint32_t ntime = 0;
     uint64_t unallocated_reward = 0;
     uint32_t cb_weight_budget = 0;
     {
-        uint8_t len_buf[4];
-        readExact(*stream, len_buf, 4).wait(waitScope);
-        uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
-
-        auto words = kj::heapArray<capnp::word>(length / sizeof(capnp::word));
-        readExact(*stream, reinterpret_cast<uint8_t*>(words.begin()), length).wait(waitScope);
+        auto words = stratum_local::readFrame(*stream).wait(waitScope);
 
         capnp::FlatArrayMessageReader reader(words);
         stratum::capnp::StratumMessage::Reader msg;
@@ -290,19 +199,14 @@ int main(int argc, char* argv[]) {
             submit.setMinerVouts(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(miner_vouts.data()), miner_vouts.size()));
         }
 
-        writeFrame(*stream, share_msg).wait(waitScope);
+        stratum_local::writeFrame(*stream, share_msg).wait(waitScope);
         std::cout << "[MINER] Submitted share #1 for job_id=" << job_id << " nonce=0x12345678 (miner_vout_count=" << miner_vout_count << ")" << std::endl;
     }
 
     // 5. Receive ShareResponse
     {
         while (true) {
-            uint8_t len_buf[4];
-            readExact(*stream, len_buf, 4).wait(waitScope);
-            uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
-
-            auto words = kj::heapArray<capnp::word>(length / sizeof(capnp::word));
-            readExact(*stream, reinterpret_cast<uint8_t*>(words.begin()), length).wait(waitScope);
+            auto words = stratum_local::readFrame(*stream).wait(waitScope);
 
             capnp::FlatArrayMessageReader reader(words);
             stratum::capnp::StratumMessage::Reader msg;
