@@ -6,6 +6,7 @@
 #include "stratum-local/common.h"
 #include "stratum-local/config.h"
 #include "stratum-local/framing.h"
+#include "stratum-local/message_validator.h"
 #include "proto/stratum.capnp.h"
 
 #include <kj/async-io.h>
@@ -58,64 +59,6 @@ struct SubmissionTask {
     std::chrono::steady_clock::time_point first_attempt{};
     std::chrono::steady_clock::time_point next_attempt{};
 };
-
-std::vector<uint8_t> serialize_job(const stratum_local::MiningJobData& job) {
-    ::capnp::MallocMessageBuilder msg;
-    auto root = msg.initRoot<stratum::capnp::StratumMessage>();
-    auto mjob = root.initMiningJob();
-
-    // --- 1. Job Control & Dispatch ---
-    mjob.setJobId(job.job_id);
-    mjob.setVersionRollingMask(job.version_rolling_mask);
-
-    // --- 2. Candidate Coinbase Assembly Envelope (Leaf 0) ---
-    mjob.setCoinbaseVersion(job.coinbase_version);
-    mjob.setCoinbaseSequence(job.coinbase_sequence);
-    mjob.setCoinbaseLockTime(job.coinbase_lock_time);
-
-    mjob.setScriptSigHead(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.script_sig_head.data()), job.script_sig_head.size()));
-    if (!job.script_sig_tail.empty()) {
-        mjob.setScriptSigTail(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.script_sig_tail.data()), job.script_sig_tail.size()));
-    } else {
-        mjob.setScriptSigTail(kj::arrayPtr(static_cast<const capnp::byte*>(nullptr), 0));
-    }
-    if (!job.template_graffiti.empty()) {
-        mjob.setTemplateGraffiti(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.template_graffiti.data()), job.template_graffiti.size()));
-    } else {
-        mjob.setTemplateGraffiti(kj::arrayPtr(static_cast<const capnp::byte*>(nullptr), 0));
-    }
-
-    mjob.setTemplateVouts(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.template_vouts.data()), job.template_vouts.size()));
-
-    // --- 3. Merkle Root Construction ---
-    if (!job.merkle_path.empty()) {
-        mjob.setMerklePath(kj::arrayPtr(
-            reinterpret_cast<const capnp::byte*>(job.merkle_path.data()),
-            job.merkle_path.size() * sizeof(std::array<uint8_t, 32>)));
-    } else {
-        mjob.setMerklePath(kj::arrayPtr(static_cast<const capnp::byte*>(nullptr), 0));
-    }
-
-    // --- 4. Block Header Consensus Fields (80-Byte Block Header) ---
-    mjob.setVersion(job.version);
-    mjob.setPrevHash(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(job.prev_hash.data()), 32));
-    mjob.setNtime(job.ntime);
-    mjob.setNbits(job.nbits);
-
-    // --- 5. Block Template Telemetry & Resource Budgets ---
-    mjob.setHeight(job.height);
-    mjob.setTotalSats(job.total_sats);
-    mjob.setUnallocatedSats(job.unallocated_sats);
-    mjob.setTxCount(job.tx_count);
-    mjob.setCoinbaseWeightBudget(job.coinbase_weight_budget);
-    mjob.setTemplateVoutCount(job.template_vout_count);
-    mjob.setGraffitiBudget(job.graffiti_budget);
-    mjob.setScriptSigLen(job.script_sig_len);
-
-    auto flat = capnp::messageToFlatArray(msg);
-    auto bytes = flat.asBytes();
-    return std::vector<uint8_t>(reinterpret_cast<const uint8_t*>(bytes.begin()), reinterpret_cast<const uint8_t*>(bytes.end()));
-}
 
 } // anonymous namespace
 
@@ -688,7 +631,7 @@ int main(int argc, char* argv[]) {
                 keep_ids.insert(s.job_id);
             }
             templateClient.retainTemplates(keep_ids);
-            auto job_bytes = serialize_job(job);
+            auto job_bytes = stratum_local::serialize_mining_job(job);
 
             if (is_new_tip && update_reason != "initial") {
                 SL_LOG_INFO("[IPC] Template update received: height=" << job.height

@@ -1,0 +1,284 @@
+#pragma once
+
+#include "stratum-local/common.h"
+#include "stratum-local/endpoint.h"
+#include "stratum-local/framing.h"
+#include "stratum-local/job.h"
+#include "stratum-local/tcp_server.h"
+#include "stratum-local/upstream_connection.h"
+#include "stratum-local/upstream_share_tracker.h"
+#include "proto/stratum.capnp.h"
+
+#include <capnp/message.h>
+#include <kj/async-io.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace stratum_local {
+
+/**
+ * Shared downstream server callback bundle for Stratum-Local intermediaries
+ * (e.g., StratumRouter and StratumPool).
+ */
+struct IntermediaryDownstreamCallbacks {
+    StratumServer::RegisterCallback on_register;
+    StratumServer::CustomJobProvider on_get_job;
+    StratumServer::DisconnectCallback on_disconnect;
+    StratumServer::AsyncShareCallback on_share;
+};
+
+/**
+ * Allocates, initializes, and wires callbacks on a downstream StratumTcpServer.
+ */
+std::unique_ptr<StratumTcpServer> create_intermediary_downstream_server(
+    uint16_t port,
+    const ServerInitOptions& init_opts,
+    IntermediaryDownstreamCallbacks callbacks);
+
+/**
+ * Binds `listen_endpoint`, stores the resulting ConnectionReceiver in `receiver_slot`,
+ * logs `[NET] Listening`, and enters `runServerAcceptLoop`.
+ */
+kj::Promise<void> listen_intermediary_downstream(
+    kj::AsyncIoContext& context,
+    const Endpoint& listen_endpoint,
+    kj::Own<kj::ConnectionReceiver>& receiver_slot,
+    StratumTcpServer& server);
+
+/**
+ * Common per-upstream session state shared by StratumRouter and StratumPool.
+ */
+struct IntermediaryUpstreamPeer {
+    std::unique_ptr<UpstreamConnection> connection;
+    std::string server_identity;
+    std::string server_agent;
+    uint32_t network_magic{0};
+    std::vector<uint8_t> session_extranonce;
+    std::array<uint8_t, 32> upstream_target{target_from_difficulty(1.0)};
+    bool has_upstream_target{false};
+
+    bool isConnected() const { return connection && connection->isConnected(); }
+    bool isStreamOpen() const { return connection && connection->isStreamOpen(); }
+
+    std::string displayName(std::string_view fallback) const {
+        return !server_identity.empty() ? server_identity : std::string(fallback);
+    }
+
+    void resetBeforeConnect() {
+        has_upstream_target = false;
+        upstream_target = target_from_difficulty(1.0);
+    }
+
+    void applyRegistration(UpstreamSessionInfo info) {
+        server_identity = std::move(info.server_identity);
+        server_agent = std::move(info.server_agent);
+        network_magic = info.network_magic;
+        session_extranonce = std::move(info.session_extranonce);
+    }
+
+    void applySetTarget(const stratum::capnp::SetTarget::Reader& st, std::string_view peer_name);
+
+    void resetOnDisconnect() {
+        session_extranonce.clear();
+        has_upstream_target = false;
+    }
+
+    kj::Promise<void> runMessageLoop(
+        kj::AsyncIoStream& stream,
+        std::string_view peer_name,
+        const std::atomic<bool>& running,
+        std::function<void(const stratum::capnp::StratumMessage::Reader&)> on_message) const;
+};
+
+/**
+ * Thread-safe FIFO-bounded job lookup cache supporting optional per-group eviction windows
+ * (e.g., 64 jobs per upstream in StratumRouter, or 64 jobs in group 0 in StratumPool).
+ */
+template <typename Entry>
+class BoundedJobCache {
+public:
+    static constexpr size_t kDefaultMaxPerGroup = 64;
+
+    explicit BoundedJobCache(size_t max_per_group = kDefaultMaxPerGroup)
+        : m_max_per_group(max_per_group > 0 ? max_per_group : 1) {}
+
+    uint32_t allocateJobId() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        uint32_t id = m_next_job_id++;
+        if (m_next_job_id == 0) {
+            m_next_job_id = 1;
+        }
+        return id;
+    }
+
+    void insert(uint32_t job_id, Entry entry, size_t group = 0) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_entries.contains(job_id)) {
+            for (auto& [grp, hist] : m_group_history) {
+                (void)grp;
+                hist.erase(std::remove(hist.begin(), hist.end(), job_id), hist.end());
+            }
+        }
+        m_entries[job_id] = std::move(entry);
+        auto& history = m_group_history[group];
+        history.push_back(job_id);
+        while (history.size() > m_max_per_group) {
+            uint32_t expired = history.front();
+            history.pop_front();
+            m_entries.erase(expired);
+        }
+    }
+
+    std::optional<Entry> find(uint32_t job_id) const {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto it = m_entries.find(job_id);
+        if (it == m_entries.end()) {
+            return std::nullopt;
+        }
+        return it->second;
+    }
+
+    void clearGroup(size_t group) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto hit = m_group_history.find(group);
+        if (hit == m_group_history.end()) {
+            return;
+        }
+        for (uint32_t id : hit->second) {
+            m_entries.erase(id);
+        }
+        hit->second.clear();
+    }
+
+    template <typename Pred>
+    void eraseIf(Pred&& pred) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        for (auto it = m_entries.begin(); it != m_entries.end();) {
+            if (pred(it->second)) {
+                it = m_entries.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (auto& [group, history] : m_group_history) {
+            (void)group;
+            history.erase(
+                std::remove_if(history.begin(), history.end(),
+                               [this](uint32_t id) { return !m_entries.contains(id); }),
+                history.end());
+        }
+    }
+
+    void clear() {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_entries.clear();
+        m_group_history.clear();
+    }
+
+    size_t size() const {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_entries.size();
+    }
+
+private:
+    size_t m_max_per_group;
+    mutable std::mutex m_mutex;
+    uint32_t m_next_job_id{1};
+    std::unordered_map<uint32_t, Entry> m_entries;
+    std::unordered_map<size_t, std::deque<uint32_t>> m_group_history;
+};
+
+/**
+ * Bakes an upstream sessionExtranonce prefix into a downstream MiningJobData's scriptSigHead
+ * so downstream sessions remain decoupled from upstream extranonce rotation or failover.
+ */
+inline void append_upstream_extranonce_to_job(
+    MiningJobData& job,
+    std::span<const uint8_t> upstream_session_extranonce) {
+    if (!upstream_session_extranonce.empty()) {
+        job.script_sig_head.insert(job.script_sig_head.end(),
+                                   upstream_session_extranonce.begin(),
+                                   upstream_session_extranonce.end());
+    }
+}
+
+enum class IntermediaryShareDecision {
+    REJECT,
+    ABSORB_LOCALLY,
+    FORWARD_UPSTREAM,
+};
+
+struct IntermediaryShareEvalOptions {
+    bool allow_unallocated{true};
+    bool allow_non_standard_payouts{false};
+    bool has_upstream_target{false};
+    std::array<uint8_t, 32> upstream_target{target_from_difficulty(1.0)};
+};
+
+struct IntermediaryShareEvaluation {
+    IntermediaryShareDecision decision{IntermediaryShareDecision::REJECT};
+    StratumServer::ShareResult immediate_result;
+    ValidatedSharePoW pow;
+    double effective_target_diff{1.0};
+    uint32_t resolved_version{0};
+    uint32_t resolved_ntime{0};
+    std::vector<uint8_t> full_miner_extranonce;
+};
+
+/**
+ * Validates miner payout outputs (with per-session SHA-256 caching), reconstructs
+ * the full downstream miner extranonce, evaluates share SHA-256d PoW against
+ * `downstream_job`, and determines whether to reject, absorb locally, or forward upstream.
+ */
+IntermediaryShareEvaluation evaluate_intermediary_share(
+    const stratum::capnp::SubmitShare::Reader& share,
+    const MiningJobData& downstream_job,
+    ClientSession* session,
+    const IntermediaryShareEvalOptions& opts);
+
+/**
+ * Populates an upstream SubmitShare message, chaining `upstream_session_extranonce || full_miner_extranonce`
+ * and optionally appending associative intermediary payout outputs (`V_miner || V_extra`).
+ */
+void populate_forwarded_submit_share(
+    capnp::MallocMessageBuilder& out_msg,
+    uint8_t upstream_share_id,
+    uint32_t upstream_job_id,
+    const stratum::capnp::SubmitShare::Reader& downstream_share,
+    uint32_t ntime,
+    uint32_t version,
+    std::span<const uint8_t> upstream_session_extranonce,
+    std::span<const uint8_t> full_miner_extranonce,
+    std::span<const uint8_t> extra_appended_vouts = {},
+    uint16_t extra_appended_vout_count = 0);
+
+/**
+ * Tracks a pending upstream share in `share_tracker`, serializes and enqueues the
+ * forwarded SubmitShare onto `upstream_peer.connection`, and returns a promise resolving
+ * to the correlated ShareResult with `validated_diff` populated on acceptance.
+ */
+kj::Promise<StratumServer::ShareResult> forward_intermediary_share_upstream(
+    IntermediaryUpstreamPeer& upstream_peer,
+    UpstreamShareTracker& share_tracker,
+    size_t upstream_idx,
+    uint32_t upstream_job_id,
+    const stratum::capnp::SubmitShare::Reader& downstream_share,
+    const ClientSession* session,
+    const IntermediaryShareEvaluation& eval,
+    std::span<const uint8_t> extra_appended_vouts = {},
+    uint16_t extra_appended_vout_count = 0);
+
+} // namespace stratum_local

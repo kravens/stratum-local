@@ -60,7 +60,7 @@ public:
         }
     }
 
-    bool handleShareResponse(size_t upstream_idx, const stratum::capnp::ShareResponse::Reader& sr, StratumServer* downstream_server = nullptr) {
+    bool handleShareResponse(size_t upstream_idx, const stratum::capnp::ShareResponse::Reader& sr) {
         uint8_t share_id = sr.getShareId();
         uint16_t key = makeKey(upstream_idx, share_id);
 
@@ -81,13 +81,6 @@ public:
             res.status = sr.getStatus();
             res.block_found = sr.getBlockFound();
             res.reason = sr.hasReason() ? sr.getReason().cStr() : "";
-            if (downstream_server != nullptr) {
-                if (res.status == stratum::capnp::ShareStatus::ACCEPTED) {
-                    downstream_server->recordAcceptedShare();
-                } else {
-                    downstream_server->recordRejectedShare();
-                }
-            }
             req.fulfiller->fulfill(std::move(res));
             return true;
         }
@@ -114,6 +107,7 @@ public:
     void clear(const std::string& reason = "server-stopping") {
         std::lock_guard<std::mutex> lock(m_mutex);
         for (auto& [key, req] : m_pending_shares) {
+            (void)key;
             if (req.fulfiller.get() != nullptr) {
                 StratumServer::ShareResult res;
                 res.status = stratum::capnp::ShareStatus::REJECTED;
@@ -131,7 +125,7 @@ public:
 
 private:
     static uint16_t makeKey(size_t upstream_idx, uint8_t share_id) {
-        return (static_cast<uint16_t>(upstream_idx) << 8) | share_id;
+        return static_cast<uint16_t>((static_cast<uint16_t>(upstream_idx) << 8) | share_id);
     }
 
     mutable std::mutex m_mutex;
@@ -140,3 +134,4 @@ private:
 };
 
 } // namespace stratum_local
+

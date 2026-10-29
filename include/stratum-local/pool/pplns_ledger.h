@@ -99,6 +99,10 @@ public:
 
     // Accountless Stratum Local native path: record share directly from SubmitShare.minerVouts
     // (Credits difficulty proportionally across all non-OP_RETURN TxOuts in miner_vouts)
+    bool validateShareVouts(
+        std::span<const uint8_t> miner_vouts,
+        uint16_t miner_vout_count) const;
+
     bool recordShareFromVouts(
         std::span<const uint8_t> miner_vouts,
         uint16_t miner_vout_count,

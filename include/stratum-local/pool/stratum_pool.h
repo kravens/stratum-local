@@ -1,28 +1,27 @@
 #pragma once
 
+#include "stratum-local/config.h"
 #include "stratum-local/endpoint.h"
-#include "stratum-local/tcp_server.h"
+#include "stratum-local/framing.h"
 #include "stratum-local/job.h"
-#include "stratum-local/prefix_slicer.h"
-#include "stratum-local/pool/pplns_ledger.h"
 #include "stratum-local/logging.h"
+#include "stratum-local/pool/pplns_ledger.h"
+#include "stratum-local/stratum_intermediary.h"
+#include "stratum-local/tcp_server.h"
+#include "stratum-local/upstream_connection.h"
+#include "stratum-local/upstream_share_tracker.h"
 #include "proto/stratum.capnp.h"
 
 #include <kj/async-io.h>
-#include <capnp/message.h>
-#include <capnp/serialize.h>
-#include <arpa/inet.h>
 
-#include <vector>
-#include <string>
-#include <memory>
-#include <unordered_map>
-#include <mutex>
+#include <array>
 #include <atomic>
-
-#include "stratum-local/config.h"
-#include "stratum-local/framing.h"
-#include "stratum-local/upstream_connection.h"
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <string>
+#include <vector>
 
 namespace stratum_local {
 
@@ -34,12 +33,19 @@ public:
     kj::Promise<void> start();
     void stop();
 
-    bool isUpstreamConnected() const { return m_upstream && m_upstream->isConnected(); }
+    bool isUpstreamConnected() const { return m_upstream.isConnected(); }
     uint64_t rejectedUpstreamJobs() const { return m_rejected_upstream_jobs.load(); }
     const PplnsLedger& ledger() const { return m_ledger; }
     PplnsLedger& ledger() { return m_ledger; }
 
 private:
+    struct CachedPoolJob {
+        uint32_t upstream_job_id{0};
+        MiningJobData downstream_job;
+        std::vector<uint8_t> pool_vouts;
+        uint16_t pool_vout_count{0};
+    };
+
     kj::AsyncIoContext& m_context;
     PoolConfig m_config;
     std::atomic<bool> m_running{true};
@@ -47,61 +53,44 @@ private:
     // PPLNS Reward Engine
     PplnsLedger m_ledger;
 
-    // Upstream Bitcoin node / template provider connection
-    std::unique_ptr<UpstreamConnection> m_upstream;
-    std::string m_upstream_identity;
-    std::string m_upstream_agent;
-    std::string upstream_name() const {
-        return !m_upstream_identity.empty() ? m_upstream_identity : "Upstream";
-    }
-    std::vector<uint8_t> m_session_extranonce;
-    uint8_t m_upstream_extranonce2_len{4};
+    // Upstream Bitcoin node / template provider connection & share tracker
+    IntermediaryUpstreamPeer m_upstream;
+    UpstreamShareTracker m_share_tracker;
+    std::string upstream_name() const { return m_upstream.displayName("Upstream"); }
 
-    // Upstream raw template & synthesized pool vouts
+    // Bounded history of synthesized PPLNS templates for in-flight share lookup
+    BoundedJobCache<std::shared_ptr<const CachedPoolJob>> m_jobs;
     std::mutex m_template_mutex;
-    uint32_t m_current_upstream_job_id{0};
-    std::vector<uint8_t> m_current_base_vouts;
-    uint16_t m_current_base_vout_count{0};
-    std::vector<uint8_t> m_current_pool_vouts;
-    uint16_t m_current_pool_vout_count{0};
-    MiningJobData m_current_job_data;
-    bool m_has_current_job{false};
-    uint64_t m_current_total_sats{0};
-    uint64_t m_current_unallocated_sats{0};
-    std::atomic<uint64_t> m_rejected_upstream_jobs{0};
-    std::atomic<uint8_t> m_next_upstream_share_id{1};
+    std::array<uint8_t, 32> m_active_tip_prev_hash{};
+    bool m_has_active_tip{false};
     std::vector<uint8_t> m_latest_broadcast_job;
-
-    // Target tracking (upstream SetTarget vs block nbits network target)
-    std::array<uint8_t, 32> m_upstream_target{target_from_difficulty(1.0)};
-    std::array<uint8_t, 32> m_network_target{target_from_difficulty(1.0)};
-    std::mutex m_target_mutex;
+    std::atomic<uint64_t> m_rejected_upstream_jobs{0};
 
     // Downstream miner server
     std::unique_ptr<StratumTcpServer> m_downstream_server;
     kj::Own<kj::ConnectionReceiver> m_downstream_receiver;
 
-    // Session allocations: session_id -> SubAllocation
-    std::mutex m_alloc_mutex;
-    std::unordered_map<uint32_t, SubAllocation> m_session_allocations;
-
-    // Upstream methods
+    // Upstream lifecycle
     kj::Promise<void> onUpstreamConnect(kj::AsyncIoStream& stream);
     kj::Promise<void> upstreamReadLoop(kj::AsyncIoStream& stream);
     void handleUpstreamMessage(const stratum::capnp::StratumMessage::Reader& msg);
+    void onUpstreamDisconnect(bool was_connected);
 
-    // Dynamic Job synthesis
+    // Dynamic PPLNS job synthesis
     void synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Reader& base_job);
-
-    // Downstream listener & dispatch
-    kj::Promise<void> listenDownstream();
+    void recordWinningBlock(
+        const MiningJobData& job_snapshot,
+        const std::array<uint8_t, 32>& header_hash,
+        std::span<const uint8_t> miner_vouts,
+        uint16_t miner_vout_count,
+        const std::string& fallback_identity);
 
     // Downstream event hooks
-    void onClientRegister(std::shared_ptr<ClientSession> session, const stratum::capnp::RegisterRequest::Reader& req);
+    void onClientRegister(std::shared_ptr<ClientSession> session,
+                          const stratum::capnp::RegisterRequest::Reader& req);
     std::vector<uint8_t> onClientGetJob(const ClientSession& session);
     void onClientDisconnect(uint32_t session_id);
 
-    // Share submission callback
     kj::Promise<StratumTcpServer::ShareResult> handleDownstreamShare(
         const stratum::capnp::SubmitShare::Reader& share,
         std::shared_ptr<ClientSession> session);

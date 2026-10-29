@@ -151,4 +151,23 @@ public:
         std::string& err);
 };
 
+/**
+ * Unpacks all 22 wire fields of a MiningJob::Reader into MiningJobData.
+ */
+void unpack_mining_job(
+    const stratum::capnp::MiningJob::Reader& job,
+    MiningJobData& out_job);
+
+/**
+ * Populates a Cap'n Proto MiningJob::Builder from a MiningJobData struct.
+ */
+void populate_mining_job_builder(
+    stratum::capnp::MiningJob::Builder& out,
+    const MiningJobData& job);
+
+/**
+ * Serializes a MiningJobData into a flat StratumMessage(MiningJob) byte buffer.
+ */
+std::vector<uint8_t> serialize_mining_job(const MiningJobData& job);
+
 } // namespace stratum_local

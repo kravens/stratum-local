@@ -1,6 +1,7 @@
 #include "stratum-local/pool/stratum_pool.h"
 #include "stratum-local/tcp_server.h"
 #include "stratum-local/framing.h"
+#include "stratum-local/message_validator.h"
 #include "stratum-local/common.h"
 #include "proto/stratum.capnp.h"
 
@@ -12,6 +13,7 @@
 #include <iostream>
 #include <cassert>
 #include <cstring>
+#include <span>
 #include <vector>
 
 namespace {
@@ -21,7 +23,11 @@ using stratum_local::writeFrame;
 using stratum_local::readFrame;
 using stratum_local::runServerAcceptLoop;
 
-std::vector<uint8_t> make_node_template_bytes(uint32_t job_id, uint64_t total_sats, uint64_t upstream_fee_sats = 0) {
+std::vector<uint8_t> make_node_template_bytes(
+    uint32_t job_id,
+    uint64_t total_sats,
+    uint64_t upstream_fee_sats = 0,
+    uint8_t prevhash_fill = 0x33) {
     ::capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
     auto job = root.initMiningJob();
@@ -30,7 +36,7 @@ std::vector<uint8_t> make_node_template_bytes(uint32_t job_id, uint64_t total_sa
     job.setHeight(840002);
     job.setVersion(0x20000000);
     std::array<uint8_t, 32> prevhash{};
-    prevhash.fill(0x33);
+    prevhash.fill(prevhash_fill);
     job.setPrevHash(capnp::Data::Reader(prevhash.data(), 32));
     job.setNbits(0x1d00ffff);
     job.setNtime(1700000000);
@@ -75,6 +81,45 @@ std::vector<uint8_t> make_node_template_bytes(uint32_t job_id, uint64_t total_sa
     return std::vector<uint8_t>(bytes.begin(), bytes.end());
 }
 
+uint32_t mine_nonce_matching(
+    const stratum_local::MiningJobData& job,
+    std::span<const uint8_t> full_extranonce,
+    std::span<const uint8_t> miner_vouts,
+    uint16_t miner_vout_count,
+    const std::array<uint8_t, 32>& target,
+    uint32_t start_nonce,
+    bool want_match) {
+
+    auto cb_tx = stratum_local::assemble_legacy_coinbase(
+        job.coinbase_version,
+        job.script_sig_head,
+        job.script_sig_tail,
+        full_extranonce,
+        job.template_graffiti,
+        {},
+        miner_vouts,
+        miner_vout_count,
+        job.template_vouts,
+        job.template_vout_count,
+        job.coinbase_sequence,
+        job.coinbase_lock_time);
+    auto cb_txid = stratum_local::sha256d(cb_tx);
+    auto merkle_root = stratum_local::fold_merkle_root(cb_txid, job.merkle_path);
+    auto header = stratum_local::assemble_block_header(
+        job.version, job.prev_hash, merkle_root, job.ntime, job.nbits, start_nonce);
+
+    for (uint32_t nonce = start_nonce;; ++nonce) {
+        header[76] = static_cast<uint8_t>(nonce & 0xff);
+        header[77] = static_cast<uint8_t>((nonce >> 8) & 0xff);
+        header[78] = static_cast<uint8_t>((nonce >> 16) & 0xff);
+        header[79] = static_cast<uint8_t>((nonce >> 24) & 0xff);
+        auto hash = stratum_local::sha256d(header);
+        if (stratum_local::check_target(hash, target) == want_match) {
+            return nonce;
+        }
+    }
+}
+
 } // anonymous namespace
 
 void test_pool_pplns_onchain_payouts_e2e() {
@@ -83,8 +128,8 @@ void test_pool_pplns_onchain_payouts_e2e() {
     auto io_context = kj::setupAsyncIo();
     auto& waitScope = io_context.waitScope;
 
-    const uint16_t node_port = 29790;
-    const uint16_t pool_port = 29791;
+    const uint16_t node_port = 29820;
+    const uint16_t pool_port = 29821;
 
     // 1. Mock Bitcoin Core Node upstream
     stratum_local::StratumTcpServer node_server(node_port);
@@ -314,11 +359,18 @@ void test_pool_vardiff_e2e() {
     auto io_context = kj::setupAsyncIo();
     auto& waitScope = io_context.waitScope;
 
-    const uint16_t node_port = 29792;
-    const uint16_t pool_port = 29793;
+    const uint16_t node_port = 29822;
+    const uint16_t pool_port = 29823;
 
     stratum_local::StratumTcpServer node_server(node_port);
     node_server.setCurrentJob(make_node_template_bytes(1, 312500000ULL));
+    bool node_received_low_diff_share = false;
+    node_server.setShareCallback([&](
+        const stratum::capnp::SubmitShare::Reader&,
+        std::shared_ptr<stratum_local::ClientSession>) -> stratum_local::StratumTcpServer::ShareResult {
+        node_received_low_diff_share = true;
+        return {stratum::capnp::ShareStatus::ACCEPTED, "", false, std::nullopt};
+    });
     auto node_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", node_port).wait(waitScope);
     auto node_rx = node_addr->listen();
 
@@ -327,6 +379,8 @@ void test_pool_vardiff_e2e() {
     stratum_local::PoolConfig pool_cfg;
     pool_cfg.upstream_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(node_port));
     pool_cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(pool_port));
+    pool_cfg.vardiff_min_diff = 1e-8;
+    pool_cfg.vardiff.min_difficulty = 1e-8;
 
     auto pool = std::make_unique<stratum_local::StratumPool>(io_context, pool_cfg);
     pool->start().detach([](kj::Exception&&) {});
@@ -340,17 +394,99 @@ void test_pool_vardiff_e2e() {
     std::vector<uint8_t> miner_script;
     assert(stratum_local::PplnsLedger::parseAddress("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", miner_clean, miner_script));
 
+    // 1. Verify 500 GH/s nominal registration derives ~1164 initial difficulty and rejects sub-target PoW
+    {
+        auto high_miner = client_addr->connect().wait(waitScope);
+        {
+            ::capnp::MallocMessageBuilder reg_msg;
+            auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
+            auto req = root.initRegisterRequest();
+            req.setUserIdentity("bitaxe_500gh");
+            req.setNominalHashRate(500000000000ULL); // 500 GH/s -> initial diff ~1164
+            writeFrame(*high_miner, reg_msg).wait(waitScope);
+        }
+
+        std::vector<uint8_t> high_en1;
+        {
+            auto words = readFrame(*high_miner).wait(waitScope);
+            capnp::FlatArrayMessageReader reader(words);
+            auto en = reader.getRoot<stratum::capnp::StratumMessage>().getRegisterResponse().getSessionExtranonce();
+            high_en1.assign(en.begin(), en.end());
+        }
+
+        std::array<uint8_t, 32> high_target{};
+        {
+            auto words = readFrame(*high_miner).wait(waitScope);
+            capnp::FlatArrayMessageReader reader(words);
+            auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+            assert(msg.isSetTarget());
+            auto tgt = msg.getSetTarget().getTarget();
+            assert(tgt.size() == 32);
+            std::memcpy(high_target.data(), tgt.begin(), 32);
+            double high_diff = stratum_local::difficulty_from_target(high_target);
+            assert(high_diff > 1150.0 && high_diff < 1180.0);
+        }
+
+        stratum_local::MiningJobData high_job;
+        {
+            auto words = readFrame(*high_miner).wait(waitScope);
+            capnp::FlatArrayMessageReader reader(words);
+            stratum_local::unpack_mining_job(
+                reader.getRoot<stratum::capnp::StratumMessage>().getMiningJob(), high_job);
+        }
+
+        uint8_t vout[64];
+        size_t vout_len = build_coinbase_output(
+            vout, sizeof(vout), high_job.unallocated_sats, miner_script.data(), miner_script.size());
+
+        std::vector<uint8_t> full_en = high_en1;
+        full_en.push_back(0x01);
+        uint32_t bad_nonce = mine_nonce_matching(
+            high_job, full_en, std::span<const uint8_t>(vout, vout_len), 1, high_target, 0, false);
+
+        ::capnp::MallocMessageBuilder sub_msg;
+        auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto sub = root.initSubmitShare();
+        sub.setShareId(1);
+        sub.setJobId(high_job.job_id);
+        sub.setMinerExtranonce(capnp::Data::Reader(full_en.data(), full_en.size()));
+        sub.setNonce(bad_nonce);
+        sub.setNtime(high_job.ntime);
+        sub.setVersion(high_job.version);
+        sub.setMinerVoutCount(1);
+        sub.setMinerVouts(capnp::Data::Reader(vout, vout_len));
+        writeFrame(*high_miner, sub_msg).wait(waitScope);
+
+        auto resp_words = readFrame(*high_miner).wait(waitScope);
+        capnp::FlatArrayMessageReader resp_reader(resp_words);
+        auto sr = resp_reader.getRoot<stratum::capnp::StratumMessage>().getShareResponse();
+        assert(sr.getStatus() == stratum::capnp::ShareStatus::REJECTED);
+        assert(pool->ledger().shareCount() == 0);
+        assert(pool->ledger().totalSharesRejected() == 1);
+        std::cout << "  [PASS] Pool rejected sub-target low-difficulty share without crediting PPLNS ledger!" << std::endl;
+    }
+
+    // 2. Connect fast scaled worker (43 H/s -> initial diff ~1e-7) and mine real SHA-256d shares
+    //    to verify local absorption + PPLNS accounting + Vardiff step-up
     auto miner = client_addr->connect().wait(waitScope);
     {
         ::capnp::MallocMessageBuilder reg_msg;
         auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
         auto req = root.initRegisterRequest();
         req.setUserIdentity("bitaxe_worker");
-        req.setNominalHashRate(500000000000ULL); // 500 GH/s -> initial diff ~1164
+        req.setNominalHashRate(43ULL); // 43 H/s -> initial diff ~1e-7 (~430 hashes per share)
         writeFrame(*miner, reg_msg).wait(waitScope);
     }
 
-    readFrame(*miner).wait(waitScope); // RegisterResponse
+    std::vector<uint8_t> session_en;
+    {
+        auto words = readFrame(*miner).wait(waitScope); // RegisterResponse
+        capnp::FlatArrayMessageReader reader(words);
+        auto en = reader.getRoot<stratum::capnp::StratumMessage>().getRegisterResponse().getSessionExtranonce();
+        session_en.assign(en.begin(), en.end());
+    }
+
+    std::array<uint8_t, 32> worker_target{};
     double initial_diff = 0.0;
     {
         auto words = readFrame(*miner).wait(waitScope); // Initial SetTarget
@@ -359,31 +495,45 @@ void test_pool_vardiff_e2e() {
         assert(msg.isSetTarget());
         auto tgt = msg.getSetTarget().getTarget();
         assert(tgt.size() == 32);
-        std::array<uint8_t, 32> target_arr{};
-        std::memcpy(target_arr.data(), tgt.begin(), 32);
-        initial_diff = stratum_local::difficulty_from_target(target_arr);
-        assert(initial_diff > 1150.0 && initial_diff < 1180.0);
+        std::memcpy(worker_target.data(), tgt.begin(), 32);
+        initial_diff = stratum_local::difficulty_from_target(worker_target);
+        assert(initial_diff > 9e-8 && initial_diff < 1.1e-7);
     }
 
-    uint64_t unallocated_sats = 0;
+    stratum_local::MiningJobData job_data;
     {
         auto words = readFrame(*miner).wait(waitScope); // Initial MiningJob
         capnp::FlatArrayMessageReader reader(words);
-        unallocated_sats = reader.getRoot<stratum::capnp::StratumMessage>().getMiningJob().getUnallocatedSats();
+        stratum_local::unpack_mining_job(
+            reader.getRoot<stratum::capnp::StratumMessage>().getMiningJob(), job_data);
     }
 
-    // Submit rapid shares to trigger Vardiff step-up SetTarget frame
+    // Mine rapid valid SHA-256d shares to trigger Vardiff step-up SetTarget frame
     uint8_t vout[64];
-    size_t vout_len = build_coinbase_output(vout, sizeof(vout), unallocated_sats, miner_script.data(), miner_script.size());
+    size_t vout_len = build_coinbase_output(
+        vout, sizeof(vout), job_data.unallocated_sats, miner_script.data(), miner_script.size());
+
+    std::vector<uint8_t> full_en = session_en;
+    full_en.push_back(0x01);
+    uint32_t next_nonce = 0;
 
     bool received_retarget = false;
     double new_diff = 0.0;
+    size_t accepted_shares = 0;
     for (int i = 1; i <= 4; ++i) {
+        uint32_t valid_nonce = mine_nonce_matching(
+            job_data, full_en, std::span<const uint8_t>(vout, vout_len), 1, worker_target, next_nonce, true);
+        next_nonce = valid_nonce + 1;
+
         ::capnp::MallocMessageBuilder sub_msg;
         auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
         auto sub = root.initSubmitShare();
         sub.setShareId(static_cast<uint8_t>(i));
-        sub.setJobId(1);
+        sub.setJobId(job_data.job_id);
+        sub.setMinerExtranonce(capnp::Data::Reader(full_en.data(), full_en.size()));
+        sub.setNonce(valid_nonce);
+        sub.setNtime(job_data.ntime);
+        sub.setVersion(job_data.version);
         sub.setMinerVoutCount(1);
         sub.setMinerVouts(capnp::Data::Reader(vout, vout_len));
         writeFrame(*miner, sub_msg).wait(waitScope);
@@ -394,24 +544,202 @@ void test_pool_vardiff_e2e() {
         if (msg.isSetTarget()) {
             received_retarget = true;
             auto tgt = msg.getSetTarget().getTarget();
-            std::array<uint8_t, 32> target_arr{};
-            std::memcpy(target_arr.data(), tgt.begin(), 32);
-            new_diff = stratum_local::difficulty_from_target(target_arr);
+            std::memcpy(worker_target.data(), tgt.begin(), 32);
+            new_diff = stratum_local::difficulty_from_target(worker_target);
             // Read the following ShareResponse frame
             auto ack_words = readFrame(*miner).wait(waitScope);
             capnp::FlatArrayMessageReader ack_reader(ack_words);
             assert(ack_reader.getRoot<stratum::capnp::StratumMessage>().getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
+            ++accepted_shares;
             break;
         } else {
             assert(msg.isShareResponse());
             assert(msg.getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
+            ++accepted_shares;
         }
     }
 
     assert(received_retarget);
     assert(new_diff > initial_diff * 3.5);
-    std::cout << "  [PASS] Pool Vardiff verified: initial diff=" << initial_diff
-              << " stepped up to diff=" << new_diff << " on rapid shares!" << std::endl;
+    assert(!node_received_low_diff_share);
+    assert(pool->ledger().shareCount() == accepted_shares);
+    std::cout << "  [PASS] Pool Vardiff & local absorption verified: initial diff=" << initial_diff
+              << " stepped up to diff=" << new_diff << " on " << accepted_shares << " real PoW shares!" << std::endl;
+
+    pool->stop();
+}
+
+void test_pool_job_history_and_upstream_response_e2e() {
+    std::cout << "[RUN] test_pool_job_history_and_upstream_response_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    const uint16_t node_port = 29824;
+    const uint16_t pool_port = 29825;
+
+    stratum_local::StratumTcpServer node_server(node_port);
+    std::array<uint8_t, 32> easy_target;
+    easy_target.fill(0xff);
+    node_server.setNetworkTarget(easy_target);
+    stratum_local::VardiffConfig easy_vcfg;
+    easy_vcfg.min_difficulty = 1e-12;
+    easy_vcfg.initial_difficulty = 1e-12;
+    easy_vcfg.target_share_interval_s = 0.0;
+    easy_vcfg.min_shares_for_retarget = 100;
+    node_server.setVardiffEngine(std::make_shared<stratum_local::VardiffEngine>(easy_vcfg));
+    node_server.setCurrentJob(make_node_template_bytes(1, 312500000ULL, 0, 0x33));
+
+    uint32_t last_forwarded_job_id = 0;
+    node_server.setShareCallback([&](
+        const stratum::capnp::SubmitShare::Reader& up_share,
+        std::shared_ptr<stratum_local::ClientSession>) -> stratum_local::StratumTcpServer::ShareResult {
+        last_forwarded_job_id = up_share.getJobId();
+        if (up_share.getNonce() == 0xdeadbeefU) {
+            return {stratum::capnp::ShareStatus::REJECTED, "duplicate-share", false, std::nullopt};
+        }
+        return {stratum::capnp::ShareStatus::ACCEPTED, "", false, std::nullopt};
+    });
+
+    auto node_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", node_port).wait(waitScope);
+    auto node_rx = node_addr->listen();
+    runServerAcceptLoop(*node_rx, node_server).detach([](kj::Exception&&) {});
+
+    stratum_local::PoolConfig pool_cfg;
+    pool_cfg.upstream_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(node_port));
+    pool_cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(pool_port));
+    pool_cfg.vardiff.target_share_interval_s = 0.0;
+    pool_cfg.vardiff.min_shares_for_retarget = 100;
+
+    auto pool = std::make_unique<stratum_local::StratumPool>(io_context, pool_cfg);
+    pool->start().detach([](kj::Exception&&) {});
+
+    io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(waitScope);
+    assert(pool->isUpstreamConnected());
+
+    std::string miner_clean;
+    std::vector<uint8_t> miner_script;
+    assert(stratum_local::PplnsLedger::parseAddress("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", miner_clean, miner_script));
+
+    auto client_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", pool_port).wait(waitScope);
+    auto miner = client_addr->connect().wait(waitScope);
+    {
+        ::capnp::MallocMessageBuilder reg_msg;
+        auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto req = root.initRegisterRequest();
+        req.setUserIdentity("history_worker");
+        req.setNominalHashRate(500000000000ULL);
+        writeFrame(*miner, reg_msg).wait(waitScope);
+    }
+    readFrame(*miner).wait(waitScope); // RegResp
+    readFrame(*miner).wait(waitScope); // SetTarget
+
+    uint64_t job1_unallocated = 0;
+    {
+        auto words = readFrame(*miner).wait(waitScope); // Job 1
+        capnp::FlatArrayMessageReader reader(words);
+        auto j1 = reader.getRoot<stratum::capnp::StratumMessage>().getMiningJob();
+        assert(j1.getJobId() == 1);
+        job1_unallocated = j1.getUnallocatedSats();
+    }
+
+    // 1. Upstream broadcasts Job 2 on the SAME block tip (prevhash 0x33)
+    node_server.queueBroadcast(make_node_template_bytes(2, 313000000ULL, 0, 0x33));
+    node_server.processPendingBroadcasts();
+    uint64_t job2_unallocated = 0;
+    {
+        auto words = readFrame(*miner).wait(waitScope); // Job 2
+        capnp::FlatArrayMessageReader reader(words);
+        auto j2 = reader.getRoot<stratum::capnp::StratumMessage>().getMiningJob();
+        assert(j2.getJobId() == 2);
+        job2_unallocated = j2.getUnallocatedSats();
+    }
+
+    // 2. Miner submits an in-flight share against previous same-tip Job 1 -> MUST be accepted & forwarded!
+    {
+        uint8_t vout[64];
+        size_t vout_len = build_coinbase_output(
+            vout, sizeof(vout), job1_unallocated, miner_script.data(), miner_script.size());
+
+        ::capnp::MallocMessageBuilder sub_msg;
+        auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto sub = root.initSubmitShare();
+        sub.setShareId(1);
+        sub.setJobId(1);
+        sub.setNonce(0x11111111U);
+        sub.setMinerVoutCount(1);
+        sub.setMinerVouts(capnp::Data::Reader(vout, vout_len));
+        writeFrame(*miner, sub_msg).wait(waitScope);
+
+        auto words = readFrame(*miner).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(words);
+        auto sr = reader.getRoot<stratum::capnp::StratumMessage>().getShareResponse();
+        assert(sr.getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
+        assert(last_forwarded_job_id == 1);
+        assert(pool->ledger().shareCount() == 1);
+        std::cout << "  [PASS] In-flight share on previous same-tip job accepted via bounded job cache!" << std::endl;
+    }
+
+    // 3. Upstream rejects a forwarded share on Job 2 -> rejection MUST propagate without crediting PPLNS ledger!
+    {
+        uint8_t vout[64];
+        size_t vout_len = build_coinbase_output(
+            vout, sizeof(vout), job2_unallocated, miner_script.data(), miner_script.size());
+
+        ::capnp::MallocMessageBuilder sub_msg;
+        auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto sub = root.initSubmitShare();
+        sub.setShareId(2);
+        sub.setJobId(2);
+        sub.setNonce(0xdeadbeefU);
+        sub.setMinerVoutCount(1);
+        sub.setMinerVouts(capnp::Data::Reader(vout, vout_len));
+        writeFrame(*miner, sub_msg).wait(waitScope);
+
+        auto words = readFrame(*miner).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(words);
+        auto sr = reader.getRoot<stratum::capnp::StratumMessage>().getShareResponse();
+        assert(sr.getStatus() == stratum::capnp::ShareStatus::REJECTED);
+        assert(std::string(sr.getReason().cStr()) == "duplicate-share");
+        assert(last_forwarded_job_id == 2);
+        assert(pool->ledger().shareCount() == 1);
+        assert(pool->ledger().totalSharesRejected() == 1);
+        std::cout << "  [PASS] Upstream ShareResponse rejection correlated via UpstreamShareTracker without ledger credit!" << std::endl;
+    }
+
+    // 4. Upstream broadcasts Job 3 on a NEW block tip (prevhash 0x44) -> old-tip Job 1 MUST be evicted as STALE!
+    node_server.queueBroadcast(make_node_template_bytes(3, 312500000ULL, 0, 0x44));
+    node_server.processPendingBroadcasts();
+    {
+        auto words = readFrame(*miner).wait(waitScope); // Job 3
+        capnp::FlatArrayMessageReader reader(words);
+        assert(reader.getRoot<stratum::capnp::StratumMessage>().getMiningJob().getJobId() == 3);
+    }
+
+    {
+        uint8_t vout[64];
+        size_t vout_len = build_coinbase_output(
+            vout, sizeof(vout), job1_unallocated, miner_script.data(), miner_script.size());
+
+        ::capnp::MallocMessageBuilder sub_msg;
+        auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto sub = root.initSubmitShare();
+        sub.setShareId(3);
+        sub.setJobId(1);
+        sub.setNonce(0x22222222U);
+        sub.setMinerVoutCount(1);
+        sub.setMinerVouts(capnp::Data::Reader(vout, vout_len));
+        writeFrame(*miner, sub_msg).wait(waitScope);
+
+        auto words = readFrame(*miner).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(words);
+        auto sr = reader.getRoot<stratum::capnp::StratumMessage>().getShareResponse();
+        assert(sr.getStatus() == stratum::capnp::ShareStatus::STALE);
+        assert(std::string(sr.getReason().cStr()) == "stale-job");
+        assert(pool->ledger().shareCount() == 1);
+        assert(pool->ledger().totalSharesRejected() == 2);
+        std::cout << "  [PASS] Stale-tip jobs evicted on prev_hash change and rejected as STALE!" << std::endl;
+    }
 
     pool->stop();
 }
@@ -419,6 +747,7 @@ void test_pool_vardiff_e2e() {
 int main() {
     test_pool_pplns_onchain_payouts_e2e();
     test_pool_vardiff_e2e();
+    test_pool_job_history_and_upstream_response_e2e();
     std::cout << "\n>>> ALL STRATUM POOL TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }

@@ -282,6 +282,7 @@ add_library(stratum_net STATIC
     src/net/endpoint.cpp
     src/net/framing.cpp
     src/net/upstream_connection.cpp
+    src/net/stratum_intermediary.cpp
 )
 target_include_directories(stratum_net PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include

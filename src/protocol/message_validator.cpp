@@ -1,4 +1,5 @@
 #include "stratum-local/message_validator.h"
+#include <capnp/serialize.h>
 #include <cstring>
 
 namespace stratum_local {
@@ -181,14 +182,9 @@ bool MessageValidator::validateMiningJob(
     return true;
 }
 
-bool MessageValidator::validateMiningJob(
+void unpack_mining_job(
     const stratum::capnp::MiningJob::Reader& job,
-    MiningJobData& out_job,
-    std::string& err) {
-
-    if (!validateMiningJob(job, err)) {
-        return false;
-    }
+    MiningJobData& out_job) {
 
     out_job.job_id = job.getJobId();
     out_job.version_rolling_mask = job.getVersionRollingMask();
@@ -197,7 +193,12 @@ bool MessageValidator::validateMiningJob(
     out_job.coinbase_lock_time = job.getCoinbaseLockTime();
     out_job.version = job.getVersion();
 
-    std::memcpy(out_job.prev_hash.data(), job.getPrevHash().begin(), 32);
+    auto ph = job.getPrevHash();
+    if (ph.size() == 32) {
+        std::memcpy(out_job.prev_hash.data(), ph.begin(), 32);
+    } else {
+        out_job.prev_hash.fill(0);
+    }
 
     out_job.nbits = job.getNbits();
     out_job.ntime = job.getNtime();
@@ -210,8 +211,12 @@ bool MessageValidator::validateMiningJob(
     out_job.script_sig_len = job.getScriptSigLen();
     out_job.template_vout_count = job.getTemplateVoutCount();
 
-    auto ssh = job.getScriptSigHead();
-    out_job.script_sig_head.assign(ssh.begin(), ssh.end());
+    if (job.hasScriptSigHead()) {
+        auto ssh = job.getScriptSigHead();
+        out_job.script_sig_head.assign(ssh.begin(), ssh.end());
+    } else {
+        out_job.script_sig_head.clear();
+    }
 
     if (job.hasScriptSigTail()) {
         auto sst = job.getScriptSigTail();
@@ -243,7 +248,68 @@ bool MessageValidator::validateMiningJob(
             out_job.merkle_path.push_back(h);
         }
     }
+}
 
+void populate_mining_job_builder(
+    stratum::capnp::MiningJob::Builder& out,
+    const MiningJobData& job) {
+
+    out.setJobId(job.job_id);
+    out.setVersionRollingMask(job.version_rolling_mask);
+
+    out.setCoinbaseVersion(job.coinbase_version);
+    out.setCoinbaseSequence(job.coinbase_sequence);
+    out.setCoinbaseLockTime(job.coinbase_lock_time);
+
+    out.setScriptSigHead(capnp::Data::Reader(job.script_sig_head.data(), job.script_sig_head.size()));
+    out.setScriptSigTail(capnp::Data::Reader(job.script_sig_tail.data(), job.script_sig_tail.size()));
+    out.setTemplateGraffiti(capnp::Data::Reader(job.template_graffiti.data(), job.template_graffiti.size()));
+    out.setTemplateVouts(capnp::Data::Reader(job.template_vouts.data(), job.template_vouts.size()));
+
+    if (!job.merkle_path.empty()) {
+        out.setMerklePath(capnp::Data::Reader(
+            reinterpret_cast<const capnp::byte*>(job.merkle_path.data()),
+            job.merkle_path.size() * sizeof(std::array<uint8_t, 32>)));
+    } else {
+        out.setMerklePath(capnp::Data::Reader(nullptr, 0));
+    }
+
+    out.setVersion(job.version);
+    out.setPrevHash(capnp::Data::Reader(job.prev_hash.data(), job.prev_hash.size()));
+    out.setNtime(job.ntime);
+    out.setNbits(job.nbits);
+
+    out.setHeight(job.height);
+    out.setTotalSats(job.total_sats);
+    out.setUnallocatedSats(job.unallocated_sats);
+    out.setTxCount(job.tx_count);
+    out.setCoinbaseWeightBudget(job.coinbase_weight_budget);
+    out.setTemplateVoutCount(job.template_vout_count);
+    out.setGraffitiBudget(job.graffiti_budget);
+    out.setScriptSigLen(job.script_sig_len);
+}
+
+std::vector<uint8_t> serialize_mining_job(const MiningJobData& job) {
+    ::capnp::MallocMessageBuilder msg;
+    auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+    auto mjob = root.initMiningJob();
+    populate_mining_job_builder(mjob, job);
+
+    auto flat = capnp::messageToFlatArray(msg);
+    auto bytes = flat.asBytes();
+    return std::vector<uint8_t>(bytes.begin(), bytes.end());
+}
+
+bool MessageValidator::validateMiningJob(
+    const stratum::capnp::MiningJob::Reader& job,
+    MiningJobData& out_job,
+    std::string& err) {
+
+    if (!validateMiningJob(job, err)) {
+        return false;
+    }
+
+    unpack_mining_job(job, out_job);
     return true;
 }
 

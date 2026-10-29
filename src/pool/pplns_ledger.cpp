@@ -186,6 +186,58 @@ bool PplnsLedger::recordShareScript(
     return true;
 }
 
+bool PplnsLedger::validateShareVouts(
+    std::span<const uint8_t> miner_vouts,
+    uint16_t miner_vout_count) const {
+
+    if (miner_vouts.empty() || miner_vout_count == 0) {
+        std::string fb_addr;
+        std::vector<uint8_t> fb_script;
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return !m_config.fallback_address.empty() &&
+               parseAddress(m_config.fallback_address, fb_addr, fb_script) &&
+               fb_script.size() >= 2 &&
+               fb_script.size() <= MAX_SCRIPTPUBKEY_LEN &&
+               fb_script[0] != 0x6a;
+    }
+
+    uint64_t total_val = 0;
+    size_t offset = 0;
+    size_t count = 0;
+    for (uint16_t i = 0; i < miner_vout_count; ++i) {
+        if (offset + 9 > miner_vouts.size()) return false;
+
+        uint64_t n_val = 0;
+        for (size_t b = 0; b < 8; ++b) {
+            n_val |= static_cast<uint64_t>(miner_vouts[offset + b]) << (8 * b);
+        }
+        offset += 8;
+
+        uint64_t spk_len = 0;
+        size_t cs_len = 0;
+        if (!read_compact_size(miner_vouts.subspan(offset), spk_len, cs_len)) {
+            return false;
+        }
+        offset += cs_len;
+
+        if (spk_len < 2 || spk_len > MAX_SCRIPTPUBKEY_LEN || offset + spk_len > miner_vouts.size()) {
+            return false;
+        }
+
+        const uint8_t* spk_ptr = miner_vouts.data() + offset;
+        offset += spk_len;
+
+        if (n_val == 0 || spk_ptr[0] == 0x6a) {
+            return false;
+        }
+
+        total_val += n_val;
+        ++count;
+    }
+
+    return offset == miner_vouts.size() && total_val > 0 && count > 0;
+}
+
 bool PplnsLedger::recordShareFromVouts(
     std::span<const uint8_t> miner_vouts,
     uint16_t miner_vout_count,
