@@ -204,32 +204,7 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
     append_upstream_extranonce_to_job(job_data, m_upstream.session_extranonce);
 
     std::vector<uint8_t> pool_graffiti;
-    if (!m_config.graffiti.empty() && job_data.script_sig_len == 0 && job_data.graffiti_budget > 0) {
-        size_t current_fixed = job_data.script_sig_head.size()
-                             + 16 // MAX_MINER_EXTRANONCE_LEN
-                             + job_data.template_graffiti.size()
-                             + job_data.script_sig_tail.size();
-        size_t available = (current_fixed < 100) ? (100 - current_fixed) : 0;
-        size_t add_len = std::min(m_config.graffiti.size(), available);
-        if (add_len > 0) {
-            pool_graffiti.assign(
-                m_config.graffiti.begin(),
-                m_config.graffiti.begin() + static_cast<std::ptrdiff_t>(add_len));
-            job_data.template_graffiti.insert(
-                job_data.template_graffiti.end(),
-                pool_graffiti.begin(),
-                pool_graffiti.end());
-
-            size_t new_fixed = current_fixed + add_len;
-            size_t new_headroom = (new_fixed < 100) ? (100 - new_fixed) : 0;
-            if (new_headroom < job_data.graffiti_budget) {
-                job_data.graffiti_budget = static_cast<uint8_t>(new_headroom);
-            }
-            uint32_t graf_wu = static_cast<uint32_t>(add_len * 4);
-            job_data.coinbase_weight_budget = (job_data.coinbase_weight_budget > graf_wu)
-                ? (job_data.coinbase_weight_budget - graf_wu) : 0;
-        }
-    }
+    append_open_mode_graffiti(job_data, m_config.graffiti, &pool_graffiti);
 
     std::vector<uint8_t> payload = serialize_mining_job(job_data);
     if (payload.size() > MAX_FRAME_SIZE) {

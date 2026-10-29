@@ -71,7 +71,7 @@ stratum-locald [options]
 | `--payout` | `<addr[:spec]>` | *(none)* | Server payout rule (repeatable). E.g. `bc1q...:100%` or `bc1q...:100bps`. |
 | `--allow-unallocated` | *(none)* | `false` | Allow shares that leave unallocated block rewards. |
 | `--val-cache-size` | `<count>` | `1000` | Max consensus pre-validated `scriptPubKey`s to cache. |
-| `--graffiti` | `<text>` | *(none)* | Server graffiti text prepended to candidate coinbase scriptSig. |
+| `--graffiti` | `<text>` | *(none)* | Server graffiti text appended to candidate coinbase template graffiti. |
 | `--workers` | `<count>` | `1` | Number of worker reactor threads (`0` or `auto` = hardware concurrency). |
 | `--block-reserved-weight` | `<wu>` | `8000` | Coinbase transaction weight reservation in WU (min 2000). |
 | `--template-interval` | `<sec>` | `25.0` | Cadence in seconds to refresh templates and reset miner watchdogs. |

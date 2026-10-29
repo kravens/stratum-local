@@ -407,10 +407,11 @@ def run_test():
 
             job_graf = miner_graf.recv_job()
             head = job_graf["scriptSigHead"]
+            tmpl_graf = job_graf["templateGraffiti"]
             tail = job_graf["scriptSigTail"]
             budget = job_graf["graffitiBudget"]
-            assert head.endswith(graffiti_bytes), f"scriptSigHead {head} does not end with graffiti {graffiti_bytes}"
-            log_pass(f"Verified server appended graffiti ({len(graffiti_bytes)} bytes) into scriptSigHead: {head.hex()} (graffitiBudget={budget})")
+            assert tmpl_graf.endswith(graffiti_bytes), f"templateGraffiti {tmpl_graf} does not end with graffiti {graffiti_bytes}"
+            log_pass(f"Verified server appended graffiti ({len(graffiti_bytes)} bytes) into templateGraffiti: {tmpl_graf.hex()} (graffitiBudget={budget})")
 
             # 14a. Adversarial: exceed graffitiBudget by 1 byte -> REJECTED (graffiti-budget-exceeded)
             over_graffiti = b"\xee" * (budget + 1)
@@ -429,7 +430,7 @@ def run_test():
 
             # 14b. Exact boundary: exactly budget bytes -> ACCEPTED (total scriptSig <= 100 bytes)
             exact_graffiti = b"\xdd" * budget
-            assert len(head) + 4 + len(exact_graffiti) + len(tail) <= 100
+            assert len(head) + 4 + len(tmpl_graf) + len(exact_graffiti) + len(tail) <= 100
             nonce_exact, _, _ = miner_graf.solve_job(
                 job_graf,
                 local_counter=1,

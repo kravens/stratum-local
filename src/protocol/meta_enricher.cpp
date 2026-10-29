@@ -94,6 +94,17 @@ std::string MetaEnricher::extractPoolGraffiti(kj::ArrayPtr<const kj::byte> scrip
     return "";
 }
 
+std::string MetaEnricher::printableGraffiti(kj::ArrayPtr<const kj::byte> bytes) const {
+    std::string out;
+    out.reserve(bytes.size());
+    for (auto b : bytes) {
+        char c = static_cast<char>(b);
+        if (c < 32 || c > 126) return "";
+        out.push_back(c);
+    }
+    return out;
+}
+
 DecodedOutputInfo MetaEnricher::parseTxOut(const uint8_t* data, size_t len) const {
     DecodedOutputInfo out;
     if (len < 9) {
@@ -237,6 +248,9 @@ std::string MetaEnricher::enrichMiningJobJson(const stratum::capnp::MiningJob::R
 
     // poolGraffiti (if present)
     std::string graffiti = extractPoolGraffiti(job.getScriptSigHead());
+    if (graffiti.empty()) {
+        graffiti = printableGraffiti(job.getTemplateGraffiti());
+    }
     if (!graffiti.empty()) {
         meta << ",\"poolGraffiti\":\"" << graffiti << "\"";
     }

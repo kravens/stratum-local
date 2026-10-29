@@ -12,6 +12,7 @@
 #include <unordered_map>
 #include <chrono>
 
+#include "stratum-local/job.h"
 #include "stratum-local/logging.h"
 
 namespace stratum_local {
@@ -155,6 +156,19 @@ std::vector<uint8_t> assemble_legacy_coinbase(
     uint16_t template_vout_count,
     uint32_t coinbase_sequence = 0xFFFFFFFF,
     uint32_t coinbase_lock_time = 0);
+
+/**
+ * Appends operator graffiti to a job's template graffiti on Open Mode jobs. The
+ * full tag is kept even when it overflows the 100-byte scriptSig limit; the
+ * budgets clamp to zero instead. Appended bytes are deducted from
+ * graffitiBudget and coinbaseWeightBudget. `appended` (optional) receives the
+ * exact bytes added, for callers that must re-announce them upstream.
+ * Returns the number of bytes appended.
+ */
+size_t append_open_mode_graffiti(
+    MiningJobData& job,
+    std::string_view graffiti,
+    std::vector<uint8_t>* appended = nullptr);
 
 /**
  * Reconstructs the complete miner extranonce from a received SubmitShare.minerExtranonce

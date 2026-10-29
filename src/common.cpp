@@ -282,6 +282,42 @@ std::vector<uint8_t> assemble_legacy_coinbase(
     return tx;
 }
 
+size_t append_open_mode_graffiti(
+    MiningJobData& job,
+    std::string_view graffiti,
+    std::vector<uint8_t>* appended) {
+    if (graffiti.empty() || job.script_sig_len > 0) {
+        return 0;
+    }
+
+    size_t current_fixed = job.script_sig_head.size()
+                         + MAX_MINER_EXTRANONCE_LEN
+                         + job.template_graffiti.size()
+                         + job.script_sig_tail.size();
+    size_t available = (current_fixed < 100) ? (100 - current_fixed) : 0;
+    if (graffiti.size() > available) {
+        SL_LOG_WARN("[JOB] Graffiti is " << graffiti.size()
+                    << " bytes with only " << available
+                    << " bytes of scriptSig headroom; full tag is kept");
+    }
+
+    auto first = reinterpret_cast<const uint8_t*>(graffiti.data());
+    job.template_graffiti.insert(job.template_graffiti.end(), first, first + graffiti.size());
+    if (appended != nullptr) {
+        appended->assign(first, first + graffiti.size());
+    }
+
+    auto new_headroom = static_cast<uint16_t>(
+        (available > graffiti.size()) ? (available - graffiti.size()) : 0);
+    if (new_headroom < job.graffiti_budget) {
+        job.graffiti_budget = static_cast<uint8_t>(new_headroom);
+    }
+    uint32_t graf_wu = static_cast<uint32_t>(graffiti.size() * 4);
+    job.coinbase_weight_budget = (job.coinbase_weight_budget > graf_wu)
+        ? (job.coinbase_weight_budget - graf_wu) : 0;
+    return graffiti.size();
+}
+
 std::vector<uint8_t> reconstruct_miner_extranonce(
     std::span<const uint8_t> miner_en,
     std::span<const uint8_t> session_extranonce) {

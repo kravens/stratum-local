@@ -83,7 +83,7 @@ To provide human-readable representations (byte-reversed block hashes, difficult
 | `MiningJob` | `feesBtc` | String (Decimal) | Decimal string of total candidate transaction fees formatted in BTC (e.g., `"0.50000000"`). |
 | `MiningJob` | `totalRewardBtc` | String (Decimal) | Decimal string of total candidate block reward formatted in BTC (e.g., `"3.62500000"`). |
 | `MiningJob` | `unallocatedRewardBtc` | String (Decimal) | Decimal string of unallocated satoshis formatted in BTC (e.g., `"3.62500000"`). |
-| `MiningJob` | `poolGraffiti` | String (UTF-8) | Printable ASCII/UTF-8 string extracted from `scriptSigHead` (if present). |
+| `MiningJob` | `poolGraffiti` | String (UTF-8) | Printable ASCII/UTF-8 string extracted from `scriptSigHead` or `templateGraffiti` (if present). |
 | `MiningJob` | `decodedOutputs` | List(Object) | Parsed array of `templateVouts`: `{ "type", "valueSats", "valueBtc", "address" (Bech32/Base58), "commitment" }`. |
 | `RegisterResponse` | `networkName` | String | Human-readable network name derived from `networkMagic` (e.g., `"mainnet"`, `"testnet4"`, `"signet"`, `"regtest"`). |
 | `RegisterResponse` | `networkMagicHex` | String (Hex) | Hexadecimal representation of 4-byte network magic in consensus wire order (e.g., `"0xd9b4bef9"`). |

@@ -38,6 +38,7 @@ public:
     std::string formatIsoTimestamp(uint32_t unixTime) const;
     std::string formatBtcAmount(uint64_t sats) const;
     std::string extractPoolGraffiti(kj::ArrayPtr<const kj::byte> scriptSigHead) const;
+    std::string printableGraffiti(kj::ArrayPtr<const kj::byte> bytes) const;
     DecodedOutputInfo parseTxOut(const uint8_t* data, size_t len) const;
 
     /**

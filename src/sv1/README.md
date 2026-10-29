@@ -81,7 +81,7 @@ stratum-sv1-miner-gateway [options]
 - `--listen <endpoint>`: Downstream listener endpoint for SV1 miners (TCP host:port or `unix:///...`; default: `0.0.0.0:3333`).
 - `--extranonce2-size <bytes>`: Extranonce2 length in bytes (`2` or `4`, default: `2`).
 - `--initial-diff <val>`: Initial difficulty (default: `1.0`).
-- `--graffiti <text>`: Custom farm/miner tag injected into candidate coinbase scriptSig on open templates (`scriptSigLen == 0`).
+- `--graffiti <text>`: Custom farm/miner tag placed in the candidate coinbase miner graffiti slot on open templates (`scriptSigLen == 0`).
 - `--magic <hex|dec>`: 4-byte Bitcoin network magic (default: `0xD9B4BEF9`).
 - `--loglevel <level>`: Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`).
 - `-h, --help`: Display help and options.

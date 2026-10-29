@@ -1057,6 +1057,8 @@ void test_apply_server_policy_on_job() {
         uint32_t initial_weight_budget = job.coinbase_weight_budget;
         stratum_local::apply_server_policy(cfg, job);
         assert(job.version_rolling_mask == 0x1fffe000);
+        assert(job.script_sig_head == stratum_local::encode_bip34_height(840000));
+        assert(std::string(job.template_graffiti.begin(), job.template_graffiti.end()) == cfg.graffiti);
 
         // 1a. Both block_reward_remaining and unallocated_sats MUST be 0 so miners don't double-claim
         assert(job.block_reward_remaining == 0);
@@ -1074,7 +1076,7 @@ void test_apply_server_policy_on_job() {
         assert(std::memcmp(job.template_vouts.data() + payout_len, op_return_txout.data(), op_return_txout.size()) == 0);
 
         // 1c. Graffiti budget & coinbase weight budget deducted
-        // script_sig_head (4 + 14 = 18 bytes) + 16B worst-case extranonce = 34 bytes; 100 - 34 = 66 >= 32, so budget stays 32
+        // head (4 bytes) + 16B worst-case extranonce + graffiti (14 bytes) = 34 bytes; 100 - 34 = 66 >= 32, so budget stays 32
         assert(job.graffiti_budget == 32);
         assert(job.coinbase_weight_budget < initial_weight_budget);
     }
@@ -1100,6 +1102,57 @@ void test_apply_server_policy_on_job() {
     }
 
     std::cout << "  [✓] apply_server_policy (unallocated_sats=0 on 100% payout, OP_RETURN last, weight & graffiti budgets) verified" << std::endl;
+}
+
+void test_append_open_mode_graffiti() {
+    std::cout << "[TEST] Running test_append_open_mode_graffiti..." << std::endl;
+
+    auto make_job = []() {
+        stratum_local::MiningJobData job;
+        job.script_sig_head = stratum_local::encode_bip34_height(840000);
+        job.graffiti_budget = 32;
+        job.coinbase_weight_budget = 1000;
+        return job;
+    };
+
+    // 1. Appends the full tag, reports it, and deducts both budgets.
+    {
+        auto job = make_job();
+        std::vector<uint8_t> appended;
+        size_t n = stratum_local::append_open_mode_graffiti(job, "/farm/", &appended);
+        assert(n == 6);
+        assert(appended.size() == 6);
+        assert(std::string(job.template_graffiti.begin(), job.template_graffiti.end()) == "/farm/");
+        assert(job.graffiti_budget == 32);
+        assert(job.coinbase_weight_budget == 976);
+    }
+
+    // 2. Keeps an oversized tag whole and clamps the budgets to zero.
+    {
+        auto job = make_job();
+        std::string long_tag(200, 'x');
+        size_t n = stratum_local::append_open_mode_graffiti(job, long_tag);
+        assert(n == long_tag.size());
+        assert(job.template_graffiti.size() == long_tag.size());
+        assert(job.graffiti_budget == 0);
+        assert(job.coinbase_weight_budget == 200);
+    }
+
+    // 3. Closed templates are no-ops; an exhausted budget still takes the tag.
+    {
+        auto job = make_job();
+        job.script_sig_len = 40;
+        assert(stratum_local::append_open_mode_graffiti(job, "/farm/") == 0);
+        assert(job.template_graffiti.empty());
+    }
+    {
+        auto job = make_job();
+        job.graffiti_budget = 0;
+        assert(stratum_local::append_open_mode_graffiti(job, "/farm/") == 6);
+        assert(job.template_graffiti.size() == 6);
+    }
+
+    std::cout << "  [✓] append_open_mode_graffiti (append, overflow, closed mode, exhausted budget) verified" << std::endl;
 }
 
 void test_network_magic_config() {
@@ -1675,6 +1728,7 @@ int main() {
     test_service_config_loaders();
     test_common_service_config();
     test_apply_server_policy_on_job();
+    test_append_open_mode_graffiti();
     test_boolean_parsing();
     test_unix_socket_config();
     test_template_interval_config();

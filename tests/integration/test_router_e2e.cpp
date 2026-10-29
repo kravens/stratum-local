@@ -12,6 +12,7 @@
 #include <cstring>
 #include <iostream>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace {
@@ -23,10 +24,13 @@ using stratum_local::runServerAcceptLoop;
 struct InitialJob {
     uint32_t job_id{0};
     uint64_t total_sats{0};
+    std::vector<uint8_t> template_graffiti;
 };
 
 std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats,
-                                    uint8_t fill_byte = 0x11, uint32_t height = 840001) {
+                                    uint8_t fill_byte = 0x11, uint32_t height = 840001,
+                                    const std::vector<uint8_t>& template_graffiti = {},
+                                    uint8_t graffiti_budget = 0) {
     ::capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
     auto job = root.initMiningJob();
@@ -59,6 +63,10 @@ std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats,
     };
     job.setTemplateVouts(capnp::Data::Reader(tvouts.data(), tvouts.size()));
     job.setTemplateVoutCount(1);
+    if (!template_graffiti.empty()) {
+        job.setTemplateGraffiti(capnp::Data::Reader(template_graffiti.data(), template_graffiti.size()));
+    }
+    job.setGraffitiBudget(graffiti_budget);
 
     auto words = capnp::messageToFlatArray(msg);
     auto bytes = words.asBytes();
@@ -104,7 +112,9 @@ InitialJob register_miner(kj::AsyncIoStream& stream, const std::string& identity
     auto msg = job_reader.getRoot<stratum::capnp::StratumMessage>();
     assert(msg.isMiningJob());
     auto job = msg.getMiningJob();
-    return InitialJob{job.getJobId(), job.getTotalSats()};
+    auto tg = job.getTemplateGraffiti();
+    return InitialJob{job.getJobId(), job.getTotalSats(),
+                      std::vector<uint8_t>(tg.begin(), tg.end())};
 }
 
 std::pair<uint32_t, uint64_t> read_job(kj::AsyncIoStream& stream, kj::WaitScope& wait_scope) {
@@ -152,7 +162,11 @@ void test_router_priority_e2e() {
     const uint16_t downstream_port = 29772;
 
     stratum_local::StratumTcpServer primary_server(primary_port);
-    primary_server.setCurrentJob(make_job_bytes(101, 312500000ULL));
+    const std::vector<uint8_t> upstream_graffiti = {
+        '/', 'l', 'o', 'c', 'a', 'l', 'd', '/'
+    };
+    primary_server.setCurrentJob(
+        make_job_bytes(101, 312500000ULL, 0x11, 840001, upstream_graffiti, 32));
     primary_server.setVardiffEngine(make_easy_vardiff());
     bool primary_share_received = false;
     std::vector<uint8_t> primary_received_extranonce;
@@ -202,6 +216,7 @@ void test_router_priority_e2e() {
     config.listen_endpoint = stratum_local::Endpoint::parse(
         "tcp://127.0.0.1:" + std::to_string(downstream_port));
     config.mode = stratum_local::RouterMode::PRIORITY;
+    config.graffiti = "/router/";
 
     auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
     router->start().detach([](kj::Exception&& e) {
@@ -217,6 +232,9 @@ void test_router_priority_e2e() {
         .parseAddress("127.0.0.1", downstream_port).wait(wait_scope);
     auto client = client_addr->connect().wait(wait_scope);
     InitialJob initial = register_miner(*client, "miner_01", 500000000000ULL, wait_scope);
+    assert(std::string(initial.template_graffiti.begin(), initial.template_graffiti.end())
+           == "/locald//router/");
+    std::cout << "  [PASS] Router graffiti appended after upstream template graffiti" << std::endl;
 
     submit_share(*client, 10, initial.job_id, wait_scope,
                  reinterpret_cast<const uint8_t*>("\x11\x22\x33"), 3, 0x02);

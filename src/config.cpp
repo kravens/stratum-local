@@ -257,13 +257,7 @@ bool calculate_server_payouts(
 void apply_server_policy(const ServerConfig& config, MiningJobData& job) {
     job.version_rolling_mask = config.version_rolling_mask;
 
-    if (!config.graffiti.empty()) {
-        job.script_sig_head.insert(
-            job.script_sig_head.end(),
-            config.graffiti.begin(),
-            config.graffiti.end()
-        );
-    }
+    append_open_mode_graffiti(job, config.graffiti);
     if (!config.payouts.empty()) {
         ServerPayoutPlan plan;
         std::string err;
