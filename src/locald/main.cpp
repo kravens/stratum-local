@@ -135,7 +135,7 @@ int main(int argc, char* argv[]) {
 
     SL_LOG_STARTUP("stratum-locald: Stratum Local Companion Daemon");
     char magic_hex[16];
-    snprintf(magic_hex, sizeof(magic_hex), "0x%08X", config.magic);
+    snprintf(magic_hex, sizeof(magic_hex), "0x%08x", config.magic);
     SL_LOG_STARTUP("  Network Magic             : " << magic_hex);
     SL_LOG_STARTUP("  Log Level                 : " << stratum_local::log_level_to_string(config.log_level));
     if (!config.identity.empty()) {
@@ -297,7 +297,8 @@ int main(int argc, char* argv[]) {
                 if (pending_validations.size() >= MAX_PENDING_VALIDATIONS) {
                     val_cache.put(val_key_hex, {true, "queue-saturated", stratum_local::ScriptValidationStatus::PROVISIONALLY_VALID});
                     SL_LOG_WARN("[CONSENSUS] Pre-validation queue saturated (" << pending_validations.size()
-                                << " tasks); provisionally accepting share for worker=" << user_identity);
+                                << " tasks); provisionally accepting share for worker="
+                                << stratum_local::sanitize_log_field(user_identity));
                 } else {
                     in_flight_keys.insert(val_key_hex);
                     pending_validations.push_back({val_key_hex, job.job_id, val.header, val.extended_cb, nullptr});
@@ -314,7 +315,7 @@ int main(int argc, char* argv[]) {
             if (new_target_opt.has_value()) {
                 session->target = *new_target_opt;
                 SL_LOG_INFO("[VARDIFF] conn=" << session->session_id
-                            << " worker=" << (user_identity.empty() ? "unknown" : user_identity)
+                            << " worker=" << (user_identity.empty() ? "unknown" : stratum_local::sanitize_log_field(user_identity))
                             << " retarget: diff " << stratum_local::format_difficulty(old_diff)
                             << " -> " << stratum_local::format_difficulty(session->vardiff_state.current_difficulty));
             }
@@ -360,8 +361,8 @@ int main(int argc, char* argv[]) {
                     }).detach([](kj::Exception&&) {});
                 } catch (...) {}
             }
-            SL_LOG_INFO("[SHARE ACCEPTED] #" << static_cast<unsigned int>(share.getShareId())
-                        << " worker=" << user_identity
+            SL_LOG_INFO("[SHARE ACCEPTED] share=" << static_cast<unsigned int>(share.getShareId())
+                        << " worker=" << stratum_local::sanitize_log_field(user_identity)
                         << " job=" << job.job_id
                         << " nonce=0x" << std::hex << share.getNonce() << std::dec
                         << " diff=" << stratum_local::format_difficulty(target_diff)
@@ -371,8 +372,8 @@ int main(int argc, char* argv[]) {
             return {stratum::capnp::ShareStatus::ACCEPTED, "", true, new_target_opt, val.target_diff};
         }
 
-        SL_LOG_DEBUG("[SHARE ACCEPTED] #" << static_cast<unsigned int>(share.getShareId())
-                     << " worker=" << user_identity
+        SL_LOG_DEBUG("[SHARE ACCEPTED] share=" << static_cast<unsigned int>(share.getShareId())
+                     << " worker=" << stratum_local::sanitize_log_field(user_identity)
                      << " job=" << job.job_id
                      << " nonce=0x" << std::hex << share.getNonce() << std::dec
                      << " diff=" << stratum_local::format_difficulty(target_diff)
@@ -427,7 +428,8 @@ int main(int argc, char* argv[]) {
                     uint32_t worker_idx;
                     WorkerErrorHandler(uint32_t idx) : worker_idx(idx) {}
                     void taskFailed(kj::Exception&& exception) override {
-                        SL_LOG_DEBUG("[NET] worker=" << worker_idx << " task exception: " << exception.getDescription().cStr());
+                        SL_LOG_DEBUG("[NET] worker=" << worker_idx << " task exception: "
+                                     << stratum_local::sanitize_log_field(exception.getDescription().cStr(), 512));
                     }
                 };
 #pragma GCC diagnostic pop
@@ -445,7 +447,8 @@ int main(int argc, char* argv[]) {
 
                     acceptPromise = stratum_local::runServerAcceptLoop(*listener, *w_ptr->server, &tasks)
                         .eagerlyEvaluate([idx](kj::Exception&& e) {
-                            SL_LOG_ERROR("[NET] worker=" << idx << " TCP accept error: " << e.getDescription().cStr());
+                            SL_LOG_ERROR("[NET] worker=" << idx << " TCP accept error: "
+                                         << stratum_local::sanitize_log_field(e.getDescription().cStr(), 512));
                         });
                 }
 
@@ -470,13 +473,17 @@ int main(int argc, char* argv[]) {
 
                         unixAcceptPromise = stratum_local::runServerAcceptLoop(*unix_listener, *w_ptr->server, &tasks)
                             .eagerlyEvaluate([idx](kj::Exception&& e) {
-                                SL_LOG_ERROR("[NET] worker=" << idx << " UNIX accept error: " << e.getDescription().cStr());
+                                SL_LOG_ERROR("[NET] worker=" << idx << " UNIX accept error: "
+                                             << stratum_local::sanitize_log_field(e.getDescription().cStr(), 512));
                             });
-                        SL_LOG_INFO("[NET] Listening: peer=unix:" << config.listen_socket << " role=local miners");
+                        SL_LOG_INFO("[NET] Listening: peer=unix:" << config.listen_socket
+                                    << " role=downstream proto=stratum-local transport=unix");
                     } catch (const std::exception& e) {
-                        SL_LOG_WARN("[NET] Failed to bind UNIX domain socket " << config.listen_socket << ": " << e.what());
+                        SL_LOG_WARN("[NET] Failed to bind UNIX domain socket " << config.listen_socket << ": "
+                                    << stratum_local::sanitize_log_field(e.what(), 512));
                     } catch (const kj::Exception& e) {
-                        SL_LOG_WARN("[NET] Failed to bind UNIX domain socket " << config.listen_socket << ": " << e.getDescription().cStr());
+                        SL_LOG_WARN("[NET] Failed to bind UNIX domain socket " << config.listen_socket << ": "
+                                    << stratum_local::sanitize_log_field(e.getDescription().cStr(), 512));
                     }
                 }
 
@@ -504,7 +511,8 @@ int main(int argc, char* argv[]) {
                 SL_LOG_ERROR("[FATAL] worker=" << idx << ": " << e.what());
                 try { startup_promises[idx].set_value(false); } catch (...) {}
             } catch (const kj::Exception& e) {
-                SL_LOG_ERROR("[FATAL] worker=" << idx << " KJ: " << e.getDescription().cStr());
+                SL_LOG_ERROR("[FATAL] worker=" << idx << " KJ: "
+                             << stratum_local::sanitize_log_field(e.getDescription().cStr(), 1024));
                 try { startup_promises[idx].set_value(false); } catch (...) {}
             }
         });
@@ -528,8 +536,8 @@ int main(int argc, char* argv[]) {
     }
 
     SL_LOG_INFO("[NET] Listening: peer=" << config.bind_address << ":" << config.tcp_port
-                << " role=miners workers=" << num_workers
-                << (num_workers == 1 ? " (single reactor)" : " (SO_REUSEPORT reactors)"));
+                << " role=downstream proto=stratum-local transport=tcp workers=" << num_workers
+                << " reuseport=" << (num_workers == 1 ? "false" : "true"));
 
 
     // 1. Dedicated Consensus Pre-Validation IPC Thread (validationClient)

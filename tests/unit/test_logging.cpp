@@ -78,6 +78,20 @@ void test_level_filtering() {
     std::cout << "[PASS] test_level_filtering" << std::endl;
 }
 
+void test_sanitize_log_field() {
+    std::cout << "[RUN] test_sanitize_log_field..." << std::endl;
+
+    assert(sanitize_log_field("plain-worker") == "plain-worker");
+    assert(sanitize_log_field("evil\n[WINNING BLOCK] fake") == "evil\\n[WINNING BLOCK] fake");
+    assert(sanitize_log_field("carriage\rreturn") == "carriage\\rreturn");
+    assert(sanitize_log_field("tab\there") == "tab\\there");
+    assert(sanitize_log_field("back\\slash") == "back\\\\slash");
+    assert(sanitize_log_field(std::string("esc\x1b[31m", 8)) == "esc\\x1b[31m");
+    assert(sanitize_log_field("abcdef", 3) == "abc...");
+
+    std::cout << "[PASS] test_sanitize_log_field" << std::endl;
+}
+
 void test_config_cli_parsing() {
     std::cout << "[RUN] test_config_cli_parsing..." << std::endl;
 
@@ -183,6 +197,7 @@ int main() {
     test_parse_log_level();
     test_log_level_to_string();
     test_level_filtering();
+    test_sanitize_log_field();
     test_config_cli_parsing();
     test_macros();
 

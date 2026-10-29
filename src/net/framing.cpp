@@ -107,8 +107,8 @@ kj::Promise<UpstreamSessionInfo> performUpstreamRegistration(
             info.network_magic = vrr.network_magic;
 
             SL_LOG_INFO("[UPSTREAM] Registered: peer=" << upstream_name
-                        << " identity=" << (info.server_identity.empty() ? "-" : info.server_identity)
-                        << " agent=" << (info.server_agent.empty() ? "-" : info.server_agent)
+                        << " identity=" << sanitize_log_field(info.server_identity.empty() ? "-" : info.server_identity)
+                        << " agent=" << sanitize_log_field(info.server_agent.empty() ? "-" : info.server_agent)
                         << " magic=0x" << std::hex << info.network_magic << std::dec
                         << " extranonce=" << to_hex(info.session_extranonce));
 

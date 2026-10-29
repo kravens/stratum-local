@@ -56,10 +56,13 @@ int run_daemon_loop(
     kj::Duration poll_interval = 50 * kj::MILLISECONDS) {
 
     DaemonSignalWatcher::install();
-    auto promise = component.start().eagerlyEvaluate([&name](kj::Exception&& e) {
+    bool startup_failed = false;
+    auto promise = component.start().eagerlyEvaluate([&name, &startup_failed](kj::Exception&& e) {
         // Teardown cancels the pending start() promise; that is not a failure.
         if (DaemonSignalWatcher::is_running()) {
-            SL_LOG_ERROR("[FATAL] " << name << ": " << e.getDescription().cStr());
+            startup_failed = true;
+            SL_LOG_ERROR("[FATAL] " << name << ": "
+                        << sanitize_log_field(e.getDescription().cStr(), 1024));
         }
         DaemonSignalWatcher::request_stop();
     });
@@ -72,7 +75,11 @@ int run_daemon_loop(
     }
 
     if (!name.empty()) {
-        SL_LOG_INFO("[SHUTDOWN] Stopping " << name << "...");
+        if (startup_failed) {
+            SL_LOG_WARN("[SHUTDOWN] Stopping " << name << " after fatal startup error...");
+        } else {
+            SL_LOG_INFO("[SHUTDOWN] Stopping " << name << "...");
+        }
     }
     try {
         component.stop();
@@ -80,9 +87,13 @@ int run_daemon_loop(
     } catch (...) {}
 
     if (!name.empty()) {
-        SL_LOG_INFO("[SHUTDOWN] " << name << " terminated cleanly");
+        if (startup_failed) {
+            SL_LOG_WARN("[SHUTDOWN] " << name << " stopped after fatal startup error");
+        } else {
+            SL_LOG_INFO("[SHUTDOWN] " << name << " terminated cleanly");
+        }
     }
-    return 0;
+    return startup_failed ? 1 : 0;
 }
 
 /**

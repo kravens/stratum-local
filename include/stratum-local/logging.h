@@ -38,6 +38,10 @@ inline bool should_log(LogLevel level) {
 // Thread-safe log writer with timestamp formatting and stdout/stderr routing
 void log_message(LogLevel level, std::string_view msg);
 
+// Escapes control characters and truncates a peer-supplied value so it cannot
+// inject extra journal lines or terminal escapes.
+std::string sanitize_log_field(std::string_view value, size_t max_chars = 128);
+
 } // namespace stratum_local
 
 #define SL_LOG_TRACE(expr) do { \

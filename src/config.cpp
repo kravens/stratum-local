@@ -281,7 +281,7 @@ void apply_server_policy(const ServerConfig& config, MiningJobData& job) {
             job.block_reward_remaining = static_cast<int64_t>(plan.miner_remaining_sats);
             job.unallocated_sats = plan.miner_remaining_sats;
         } else {
-            SL_LOG_ERROR("[CONFIG] " << err);
+            SL_LOG_ERROR("[PAYOUT] " << err);
         }
     }
 

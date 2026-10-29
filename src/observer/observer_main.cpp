@@ -105,7 +105,8 @@ private:
                     return kj::READY_NOW;
                 }
                 SL_LOG_WARN("[UPSTREAM] " << m_endpoint.to_string() << " connection failed: "
-                            << e.getDescription().cStr() << ". Retrying in 2s...");
+                            << stratum_local::sanitize_log_field(e.getDescription().cStr(), 512)
+                            << ". Retrying in 2s...");
                 return m_timer.afterDelay(2 * kj::SECONDS).then([this]() {
                     return connectAndRun();
                 });
@@ -202,38 +203,42 @@ int main(int argc, char* argv[]) {
         return stats;
     });
 
-    // 1. Bind HTTP/WS Server
-    auto httpAddr = network.parseAddress(config.bind_address.c_str(), config.http_port).wait(waitScope);
-    auto httpReceiver = httpAddr->listen();
-    kj::HttpServer kjHttpServer(timer, wsServer.getHeaderTable(), wsServer);
-    auto httpListenPromise = kjHttpServer.listenHttp(*httpReceiver).eagerlyEvaluate([](kj::Exception&& e) {
-        // Teardown cancels the accept loop; that is not a failure.
-        if (stratum_local::DaemonSignalWatcher::is_running()) {
-            SL_LOG_ERROR("[NET] HTTP accept error: " << e.getDescription().cStr());
+    {
+        // 1. Bind HTTP/WS Server
+        auto httpAddr = network.parseAddress(config.bind_address.c_str(), config.http_port).wait(waitScope);
+        auto httpReceiver = httpAddr->listen();
+        kj::HttpServer kjHttpServer(timer, wsServer.getHeaderTable(), wsServer);
+        auto httpListenPromise = kjHttpServer.listenHttp(*httpReceiver).eagerlyEvaluate([](kj::Exception&& e) {
+            // Teardown cancels the accept loop; that is not a failure.
+            if (stratum_local::DaemonSignalWatcher::is_running()) {
+                SL_LOG_ERROR("[NET] HTTP accept error: "
+                             << stratum_local::sanitize_log_field(e.getDescription().cStr(), 512));
+            }
+        });
+
+        SL_LOG_INFO("[NET] Listening: peer=http://" << config.bind_address << ":" << config.http_port
+                    << " role=http/ws");
+
+        // 2. Connect to Upstream stratum-locald
+        UpstreamBridge bridge(network, timer, wsServer, config.upstream_endpoint, config.magic, config.identity);
+        auto bridgePromise = bridge.start().eagerlyEvaluate([](kj::Exception&& e) {
+            // Teardown cancels the pending bridge; that is not a failure.
+            if (stratum_local::DaemonSignalWatcher::is_running()) {
+                SL_LOG_ERROR("[FATAL] Upstream bridge failed: " << e.getDescription().cStr());
+            }
+        });
+
+        // Wait until interrupted
+        while (stratum_local::DaemonSignalWatcher::is_running()) {
+            ioContext.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(waitScope);
+            wsServer.processPendingBroadcasts();
         }
-    });
 
-    SL_LOG_INFO("[NET] Listening: peer=http://" << config.bind_address << ":" << config.http_port
-                << " role=http/ws");
-
-    // 2. Connect to Upstream stratum-locald
-    UpstreamBridge bridge(network, timer, wsServer, config.upstream_endpoint, config.magic, config.identity);
-    auto bridgePromise = bridge.start().eagerlyEvaluate([](kj::Exception&& e) {
-        // Teardown cancels the pending bridge; that is not a failure.
-        if (stratum_local::DaemonSignalWatcher::is_running()) {
-            SL_LOG_ERROR("[FATAL] Upstream bridge failed: " << e.getDescription().cStr());
-        }
-    });
-
-    // Wait until interrupted
-    while (stratum_local::DaemonSignalWatcher::is_running()) {
-        ioContext.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(waitScope);
-        wsServer.processPendingBroadcasts();
+        SL_LOG_INFO("[SHUTDOWN] Stopping stratum-observer...");
+        bridgePromise = kj::Promise<void>(kj::READY_NOW);
+        httpListenPromise = kj::Promise<void>(kj::READY_NOW);
     }
 
-    SL_LOG_INFO("[SHUTDOWN] Stopping stratum-observer...");
-    bridgePromise = kj::Promise<void>(kj::READY_NOW);
-    httpListenPromise = kj::Promise<void>(kj::READY_NOW);
     SL_LOG_INFO("[SHUTDOWN] stratum-observer terminated cleanly");
     return 0;
 }

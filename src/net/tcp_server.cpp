@@ -261,7 +261,7 @@ kj::Promise<void> StratumServer::handleConnection(kj::Own<kj::AsyncIoStream> str
                         if (res.action == RetargetAction::UPDATE_TARGET) {
                             session->target = res.new_target;
                             SL_LOG_INFO("[VARDIFF] conn=" << session_id
-                                        << " worker=" << (session->user_identity.empty() ? "unknown" : session->user_identity)
+                                        << " worker=" << (session->user_identity.empty() ? "unknown" : sanitize_log_field(session->user_identity))
                                         << " retarget: diff " << format_difficulty(old_diff)
                                         << " -> " << format_difficulty(res.new_difficulty));
 
@@ -275,13 +275,13 @@ kj::Promise<void> StratumServer::handleConnection(kj::Own<kj::AsyncIoStream> str
                             });
                         } else if (res.action == RetargetAction::FLOOR_TIMEOUT) {
                             SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id
-                                        << " worker=" << (session->user_identity.empty() ? "unknown" : session->user_identity)
+                                        << " worker=" << (session->user_identity.empty() ? "unknown" : sanitize_log_field(session->user_identity))
                                         << " dead: timed out at minimum difficulty floor");
                             return KJ_EXCEPTION(DISCONNECTED, "Worker dead: timed out at minimum difficulty floor");
                         }
                     } else {
                         SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id
-                                    << " worker=" << (session->user_identity.empty() ? "unknown" : session->user_identity)
+                                    << " worker=" << (session->user_identity.empty() ? "unknown" : sanitize_log_field(session->user_identity))
                                     << " inactivity timeout exceeded");
                         return KJ_EXCEPTION(DISCONNECTED, "Worker dead: inactivity timeout exceeded");
                     }
@@ -311,11 +311,12 @@ kj::Promise<void> StratumServer::handleConnection(kj::Own<kj::AsyncIoStream> str
     }).catch_([this, session, session_id](kj::Exception&& e) {
         if (session->prefix_alloc) {
             SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id << " released slot=" << session->prefix_alloc->slot_id
-                        << " (" << e.getDescription().cStr() << ")");
+                        << " (" << sanitize_log_field(e.getDescription().cStr(), 512) << ")");
             m_slicer.release(*session->prefix_alloc);
             session->prefix_alloc.reset();
         } else {
-            SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id << " (" << e.getDescription().cStr() << ")");
+            SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id << " ("
+                        << sanitize_log_field(e.getDescription().cStr(), 512) << ")");
         }
         session->stream = nullptr;
         if (m_disconnect_callback) {
@@ -370,7 +371,7 @@ kj::Promise<void> StratumServer::handleRegister(
     // Enforce configured pool hashrate cap
     if (m_max_hashrate > 0 && session->nominal_hash_rate > m_max_hashrate) {
         SL_LOG_WARN("[CLIENT REGISTER REJECT] conn=" << session->session_id
-                    << " user=" << session->user_identity
+                    << " user=" << sanitize_log_field(session->user_identity)
                     << " nominal hashrate " << format_hashrate(static_cast<double>(session->nominal_hash_rate))
                     << " exceeds pool cap " << format_hashrate(static_cast<double>(m_max_hashrate)));
         capnp::MallocMessageBuilder msg;
@@ -419,16 +420,16 @@ kj::Promise<void> StratumServer::handleRegister(
     if (session->nominal_hash_rate > 0) {
         SL_LOG_INFO("[CLIENT REGISTER] conn=" << session->session_id
                     << (session->prefix_alloc ? (" slot=" + std::to_string(session->prefix_alloc->slot_id) + " en=" + to_hex(session->session_extranonce)) : "")
-                    << " user=" << session->user_identity
+                    << " user=" << sanitize_log_field(session->user_identity)
                     << " nominal=" << format_hashrate(static_cast<double>(session->nominal_hash_rate))
-                    << " agent=" << session->user_agent
+                    << " agent=" << sanitize_log_field(session->user_agent)
                     << " initial_diff=" << format_difficulty(vardiff ? session->vardiff_state.current_difficulty : 1.0));
     } else {
         SL_LOG_INFO("[CLIENT REGISTER] conn=" << session->session_id
                     << (session->prefix_alloc ? (" slot=" + std::to_string(session->prefix_alloc->slot_id) + " en=" + to_hex(session->session_extranonce)) : "")
-                    << " user=" << session->user_identity
-                    << " (dynamic/proxy)"
-                    << " agent=" << session->user_agent
+                    << " user=" << sanitize_log_field(session->user_identity)
+                    << " nominal=dynamic"
+                    << " agent=" << sanitize_log_field(session->user_agent)
                     << " initial_diff=" << format_difficulty(vardiff ? session->vardiff_state.current_difficulty : 1.0));
     }
 
@@ -543,7 +544,7 @@ kj::Promise<void> StratumServer::handleSubmitShare(
                 if (result.new_target.has_value()) {
                     session->target = *result.new_target;
                     SL_LOG_INFO("[VARDIFF] conn=" << session->session_id
-                                << " worker=" << (session->user_identity.empty() ? "unknown" : session->user_identity)
+                                << " worker=" << (session->user_identity.empty() ? "unknown" : sanitize_log_field(session->user_identity))
                                 << " retarget: diff " << format_difficulty(old_diff)
                                 << " -> " << format_difficulty(session->vardiff_state.current_difficulty));
                 }
@@ -603,7 +604,7 @@ kj::Promise<void> StratumServer::handleSubmitShare(
 
     if (validator && validator->isEnabled()) {
         if (!session) {
-            SL_LOG_WARN("[SHARE REJECT] #" << static_cast<unsigned int>(share.getShareId()) << " invalid session");
+            SL_LOG_WARN("[SHARE REJECT] share=" << static_cast<unsigned int>(share.getShareId()) << " invalid session");
             result = {stratum::capnp::ShareStatus::REJECTED, "invalid-session", false, std::nullopt};
             validator->recordRejectedShare();
         } else {

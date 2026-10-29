@@ -79,8 +79,8 @@ void StratumValidator::logShareReject(
     }
 
     std::ostringstream ss;
-    ss << "[SHARE REJECT] #" << static_cast<unsigned int>(share_id)
-       << " worker=" << user_identity
+    ss << "[SHARE REJECT] share=" << static_cast<unsigned int>(share_id)
+       << " worker=" << sanitize_log_field(user_identity)
        << " reason=" << reason;
     if (!detail.empty()) {
         ss << " (" << detail << ")";

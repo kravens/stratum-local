@@ -77,11 +77,17 @@ Options specified under `[common]` apply as defaults across all companion servic
 
 ### Logging Format
 
-Every component writes the same shape to the journal:
+Every component writes one timestamped line with a bracketed event tag:
 
 ```text
-2026-10-29T10:14:48Z [TAG] key=value key=value
+2026-10-29T10:14:48Z [TAG] message
 ```
+
+Structured events use space-separated `key=value` fields, for example
+`[CLIENT REGISTER] conn=4 slot=2 en=02 user=farm-node ...`. Prose messages such as
+`[SHUTDOWN] Stopping stratum-locald...` remain plain text, and a few human-readable
+values (hashrate, difficulty, reject reasons) contain spaces. Peer-supplied fields
+(`user`, `agent`, `worker`) are escaped (`\n`, `\r`, `\xNN`) and truncated before logging.
 
 `INFO` and `DEBUG` lines go to stdout; `WARN` and `ERROR` lines go to stderr. The bracketed tag names the event rather than the binary, so the same tag means the same thing across components:
 
@@ -89,6 +95,7 @@ Every component writes the same shape to the journal:
 | :--- | :--- |
 | `[STARTUP]` | Startup banner and resolved configuration. |
 | `[CONFIG]` | Configuration parsing or validation failure. |
+| `[PAYOUT]` | Server payout plan could not be applied to a job. |
 | `[NET]` | Listeners, accepts, and transport errors. |
 | `[UPSTREAM]` | Upstream connection, registration, target, and disconnect lifecycle. |
 | `[CLIENT CONNECT]` / `[CLIENT DISCONNECT]` | Downstream session started or ended. |
@@ -103,11 +110,15 @@ Every component writes the same shape to the journal:
 | `[WINNING BLOCK]`, `[SOLUTION QUEUE]` | Block found and solution relay. |
 | `[FATAL]`, `[SHUTDOWN]` | Unrecoverable failure and clean shutdown. |
 
-Downstream registration uses one field vocabulary across daemons:
+Downstream registration shares one core field vocabulary across daemons:
 
 ```text
 [CLIENT REGISTER] conn=4 slot=2 en=02 user=farm-node agent=ESP-Miner/2.15.0 initial_diff=1.00
 ```
+
+`stratum-locald`, `stratum-router`, and `stratum-pool` also report `nominal=<hashrate>`
+or `nominal=dynamic`. The SV1 miner gateway reports the same core fields from
+`mining.subscribe`/`mining.authorize`.
 
 Upstream registration reports both the configured peer and the identity returned by it:
 
