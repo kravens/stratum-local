@@ -348,6 +348,9 @@ RetargetResult VardiffEngine::evaluateDrought(
     }
 
     if (new_diff >= state.current_difficulty) {
+        if (state.current_difficulty > effective_min_diff * 1.001) {
+            return {RetargetAction::NONE, state.current_target, state.current_difficulty};
+        }
         if (state.at_min_diff_drought) {
             return {RetargetAction::FLOOR_TIMEOUT, state.current_target, state.current_difficulty};
         }

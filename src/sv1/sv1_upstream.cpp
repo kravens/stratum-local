@@ -242,19 +242,8 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
         if (msg.method == Sv1Method::SET_DIFFICULTY) {
             if (!msg.params.empty()) {
                 double diff = 0.0;
-                try {
-                    size_t consumed = 0;
-                    diff = std::stod(msg.params[0], &consumed);
-                    if (consumed != msg.params[0].size()) {
-                        throw std::invalid_argument("trailing characters");
-                    }
-                } catch (...) {
-                    SL_LOG_WARN("[UPSTREAM] Ignoring malformed pool mining.set_difficulty: "
-                                << sanitize_log_field(msg.params[0]));
-                    return;
-                }
-                if (!std::isfinite(diff) || diff <= 0.0) {
-                    SL_LOG_WARN("[UPSTREAM] Ignoring invalid pool difficulty: "
+                if (!Sv1Protocol::parse_difficulty_param(msg, diff)) {
+                    SL_LOG_WARN("[UPSTREAM] Ignoring invalid pool mining.set_difficulty: "
                                 << sanitize_log_field(msg.params[0]));
                     return;
                 }

@@ -16,7 +16,9 @@
 
 #include <iostream>
 #include <cassert>
+#include <cmath>
 #include <cstring>
+#include <functional>
 #include <vector>
 
 namespace {
@@ -145,7 +147,7 @@ void test_sv1_downstream_gateway_e2e() {
     config.listen_host = "127.0.0.1";
     config.listen_port = sv1_listen_port;
     config.extranonce2_size = 2;
-    config.initial_difficulty = 1.0;
+    config.initial_difficulty = 1e-30;
 
     auto gateway = std::make_unique<stratum_local::Sv1DownstreamGateway>(io_context, config);
     gateway->start().detach([](kj::Exception&& e) {
@@ -533,7 +535,7 @@ void test_sv1_chained_bridge_and_gateway_e2e() {
     gw_cfg.listen_host = "127.0.0.1";
     gw_cfg.listen_port = sv1_gateway_port;
     gw_cfg.extranonce2_size = 2; // 2B extranonce1 + 2B extranonce2 = 4B pool extranonce2
-    gw_cfg.initial_difficulty = 1.0;
+    gw_cfg.initial_difficulty = 1e-30;
 
     auto gateway = std::make_unique<stratum_local::Sv1DownstreamGateway>(io_context, gw_cfg);
     gateway->start().detach([](kj::Exception&&) {});
@@ -642,7 +644,7 @@ void test_sv1_chained_8byte_mode_a_e2e() {
     gw_cfg.listen_host = "127.0.0.1";
     gw_cfg.listen_port = sv1_gateway_port;
     gw_cfg.extranonce2_size = 4;
-    gw_cfg.initial_difficulty = 1.0;
+    gw_cfg.initial_difficulty = 1e-30;
 
     auto gateway = std::make_unique<stratum_local::Sv1DownstreamGateway>(io_context, gw_cfg);
     gateway->start().detach([](kj::Exception&&) {});
@@ -847,6 +849,7 @@ void test_sv1_upstream_reconnect_regression() {
     config.listen_host = "127.0.0.1";
     config.listen_port = sv1_listen_port;
     config.extranonce2_size = 2;
+    config.initial_difficulty = 1e-30;
 
     auto gateway = std::make_unique<stratum_local::Sv1DownstreamGateway>(io_context, config);
     gateway->start().detach([](kj::Exception&&) {});
@@ -940,13 +943,361 @@ void test_sv1_upstream_reconnect_regression() {
     gateway->stop();
 }
 
+// =============================================================================
+// Test 7: mining.suggest_difficulty, Per-Client Independent Vardiff,
+//         Local PoW & Duplicate Rejection, Local Share Absorption, and Drought Step-Down
+// =============================================================================
+void test_sv1_suggest_difficulty_and_per_client_vardiff_e2e() {
+    std::cout << "[RUN] test_sv1_suggest_difficulty_and_per_client_vardiff_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    const uint16_t upstream_port = 29564;
+    const uint16_t sv1_listen_port = 29565;
+
+    auto upstream_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", upstream_port).wait(waitScope);
+    auto upstream_receiver = upstream_addr->listen();
+
+    stratum_local::Sv1DownstreamConfig config;
+    config.upstream_host = "127.0.0.1";
+    config.upstream_port = upstream_port;
+    config.listen_host = "127.0.0.1";
+    config.listen_port = sv1_listen_port;
+    config.extranonce2_size = 2;
+    config.initial_difficulty = 1e-6;
+    config.vardiff.initial_difficulty = 1e-6;
+    config.vardiff.min_difficulty = 5e-7;
+    config.vardiff.max_difficulty = 1.0;
+    config.vardiff.target_share_interval_s = 0.10;
+    config.vardiff.min_shares_for_retarget = 4;
+    config.vardiff.retarget_interval_s = 0.02;
+    config.vardiff.vardiff_trigger_interval_s = 0.40;
+
+    auto gateway = std::make_unique<stratum_local::Sv1DownstreamGateway>(io_context, config);
+    gateway->start().detach([](kj::Exception&&) {});
+
+    // Accept gateway upstream connection and push job 401
+    auto up_conn = upstream_receiver->accept().wait(waitScope);
+    {
+        auto req_words = readFrame(*up_conn).wait(waitScope);
+        capnp::FlatArrayMessageReader req_reader(req_words);
+        assert(req_reader.getRoot<stratum::capnp::StratumMessage>().isRegisterRequest());
+
+        ::capnp::MallocMessageBuilder resp_msg;
+        auto root = resp_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto resp = root.initRegisterResponse();
+        resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
+        resp.setServerIdentity("mock-locald-vardiff");
+        resp.setServerAgent("mock-locald/0.1.0");
+        resp.setNetworkMagic(0xd9b4bef9);
+        uint8_t en_byte = 0x00;
+        resp.setSessionExtranonce(capnp::Data::Reader(&en_byte, 1));
+        writeFrame(*up_conn, resp_msg).wait(waitScope);
+
+        auto job_bytes = make_dummy_job_bytes(401, 0x1fffe000);
+        writeFrame(*up_conn, job_bytes.data(), job_bytes.size()).wait(waitScope);
+    }
+
+    // Background upstream loop counting forwarded SubmitShare frames and replying ACCEPTED
+    size_t upstream_shares_received = 0;
+    bool upstream_active = true;
+    std::function<kj::Promise<void>()> upstream_loop = [&]() -> kj::Promise<void> {
+        if (!upstream_active) return kj::READY_NOW;
+        return readFrame(*up_conn).then([&](kj::Array<capnp::word> words) -> kj::Promise<void> {
+            capnp::FlatArrayMessageReader reader(words);
+            auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+            if (msg.isSubmitShare()) {
+                upstream_shares_received++;
+                auto sub = msg.getSubmitShare();
+                ::capnp::MallocMessageBuilder ack;
+                auto root = ack.initRoot<stratum::capnp::StratumMessage>();
+                auto sr = root.initShareResponse();
+                sr.setShareId(sub.getShareId());
+                sr.setJobId(sub.getJobId());
+                sr.setStatus(stratum::capnp::ShareStatus::ACCEPTED);
+                return writeFrame(*up_conn, ack).then([&]() { return upstream_loop(); });
+            }
+            return upstream_loop();
+        }).catch_([](kj::Exception&&) {});
+    };
+    auto upstream_task = upstream_loop();
+
+    io_context.provider->getTimer().afterDelay(30 * kj::MILLISECONDS).wait(waitScope);
+
+    auto mine_sv1_nonce = [](const stratum_local::Sv1NotifyParams& notify,
+                             std::span<const uint8_t> en1,
+                             uint16_t en2_val,
+                             double min_diff,
+                             double max_diff_exclusive = 0.0,
+                             uint32_t start_nonce = 1) -> uint32_t {
+        auto coinb1 = stratum_local::from_hex(notify.coinb1_hex);
+        auto coinb2 = stratum_local::from_hex(notify.coinb2_hex);
+        std::array<uint8_t, 2> en2_bytes{
+            static_cast<uint8_t>((en2_val >> 8) & 0xff),
+            static_cast<uint8_t>(en2_val & 0xff)};
+        auto cb_txid = stratum_local::CoinbaseSplitter::compute_cb_txid(coinb1, en1, en2_bytes, coinb2);
+
+        std::vector<std::array<uint8_t, 32>> branches;
+        for (const auto& bh : notify.merkle_branches_hex) {
+            auto bb = stratum_local::from_hex(bh);
+            std::array<uint8_t, 32> arr{};
+            std::memcpy(arr.data(), bb.data(), 32);
+            branches.push_back(arr);
+        }
+        auto merkle_root = stratum_local::fold_merkle_root(cb_txid, branches);
+
+        auto ph_sv1 = stratum_local::from_hex(notify.prevhash_hex);
+        std::array<uint8_t, 32> prev_hash{};
+        stratum_local::sv1_prevhash_to_wire(std::span<const uint8_t, 32>(ph_sv1.data(), 32), prev_hash);
+
+        uint32_t version = *stratum_local::parse_uint32(notify.version_hex, false);
+        uint32_t nbits = *stratum_local::parse_uint32(notify.nbits_hex, false);
+        uint32_t ntime = *stratum_local::parse_uint32(notify.ntime_hex, false);
+
+        auto min_target = (min_diff > 0.0)
+            ? stratum_local::target_from_difficulty(min_diff)
+            : std::array<uint8_t, 32>{};
+        auto excl_target = (max_diff_exclusive > 0.0)
+            ? stratum_local::target_from_difficulty(max_diff_exclusive)
+            : std::array<uint8_t, 32>{};
+
+        for (uint32_t nonce = start_nonce; ; ++nonce) {
+            auto hdr = stratum_local::assemble_block_header(version, prev_hash, merkle_root, ntime, nbits, nonce);
+            auto h = stratum_local::sha256d(hdr);
+            if (min_diff > 0.0 && !stratum_local::check_target(h, min_target)) {
+                continue;
+            }
+            if (max_diff_exclusive > 0.0 && stratum_local::check_target(h, excl_target)) {
+                continue;
+            }
+            return nonce;
+        }
+    };
+
+    auto format_en2_u16 = [](uint16_t v) -> std::string {
+        uint8_t b[2] = {static_cast<uint8_t>((v >> 8) & 0xff), static_cast<uint8_t>(v & 0xff)};
+        return stratum_local::to_hex(b);
+    };
+
+    auto client_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", sv1_listen_port).wait(waitScope);
+
+    // 1. Client 1 pipelines subscribe + suggest_difficulty(4e-6) + authorize BEFORE authorize!
+    auto miner1 = client_addr->connect().wait(waitScope);
+    std::string buf1;
+    std::string m1_handshake =
+        "{\"id\":1,\"method\":\"mining.subscribe\",\"params\":[\"bitaxe/BM1370\"]}\n"
+        "{\"id\":2,\"method\":\"mining.suggest_difficulty\",\"params\":[0.000004]}\n"
+        "{\"id\":3,\"method\":\"mining.authorize\",\"params\":[\"miner1\",\"x\"]}\n";
+    {
+        auto arr = kj::heapArray<uint8_t>(m1_handshake.size());
+        std::memcpy(arr.begin(), m1_handshake.data(), m1_handshake.size());
+        miner1->write(arr.begin(), arr.size()).attach(kj::mv(arr)).wait(waitScope);
+    }
+
+    // Read subscribe response (id=1), authorize response (id=3), set_difficulty (4e-6), notify
+    stratum_local::Sv1Message m1_sub_msg;
+    assert(stratum_local::Sv1Protocol::parse_line(readLine(*miner1, buf1).wait(waitScope), m1_sub_msg));
+    stratum_local::Sv1SubscribeResult m1_sub;
+    assert(stratum_local::Sv1Protocol::parse_subscribe_response(m1_sub_msg, m1_sub));
+
+    stratum_local::Sv1Message m1_auth_msg;
+    assert(stratum_local::Sv1Protocol::parse_line(readLine(*miner1, buf1).wait(waitScope), m1_auth_msg));
+    assert(m1_auth_msg.id == 3 && m1_auth_msg.result_bool);
+
+    double m1_diff = 0.0;
+    stratum_local::Sv1NotifyParams notify;
+    bool m1_got_diff = false;
+    bool m1_got_notify = false;
+    for (int i = 0; i < 4 && (!m1_got_diff || !m1_got_notify); ++i) {
+        stratum_local::Sv1Message msg;
+        assert(stratum_local::Sv1Protocol::parse_line(readLine(*miner1, buf1).wait(waitScope), msg));
+        if (msg.method == stratum_local::Sv1Method::SET_DIFFICULTY) {
+            assert(stratum_local::Sv1Protocol::parse_difficulty_param(msg, m1_diff));
+            m1_got_diff = true;
+        } else if (msg.method == stratum_local::Sv1Method::NOTIFY) {
+            assert(stratum_local::Sv1Protocol::parse_notify_params(msg, notify));
+            m1_got_notify = true;
+        }
+    }
+    assert(m1_got_diff && m1_got_notify);
+    assert(std::abs(m1_diff - 4e-6) < 1e-12);
+    std::cout << "  [PASS] Pre-authorize mining.suggest_difficulty applied initial diff=" << m1_diff << std::endl;
+
+    // 2. Post-authorize mining.suggest_difficulty clamping (below min_difficulty=5e-7 -> clamped to 5e-7)
+    //    and post-authorize string param ("0.000002" -> 2e-6)
+    writeLine(*miner1, R"({"id":null,"method":"mining.suggest_difficulty","params":[1e-8]})").wait(waitScope);
+    {
+        stratum_local::Sv1Message msg;
+        assert(stratum_local::Sv1Protocol::parse_line(readLine(*miner1, buf1).wait(waitScope), msg));
+        assert(msg.method == stratum_local::Sv1Method::SET_DIFFICULTY);
+        assert(stratum_local::Sv1Protocol::parse_difficulty_param(msg, m1_diff));
+        assert(std::abs(m1_diff - 5e-7) < 1e-12);
+    }
+    writeLine(*miner1, R"({"id":5,"method":"mining.suggest_difficulty","params":["0.000002"]})").wait(waitScope);
+    {
+        stratum_local::Sv1Message msg;
+        assert(stratum_local::Sv1Protocol::parse_line(readLine(*miner1, buf1).wait(waitScope), msg));
+        assert(msg.method == stratum_local::Sv1Method::SET_DIFFICULTY);
+        assert(stratum_local::Sv1Protocol::parse_difficulty_param(msg, m1_diff));
+        assert(std::abs(m1_diff - 2e-6) < 1e-12);
+    }
+    std::cout << "  [PASS] Post-authorize mining.suggest_difficulty clamped & updated diff=" << m1_diff << std::endl;
+
+    // 3. Connect Client 2 without suggest_difficulty -> starts at initial_difficulty = 1e-6
+    auto miner2 = client_addr->connect().wait(waitScope);
+    std::string buf2;
+    writeLine(*miner2, R"({"id":1,"method":"mining.subscribe","params":["nerdminer/1.0"]})").wait(waitScope);
+    stratum_local::Sv1Message m2_sub_msg;
+    assert(stratum_local::Sv1Protocol::parse_line(readLine(*miner2, buf2).wait(waitScope), m2_sub_msg));
+    stratum_local::Sv1SubscribeResult m2_sub;
+    assert(stratum_local::Sv1Protocol::parse_subscribe_response(m2_sub_msg, m2_sub));
+
+    writeLine(*miner2, R"({"id":2,"method":"mining.authorize","params":["miner2","x"]})").wait(waitScope);
+    double m2_diff = 0.0;
+    for (int i = 0; i < 3; ++i) {
+        stratum_local::Sv1Message msg;
+        assert(stratum_local::Sv1Protocol::parse_line(readLine(*miner2, buf2).wait(waitScope), msg));
+        if (msg.method == stratum_local::Sv1Method::SET_DIFFICULTY) {
+            assert(stratum_local::Sv1Protocol::parse_difficulty_param(msg, m2_diff));
+        }
+    }
+    assert(std::abs(m2_diff - 1e-6) < 1e-12);
+
+    // 4. Low-difficulty PoW share from Client 1 rejected locally with error_code=23 (not forwarded upstream!)
+    upstream_shares_received = 0;
+    uint32_t bad_nonce = mine_sv1_nonce(notify, m1_sub.extranonce1, 1, /*min_diff=*/0.0, /*max_diff_exclusive=*/4e-7);
+    writeLine(*miner1, stratum_local::Sv1Protocol::format_submit_request(
+        10, "miner1", notify.job_id, format_en2_u16(1), notify.ntime_hex, stratum_local::to_hex_u32(bad_nonce))).wait(waitScope);
+    {
+        stratum_local::Sv1Message resp;
+        assert(stratum_local::Sv1Protocol::parse_line(readLine(*miner1, buf1).wait(waitScope), resp));
+        assert(resp.is_response && !resp.result_bool && resp.has_error && resp.error_code == 23);
+        assert(upstream_shares_received == 0);
+    }
+    std::cout << "  [PASS] Low-difficulty share rejected locally with SV1 error 23!" << std::endl;
+
+    // 5. Client 1 floods 4 valid shares -> per-client VardiffEngine steps Client 1 UP (>= 8e-6)
+    //    while Client 2 remains untouched at 1e-6!
+    // Pre-mine the 4 nonces before submitting so mining loop time doesn't inflate inter-share intervals
+    std::array<uint32_t, 4> m1_flood_nonces{};
+    for (uint16_t i = 0; i < 4; ++i) {
+        m1_flood_nonces[i] = mine_sv1_nonce(notify, m1_sub.extranonce1, static_cast<uint16_t>(10 + i), /*min_diff=*/2.5e-6);
+    }
+    bool m1_retargeted_up = false;
+    for (uint16_t i = 0; i < 4; ++i) {
+        uint16_t en2 = static_cast<uint16_t>(10 + i);
+        writeLine(*miner1, stratum_local::Sv1Protocol::format_submit_request(
+            static_cast<uint64_t>(20 + i), "miner1", notify.job_id,
+            format_en2_u16(en2), notify.ntime_hex, stratum_local::to_hex_u32(m1_flood_nonces[i]))).wait(waitScope);
+
+        stratum_local::Sv1Message resp;
+        assert(stratum_local::Sv1Protocol::parse_line(readLine(*miner1, buf1).wait(waitScope), resp));
+        assert(resp.is_response && resp.result_bool);
+    }
+    {
+        stratum_local::Sv1Message diff_update;
+        assert(stratum_local::Sv1Protocol::parse_line(readLine(*miner1, buf1).wait(waitScope), diff_update));
+        assert(diff_update.method == stratum_local::Sv1Method::SET_DIFFICULTY);
+        double stepped_diff = 0.0;
+        assert(stratum_local::Sv1Protocol::parse_difficulty_param(diff_update, stepped_diff));
+        assert(stepped_diff >= m1_diff * 3.9);
+        m1_diff = stepped_diff;
+        m1_retargeted_up = true;
+    }
+    assert(m1_retargeted_up);
+    assert(buf2.empty());
+    std::cout << "  [PASS] Per-client vardiff stepped Client 1 up to diff=" << m1_diff
+              << " while Client 2 stayed at diff=" << m2_diff << "!" << std::endl;
+
+    // 6. Duplicate share detection: Client 2 submits a valid share, then replays the exact same share -> error 22
+    uint32_t m2_dup_nonce = mine_sv1_nonce(notify, m2_sub.extranonce1, 1, /*min_diff=*/1.5e-6);
+    std::string m2_dup_req = stratum_local::Sv1Protocol::format_submit_request(
+        30, "miner2", notify.job_id, format_en2_u16(1), notify.ntime_hex, stratum_local::to_hex_u32(m2_dup_nonce));
+    writeLine(*miner2, m2_dup_req).wait(waitScope);
+    {
+        stratum_local::Sv1Message resp1;
+        assert(stratum_local::Sv1Protocol::parse_line(readLine(*miner2, buf2).wait(waitScope), resp1));
+        assert(resp1.is_response && resp1.result_bool);
+    }
+    size_t shares_before_dup = upstream_shares_received;
+    writeLine(*miner2, stratum_local::Sv1Protocol::format_submit_request(
+        31, "miner2", notify.job_id, format_en2_u16(1), notify.ntime_hex, stratum_local::to_hex_u32(m2_dup_nonce))).wait(waitScope);
+    {
+        stratum_local::Sv1Message resp2;
+        assert(stratum_local::Sv1Protocol::parse_line(readLine(*miner2, buf2).wait(waitScope), resp2));
+        assert(resp2.is_response && !resp2.result_bool && resp2.has_error && resp2.error_code == 22);
+        assert(upstream_shares_received == shares_before_dup);
+    }
+    std::cout << "  [PASS] Duplicate share rejected locally with SV1 error 22!" << std::endl;
+
+    // 7. Upstream sends SetTarget(diff = 2e-5):
+    //    - Gateway does NOT clobber Client 2's lower difficulty (1e-6)
+    //    - Client 2's share with 1.5e-6 <= diff < 1e-5 is ABSORBED LOCALLY (upstream_shares_received unchanged!)
+    //    - Client 2's share with diff >= 2.5e-5 IS FORWARDED UPSTREAM!
+    uint32_t absorbed_nonce = mine_sv1_nonce(
+        notify, m2_sub.extranonce1, 2, /*min_diff=*/1.5e-6, /*max_diff_exclusive=*/1e-5);
+    uint32_t forwarded_nonce = mine_sv1_nonce(notify, m2_sub.extranonce1, 3, /*min_diff=*/2.5e-5);
+
+    {
+        auto up_target = stratum_local::target_from_difficulty(2e-5);
+        ::capnp::MallocMessageBuilder st_msg;
+        auto root = st_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto st = root.initSetTarget();
+        st.setTarget(capnp::Data::Reader(up_target.data(), up_target.size()));
+        writeFrame(*up_conn, st_msg).wait(waitScope);
+    }
+    io_context.provider->getTimer().afterDelay(30 * kj::MILLISECONDS).wait(waitScope);
+
+    upstream_shares_received = 0;
+    writeLine(*miner2, stratum_local::Sv1Protocol::format_submit_request(
+        40, "miner2", notify.job_id, format_en2_u16(2), notify.ntime_hex, stratum_local::to_hex_u32(absorbed_nonce))).wait(waitScope);
+    {
+        stratum_local::Sv1Message resp;
+        assert(stratum_local::Sv1Protocol::parse_line(readLine(*miner2, buf2).wait(waitScope), resp));
+        assert(resp.is_response && resp.result_bool);
+        assert(upstream_shares_received == 0);
+    }
+    std::cout << "  [PASS] Sub-upstream-target share absorbed locally without clobbering Client 2 vardiff!" << std::endl;
+
+    writeLine(*miner2, stratum_local::Sv1Protocol::format_submit_request(
+        41, "miner2", notify.job_id, format_en2_u16(3), notify.ntime_hex, stratum_local::to_hex_u32(forwarded_nonce))).wait(waitScope);
+    {
+        stratum_local::Sv1Message resp;
+        assert(stratum_local::Sv1Protocol::parse_line(readLine(*miner2, buf2).wait(waitScope), resp));
+        assert(resp.is_response && resp.result_bool);
+        assert(upstream_shares_received == 1);
+    }
+    std::cout << "  [PASS] Share meeting upstream SetTarget forwarded upstream and acknowledged!" << std::endl;
+
+    // 8. Drought lifeline: Client 1 stays silent past vardiff_trigger_interval_s (400ms) -> stepped down automatically!
+    {
+        std::string drought_line = io_context.provider->getTimer()
+            .timeoutAfter(1500 * kj::MILLISECONDS, readLine(*miner1, buf1))
+            .wait(waitScope);
+        stratum_local::Sv1Message drought_msg;
+        assert(stratum_local::Sv1Protocol::parse_line(drought_line, drought_msg));
+        assert(drought_msg.method == stratum_local::Sv1Method::SET_DIFFICULTY);
+        double lowered_diff = 0.0;
+        assert(stratum_local::Sv1Protocol::parse_difficulty_param(drought_msg, lowered_diff));
+        assert(lowered_diff < m1_diff);
+        std::cout << "  [PASS] Drought lifeline stepped silent Client 1 down: "
+                  << m1_diff << " -> " << lowered_diff << "!" << std::endl;
+    }
+
+    upstream_active = false;
+    gateway->stop();
+}
+
 int main() {
+    stratum_local::init_crypto();
     test_sv1_downstream_gateway_e2e();
     test_sv1_upstream_bridge_e2e();
     test_sv1_chained_bridge_and_gateway_e2e();
     test_sv1_chained_8byte_mode_a_e2e();
     test_sv1_bitaxe_pipelining_disconnect_and_slicer_regression();
     test_sv1_upstream_reconnect_regression();
+    test_sv1_suggest_difficulty_and_per_client_vardiff_e2e();
     std::cout << "\n>>> ALL SV1 PROXY END-TO-END TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }

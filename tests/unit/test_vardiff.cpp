@@ -493,6 +493,28 @@ void test_vardiff_drought_decay_lifeline() {
         assert(r3.action == stratum_local::RetargetAction::FLOOR_TIMEOUT);
         std::cout << "  [✓] Zero-hashrate miner enrolled on first share and cleaned up on drought" << std::endl;
     }
+
+    // 5. Short trigger override (< target_share_interval_s) above floor does not falsely flag floor timeout
+    {
+        auto above_floor = engine.initSession(5, 100000000000ULL, net_target);
+        above_floor.current_difficulty = 100.0;
+        above_floor.session_start = t0;
+        above_floor.last_share_time = t0;
+
+        auto r1 = engine.evaluateDrought(above_floor, net_target, t0 + std::chrono::seconds(5), /*drought_threshold_override=*/5.0);
+        assert(r1.action == stratum_local::RetargetAction::NONE);
+        assert(!above_floor.at_min_diff_drought);
+
+        auto r2 = engine.evaluateDrought(above_floor, net_target, t0 + std::chrono::seconds(10), /*drought_threshold_override=*/5.0);
+        assert(r2.action == stratum_local::RetargetAction::NONE);
+        assert(!above_floor.at_min_diff_drought);
+
+        // Once cumulative silence exceeds target_share_interval_s (10s), steps down cleanly
+        auto r3 = engine.evaluateDrought(above_floor, net_target, t0 + std::chrono::seconds(20), /*drought_threshold_override=*/5.0);
+        assert(r3.action == stratum_local::RetargetAction::UPDATE_TARGET);
+        assert(above_floor.current_difficulty < 100.0);
+        std::cout << "  [✓] Sub-target drought trigger override waits until silence > target interval without false floor disconnect" << std::endl;
+    }
 }
 
 void test_proxy_aggregator_vardiff() {

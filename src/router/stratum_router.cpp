@@ -814,10 +814,6 @@ kj::Promise<StratumTcpServer::ShareResult> StratumRouter::handleDownstreamShare(
     const stratum::capnp::SubmitShare::Reader& share,
     std::shared_ptr<ClientSession> session) {
 
-    // The downstream server validated this share against the session target,
-    // so that target's difficulty is the work the miner delivered.
-    const double share_diff = session ? difficulty_from_target(session->target) : 0.0;
-
     VirtualJobMapping mapping;
     {
         std::lock_guard<std::mutex> lock(m_job_map_mutex);
@@ -928,17 +924,48 @@ kj::Promise<StratumTcpServer::ShareResult> StratumRouter::handleDownstreamShare(
         job.nbits,
         share.getNonce());
 
+    bool meets_worker = false;
+    double effective_target_diff = 1.0;
+    if (session) {
+        auto now = std::chrono::steady_clock::now();
+        if (check_target(pow.header_hash, session->vardiff_state.current_target)) {
+            meets_worker = true;
+            effective_target_diff = session->vardiff_state.current_difficulty;
+        } else if (session->vardiff_state.previous_target_expiry != std::chrono::steady_clock::time_point{} &&
+                   now < session->vardiff_state.previous_target_expiry &&
+                   check_target(pow.header_hash, session->vardiff_state.previous_target)) {
+            meets_worker = true;
+            effective_target_diff = difficulty_from_target(session->vardiff_state.previous_target);
+        } else if (check_target(pow.header_hash, session->target)) {
+            meets_worker = true;
+            effective_target_diff = difficulty_from_target(session->target);
+        } else if (pow.block_found) {
+            meets_worker = true;
+            effective_target_diff = difficulty_from_target(pow.net_target);
+        }
+    }
+
     bool meets_upstream = pow.block_found ||
         !upstream.has_upstream_target ||
         check_target(pow.header_hash, upstream.upstream_target);
     if (!meets_upstream) {
+        if (!meets_worker) {
+            StratumTcpServer::ShareResult result;
+            result.status = stratum::capnp::ShareStatus::REJECTED;
+            result.reason = (pow.share_diff < 0.1) ? "pow-failure" : "low-difficulty";
+            result.block_found = false;
+            result.validated_diff = pow.share_diff;
+            return kj::Promise<StratumTcpServer::ShareResult>(result);
+        }
+
         // Absorbed locally, but the work still counts toward the weighted
         // rotation.
-        recordWeightedWork(share_diff);
+        recordWeightedWork(effective_target_diff);
         StratumTcpServer::ShareResult result;
         result.status = stratum::capnp::ShareStatus::ACCEPTED;
         result.reason = "";
         result.block_found = false;
+        result.validated_diff = effective_target_diff;
         return kj::Promise<StratumTcpServer::ShareResult>(result);
     }
 
@@ -976,8 +1003,13 @@ kj::Promise<StratumTcpServer::ShareResult> StratumRouter::handleDownstreamShare(
         m_share_tracker.handleWriteFailure(upstream_idx, upstream_share_id);
     });
 
-    recordWeightedWork(share_diff);
-    return kj::mv(tracked.promise);
+    recordWeightedWork(effective_target_diff);
+    return tracked.promise.then([effective_target_diff](StratumTcpServer::ShareResult res) {
+        if (res.status == stratum::capnp::ShareStatus::ACCEPTED && res.validated_diff == 0.0) {
+            res.validated_diff = effective_target_diff;
+        }
+        return res;
+    });
 }
 
 kj::Promise<void> StratumRouter::listenDownstream() {

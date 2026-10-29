@@ -860,6 +860,14 @@ bool handle_sv1_miner_gateway_param(
         config.listen_endpoint = Endpoint::parse(val, 3333, "0.0.0.0");
     } else if (key == "extranonce2size" || key == "extranonce2-size") {
         config.extranonce2_size = static_cast<uint8_t>(std::stoi(val));
+    } else if (key == "payout" || key == "payout-address" || key == "payoutaddress") {
+        uint8_t script_buf[MAX_SCRIPTPUBKEY_LEN];
+        size_t script_len = 0;
+        if (address_to_scriptpubkey(val.c_str(), script_buf, &script_len) != 0 || script_len == 0) {
+            err_msg = "invalid payout address: " + val;
+            return false;
+        }
+        config.payout = val;
     } else if (key == "versionmask" || key == "versionrollingmask") {
         uint32_t mask = 0;
         if (!parse_version_mask(val, mask, err_msg)) {
@@ -1252,6 +1260,7 @@ static constexpr const char* SV1_MINER_GATEWAY_HELP_TEXT =
     "  --upstream <endpoint>        stratum-locald upstream address or UNIX socket (default: 127.0.0.1:3332)\n"
     "  --listen <endpoint>          SV1 miner listening address/port or UNIX socket (default: 0.0.0.0:3333)\n"
     "  --identity, --server-identity <name> Miner gateway logical identity for registration and logging\n"
+    "  --payout <address>           Lock all SV1 payouts to this address (closed mode; default: open/derived from worker)\n"
     "  --extranonce2-size <bytes>   Extranonce2 byte size allocated to SV1 miners: 2 or 4 (default: 2)\n"
     "  --version-mask <mask>        Fallback nVersion rolling mask before the first job (default: 0x1fffffe0)\n"
     "  --initial-diff <d>           Initial difficulty for downstream miners (default: 1.0)\n"

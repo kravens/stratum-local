@@ -4,6 +4,8 @@
 #include <sstream>
 #include <iomanip>
 #include <cctype>
+#include <cerrno>
+#include <cmath>
 #include <cstdlib>
 
 namespace stratum_local {
@@ -354,6 +356,28 @@ bool Sv1Protocol::parse_notify_params(
         out_notify.clean_jobs = false;
     }
 
+    return true;
+}
+
+bool Sv1Protocol::parse_difficulty_param(
+    const Sv1Message& msg,
+    double& out_difficulty) {
+
+    if (msg.params.empty()) {
+        return false;
+    }
+    std::string_view sv = trim_whitespace(msg.params[0]);
+    if (sv.empty() || sv.find_first_of("xX") != std::string_view::npos) {
+        return false;
+    }
+    std::string s(sv);
+    char* end = nullptr;
+    errno = 0;
+    double val = std::strtod(s.c_str(), &end);
+    if (errno == ERANGE || end != s.c_str() + s.size() || !std::isfinite(val) || val <= 0.0) {
+        return false;
+    }
+    out_difficulty = val;
     return true;
 }
 

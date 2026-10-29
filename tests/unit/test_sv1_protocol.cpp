@@ -1,6 +1,7 @@
 #include "stratum-local/sv1_protocol.h"
 #include "stratum-local/common.h"
 #include <cassert>
+#include <cmath>
 #include <iostream>
 
 using namespace stratum_local;
@@ -156,6 +157,48 @@ static void test_configure_negotiation_parsing() {
     assert(set_mask_msg.method == Sv1Method::SET_VERSION_MASK);
 }
 
+static void test_suggest_difficulty_parsing() {
+    Sv1Message req_msg;
+    assert(Sv1Protocol::parse_line(
+        R"({"id": 5, "method": "mining.suggest_difficulty", "params": [1024]})",
+        req_msg));
+    assert(req_msg.method == Sv1Method::SUGGEST_DIFFICULTY);
+    assert(req_msg.has_id && !req_msg.is_notification);
+    double diff = 0.0;
+    assert(Sv1Protocol::parse_difficulty_param(req_msg, diff));
+    assert(std::abs(diff - 1024.0) < 1e-12);
+
+    Sv1Message str_msg;
+    assert(Sv1Protocol::parse_line(
+        R"({"id": null, "method": "mining.suggest_difficulty", "params": ["512.5"]})",
+        str_msg));
+    assert(str_msg.method == Sv1Method::SUGGEST_DIFFICULTY);
+    assert(str_msg.is_notification);
+    assert(Sv1Protocol::parse_difficulty_param(str_msg, diff));
+    assert(std::abs(diff - 512.5) < 1e-12);
+
+    Sv1Message sci_msg;
+    assert(Sv1Protocol::parse_line(
+        R"({"method": "mining.suggest_difficulty", "params": [1e-05]})",
+        sci_msg));
+    assert(sci_msg.is_notification);
+    assert(Sv1Protocol::parse_difficulty_param(sci_msg, diff));
+    assert(std::abs(diff - 1e-5) < 1e-15);
+
+    for (const char* bad_line : {
+             R"({"id": 5, "method": "mining.suggest_difficulty", "params": []})",
+             R"({"id": 5, "method": "mining.suggest_difficulty", "params": [0]})",
+             R"({"id": 5, "method": "mining.suggest_difficulty", "params": [-16]})",
+             R"({"id": 5, "method": "mining.suggest_difficulty", "params": ["nan"]})",
+             R"({"id": 5, "method": "mining.suggest_difficulty", "params": ["inf"]})",
+             R"({"id": 5, "method": "mining.suggest_difficulty", "params": ["0x100"]})",
+             R"({"id": 5, "method": "mining.suggest_difficulty", "params": ["100abc"]})"}) {
+        Sv1Message bad_msg;
+        assert(Sv1Protocol::parse_line(bad_line, bad_msg));
+        assert(!Sv1Protocol::parse_difficulty_param(bad_msg, diff));
+    }
+}
+
 int main() {
     std::cout << "Running Sv1Protocol unit tests..." << std::endl;
     test_subscribe_request();
@@ -166,6 +209,7 @@ int main() {
     test_submit_response_formatting();
     test_configure_response_formatting();
     test_configure_negotiation_parsing();
+    test_suggest_difficulty_parsing();
     std::cout << "All Sv1Protocol unit tests passed!" << std::endl;
     return 0;
 }

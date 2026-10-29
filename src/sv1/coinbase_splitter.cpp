@@ -7,7 +7,9 @@ bool CoinbaseSplitter::split_job_to_coinb(
     const MiningJobData& job,
     uint8_t extranonce1_len,
     uint8_t extranonce2_len,
-    Sv1CoinbaseSplit& out_split) {
+    Sv1CoinbaseSplit& out_split,
+    std::span<const uint8_t> miner_vouts,
+    uint16_t miner_vout_count) {
 
     out_split.extranonce1_len = extranonce1_len;
     out_split.extranonce2_len = extranonce2_len;
@@ -51,9 +53,14 @@ bool CoinbaseSplitter::split_job_to_coinb(
     out_split.coinb2.push_back(static_cast<uint8_t>((job.coinbase_sequence >> 16) & 0xff));
     out_split.coinb2.push_back(static_cast<uint8_t>((job.coinbase_sequence >> 24) & 0xff));
 
-    // Vout count
-    uint64_t total_vouts = job.template_vout_count;
+    // Vout count: miner_vout_count + template_vout_count
+    uint64_t total_vouts = static_cast<uint64_t>(miner_vout_count) + job.template_vout_count;
     write_compact_size(total_vouts, out_split.coinb2);
+
+    // miner_vouts (if any)
+    if (!miner_vouts.empty() && miner_vout_count > 0) {
+        out_split.coinb2.insert(out_split.coinb2.end(), miner_vouts.begin(), miner_vouts.end());
+    }
 
     // template_vouts
     if (!job.template_vouts.empty()) {

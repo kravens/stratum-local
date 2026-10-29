@@ -140,6 +140,12 @@ public:
     static bool parse_notify_params(
         const Sv1Message& msg,
         Sv1NotifyParams& out_notify);
+
+    // Parses a positive finite difficulty from params[0] (numeric or quoted string)
+    // of mining.suggest_difficulty or mining.set_difficulty.
+    static bool parse_difficulty_param(
+        const Sv1Message& msg,
+        double& out_difficulty);
 };
 
 } // namespace stratum_local

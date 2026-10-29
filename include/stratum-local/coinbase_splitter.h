@@ -39,7 +39,9 @@ public:
         const MiningJobData& job,
         uint8_t extranonce1_len,
         uint8_t extranonce2_len,
-        Sv1CoinbaseSplit& out_split);
+        Sv1CoinbaseSplit& out_split,
+        std::span<const uint8_t> miner_vouts = {},
+        uint16_t miner_vout_count = 0);
 
     /**
      * Parses an SV1 template into a Stratum Local MiningJobData (Mode B).

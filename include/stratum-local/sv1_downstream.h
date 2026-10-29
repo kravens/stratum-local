@@ -3,6 +3,7 @@
 #include "stratum-local/sv1_protocol.h"
 #include "stratum-local/prefix_slicer.h"
 #include "stratum-local/vardiff.h"
+#include "stratum-local/job.h"
 #include "stratum-local/common.h"
 #include "stratum-local/logging.h"
 #include "stratum-local/endpoint.h"
@@ -14,8 +15,10 @@
 #include <capnp/serialize.h>
 #include <arpa/inet.h>
 
+#include <array>
 #include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <deque>
 #include <vector>
 #include <string>
@@ -43,6 +46,7 @@ struct Sv1DownstreamConfig {
     uint32_t magic{0}; // 0 = unconstrained; if non-zero, expected upstream magic
     std::string identity{"stratum-sv1-miner-gateway"};
     std::string user_agent{"stratum-sv1-miner-gateway/0.1.0"};
+    std::string payout;
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};
 
@@ -98,31 +102,39 @@ private:
         bool extranonce_subscribed{false};
         std::string worker_name;
         std::string client_agent;
+        std::string payout_address;
+        std::vector<uint8_t> payout_script;
         bool has_prefix_alloc{false};
         SubAllocation prefix_alloc;
         uint32_t effective_prefix{0};
         std::vector<uint8_t> extranonce1;
         uint8_t extranonce2_size{2};
         double difficulty{1.0};
+        VardiffSessionState vardiff_state;
         bool version_rolling_negotiated{false};
         uint32_t requested_version_mask{0};
         uint32_t version_mask{0};
+        std::array<uint8_t, 1024> read_chunk{};
         std::string read_buffer;
     };
 
     struct PendingShare {
         uint64_t session_id{0};
         std::string req_id_str;
+        double credited_diff{1.0};
+        std::array<uint8_t, 32> net_target{};
     };
 
-    struct JobVersionEntry {
-        uint32_t job_id{0};
-        uint32_t base_version{0x20000000};
+    struct CachedGatewayJob {
+        MiningJobData job_data;
         uint32_t server_mask{0};
     };
 
     kj::AsyncIoContext& m_context;
     Sv1DownstreamConfig m_config;
+    std::string m_locked_payout_address;
+    std::vector<uint8_t> m_locked_payout_script;
+    VardiffEngine m_vardiff;
     std::atomic<bool> m_running{true};
 
     // Upstream Stratum Local state
@@ -140,14 +152,18 @@ private:
     uint8_t m_slicer_min_budget{0};
     uint8_t m_slicer_slot_bytes{0};
 
-    // Current cached job
+    // Current cached job & upstream target state
     std::mutex m_job_mutex;
     Sv1NotifyParams m_current_notify;
     bool m_has_job{false};
     uint32_t m_current_job_version{0x20000000};
     uint32_t m_current_version_mask{0};
-    std::deque<JobVersionEntry> m_recent_jobs;
-    double m_current_diff{1.0};
+    std::deque<CachedGatewayJob> m_recent_jobs;
+    std::array<uint8_t, 32> m_network_target{target_from_difficulty(1.0)};
+    std::array<uint8_t, 32> m_active_prev_hash{};
+    std::unordered_set<std::string> m_seen_share_hashes;
+    std::array<uint8_t, 32> m_upstream_target{target_from_difficulty(1.0)};
+    bool m_has_upstream_target{false};
 
     // Downstream sessions
     std::mutex m_sessions_mutex;
@@ -185,7 +201,6 @@ private:
     void enqueueToClient(const std::shared_ptr<Sv1Session>& session, std::shared_ptr<const std::string> msg);
     void enqueueClientShutdown(const std::shared_ptr<Sv1Session>& session);
     void broadcastNotify(const Sv1NotifyParams& notify);
-    void broadcastDifficulty(double diff);
     uint32_t currentServerVersionMask();
     // Caller must hold m_sessions_mutex; updates the session and pushes
     // mining.set_version_mask when the effective mask changed.
