@@ -98,9 +98,7 @@ Sv1DownstreamGateway::Sv1DownstreamGateway(
     }
 
     VardiffConfig vcfg = m_config.vardiff;
-    if (vcfg.initial_difficulty == 1.0 &&
-        m_config.initial_difficulty != 1.0 &&
-        m_config.initial_difficulty > 0.0) {
+    if (m_config.initial_difficulty > 0.0) {
         vcfg.initial_difficulty = m_config.initial_difficulty;
     }
     if (vcfg.min_difficulty == VardiffConfig{}.min_difficulty &&

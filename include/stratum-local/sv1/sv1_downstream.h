@@ -38,9 +38,11 @@ struct Sv1DownstreamConfig {
     std::string upstream{"127.0.0.1:3332"};
     std::string listen{"0.0.0.0:3333"};
     uint8_t extranonce2_size{2}; // 2 bytes (default for downstream SV1) or 4 bytes
-    double initial_difficulty{1.0};
+    double initial_difficulty{1024.0};
     uint32_t version_rolling_mask{0x1fffffe0}; // Fallback before the first upstream job arrives
-    VardiffConfig vardiff;
+    VardiffConfig vardiff{
+        .initial_difficulty = 1024.0
+    };
     uint32_t inactivity_timeout_seconds{180};
     uint64_t nominal_hashrate{0};
     uint32_t magic{0}; // 0 = unconstrained; if non-zero, expected upstream magic

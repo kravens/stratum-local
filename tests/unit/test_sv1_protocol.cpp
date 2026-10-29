@@ -49,7 +49,7 @@ static void test_submit_request() {
 }
 
 static void test_subscribe_response_parsing() {
-    // Upstream pool response to subscribe
+    // Upstream pool response to subscribe (legacy 2-tuple with set_difficulty)
     std::string line = "{\"id\":1,\"result\":[[[\"mining.set_difficulty\",\"01\"],[\"mining.notify\",\"01\"]],\"01020304\",4],\"error\":null}\n";
     Sv1Message msg;
     bool ok = Sv1Protocol::parse_line(line, msg);
@@ -63,6 +63,22 @@ static void test_subscribe_response_parsing() {
     assert(res.extranonce2_size == 4);
     std::vector<uint8_t> expected_extranonce1 = {0x01, 0x02, 0x03, 0x04};
     assert(res.extranonce1 == expected_extranonce1);
+
+    // Downstream gateway response (ckpool style: notify only, no mining.set_difficulty)
+    std::vector<uint8_t> en1 = {0x02, 0x00};
+    std::string formatted = Sv1Protocol::format_subscribe_response("2", en1, 4);
+    assert(formatted.find("mining.set_difficulty") == std::string::npos);
+    assert(formatted.find("mining.notify") != std::string::npos);
+    assert(formatted.find("\"0200\"") != std::string::npos);
+
+    Sv1Message ds_msg;
+    assert(Sv1Protocol::parse_line(formatted, ds_msg));
+    assert(ds_msg.is_response);
+    assert(!ds_msg.has_error);
+    Sv1SubscribeResult ds_res;
+    assert(Sv1Protocol::parse_subscribe_response(ds_msg, ds_res));
+    assert(ds_res.extranonce1 == en1);
+    assert(ds_res.extranonce2_size == 4);
 }
 
 static void test_notify_parsing() {

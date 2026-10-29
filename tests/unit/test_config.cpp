@@ -600,6 +600,11 @@ void test_service_config_loaders() {
         assert(config.version_rolling_mask == 0x1fffe000);
         assert(config.log_level == stratum_local::LogLevel::WARN);
         std::filesystem::remove(conf_file);
+
+        // Verify default initial_difficulty for Sv1MinerGatewayConfig is 1024.0
+        stratum_local::Sv1MinerGatewayConfig def_gw_cfg;
+        assert(def_gw_cfg.initial_difficulty == 1024.0);
+        assert(def_gw_cfg.vardiff.initial_difficulty == 1024.0);
     }
     {
         std::string conf_file = "test_sv1_pool_proxy.conf";

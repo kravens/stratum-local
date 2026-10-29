@@ -1263,7 +1263,7 @@ static constexpr const char* SV1_MINER_GATEWAY_HELP_TEXT =
     "  --payout <address>           Lock all SV1 payouts to this address (closed mode; default: open/derived from worker)\n"
     "  --extranonce2-size <bytes>   Extranonce2 byte size allocated to SV1 miners: 2 or 4 (default: 2)\n"
     "  --version-mask <mask>        Fallback nVersion rolling mask before the first job (default: 0x1fffffe0)\n"
-    "  --initial-diff <d>           Initial difficulty for downstream miners (default: 1.0)\n"
+    "  --initial-diff <d>           Initial difficulty for downstream miners (default: 1024.0)\n"
     "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
     "  --loglevel <level>           Log level: trace, debug, info, warn, error (default: info)\n"
     "  -v, --verbose                Verbose logging (alias for --loglevel debug)\n"

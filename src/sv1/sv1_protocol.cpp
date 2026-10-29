@@ -121,7 +121,7 @@ std::string Sv1Protocol::format_subscribe_response(
 
     std::ostringstream ss;
     ss << "{\"id\":" << (id_str.empty() ? "null" : id_str)
-       << ",\"result\":[[[\"mining.set_difficulty\",\"01\"],[\"mining.notify\",\"01\"]],\""
+       << ",\"result\":[[[\"mining.notify\",\"01\"]],\""
        << extranonce1_hex << "\"," << static_cast<unsigned int>(extranonce2_size) << "],\"error\":null}\n";
     return ss.str();
 }
