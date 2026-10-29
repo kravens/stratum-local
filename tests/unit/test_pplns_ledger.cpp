@@ -1,4 +1,4 @@
-#include "stratum-local/pplns_ledger.h"
+#include "stratum-local/pool/pplns_ledger.h"
 #include <iostream>
 #include <cassert>
 #include <cmath>

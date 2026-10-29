@@ -1,4 +1,4 @@
-#include "stratum-local/sv1_protocol.h"
+#include "stratum-local/sv1/sv1_protocol.h"
 #include "stratum-local/common.h"
 #include "stratum-local/json_utils.h"
 #include <sstream>

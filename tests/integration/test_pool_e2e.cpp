@@ -1,4 +1,4 @@
-#include "stratum-local/stratum_pool.h"
+#include "stratum-local/pool/stratum_pool.h"
 #include "stratum-local/tcp_server.h"
 #include "stratum-local/framing.h"
 #include "stratum-local/common.h"

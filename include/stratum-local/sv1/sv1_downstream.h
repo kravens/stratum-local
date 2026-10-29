@@ -1,6 +1,6 @@
 #pragma once
 
-#include "stratum-local/sv1_protocol.h"
+#include "stratum-local/sv1/sv1_protocol.h"
 #include "stratum-local/prefix_slicer.h"
 #include "stratum-local/vardiff.h"
 #include "stratum-local/job.h"

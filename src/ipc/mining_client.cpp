@@ -1,4 +1,4 @@
-#include "stratum-local/mining_client.h"
+#include "stratum-local/ipc/mining_client.h"
 #include "stratum-local/common.h"
 
 #include <kj/debug.h>

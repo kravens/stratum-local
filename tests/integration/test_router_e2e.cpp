@@ -1,6 +1,6 @@
 #include "stratum-local/common.h"
 #include "stratum-local/framing.h"
-#include "stratum-local/stratum_router.h"
+#include "stratum-local/router/stratum_router.h"
 #include "stratum-local/tcp_server.h"
 #include "proto/stratum.capnp.h"
 

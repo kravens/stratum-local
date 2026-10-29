@@ -1,4 +1,4 @@
-#include "stratum-local/stratum_pool.h"
+#include "stratum-local/pool/stratum_pool.h"
 #include "stratum-local/common.h"
 #include "stratum-local/message_validator.h"
 #include <cstring>

@@ -4,7 +4,7 @@
 #include "stratum-local/tcp_server.h"
 #include "stratum-local/job.h"
 #include "stratum-local/prefix_slicer.h"
-#include "stratum-local/pplns_ledger.h"
+#include "stratum-local/pool/pplns_ledger.h"
 #include "stratum-local/logging.h"
 #include "proto/stratum.capnp.h"
 

@@ -1,7 +1,7 @@
 #include "stratum-local/config.h"
 #include "stratum-local/daemon_runner.h"
 #include "stratum-local/logging.h"
-#include "stratum-local/stratum_router.h"
+#include "stratum-local/router/stratum_router.h"
 
 using namespace stratum_local;
 

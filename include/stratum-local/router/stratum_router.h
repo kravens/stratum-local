@@ -7,7 +7,7 @@
 #include "stratum-local/prefix_slicer.h"
 #include "stratum-local/tcp_server.h"
 #include "stratum-local/upstream_connection.h"
-#include "stratum-local/upstream_share_tracker.h"
+#include "stratum-local/router/upstream_share_tracker.h"
 #include "stratum-local/vardiff.h"
 #include "proto/stratum.capnp.h"
 

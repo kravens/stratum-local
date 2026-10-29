@@ -3,9 +3,9 @@
 #include "stratum-local/logging.h"
 #include "stratum-local/endpoint.h"
 #include "stratum-local/vardiff.h"
-#include "stratum-local/pplns_ledger.h"
-#include "stratum-local/sv1_downstream.h"
-#include "stratum-local/sv1_upstream.h"
+#include "stratum-local/pool/pplns_ledger.h"
+#include "stratum-local/sv1/sv1_downstream.h"
+#include "stratum-local/sv1/sv1_upstream.h"
 
 #include <string>
 #include <vector>

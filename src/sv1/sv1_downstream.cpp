@@ -1,7 +1,7 @@
-#include "stratum-local/sv1_downstream.h"
+#include "stratum-local/sv1/sv1_downstream.h"
 #include "stratum-local/common.h"
 #include "stratum-local/message_validator.h"
-#include "stratum-local/coinbase_splitter.h"
+#include "stratum-local/sv1/coinbase_splitter.h"
 #include "stratum-local/framing.h"
 #include "stratum-local/compat/script_builder.h"
 #include <algorithm>

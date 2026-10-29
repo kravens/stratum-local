@@ -1,5 +1,5 @@
 #include "stratum-local/common.h"
-#include "stratum-local/mining_client.h"
+#include "stratum-local/ipc/mining_client.h"
 
 #include <capnp/ez-rpc.h>
 #include <kj/async-io.h>

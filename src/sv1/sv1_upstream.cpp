@@ -1,4 +1,4 @@
-#include "stratum-local/sv1_upstream.h"
+#include "stratum-local/sv1/sv1_upstream.h"
 #include <cmath>
 #include <cstring>
 #include <stdexcept>

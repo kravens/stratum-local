@@ -1,4 +1,4 @@
-#include "stratum-local/stratum_router.h"
+#include "stratum-local/router/stratum_router.h"
 #include "stratum-local/common.h"
 #include "stratum-local/message_validator.h"
 

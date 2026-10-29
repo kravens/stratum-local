@@ -1,4 +1,4 @@
-#include "stratum-local/stratum_pool.h"
+#include "stratum-local/pool/stratum_pool.h"
 #include "stratum-local/config.h"
 #include "stratum-local/logging.h"
 #include "stratum-local/daemon_runner.h"

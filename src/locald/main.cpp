@@ -2,7 +2,7 @@
 #include "stratum-local/validator.h"
 #include "stratum-local/job.h"
 #include "stratum-local/multicast.h"
-#include "stratum-local/mining_client.h"
+#include "stratum-local/ipc/mining_client.h"
 #include "stratum-local/common.h"
 #include "stratum-local/config.h"
 #include "stratum-local/framing.h"

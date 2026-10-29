@@ -1,7 +1,7 @@
 #pragma once
 
-#include "stratum-local/sv1_protocol.h"
-#include "stratum-local/coinbase_splitter.h"
+#include "stratum-local/sv1/sv1_protocol.h"
+#include "stratum-local/sv1/coinbase_splitter.h"
 #include "stratum-local/vardiff.h"
 #include "stratum-local/tcp_server.h"
 #include "stratum-local/common.h"

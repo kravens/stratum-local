@@ -1,4 +1,4 @@
-#include "stratum-local/sv1_downstream.h"
+#include "stratum-local/sv1/sv1_downstream.h"
 #include "stratum-local/config.h"
 #include "stratum-local/logging.h"
 #include "stratum-local/common.h"

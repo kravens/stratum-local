@@ -1,4 +1,4 @@
-#include "stratum-local/coinbase_splitter.h"
+#include "stratum-local/sv1/coinbase_splitter.h"
 #include "stratum-local/common.h"
 #include "stratum-local/vardiff.h"
 #include <cassert>
