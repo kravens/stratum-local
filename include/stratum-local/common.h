@@ -423,6 +423,7 @@ bool check_target(const std::array<uint8_t, 32> &hash,
 // ==============================================================================
 
 std::string to_hex(std::span<const uint8_t> bytes);
+std::string to_hex_u32(uint32_t val);
 std::vector<uint8_t> from_hex(std::string_view hex);
 
 /**

@@ -6,6 +6,7 @@
 #include "stratum-local/common.h"
 #include "stratum-local/logging.h"
 #include "stratum-local/endpoint.h"
+#include "stratum-local/upstream_connection.h"
 #include "proto/stratum.capnp.h"
 
 #include <kj/async-io.h>
@@ -15,8 +16,10 @@
 
 #include <memory>
 #include <unordered_map>
+#include <deque>
 #include <vector>
 #include <string>
+#include <string_view>
 #include <atomic>
 #include <mutex>
 
@@ -79,20 +82,23 @@ public:
     Sv1DownstreamGateway(
         kj::AsyncIoContext& context,
         Sv1DownstreamConfig config);
+    ~Sv1DownstreamGateway();
 
     kj::Promise<void> start();
-    void stop() {
-        m_running.store(false);
-        m_upstream_stream = nullptr;
-    }
+    void stop();
 
 private:
     struct Sv1Session {
         uint64_t session_id{0};
         kj::AsyncIoStream* stream{nullptr};
+        bool is_closed{false};
+        kj::Promise<void> outbound_chain{kj::READY_NOW};
+        bool subscribed{false};
         bool authorized{false};
         bool extranonce_subscribed{false};
         std::string worker_name;
+        std::string client_agent;
+        bool has_prefix_alloc{false};
         SubAllocation prefix_alloc;
         uint32_t effective_prefix{0};
         std::vector<uint8_t> extranonce1;
@@ -109,12 +115,18 @@ private:
         std::string req_id_str;
     };
 
+    struct JobVersionEntry {
+        uint32_t job_id{0};
+        uint32_t base_version{0x20000000};
+        uint32_t server_mask{0};
+    };
+
     kj::AsyncIoContext& m_context;
     Sv1DownstreamConfig m_config;
     std::atomic<bool> m_running{true};
 
     // Upstream Stratum Local state
-    kj::Own<kj::AsyncIoStream> m_upstream_stream;
+    std::unique_ptr<UpstreamConnection> m_upstream;
     std::string m_upstream_identity;
     std::string m_upstream_agent;
     std::string upstream_name() const {
@@ -123,12 +135,18 @@ private:
     std::vector<uint8_t> m_session_extranonce;
     uint8_t m_upstream_extranonce2_len{4};
     std::unique_ptr<PrefixSlicer> m_slicer;
+    std::vector<uint8_t> m_slicer_base_extranonce;
+    uint8_t m_slicer_budget{0};
+    uint8_t m_slicer_min_budget{0};
+    uint8_t m_slicer_slot_bytes{0};
 
     // Current cached job
     std::mutex m_job_mutex;
     Sv1NotifyParams m_current_notify;
     bool m_has_job{false};
+    uint32_t m_current_job_version{0x20000000};
     uint32_t m_current_version_mask{0};
+    std::deque<JobVersionEntry> m_recent_jobs;
     double m_current_diff{1.0};
 
     // Downstream sessions
@@ -150,26 +168,33 @@ private:
     std::unordered_map<uint8_t, PendingShare> m_pending_shares;
 
     // Upstream methods
-    kj::Promise<void> connectUpstream();
-    kj::Promise<void> upstreamReadLoop();
+    kj::Promise<void> onUpstreamConnect(kj::AsyncIoStream& stream);
+    kj::Promise<void> upstreamReadLoop(kj::AsyncIoStream& stream);
     void handleUpstreamMessage(const stratum::capnp::StratumMessage::Reader& msg);
+    void onUpstreamDisconnect(bool was_connected);
+    void updateSlicerGeometryLocked(uint8_t budget, uint8_t min_budget, uint8_t slot_bytes);
 
     // Downstream server methods
     kj::Promise<void> listenDownstream();
     kj::Promise<void> acceptLoop(kj::ConnectionReceiver& receiver);
     kj::Promise<void> handleClient(kj::Own<kj::AsyncIoStream> stream);
     kj::Promise<void> clientReadLoop(std::shared_ptr<Sv1Session> session);
-    kj::Promise<void> processClientLine(std::shared_ptr<Sv1Session> session, std::string line);
+    void processClientLine(const std::shared_ptr<Sv1Session>& session, std::string_view line);
 
-    // Write helper for downstream
-    kj::Promise<void> sendToClient(Sv1Session& session, std::string msg);
+    // Write helpers for downstream
+    void enqueueToClient(const std::shared_ptr<Sv1Session>& session, std::shared_ptr<const std::string> msg);
+    void enqueueClientShutdown(const std::shared_ptr<Sv1Session>& session);
     void broadcastNotify(const Sv1NotifyParams& notify);
     void broadcastDifficulty(double diff);
     uint32_t currentServerVersionMask();
     // Caller must hold m_sessions_mutex; updates the session and pushes
     // mining.set_version_mask when the effective mask changed.
-    void syncSessionVersionMask(Sv1Session& session, uint32_t server_mask);
+    void syncSessionVersionMask(const std::shared_ptr<Sv1Session>& session, uint32_t server_mask);
     void broadcastVersionMask(uint32_t server_mask);
+
+    // TaskSet declared last so it cancels active tasks first on destruction
+    LoggingTaskErrorHandler m_task_error_handler;
+    kj::TaskSet m_tasks;
 };
 
 } // namespace stratum_local

@@ -1,6 +1,7 @@
 #include "stratum-local/framing.h"
 #include "stratum-local/tcp_server.h"
 #include "stratum-local/stratum_router.h"
+#include "stratum-local/upstream_connection.h"
 #include "proto/stratum.capnp.h"
 
 #include <kj/async-io.h>
@@ -169,12 +170,89 @@ void test_upstream_state_identity_naming() {
     std::cout << "  -> PASSED" << std::endl;
 }
 
+void test_upstream_connection_lifecycle() {
+    std::cout << "[TEST] test_upstream_connection_lifecycle..." << std::endl;
+    assert(to_hex_u32(0x1fffe000u) == "1fffe000");
+    assert(to_hex_u32(0x00000065u) == "00000065");
+
+    auto io = kj::setupAsyncIo();
+    auto& ws = io.waitScope;
+
+    auto addr = io.provider->getNetwork().parseAddress("127.0.0.1", 0).wait(ws);
+    auto receiver = addr->listen();
+    uint16_t port = static_cast<uint16_t>(receiver->getPort());
+
+    size_t connects = 0;
+    size_t connected_disconnects = 0;
+
+    UpstreamConnection conn(
+        io,
+        Endpoint::parse("tcp://127.0.0.1:" + std::to_string(port)),
+        UpstreamConnection::Callbacks{
+            .display_name = []() { return std::string("mock-upstream"); },
+            .on_connect = [&](kj::AsyncIoStream&) -> kj::Promise<void> {
+                ++connects;
+                return conn.writeText("HELLO\n");
+            },
+            .read_loop = [&](kj::AsyncIoStream& stream) -> kj::Promise<void> {
+                auto buf = kj::heapArray<uint8_t>(64);
+                auto ptr = buf.begin();
+                return stream.read(ptr, 1, 64).then([buf = kj::mv(buf)](size_t n) -> kj::Promise<void> {
+                    if (n == 0) {
+                        return KJ_EXCEPTION(DISCONNECTED, "Remote closed");
+                    }
+                    return kj::READY_NOW;
+                });
+            },
+            .on_disconnect = [&](bool was_connected) {
+                if (was_connected) {
+                    ++connected_disconnects;
+                }
+            },
+        },
+        20 * kj::MILLISECONDS);
+
+    conn.start();
+
+    // 1. Accept first connection and verify handshake + serialized back-to-back writes
+    auto server_conn1 = receiver->accept().wait(ws);
+    io.provider->getTimer().afterDelay(10 * kj::MILLISECONDS).wait(ws);
+    assert(conn.isConnected());
+    assert(connects == 1);
+
+    assert(conn.enqueueText("ONE\n"));
+    assert(conn.enqueueText("TWO\n"));
+
+    char rx_buf[16] = {};
+    readExact(*server_conn1, rx_buf, 14).wait(ws);
+    assert(std::string(rx_buf, 14) == "HELLO\nONE\nTWO\n");
+
+    // 2. Drop remote connection; verify on_disconnect(true) fires and auto-reconnect succeeds
+    server_conn1 = nullptr;
+    auto server_conn2 = receiver->accept().wait(ws);
+    io.provider->getTimer().afterDelay(10 * kj::MILLISECONDS).wait(ws);
+    assert(connected_disconnects == 1);
+    assert(connects == 2);
+    assert(conn.isConnected());
+
+    char rx_buf2[8] = {};
+    readExact(*server_conn2, rx_buf2, 6).wait(ws);
+    assert(std::string(rx_buf2, 6) == "HELLO\n");
+
+    conn.stop();
+    assert(!conn.isConnected());
+    assert(!conn.enqueueText("AFTER_STOP\n"));
+
+    std::cout << "  -> PASSED" << std::endl;
+}
+
 int main() {
     test_read_exact_and_write_frame();
     test_read_frame_invalid_length();
     test_perform_upstream_registration();
     test_framed_message_loop();
     test_upstream_state_identity_naming();
+    test_upstream_connection_lifecycle();
     std::cout << "\nALL FRAMING TESTS PASSED!" << std::endl;
     return 0;
 }

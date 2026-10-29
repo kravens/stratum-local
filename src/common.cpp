@@ -781,6 +781,12 @@ std::string to_hex(std::span<const uint8_t> bytes) {
     return oss.str();
 }
 
+std::string to_hex_u32(uint32_t val) {
+    std::ostringstream oss;
+    oss << std::hex << std::setfill('0') << std::setw(8) << val;
+    return oss.str();
+}
+
 std::vector<uint8_t> from_hex(std::string_view hex) {
     std::vector<uint8_t> bytes;
     if (hex.length() % 2 != 0) return bytes;

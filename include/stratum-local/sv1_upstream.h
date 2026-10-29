@@ -7,6 +7,7 @@
 #include "stratum-local/common.h"
 #include "stratum-local/endpoint.h"
 #include "stratum-local/framing.h"
+#include "stratum-local/upstream_connection.h"
 #include "proto/stratum.capnp.h"
 
 #include <kj/async-io.h>
@@ -74,12 +75,10 @@ public:
     Sv1UpstreamBridge(
         kj::AsyncIoContext& context,
         Sv1UpstreamConfig config);
+    ~Sv1UpstreamBridge();
 
     kj::Promise<void> start();
-    void stop() {
-        m_running.store(false);
-        m_pool_stream = nullptr;
-    }
+    void stop();
 
 private:
     struct PendingSubmit {
@@ -92,13 +91,14 @@ private:
     Sv1UpstreamConfig m_config;
     std::atomic<bool> m_running{true};
 
-    // Upstream pool stream and buffer
-    kj::Own<kj::AsyncIoStream> m_pool_stream;
+    // Upstream pool connection and buffer
+    std::unique_ptr<UpstreamConnection> m_pool_conn;
     std::string m_read_buf;
     std::vector<uint8_t> m_extranonce1;
     uint8_t m_extranonce2_size{4};
     uint64_t m_next_req_id{1};
     uint32_t m_version_rolling_mask{0x1fffffe0};
+    bool m_version_rolling_negotiated{false};
 
     // Downstream server
     std::unique_ptr<StratumTcpServer> m_tcp_server;
@@ -107,16 +107,19 @@ private:
     std::mutex m_submits_mutex;
     std::unordered_map<uint64_t, PendingSubmit> m_pending_submits;
 
-    kj::Promise<void> connectPool();
-    kj::Promise<void> poolReadLoop();
+    kj::Promise<void> onPoolConnect();
+    kj::Promise<void> poolReadLoop(kj::AsyncIoStream& stream);
     void processPoolLine(std::string line);
-
-    kj::Promise<void> sendToPool(std::string msg);
+    void onPoolDisconnect(bool was_connected);
 
     // Share submission from downstream Stratum Local miner
     kj::Promise<StratumTcpServer::ShareResult> handleDownstreamShare(
         const stratum::capnp::SubmitShare::Reader& share,
         std::shared_ptr<ClientSession> session);
+
+    // TaskSet declared last so it cancels active tasks first on destruction
+    LoggingTaskErrorHandler m_task_error_handler;
+    kj::TaskSet m_tasks;
 };
 
 } // namespace stratum_local

@@ -22,6 +22,7 @@
 
 #include "stratum-local/config.h"
 #include "stratum-local/framing.h"
+#include "stratum-local/upstream_connection.h"
 
 namespace stratum_local {
 
@@ -33,7 +34,7 @@ public:
     kj::Promise<void> start();
     void stop();
 
-    bool isUpstreamConnected() const { return m_upstream_connected.load(); }
+    bool isUpstreamConnected() const { return m_upstream && m_upstream->isConnected(); }
     uint64_t rejectedUpstreamJobs() const { return m_rejected_upstream_jobs.load(); }
     const PplnsLedger& ledger() const { return m_ledger; }
     PplnsLedger& ledger() { return m_ledger; }
@@ -47,8 +48,7 @@ private:
     PplnsLedger m_ledger;
 
     // Upstream Bitcoin node / template provider connection
-    std::atomic<bool> m_upstream_connected{false};
-    kj::Own<kj::AsyncIoStream> m_upstream_stream;
+    std::unique_ptr<UpstreamConnection> m_upstream;
     std::string m_upstream_identity;
     std::string m_upstream_agent;
     std::string upstream_name() const {
@@ -86,8 +86,8 @@ private:
     std::unordered_map<uint32_t, SubAllocation> m_session_allocations;
 
     // Upstream methods
-    kj::Promise<void> connectUpstream();
-    kj::Promise<void> upstreamReadLoop();
+    kj::Promise<void> onUpstreamConnect(kj::AsyncIoStream& stream);
+    kj::Promise<void> upstreamReadLoop(kj::AsyncIoStream& stream);
     void handleUpstreamMessage(const stratum::capnp::StratumMessage::Reader& msg);
 
     // Dynamic Job synthesis

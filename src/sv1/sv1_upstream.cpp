@@ -1,17 +1,14 @@
 #include "stratum-local/sv1_upstream.h"
-#include <sstream>
-#include <iomanip>
-#include <unistd.h>
+#include <cmath>
+#include <cstring>
+#include <stdexcept>
+#include <vector>
 
 namespace stratum_local {
 
 namespace {
 
-std::string hex32(uint32_t val) {
-    std::ostringstream ss;
-    ss << std::hex << std::setfill('0') << std::setw(8) << val;
-    return ss.str();
-}
+constexpr size_t kMaxPoolReadBufferBytes = 262144;
 
 } // anonymous namespace
 
@@ -20,8 +17,66 @@ Sv1UpstreamBridge::Sv1UpstreamBridge(
     Sv1UpstreamConfig config)
     : m_context(context),
       m_config(std::move(config)),
-      m_next_req_id(100) {
+      m_next_req_id(100),
+      m_tasks(m_task_error_handler) {
     m_version_rolling_mask = m_config.version_rolling_mask;
+
+    m_pool_conn = std::make_unique<UpstreamConnection>(
+        m_context,
+        m_config.effective_pool_endpoint(),
+        UpstreamConnection::Callbacks{
+            .display_name = [this]() { return m_config.effective_pool_endpoint().to_string(); },
+            .on_connect = [this](kj::AsyncIoStream&) { return onPoolConnect(); },
+            .read_loop = [this](kj::AsyncIoStream& stream) { return poolReadLoop(stream); },
+            .on_disconnect = [this](bool was_connected) { onPoolDisconnect(was_connected); },
+        });
+}
+
+Sv1UpstreamBridge::~Sv1UpstreamBridge() {
+    stop();
+}
+
+void Sv1UpstreamBridge::stop() {
+    if (!m_running.exchange(false)) {
+        return;
+    }
+    if (m_tcp_server) {
+        m_tcp_server->disablePeriodicMiningTicker();
+    }
+    m_tasks.clear();
+    if (m_pool_conn) {
+        m_pool_conn->stop();
+    }
+}
+
+void Sv1UpstreamBridge::onPoolDisconnect(bool was_connected) {
+    (void)was_connected;
+    m_read_buf.clear();
+    m_version_rolling_negotiated = false;
+    m_version_rolling_mask = m_config.version_rolling_mask;
+
+    std::vector<PendingSubmit> orphaned;
+    {
+        std::lock_guard<std::mutex> lock(m_submits_mutex);
+        orphaned.reserve(m_pending_submits.size());
+        for (auto& [req_id, ps] : m_pending_submits) {
+            (void)req_id;
+            orphaned.push_back(std::move(ps));
+        }
+        m_pending_submits.clear();
+    }
+
+    for (auto& ps : orphaned) {
+        if (ps.fulfiller) {
+            StratumTcpServer::ShareResult sr;
+            sr.status = stratum::capnp::ShareStatus::STALE;
+            sr.reason = "upstream-disconnected";
+            if (m_tcp_server) {
+                m_tcp_server->recordRejectedShare();
+            }
+            ps.fulfiller->fulfill(std::move(sr));
+        }
+    }
 }
 
 kj::Promise<void> Sv1UpstreamBridge::start() {
@@ -40,87 +95,63 @@ kj::Promise<void> Sv1UpstreamBridge::start() {
             return handleDownstreamShare(share, session);
         });
 
-    SL_LOG_INFO("[NET] Listening: peer=" << listen_ep.to_string() << " role=stratum-local");
-
-    // Start listening downstream
-    auto listen_promise = listen_ep.listen(m_context)
-        .then([this](kj::Own<kj::ConnectionReceiver> receiver) {
+    // Start listening downstream (managed by m_tasks) and connect to upstream pool
+    return listen_ep.listen(m_context)
+        .then([this, listen_ep](kj::Own<kj::ConnectionReceiver> receiver) {
             auto receiver_ptr = receiver.get();
-            return runServerAcceptLoop(*receiver_ptr, *m_tcp_server).attach(kj::mv(receiver));
-        });
-
-    listen_promise.detach([](kj::Exception&& e) {
-        SL_LOG_ERROR("[NET] Downstream listener failed: " << e.getDescription().cStr());
-    });
-
-    // Connect to upstream pool
-    return connectPool();
-}
-
-kj::Promise<void> Sv1UpstreamBridge::connectPool() {
-    auto pool_ep = m_config.effective_pool_endpoint();
-    SL_LOG_INFO("[UPSTREAM] Connecting: peer=" << pool_ep.to_string());
-
-    return pool_ep.connect(m_context)
-        .then([this](kj::Own<kj::AsyncIoStream> stream) mutable -> kj::Promise<void> {
-            m_pool_stream = kj::mv(stream);
-            SL_LOG_INFO("[UPSTREAM] Connected: peer=" << m_config.effective_pool_endpoint().to_string());
-
-            // Send mining.subscribe
-            std::string sub_req = Sv1Protocol::format_subscribe_request(1, "stratum-sv1-pool-proxy/0.1.0");
-            return sendToPool(std::move(sub_req));
-        })
-        .then([this]() -> kj::Promise<void> {
-            poolReadLoop().detach([this](kj::Exception&& e) {
-                // Teardown cancels the pending read; that is not a failure.
-                if (m_running.load()) {
-                    SL_LOG_WARN("[UPSTREAM] " << m_config.effective_pool_endpoint().to_string()
-                                << " disconnected: " << e.getDescription().cStr());
-                }
-            });
-            return kj::READY_NOW;
-        })
-        .catch_([this](kj::Exception&& e) -> kj::Promise<void> {
-            // Teardown cancels the pending connect; that is not a failure.
-            if (!m_running.load()) return kj::READY_NOW;
-            SL_LOG_WARN("[UPSTREAM] " << m_config.effective_pool_endpoint().to_string()
-                        << " connection failed: " << e.getDescription().cStr() << ". Retrying in 2s...");
-            return m_context.provider->getTimer().afterDelay(2 * kj::SECONDS).then([this]() {
-                return connectPool();
-            });
+            SL_LOG_INFO("[NET] Listening: peer=" << listen_ep.to_string()
+                        << " role=downstream proto=stratum-local");
+            m_tasks.add(runServerAcceptLoop(*receiver_ptr, *m_tcp_server, &m_tasks).attach(kj::mv(receiver)));
+            m_pool_conn->start();
         });
 }
 
-kj::Promise<void> Sv1UpstreamBridge::poolReadLoop() {
-    if (!m_running.load() || m_pool_stream.get() == nullptr) {
+kj::Promise<void> Sv1UpstreamBridge::onPoolConnect() {
+    m_read_buf.clear();
+    m_version_rolling_negotiated = false;
+    m_version_rolling_mask = m_config.version_rolling_mask;
+    SL_LOG_INFO("[UPSTREAM] Connected: peer=" << m_config.effective_pool_endpoint().to_string());
+
+    // Send mining.subscribe
+    std::string sub_req = Sv1Protocol::format_subscribe_request(1, "stratum-sv1-pool-proxy/0.1.0");
+    return m_pool_conn->writeText(sub_req);
+}
+
+kj::Promise<void> Sv1UpstreamBridge::poolReadLoop(kj::AsyncIoStream& stream) {
+    if (!m_running.load() || !m_pool_conn || !m_pool_conn->isStreamOpen()) {
         return kj::READY_NOW;
     }
 
     auto buffer = kj::heapArray<uint8_t>(1024);
     auto slice = buffer.asPtr();
 
-    return m_pool_stream->read(slice.begin(), 1, slice.size()).then([this, buffer = kj::mv(buffer)](size_t amount) mutable -> kj::Promise<void> {
-        if (amount == 0) {
-            return KJ_EXCEPTION(DISCONNECTED, "Pool stream closed by remote");
-        }
-
-        m_read_buf.append(reinterpret_cast<const char*>(buffer.begin()), amount);
-
-        size_t newline_pos = std::string::npos;
-        while ((newline_pos = m_read_buf.find('\n')) != std::string::npos) {
-            std::string line = m_read_buf.substr(0, newline_pos);
-            m_read_buf.erase(0, newline_pos + 1);
-
-            if (!line.empty() && line.back() == '\r') {
-                line.pop_back();
+    return stream.read(slice.begin(), 1, slice.size())
+        .then([this, &stream, buffer = kj::mv(buffer)](size_t amount) mutable -> kj::Promise<void> {
+            if (amount == 0) {
+                return KJ_EXCEPTION(DISCONNECTED, "Pool stream closed by remote");
             }
-            if (!line.empty()) {
-                processPoolLine(std::move(line));
-            }
-        }
 
-        return poolReadLoop();
-    });
+            m_read_buf.append(reinterpret_cast<const char*>(buffer.begin()), amount);
+
+            size_t newline_pos = std::string::npos;
+            while ((newline_pos = m_read_buf.find('\n')) != std::string::npos) {
+                std::string line = m_read_buf.substr(0, newline_pos);
+                m_read_buf.erase(0, newline_pos + 1);
+
+                if (!line.empty() && line.back() == '\r') {
+                    line.pop_back();
+                }
+                if (!line.empty()) {
+                    processPoolLine(std::move(line));
+                }
+            }
+
+            if (m_read_buf.size() > kMaxPoolReadBufferBytes) {
+                return KJ_EXCEPTION(FAILED, "Upstream SV1 pool exceeded maximum line length");
+            }
+
+            return poolReadLoop(stream);
+        });
 }
 
 void Sv1UpstreamBridge::processPoolLine(std::string line) {
@@ -142,15 +173,14 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
 
                 // Send authorize
                 std::string auth_req = Sv1Protocol::format_authorize_request(2, m_config.user, m_config.pass);
-                sendToPool(std::move(auth_req)).detach([](kj::Exception&&) {});
+                m_pool_conn->enqueueText(auth_req);
             }
         } else if (msg.id == 2) {
             SL_LOG_INFO("[UPSTREAM] Authorized on pool as " << m_config.user);
 
             // BIP 310 version rolling negotiation. Pools that do not implement it
             // simply reply with an error or a result without a mask.
-            sendToPool(Sv1Protocol::format_configure_request(3, m_version_rolling_mask))
-                .detach([](kj::Exception&&) {});
+            m_pool_conn->enqueueText(Sv1Protocol::format_configure_request(3, m_version_rolling_mask));
 
         } else if (msg.id == 3) {
             uint32_t mask = 0;
@@ -164,9 +194,11 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             }
             if (negotiated != 0) {
                 m_version_rolling_mask = negotiated;
+                m_version_rolling_negotiated = true;
                 SL_LOG_INFO("[UPSTREAM] Pool version rolling mask: 0x"
                             << std::hex << negotiated << std::dec);
             } else {
+                m_version_rolling_negotiated = false;
                 SL_LOG_DEBUG("[UPSTREAM] Pool did not negotiate version rolling; using configured mask 0x"
                              << std::hex << m_version_rolling_mask << std::dec);
             }
@@ -209,10 +241,50 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
     } else if (msg.is_notification) {
         if (msg.method == Sv1Method::SET_DIFFICULTY) {
             if (!msg.params.empty()) {
-                double diff = std::stod(msg.params[0]);
+                double diff = 0.0;
+                try {
+                    size_t consumed = 0;
+                    diff = std::stod(msg.params[0], &consumed);
+                    if (consumed != msg.params[0].size()) {
+                        throw std::invalid_argument("trailing characters");
+                    }
+                } catch (...) {
+                    SL_LOG_WARN("[UPSTREAM] Ignoring malformed pool mining.set_difficulty: "
+                                << sanitize_log_field(msg.params[0]));
+                    return;
+                }
+                if (!std::isfinite(diff) || diff <= 0.0) {
+                    SL_LOG_WARN("[UPSTREAM] Ignoring invalid pool difficulty: "
+                                << sanitize_log_field(msg.params[0]));
+                    return;
+                }
                 auto target = target_from_difficulty(diff);
                 m_tcp_server->setNetworkTarget(target);
                 SL_LOG_INFO("[UPSTREAM] Pool set difficulty: diff=" << diff);
+            }
+
+        } else if (msg.method == Sv1Method::SET_VERSION_MASK) {
+            if (!msg.params.empty()) {
+                if (auto mask = parse_uint32(msg.params[0], false)) {
+                    uint32_t negotiated = *mask & m_config.version_rolling_mask;
+                    if (negotiated != 0) {
+                        m_version_rolling_mask = negotiated;
+                        m_version_rolling_negotiated = true;
+                        SL_LOG_INFO("[UPSTREAM] Pool updated version rolling mask: 0x"
+                                    << std::hex << negotiated << std::dec);
+                    }
+                }
+            }
+
+        } else if (msg.method == Sv1Method::SET_EXTRANONCE) {
+            if (msg.params.size() >= 2) {
+                m_extranonce1 = from_hex(msg.params[0]);
+                if (auto en2_sz = parse_uint32(msg.params[1], true); en2_sz && *en2_sz > 0 && *en2_sz <= 255) {
+                    m_extranonce2_size = static_cast<uint8_t>(*en2_sz);
+                }
+                SL_LOG_INFO("[UPSTREAM] Pool updated extranonce: extranonce1="
+                            << to_hex(m_extranonce1) << " extranonce2_size="
+                            << static_cast<int>(m_extranonce2_size));
             }
 
         } else if (msg.method == Sv1Method::NOTIFY) {
@@ -231,10 +303,12 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                 return;
             }
 
-            char* end = nullptr;
-            job.job_id = static_cast<uint32_t>(std::strtoul(notify.job_id.c_str(), &end, 16));
-            if (job.job_id == 0) {
-                job.job_id = static_cast<uint32_t>(std::strtoul(notify.job_id.c_str(), &end, 10));
+            if (auto hex_id = parse_uint32(notify.job_id, false); hex_id && *hex_id != 0) {
+                job.job_id = *hex_id;
+            } else if (auto dec_id = parse_uint32(notify.job_id, true)) {
+                job.job_id = *dec_id;
+            } else {
+                job.job_id = 0;
             }
 
             auto ph_sv1 = from_hex(notify.prevhash_hex);
@@ -242,9 +316,16 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                 sv1_prevhash_to_wire(std::span<const uint8_t, 32>(ph_sv1.data(), 32), job.prev_hash);
             }
 
-            job.version = static_cast<uint32_t>(std::strtoul(notify.version_hex.c_str(), &end, 16));
-            job.nbits = static_cast<uint32_t>(std::strtoul(notify.nbits_hex.c_str(), &end, 16));
-            job.ntime = static_cast<uint32_t>(std::strtoul(notify.ntime_hex.c_str(), &end, 16));
+            auto ver = parse_uint32(notify.version_hex, false);
+            auto nbits = parse_uint32(notify.nbits_hex, false);
+            auto ntime = parse_uint32(notify.ntime_hex, false);
+            if (!ver || !nbits || !ntime) {
+                SL_LOG_WARN("[JOB] Rejecting pool mining.notify with malformed header fields");
+                return;
+            }
+            job.version = *ver;
+            job.nbits = *nbits;
+            job.ntime = *ntime;
 
             job.merkle_path.clear();
             for (const auto& branch_hex : notify.merkle_branches_hex) {
@@ -310,6 +391,16 @@ kj::Promise<StratumTcpServer::ShareResult> Sv1UpstreamBridge::handleDownstreamSh
     const stratum::capnp::SubmitShare::Reader& share,
     std::shared_ptr<ClientSession> session) {
 
+    if (!m_running.load() || !m_pool_conn || !m_pool_conn->isConnected()) {
+        StratumTcpServer::ShareResult sr;
+        sr.status = stratum::capnp::ShareStatus::STALE;
+        sr.reason = "upstream-disconnected";
+        if (m_tcp_server) {
+            m_tcp_server->recordRejectedShare();
+        }
+        return sr;
+    }
+
     std::vector<uint8_t> full_en2;
     if (session && !session->session_extranonce.empty()) {
         full_en2.insert(full_en2.end(), session->session_extranonce.begin(), session->session_extranonce.end());
@@ -330,10 +421,13 @@ kj::Promise<StratumTcpServer::ShareResult> Sv1UpstreamBridge::handleDownstreamSh
     }
 
     std::string en2_hex = to_hex(full_en2);
-    std::string job_id_hex = hex32(share.getJobId());
-    std::string ntime_hex = hex32(share.getNtime());
-    std::string nonce_hex = hex32(share.getNonce());
-    std::string ver_hex = (share.getVersion() != 0) ? hex32(share.getVersion()) : "";
+    std::string job_id_hex = to_hex_u32(share.getJobId());
+    std::string ntime_hex = to_hex_u32(share.getNtime());
+    std::string nonce_hex = to_hex_u32(share.getNonce());
+    // BIP 310: mining.submit version_bits carries only the rolled bits inside the negotiated mask.
+    std::string ver_hex = (m_version_rolling_negotiated && share.getVersion() != 0)
+        ? to_hex_u32(share.getVersion() & m_version_rolling_mask)
+        : "";
 
     auto paf = kj::newPromiseAndFulfiller<StratumTcpServer::ShareResult>();
 
@@ -341,27 +435,35 @@ kj::Promise<StratumTcpServer::ShareResult> Sv1UpstreamBridge::handleDownstreamSh
     {
         std::lock_guard<std::mutex> lock(m_submits_mutex);
         req_id = m_next_req_id++;
-        m_pending_submits[req_id] = PendingSubmit{session->session_id, share.getShareId(), kj::mv(paf.fulfiller)};
+        uint32_t sid = session ? session->session_id : 0;
+        m_pending_submits[req_id] = PendingSubmit{sid, share.getShareId(), kj::mv(paf.fulfiller)};
     }
 
     std::string submit_req = Sv1Protocol::format_submit_request(
         req_id, m_config.user, job_id_hex, en2_hex, ntime_hex, nonce_hex, ver_hex);
 
-    sendToPool(std::move(submit_req)).detach([](kj::Exception&&) {});
+    if (!m_pool_conn->enqueueText(submit_req)) {
+        PendingSubmit failed;
+        {
+            std::lock_guard<std::mutex> lock(m_submits_mutex);
+            auto it = m_pending_submits.find(req_id);
+            if (it != m_pending_submits.end()) {
+                failed = std::move(it->second);
+                m_pending_submits.erase(it);
+            }
+        }
+        if (failed.fulfiller) {
+            StratumTcpServer::ShareResult sr;
+            sr.status = stratum::capnp::ShareStatus::STALE;
+            sr.reason = "upstream-disconnected";
+            if (m_tcp_server) {
+                m_tcp_server->recordRejectedShare();
+            }
+            failed.fulfiller->fulfill(std::move(sr));
+        }
+    }
 
     return kj::mv(paf.promise);
-}
-
-kj::Promise<void> Sv1UpstreamBridge::sendToPool(std::string msg) {
-    if (m_pool_stream.get() == nullptr) {
-        return kj::READY_NOW;
-    }
-    size_t len = msg.size();
-    auto buffer = kj::heapArray<char>(len);
-    std::memcpy(buffer.begin(), msg.data(), len);
-    auto slice = buffer.asPtr();
-
-    return m_pool_stream->write(slice.begin(), slice.size()).attach(kj::mv(buffer));
 }
 
 } // namespace stratum_local

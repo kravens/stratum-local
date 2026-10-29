@@ -6,6 +6,7 @@
 #include "stratum-local/logging.h"
 #include "stratum-local/prefix_slicer.h"
 #include "stratum-local/tcp_server.h"
+#include "stratum-local/upstream_connection.h"
 #include "stratum-local/upstream_share_tracker.h"
 #include "stratum-local/vardiff.h"
 #include "proto/stratum.capnp.h"
@@ -67,9 +68,9 @@ public:
     struct UpstreamState {
         size_t index{0};
         RouterUpstreamConfig config;
-        kj::Own<kj::AsyncIoStream> stream;
-        std::atomic<bool> connected{false};
-        bool connecting{false};
+        std::unique_ptr<UpstreamConnection> connection;
+
+        bool isConnected() const { return connection && connection->isConnected(); }
 
         std::string server_identity;
         std::string server_agent;
@@ -170,10 +171,10 @@ private:
     kj::Own<kj::ConnectionReceiver> m_downstream_receiver;
 
     // Upstream lifecycle
-    kj::Promise<void> connectUpstream(size_t idx);
-    kj::Promise<void> upstreamReadLoop(size_t idx);
+    kj::Promise<void> onUpstreamConnect(size_t idx, kj::AsyncIoStream& stream);
+    kj::Promise<void> upstreamReadLoop(size_t idx, kj::AsyncIoStream& stream);
     void handleUpstreamMessage(size_t idx, const stratum::capnp::StratumMessage::Reader& msg);
-    void handleUpstreamDisconnect(size_t idx);
+    void onUpstreamDisconnect(size_t idx, bool was_connected);
     void advanceWeightedRotation(int64_t ticks);
 
     // Routing and arbitration

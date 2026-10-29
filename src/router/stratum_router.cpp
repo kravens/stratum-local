@@ -23,6 +23,15 @@ StratumRouter::StratumRouter(kj::AsyncIoContext& context, RouterConfig config)
         upstream->index = i;
         upstream->config = m_config.upstreams[i];
         upstream->upstream_target = target_from_difficulty(1.0);
+        upstream->connection = std::make_unique<UpstreamConnection>(
+            m_context,
+            upstream->config.endpoint,
+            UpstreamConnection::Callbacks{
+                .display_name = [this, i]() { return m_upstreams[i]->name(); },
+                .on_connect = [this, i](kj::AsyncIoStream& stream) { return onUpstreamConnect(i, stream); },
+                .read_loop = [this, i](kj::AsyncIoStream& stream) { return upstreamReadLoop(i, stream); },
+                .on_disconnect = [this, i](bool was_connected) { onUpstreamDisconnect(i, was_connected); },
+            });
         m_upstreams.push_back(std::move(upstream));
     }
     m_virtual_job_history.resize(m_upstreams.size());
@@ -66,12 +75,17 @@ StratumRouter::~StratumRouter() {
 }
 
 void StratumRouter::stop() {
-    m_running.store(false);
+    if (!m_running.exchange(false)) {
+        return;
+    }
+    if (m_downstream_server) {
+        m_downstream_server->disablePeriodicMiningTicker();
+    }
     m_share_tracker.clear();
     for (auto& upstream : m_upstreams) {
-        upstream->connected.store(false);
-        upstream->connecting = false;
-        upstream->stream = nullptr;
+        if (upstream->connection) {
+            upstream->connection->stop();
+        }
     }
     m_downstream_receiver = nullptr;
     {
@@ -89,7 +103,7 @@ void StratumRouter::stop() {
 
 bool StratumRouter::isUpstreamConnected(size_t idx) const {
     if (idx < m_upstreams.size()) {
-        return m_upstreams[idx]->connected.load();
+        return m_upstreams[idx]->isConnected();
     }
     return false;
 }
@@ -111,97 +125,48 @@ uint64_t StratumRouter::allocatedHashrateOnUpstream(size_t idx) const {
 }
 
 kj::Promise<void> StratumRouter::start() {
-    for (size_t i = 0; i < m_upstreams.size(); ++i) {
-        connectUpstream(i).detach([](kj::Exception&&) {});
+    for (auto& upstream : m_upstreams) {
+        if (upstream->connection) {
+            upstream->connection->start();
+        }
     }
 
     return listenDownstream();
 }
 
-kj::Promise<void> StratumRouter::connectUpstream(size_t idx) {
-    if (!m_running.load() || idx >= m_upstreams.size()) {
-        return kj::READY_NOW;
-    }
-
+kj::Promise<void> StratumRouter::onUpstreamConnect(size_t idx, kj::AsyncIoStream& stream) {
     auto& upstream = *m_upstreams[idx];
-    if (upstream.connected.load() || upstream.connecting) {
-        return kj::READY_NOW;
-    }
-    upstream.connecting = true;
+    upstream.has_upstream_target = false;
+    upstream.upstream_target = target_from_difficulty(1.0);
 
-    SL_LOG_INFO("[UPSTREAM] Connecting: peer=" << upstream.config.endpoint.to_string());
+    UpstreamRegistrationConfig reg_cfg;
+    reg_cfg.user_identity = !m_config.identity.empty() ? m_config.identity : "stratum-router";
+    reg_cfg.nominal_hashrate = m_config.nominal_hashrate;
+    reg_cfg.user_agent = m_config.user_agent;
+    reg_cfg.expected_magic = m_config.magic;
 
-    return upstream.config.endpoint.connect(m_context)
-        .then([this, idx](kj::Own<kj::AsyncIoStream> stream) mutable -> kj::Promise<void> {
+    return performUpstreamRegistration(
+               stream, upstream.config.endpoint.to_string(), reg_cfg)
+        .then([this, idx](UpstreamSessionInfo info) {
             auto& upstream = *m_upstreams[idx];
-            upstream.stream = kj::mv(stream);
-            upstream.has_upstream_target = false;
-            upstream.upstream_target = target_from_difficulty(1.0);
-
-            UpstreamRegistrationConfig reg_cfg;
-            reg_cfg.user_identity = !m_config.identity.empty() ? m_config.identity : "stratum-router";
-            reg_cfg.nominal_hashrate = m_config.nominal_hashrate;
-            reg_cfg.user_agent = m_config.user_agent;
-            reg_cfg.expected_magic = m_config.magic;
-
-            return performUpstreamRegistration(
-                       *upstream.stream, upstream.config.endpoint.to_string(), reg_cfg)
-                .then([this, idx](UpstreamSessionInfo info) {
-                    auto& upstream = *m_upstreams[idx];
-                    upstream.server_identity = std::move(info.server_identity);
-                    upstream.server_agent = std::move(info.server_agent);
-                    upstream.session_extranonce = std::move(info.session_extranonce);
-                    upstream.has_job = false;
-                    upstream.downstream_job.clear();
-                    upstream.connecting = false;
-                    upstream.connected.store(true);
-                });
-        })
-        .then([this, idx]() -> kj::Promise<void> {
-            upstreamReadLoop(idx).detach([this, idx](kj::Exception&& e) {
-                // Teardown cancels the pending read; that is not a failure.
-                if (m_running.load()) {
-                    SL_LOG_WARN("[UPSTREAM] " << m_upstreams[idx]->name() << " disconnected: "
-                                << e.getDescription().cStr());
-                }
-                handleUpstreamDisconnect(idx);
-
-                if (!m_running.load()) {
-                    return;
-                }
-                m_context.provider->getTimer().afterDelay(2 * kj::SECONDS).then([this, idx]() {
-                    return connectUpstream(idx);
-                }).detach([](kj::Exception&&) {});
-            });
-            return kj::READY_NOW;
-        })
-        .catch_([this, idx](kj::Exception&& e) -> kj::Promise<void> {
-            auto& upstream = *m_upstreams[idx];
-            upstream.connecting = false;
-            // Teardown cancels the pending connect; that is not a failure.
-            if (m_running.load()) {
-                SL_LOG_WARN("[UPSTREAM] " << upstream.config.endpoint.to_string() << " connection failed: "
-                            << e.getDescription().cStr() << ". Retrying in 2s...");
-            }
-            handleUpstreamDisconnect(idx);
-
-            if (!m_running.load()) {
-                return kj::READY_NOW;
-            }
-            return m_context.provider->getTimer().afterDelay(2 * kj::SECONDS).then([this, idx]() {
-                return connectUpstream(idx);
-            });
+            upstream.server_identity = std::move(info.server_identity);
+            upstream.server_agent = std::move(info.server_agent);
+            upstream.session_extranonce = std::move(info.session_extranonce);
+            upstream.has_job = false;
+            upstream.downstream_job.clear();
         });
 }
 
-kj::Promise<void> StratumRouter::upstreamReadLoop(size_t idx) {
-    if (!m_running.load() || idx >= m_upstreams.size() || m_upstreams[idx]->stream.get() == nullptr) {
+kj::Promise<void> StratumRouter::upstreamReadLoop(size_t idx, kj::AsyncIoStream& stream) {
+    if (!m_running.load() || idx >= m_upstreams.size() ||
+        !m_upstreams[idx]->connection || !m_upstreams[idx]->connection->isStreamOpen()) {
         return kj::READY_NOW;
     }
 
     auto& upstream = *m_upstreams[idx];
-    return runFramedMessageLoop(*upstream.stream, upstream.name(), [this, idx]() {
-        return m_running.load() && idx < m_upstreams.size() && m_upstreams[idx]->stream.get() != nullptr;
+    return runFramedMessageLoop(stream, upstream.name(), [this, idx]() {
+        return m_running.load() && idx < m_upstreams.size() &&
+               m_upstreams[idx]->connection && m_upstreams[idx]->connection->isStreamOpen();
     }, [this, idx](const stratum::capnp::StratumMessage::Reader& msg) {
         handleUpstreamMessage(idx, msg);
     });
@@ -216,7 +181,7 @@ void StratumRouter::handleUpstreamMessage(size_t idx, const stratum::capnp::Stra
             size_t active = m_active_upstream_idx.load();
             if (idx != active) {
                 bool active_ready = active < m_upstreams.size() &&
-                                    m_upstreams[active]->connected.load() &&
+                                    m_upstreams[active]->isConnected() &&
                                     m_upstreams[active]->has_job;
                 if (active_ready) {
                     return;
@@ -244,15 +209,12 @@ void StratumRouter::handleUpstreamMessage(size_t idx, const stratum::capnp::Stra
     }
 }
 
-void StratumRouter::handleUpstreamDisconnect(size_t idx) {
+void StratumRouter::onUpstreamDisconnect(size_t idx, bool was_connected) {
     if (idx >= m_upstreams.size()) {
         return;
     }
 
     auto& upstream = *m_upstreams[idx];
-    bool was_connected = upstream.connected.exchange(false);
-    upstream.connecting = false;
-    upstream.stream = nullptr;
     upstream.has_job = false;
     upstream.downstream_job.clear();
     upstream.session_extranonce.clear();
@@ -261,11 +223,7 @@ void StratumRouter::handleUpstreamDisconnect(size_t idx) {
     m_share_tracker.cancelUpstreamShares(idx);
     clearVirtualJobs(idx);
 
-    if (!m_running.load()) {
-        return;
-    }
-
-    if (!was_connected) {
+    if (!m_running.load() || !was_connected) {
         return;
     }
 
@@ -293,7 +251,7 @@ size_t StratumRouter::pickWeightedUpstreamLocked() {
 
     for (size_t i = 0; i < m_upstreams.size(); ++i) {
         const auto& upstream = *m_upstreams[i];
-        if (!upstream.connected.load() || !upstream.has_job || upstream.config.weight <= 0.0) {
+        if (!upstream.isConnected() || !upstream.has_job || upstream.config.weight <= 0.0) {
             continue;
         }
         m_weight_credits[i] += upstream.config.weight;
@@ -398,11 +356,11 @@ size_t StratumRouter::selectUpstreamLocked() {
     }
 
     size_t active = m_active_upstream_idx.load();
-    if (active < m_upstreams.size() && m_upstreams[active]->connected.load()) {
+    if (active < m_upstreams.size() && m_upstreams[active]->isConnected()) {
         return active;
     }
     for (size_t i = 0; i < m_upstreams.size(); ++i) {
-        if (m_upstreams[i]->connected.load()) {
+        if (m_upstreams[i]->isConnected()) {
             return i;
         }
     }
@@ -414,7 +372,7 @@ size_t StratumRouter::selectFleetFailover() {
     if (m_config.mode == RouterMode::HIGHEST_REWARD) {
         for (size_t i = 0; i < m_upstreams.size(); ++i) {
             const auto& upstream = *m_upstreams[i];
-            if (!upstream.connected.load()) {
+            if (!upstream.isConnected()) {
                 continue;
             }
             if (best == kNoUpstream ||
@@ -431,7 +389,7 @@ size_t StratumRouter::selectFleetFailover() {
         double best_credit = -std::numeric_limits<double>::infinity();
         for (size_t i = 0; i < m_upstreams.size(); ++i) {
             const auto& upstream = *m_upstreams[i];
-            if (!upstream.connected.load() || !upstream.has_job) {
+            if (!upstream.isConnected() || !upstream.has_job) {
                 continue;
             }
             double credit = i < m_weight_credits.size() ? m_weight_credits[i] : 0.0;
@@ -446,7 +404,7 @@ size_t StratumRouter::selectFleetFailover() {
     }
 
     for (size_t i = 0; i < m_upstreams.size(); ++i) {
-        if (m_upstreams[i]->connected.load()) {
+        if (m_upstreams[i]->isConnected()) {
             return i;
         }
     }
@@ -507,12 +465,12 @@ void StratumRouter::reassignOrphans(size_t publishing_idx) {
         std::lock_guard<std::mutex> lock(m_routes_mutex);
         for (auto& [session_id, route] : m_session_routes) {
             if (route.upstream_idx < m_upstreams.size() &&
-                m_upstreams[route.upstream_idx]->connected.load()) {
+                m_upstreams[route.upstream_idx]->isConnected()) {
                 continue;
             }
             size_t new_idx = selectUpstreamLocked();
             if (new_idx == route.upstream_idx || new_idx >= m_upstreams.size() ||
-                !m_upstreams[new_idx]->connected.load()) {
+                !m_upstreams[new_idx]->isConnected()) {
                 continue;
             }
             moveRouteLocked(route, new_idx);
@@ -616,7 +574,7 @@ bool StratumRouter::evaluateSwitchOnJob(size_t idx) {
                         << upstream.last_height);
             return true;
         }
-        if (!m_upstreams[active]->connected.load()) {
+        if (!m_upstreams[active]->isConnected()) {
             return true;
         }
         if (upstream.last_height == m_active_height &&
@@ -629,9 +587,9 @@ bool StratumRouter::evaluateSwitchOnJob(size_t idx) {
         return false;
     }
 
-    if (!m_upstreams[active]->connected.load()) {
+    if (!m_upstreams[active]->isConnected()) {
         for (size_t i = 0; i < idx; ++i) {
-            if (m_upstreams[i]->connected.load()) {
+            if (m_upstreams[i]->isConnected()) {
                 return false;
             }
         }
@@ -802,8 +760,8 @@ void StratumRouter::onClientRegister(
     }
 
     SL_LOG_INFO("[ROUTE] conn=" << session->session_id
-                << " user=" << identity
-                << " agent=" << req.getUserAgent().cStr()
+                << " user=" << sanitize_log_field(identity)
+                << " agent=" << sanitize_log_field(session->user_agent)
                 << " upstream=" << upstream.name()
                 << " workers=" << workers_now);
 }
@@ -875,8 +833,7 @@ kj::Promise<StratumTcpServer::ShareResult> StratumRouter::handleDownstreamShare(
 
     size_t upstream_idx = mapping.upstream_idx;
     if (upstream_idx >= m_upstreams.size() ||
-        !m_upstreams[upstream_idx]->connected.load() ||
-        m_upstreams[upstream_idx]->stream.get() == nullptr ||
+        !m_upstreams[upstream_idx]->isConnected() ||
         !mapping.job) {
         StratumTcpServer::ShareResult result;
         result.status = stratum::capnp::ShareStatus::STALE;
@@ -1015,7 +972,7 @@ kj::Promise<StratumTcpServer::ShareResult> StratumRouter::handleDownstreamShare(
         forwarded_share.setMinerVoutCount(share.getMinerVoutCount());
     }
 
-    writeFrame(*upstream.stream, forward_msg).detach([this, upstream_idx, upstream_share_id](kj::Exception&&) {
+    upstream.connection->enqueueFrame(forward_msg, [this, upstream_idx, upstream_share_id]() {
         m_share_tracker.handleWriteFailure(upstream_idx, upstream_share_id);
     });
 
@@ -1024,11 +981,11 @@ kj::Promise<StratumTcpServer::ShareResult> StratumRouter::handleDownstreamShare(
 }
 
 kj::Promise<void> StratumRouter::listenDownstream() {
-    SL_LOG_INFO("[NET] Listening: peer=" << m_config.listen_endpoint.to_string() << " role=downstream");
-
-    return m_config.listen_endpoint.listen(m_context)
-        .then([this](kj::Own<kj::ConnectionReceiver> receiver) {
+    auto ep = m_config.listen_endpoint;
+    return ep.listen(m_context)
+        .then([this, ep](kj::Own<kj::ConnectionReceiver> receiver) {
             m_downstream_receiver = kj::mv(receiver);
+            SL_LOG_INFO("[NET] Listening: peer=" << ep.to_string() << " role=downstream");
             return runServerAcceptLoop(*m_downstream_receiver, *m_downstream_server);
         });
 }

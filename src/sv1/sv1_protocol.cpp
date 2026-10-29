@@ -142,8 +142,7 @@ std::string Sv1Protocol::format_configure_request(
     std::ostringstream ss;
     ss << "{\"id\":" << id
        << ",\"method\":\"mining.configure\",\"params\":[[\"version-rolling\"],{"
-       << "\"version-rolling.mask\":\""
-       << std::hex << std::setfill('0') << std::setw(8) << version_mask << std::dec
+       << "\"version-rolling.mask\":\"" << to_hex_u32(version_mask)
        << "\",\"version-rolling.min-bit-count\":0}]}\n";
     return ss.str();
 }
@@ -155,7 +154,7 @@ std::string Sv1Protocol::format_configure_response(
     std::ostringstream ss;
     ss << "{\"id\":" << (id_str.empty() ? "null" : id_str)
        << ",\"result\":{\"version-rolling\":true,\"version-rolling.mask\":\""
-       << std::hex << std::setfill('0') << std::setw(8) << version_mask << std::dec
+       << to_hex_u32(version_mask)
        << "\"},\"error\":null}\n";
     return ss.str();
 }
@@ -220,10 +219,8 @@ std::string Sv1Protocol::format_set_extranonce(
 }
 
 std::string Sv1Protocol::format_set_version_mask(uint32_t version_mask) {
-    std::ostringstream ss;
-    ss << "{\"id\":null,\"method\":\"mining.set_version_mask\",\"params\":[\""
-       << std::hex << std::setfill('0') << std::setw(8) << version_mask << "\"]}\n";
-    return ss.str();
+    return "{\"id\":null,\"method\":\"mining.set_version_mask\",\"params\":[\"" +
+           to_hex_u32(version_mask) + "\"]}\n";
 }
 
 std::string Sv1Protocol::format_subscribe_request(
@@ -284,9 +281,10 @@ bool Sv1Protocol::parse_subscribe_response(
     out_res.extranonce1 = from_hex(elems[1]);
 
     // Element 2 is extranonce2_size
-    char* end = nullptr;
-    out_res.extranonce2_size = static_cast<uint8_t>(std::strtoul(std::string(elems[2]).c_str(), &end, 10));
-    if (out_res.extranonce2_size == 0) out_res.extranonce2_size = 4;
+    auto en2_sz = parse_uint32(elems[2], true);
+    out_res.extranonce2_size = (en2_sz && *en2_sz > 0 && *en2_sz <= 255)
+        ? static_cast<uint8_t>(*en2_sz)
+        : 4;
 
     return true;
 }

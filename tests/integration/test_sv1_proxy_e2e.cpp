@@ -12,6 +12,7 @@
 #include <capnp/serialize.h>
 #include <kj/async-io.h>
 #include <arpa/inet.h>
+#include <sys/socket.h>
 
 #include <iostream>
 #include <cassert>
@@ -115,12 +116,15 @@ void test_sv1_downstream_gateway_e2e() {
     upstream_server.setCurrentJob(make_dummy_job_bytes(101));
 
     bool share_received = false;
-    upstream_server.setAsyncShareCallback([&share_received](
+    uint32_t last_share_version = 0;
+    uint32_t last_share_job_id = 0;
+    upstream_server.setAsyncShareCallback([&share_received, &last_share_version, &last_share_job_id](
         const stratum::capnp::SubmitShare::Reader& share,
         std::shared_ptr<stratum_local::ClientSession>) -> kj::Promise<stratum_local::StratumTcpServer::ShareResult> {
 
         share_received = true;
-        assert(share.getJobId() == 101);
+        last_share_job_id = share.getJobId();
+        last_share_version = share.getVersion();
         assert(share.getNonce() == 0x00000002);
 
         stratum_local::StratumTcpServer::ShareResult res;
@@ -218,7 +222,7 @@ void test_sv1_downstream_gateway_e2e() {
                    (static_cast<uint32_t>(assembled_cb[seq_offset + 3]) << 24);
     assert(seq == 0xFFFFFFFE);
 
-    // D. Submit a share from downstream SV1 client
+    // D. Submit a share from downstream SV1 client (5 params, no version_bits -> must reconstruct base 0x20000000)
     std::string submit_req = R"({"id": 4, "method": "mining.submit", "params": ["antminer_1", ")" + job_id_hex + R"(", "0001", ")" + ntime_hex + R"(", "00000002"]})";
     writeLine(*client_stream, submit_req).wait(waitScope);
 
@@ -226,6 +230,8 @@ void test_sv1_downstream_gateway_e2e() {
     std::cout << "  [PASS] SV1 received mining.submit response: " << submit_resp << std::endl;
     assert(submit_resp.find("\"result\":true") != std::string::npos || submit_resp.find("\"result\": true") != std::string::npos);
     assert(share_received);
+    assert(last_share_job_id == 101);
+    assert(last_share_version == 0x20000000);
 
     // E. A later job narrows the mask; the gateway must push
     // mining.set_version_mask to the already negotiated session.
@@ -233,7 +239,9 @@ void test_sv1_downstream_gateway_e2e() {
     upstream_server.processPendingBroadcasts();
 
     bool got_mask_update = false;
-    for (int i = 0; i < 5; ++i) {
+    bool got_job_102 = false;
+    std::string job_102_hex;
+    for (int i = 0; i < 6 && (!got_mask_update || !got_job_102); ++i) {
         std::string line = readLine(*client_stream, client_buf).wait(waitScope);
         stratum_local::Sv1Message msg;
         if (!stratum_local::Sv1Protocol::parse_line(line, msg)) continue;
@@ -241,11 +249,35 @@ void test_sv1_downstream_gateway_e2e() {
             assert(msg.params.size() == 1);
             assert(msg.params[0] == "1fffe000");
             got_mask_update = true;
-            break;
+        } else if (msg.method == stratum_local::Sv1Method::NOTIFY) {
+            assert(msg.params.size() >= 9);
+            job_102_hex = msg.params[0];
+            got_job_102 = true;
         }
     }
-    assert(got_mask_update);
+    assert(got_mask_update && got_job_102);
     std::cout << "  [PASS] SV1 received mining.set_version_mask after mask narrowed" << std::endl;
+
+    // F. Submit a BIP 310 version-rolled share ("00012000" within 0x1fffe000 -> full nVersion 0x20012000)
+    share_received = false;
+    std::string rolled_req = R"({"id": 5, "method": "mining.submit", "params": ["antminer_1", ")" + job_102_hex + R"(", "0002", ")" + ntime_hex + R"(", "00000002", "00012000"]})";
+    writeLine(*client_stream, rolled_req).wait(waitScope);
+    std::string rolled_resp = readLine(*client_stream, client_buf).wait(waitScope);
+    assert(rolled_resp.find("\"result\":true") != std::string::npos);
+    assert(share_received);
+    assert(last_share_job_id == 102);
+    assert(last_share_version == 0x20012000);
+    std::cout << "  [PASS] BIP 310 rolled version_bits 00012000 reconstructed to 0x20012000" << std::endl;
+
+    // G. Submit share with unauthorized version bits outside 0x1fffe000 -> rejected locally by gateway
+    share_received = false;
+    std::string bad_mask_req = R"({"id": 6, "method": "mining.submit", "params": ["antminer_1", ")" + job_102_hex + R"(", "0003", ")" + ntime_hex + R"(", "00000002", "00012002"]})";
+    writeLine(*client_stream, bad_mask_req).wait(waitScope);
+    std::string bad_mask_resp = readLine(*client_stream, client_buf).wait(waitScope);
+    assert(bad_mask_resp.find("\"result\":false") != std::string::npos);
+    assert(bad_mask_resp.find("Invalid version mask") != std::string::npos);
+    assert(!share_received);
+    std::cout << "  [PASS] Unauthorized version_bits outside negotiated mask rejected!" << std::endl;
 
     gateway->stop();
     std::cout << "  [PASS] Mode A Downstream Gateway test completed successfully!" << std::endl;
@@ -385,10 +417,12 @@ void test_sv1_upstream_bridge_e2e() {
     assert(submit_line.find("mining.submit") != std::string::npos);
     std::cout << "  [PASS] Mock pool received translated mining.submit: " << submit_line << std::endl;
 
-    // Parse pool req id from submit_line
+    // Parse pool req id from submit_line and verify BIP 310 masked version_bits ("00000000", not "20000000")
     stratum_local::Sv1Message pool_sub_msg;
     bool parsed = stratum_local::Sv1Protocol::parse_line(submit_line, pool_sub_msg);
     assert(parsed);
+    assert(pool_sub_msg.params.size() == 6);
+    assert(pool_sub_msg.params[5] == "00000000");
 
     // Mock pool returns accepted response
     std::string pool_resp = R"({"id": )" + pool_sub_msg.id_str + R"(, "result": true, "error": null})";
@@ -405,6 +439,37 @@ void test_sv1_upstream_bridge_e2e() {
         assert(sr.getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
         std::cout << "  [PASS] Bridge downstream client received ShareAck ACCEPTED!" << std::endl;
     }
+
+    // H. Downstream client submits a version-rolled share (0x20012000 -> pool must receive masked "00012000")
+    {
+        ::capnp::MallocMessageBuilder sub_msg;
+        auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto sub = root.initSubmitShare();
+        sub.setShareId(78);
+        sub.setJobId(received_job_id);
+        uint8_t en2[4] = {0x12, 0x34, 0x56, 0x78};
+        sub.setMinerExtranonce(capnp::Data::Reader(en2, 4));
+        sub.setNonce(0x11223344);
+        sub.setNtime(0x4f4e70e6);
+        sub.setVersion(0x20012000);
+        writeFrame(*local_client, sub_msg).wait(waitScope);
+    }
+
+    std::string rolled_submit_line = readLine(*pool_stream, pool_buf).wait(waitScope);
+    stratum_local::Sv1Message pool_rolled_msg;
+    assert(stratum_local::Sv1Protocol::parse_line(rolled_submit_line, pool_rolled_msg));
+    assert(pool_rolled_msg.params.size() == 6);
+    assert(pool_rolled_msg.params[5] == "00012000");
+    writeLine(*pool_stream, R"({"id": )" + pool_rolled_msg.id_str + R"(, "result": true, "error": null})").wait(waitScope);
+    {
+        auto words = readFrame(*local_client).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(words);
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(msg.isShareResponse());
+        assert(msg.getShareResponse().getShareId() == 78);
+        assert(msg.getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
+    }
+    std::cout << "  [PASS] Bridge masked rolled nVersion 0x20012000 -> version_bits 00012000!" << std::endl;
 
     bridge->stop();
     std::cout << "  [PASS] Mode B Upstream Bridge test completed successfully!" << std::endl;
@@ -631,11 +696,257 @@ void test_sv1_chained_8byte_mode_a_e2e() {
     std::cout << "  [PASS] Industrial 8B SV1 Mode A test completed successfully!" << std::endl;
 }
 
+// =============================================================================
+// Test 5: Bitaxe Pipelined Handshake, Slicer Slot Preservation Across Jobs,
+//         and Abrupt TCP RST Disconnect Regression Test
+// =============================================================================
+void test_sv1_bitaxe_pipelining_disconnect_and_slicer_regression() {
+    std::cout << "[RUN] test_sv1_bitaxe_pipelining_disconnect_and_slicer_regression..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    const uint16_t upstream_port = 29560;
+    const uint16_t sv1_listen_port = 29561;
+
+    stratum_local::StratumTcpServer::resetClientIdCounter(1);
+    stratum_local::StratumTcpServer upstream_server(upstream_port);
+    upstream_server.setCurrentJob(make_dummy_job_bytes(201, 0x1fffe000));
+
+    auto upstream_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", upstream_port).wait(waitScope);
+    auto upstream_receiver = upstream_addr->listen();
+    runServerAcceptLoop(*upstream_receiver, upstream_server).detach([](kj::Exception&&) {});
+
+    stratum_local::Sv1DownstreamConfig config;
+    config.upstream_host = "127.0.0.1";
+    config.upstream_port = upstream_port;
+    config.listen_host = "127.0.0.1";
+    config.listen_port = sv1_listen_port;
+    config.extranonce2_size = 2;
+    config.initial_difficulty = 1.0;
+
+    auto gateway = std::make_unique<stratum_local::Sv1DownstreamGateway>(io_context, config);
+    gateway->start().detach([](kj::Exception&&) {});
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
+
+    auto client_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", sv1_listen_port).wait(waitScope);
+
+    // 1. Miner 1 connects and pipelines configure + subscribe + authorize in ONE TCP write (Bitaxe ESP-Miner sequence)
+    auto miner1 = client_addr->connect().wait(waitScope);
+    std::string buf1;
+    std::string pipelined_burst =
+        "{\"id\":1,\"method\":\"mining.configure\",\"params\":[[\"version-rolling\"],{\"version-rolling.mask\":\"ffffffff\"}]}\n"
+        "{\"id\":2,\"method\":\"mining.subscribe\",\"params\":[\"bitaxe/BM1370/v2.15.2\"]}\n"
+        "{\"id\":3,\"method\":\"mining.authorize\",\"params\":[\"bc1qtest.bitaxe-gamma\",\"\"]}\n";
+    {
+        auto arr = kj::heapArray<uint8_t>(pipelined_burst.size());
+        std::memcpy(arr.begin(), pipelined_burst.data(), pipelined_burst.size());
+        miner1->write(arr.begin(), arr.size()).attach(kj::mv(arr)).wait(waitScope);
+    }
+
+    // Verify exact response ordering: id=1 (configure), id=2 (subscribe), id=3 (authorize), set_difficulty, notify
+    std::string r1 = readLine(*miner1, buf1).wait(waitScope);
+    assert(r1.find("\"id\":1") != std::string::npos && r1.find("\"1fffe000\"") != std::string::npos);
+
+    std::string r2 = readLine(*miner1, buf1).wait(waitScope);
+    stratum_local::Sv1Message m1_sub_msg;
+    assert(stratum_local::Sv1Protocol::parse_line(r2, m1_sub_msg));
+    stratum_local::Sv1SubscribeResult m1_sub_res;
+    assert(stratum_local::Sv1Protocol::parse_subscribe_response(m1_sub_msg, m1_sub_res));
+    std::string m1_en1 = stratum_local::to_hex(m1_sub_res.extranonce1);
+    assert(m1_en1 == "0000");
+
+    std::string r3 = readLine(*miner1, buf1).wait(waitScope);
+    assert(r3.find("\"id\":3") != std::string::npos && r3.find("\"result\":true") != std::string::npos);
+
+    // Read set_difficulty + notify, then send extranonce.subscribe (id=4) like Bitaxe
+    bool m1_got_notify = false;
+    for (int i = 0; i < 4 && !m1_got_notify; ++i) {
+        std::string line = readLine(*miner1, buf1).wait(waitScope);
+        stratum_local::Sv1Message msg;
+        if (stratum_local::Sv1Protocol::parse_line(line, msg) && msg.method == stratum_local::Sv1Method::NOTIFY) {
+            m1_got_notify = true;
+        }
+    }
+    assert(m1_got_notify);
+    writeLine(*miner1, R"({"id":4,"method":"mining.extranonce.subscribe","params":[]})").wait(waitScope);
+    std::string r4 = readLine(*miner1, buf1).wait(waitScope);
+    assert(r4.find("\"id\":4") != std::string::npos && r4.find("\"result\":true") != std::string::npos);
+    std::cout << "  [PASS] Bitaxe pipelined handshake completed cleanly in order!" << std::endl;
+
+    // 2. Broadcast a new MiningJob (202) while Miner 1 is connected; verify PrefixSlicer does NOT wipe active slot 0!
+    upstream_server.queueBroadcast(make_dummy_job_bytes(202, 0x1fffe000));
+    upstream_server.processPendingBroadcasts();
+    std::string m1_job202 = readLine(*miner1, buf1).wait(waitScope);
+    assert(m1_job202.find("mining.notify") != std::string::npos);
+
+    auto miner2 = client_addr->connect().wait(waitScope);
+    std::string buf2;
+    writeLine(*miner2, R"({"id":1,"method":"mining.subscribe","params":["bitaxe/BM1370/2"]})").wait(waitScope);
+    std::string m2_sub_line = readLine(*miner2, buf2).wait(waitScope);
+    stratum_local::Sv1Message m2_sub_msg;
+    assert(stratum_local::Sv1Protocol::parse_line(m2_sub_line, m2_sub_msg));
+    stratum_local::Sv1SubscribeResult m2_sub_res;
+    assert(stratum_local::Sv1Protocol::parse_subscribe_response(m2_sub_msg, m2_sub_res));
+    assert(stratum_local::to_hex(m2_sub_res.extranonce1) == "0001"); // Distinct from Miner 1's "0000"!
+    writeLine(*miner2, R"({"id":2,"method":"mining.authorize","params":["worker2","x"]})").wait(waitScope);
+    for (int i = 0; i < 3; ++i) {
+        (void)readLine(*miner2, buf2).wait(waitScope); // auth + diff + notify
+    }
+    std::cout << "  [PASS] PrefixSlicer preserved Miner 1 slot across MiningJob update (Miner 2 got 0001)!" << std::endl;
+
+    // 3. Abrupt TCP RST disconnect on Miner 1 (reproducing Bitaxe disconnect status=11/SEGV)
+    KJ_IF_MAYBE(fd, miner1->getFd()) {
+        struct linger sl{};
+        sl.l_onoff = 1;
+        sl.l_linger = 0;
+        ::setsockopt(*fd, SOL_SOCKET, SO_LINGER, &sl, sizeof(sl));
+    }
+    miner1 = nullptr; // Immediate TCP RST -> ECONNRESET on server read loop
+    io_context.provider->getTimer().afterDelay(30 * kj::MILLISECONDS).wait(waitScope);
+
+    // Broadcast another job (203) to ensure dead Miner 1 session was erased and does not SIGSEGV
+    upstream_server.queueBroadcast(make_dummy_job_bytes(203, 0x1fffe000));
+    upstream_server.processPendingBroadcasts();
+    std::string m2_job203 = readLine(*miner2, buf2).wait(waitScope);
+    assert(m2_job203.find("000000cb") != std::string::npos); // 203 == 0xcb
+
+    // 4. Connect Miner 3 and verify Miner 1's slot 0 ("0000") was properly released on ECONNRESET!
+    auto miner3 = client_addr->connect().wait(waitScope);
+    std::string buf3;
+    writeLine(*miner3, R"({"id":1,"method":"mining.subscribe","params":["bitaxe/BM1370/3"]})").wait(waitScope);
+    std::string m3_sub_line = readLine(*miner3, buf3).wait(waitScope);
+    stratum_local::Sv1Message m3_sub_msg;
+    assert(stratum_local::Sv1Protocol::parse_line(m3_sub_line, m3_sub_msg));
+    stratum_local::Sv1SubscribeResult m3_sub_res;
+    assert(stratum_local::Sv1Protocol::parse_subscribe_response(m3_sub_msg, m3_sub_res));
+    assert(stratum_local::to_hex(m3_sub_res.extranonce1) == "0000");
+    std::cout << "  [PASS] Abrupt ECONNRESET disconnect cleaned up without crash and released slot 0!" << std::endl;
+
+    gateway->stop();
+}
+
+// =============================================================================
+// Test 6: Upstream Mid-Run Disconnect, Pending Share Failure, and Auto-Reconnect
+// =============================================================================
+void test_sv1_upstream_reconnect_regression() {
+    std::cout << "[RUN] test_sv1_upstream_reconnect_regression..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    const uint16_t upstream_port = 29562;
+    const uint16_t sv1_listen_port = 29563;
+
+    auto upstream_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", upstream_port).wait(waitScope);
+    auto upstream_receiver = upstream_addr->listen();
+
+    stratum_local::Sv1DownstreamConfig config;
+    config.upstream_host = "127.0.0.1";
+    config.upstream_port = upstream_port;
+    config.listen_host = "127.0.0.1";
+    config.listen_port = sv1_listen_port;
+    config.extranonce2_size = 2;
+
+    auto gateway = std::make_unique<stratum_local::Sv1DownstreamGateway>(io_context, config);
+    gateway->start().detach([](kj::Exception&&) {});
+
+    auto accept_and_register_gateway = [&](uint8_t session_en_byte, uint32_t job_id) -> kj::Own<kj::AsyncIoStream> {
+        auto up_conn = upstream_receiver->accept().wait(waitScope);
+        auto req_words = readFrame(*up_conn).wait(waitScope);
+        capnp::FlatArrayMessageReader req_reader(req_words);
+        assert(req_reader.getRoot<stratum::capnp::StratumMessage>().isRegisterRequest());
+
+        ::capnp::MallocMessageBuilder resp_msg;
+        auto root = resp_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto resp = root.initRegisterResponse();
+        resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
+        resp.setServerIdentity("mock-locald");
+        resp.setServerAgent("mock-locald/0.1.0");
+        resp.setNetworkMagic(0xd9b4bef9);
+        resp.setSessionExtranonce(capnp::Data::Reader(&session_en_byte, 1));
+        writeFrame(*up_conn, resp_msg).wait(waitScope);
+
+        auto job_bytes = make_dummy_job_bytes(job_id, 0x1fffe000);
+        writeFrame(*up_conn, job_bytes.data(), job_bytes.size()).wait(waitScope);
+        return up_conn;
+    };
+
+    // 1. Accept initial upstream connection from gateway
+    auto up_conn1 = accept_and_register_gateway(0x00, 301);
+    io_context.provider->getTimer().afterDelay(30 * kj::MILLISECONDS).wait(waitScope);
+
+    // 2. Connect downstream Bitaxe client with extranonce.subscribe enabled
+    auto client_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", sv1_listen_port).wait(waitScope);
+    auto miner = client_addr->connect().wait(waitScope);
+    std::string miner_buf;
+    writeLine(*miner, R"({"id":1,"method":"mining.subscribe","params":["bitaxe/BM1370"]})").wait(waitScope);
+    (void)readLine(*miner, miner_buf).wait(waitScope);
+    writeLine(*miner, R"({"id":2,"method":"mining.authorize","params":["worker","x"]})").wait(waitScope);
+    for (int i = 0; i < 3; ++i) {
+        (void)readLine(*miner, miner_buf).wait(waitScope); // auth + diff + notify
+    }
+    writeLine(*miner, R"({"id":3,"method":"mining.extranonce.subscribe","params":[]})").wait(waitScope);
+    (void)readLine(*miner, miner_buf).wait(waitScope);
+
+    // 3. Send an invalid MiningJob frame (empty scriptSigHead) and verify gateway drops it without crashing or notifying
+    {
+        ::capnp::MallocMessageBuilder bad_msg;
+        auto bad_root = bad_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto bad_job = bad_root.initMiningJob();
+        bad_job.setJobId(999);
+        std::array<uint8_t, 32> ph{};
+        bad_job.setPrevHash(capnp::Data::Reader(ph.data(), 32));
+        bad_job.setTxCount(1);
+        writeFrame(*up_conn1, bad_msg).wait(waitScope);
+    }
+
+    // 4. Miner submits a share; upstream reads it and drops the TCP connection before replying!
+    writeLine(*miner, R"({"id":99,"method":"mining.submit","params":["worker","0000012d","0001","6553f100","00000002"]})").wait(waitScope);
+    auto sub_words = readFrame(*up_conn1).wait(waitScope);
+    {
+        capnp::FlatArrayMessageReader sub_reader(sub_words);
+        assert(sub_reader.getRoot<stratum::capnp::StratumMessage>().isSubmitShare());
+    }
+    up_conn1 = nullptr; // Drop upstream connection!
+
+    // Miner must receive immediate failure response for in-flight share id=99
+    std::string fail_resp = readLine(*miner, miner_buf).wait(waitScope);
+    assert(fail_resp.find("\"id\":99") != std::string::npos);
+    assert(fail_resp.find("\"result\":false") != std::string::npos);
+    std::cout << "  [PASS] In-flight share failed cleanly when upstream disconnected!" << std::endl;
+
+    // 5. Gateway must automatically reconnect after 2s; give it a new sessionExtranonce (0x05)
+    //    and verify mining.set_extranonce + new mining.notify are pushed to the connected miner!
+    auto up_conn2 = accept_and_register_gateway(0x05, 302);
+    bool got_set_en = false;
+    bool got_job_302 = false;
+    for (int i = 0; i < 5 && (!got_set_en || !got_job_302); ++i) {
+        std::string line = readLine(*miner, miner_buf).wait(waitScope);
+        stratum_local::Sv1Message msg;
+        if (!stratum_local::Sv1Protocol::parse_line(line, msg)) continue;
+        if (msg.method == stratum_local::Sv1Method::SET_EXTRANONCE) {
+            assert(msg.params.size() >= 2);
+            assert(msg.params[0] == "0500");
+            got_set_en = true;
+        } else if (msg.method == stratum_local::Sv1Method::NOTIFY) {
+            assert(msg.params[0] == "0000012e"); // 302 == 0x12e
+            got_job_302 = true;
+        }
+    }
+    assert(got_set_en && got_job_302);
+    std::cout << "  [PASS] Gateway auto-reconnected upstream, pushed mining.set_extranonce=0500, and resumed jobs!" << std::endl;
+
+    gateway->stop();
+}
+
 int main() {
     test_sv1_downstream_gateway_e2e();
     test_sv1_upstream_bridge_e2e();
     test_sv1_chained_bridge_and_gateway_e2e();
     test_sv1_chained_8byte_mode_a_e2e();
+    test_sv1_bitaxe_pipelining_disconnect_and_slicer_regression();
+    test_sv1_upstream_reconnect_regression();
     std::cout << "\n>>> ALL SV1 PROXY END-TO-END TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }

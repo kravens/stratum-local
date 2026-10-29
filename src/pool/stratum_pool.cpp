@@ -52,6 +52,16 @@ StratumPool::StratumPool(kj::AsyncIoContext& context, PoolConfig config)
         std::shared_ptr<ClientSession> session) -> kj::Promise<StratumTcpServer::ShareResult> {
         return handleDownstreamShare(share, session);
     });
+
+    m_upstream = std::make_unique<UpstreamConnection>(
+        m_context,
+        m_config.upstream_endpoint,
+        UpstreamConnection::Callbacks{
+            .display_name = [this]() { return upstream_name(); },
+            .on_connect = [this](kj::AsyncIoStream& stream) { return onUpstreamConnect(stream); },
+            .read_loop = [this](kj::AsyncIoStream& stream) { return upstreamReadLoop(stream); },
+            .on_disconnect = nullptr,
+        });
 }
 
 StratumPool::~StratumPool() {
@@ -59,84 +69,56 @@ StratumPool::~StratumPool() {
 }
 
 void StratumPool::stop() {
-    m_running.store(false);
-    m_upstream_connected.store(false);
+    if (!m_running.exchange(false)) {
+        return;
+    }
+    if (m_downstream_server) {
+        m_downstream_server->disablePeriodicMiningTicker();
+    }
     if (!m_config.state_file_path.empty()) {
         m_ledger.saveState(m_config.state_file_path);
     } else if (!m_config.pplns.state_file_path.empty()) {
         m_ledger.saveState(m_config.pplns.state_file_path);
     }
-    m_upstream_stream = nullptr;
+    if (m_upstream) {
+        m_upstream->stop();
+    }
     m_downstream_receiver = nullptr;
 }
 
 kj::Promise<void> StratumPool::start() {
-    connectUpstream().detach([](kj::Exception&&) {});
+    m_upstream->start();
     return listenDownstream();
 }
 
-kj::Promise<void> StratumPool::connectUpstream() {
-    if (!m_running.load()) return kj::READY_NOW;
+kj::Promise<void> StratumPool::onUpstreamConnect(kj::AsyncIoStream& stream) {
+    UpstreamRegistrationConfig reg_cfg;
+    reg_cfg.user_identity = !m_config.identity.empty() ? m_config.identity : "stratum-pool";
+    reg_cfg.nominal_hashrate = m_config.nominal_hashrate;
+    reg_cfg.user_agent = m_config.user_agent;
+    reg_cfg.expected_magic = m_config.magic;
 
-    SL_LOG_INFO("[UPSTREAM] Connecting: peer=" << m_config.upstream_endpoint.to_string());
-
-    return m_config.upstream_endpoint.connect(m_context)
-        .then([this](kj::Own<kj::AsyncIoStream> stream) mutable -> kj::Promise<void> {
-            m_upstream_stream = kj::mv(stream);
-            m_upstream_connected.store(true);
-
-            UpstreamRegistrationConfig reg_cfg;
-            reg_cfg.user_identity = !m_config.identity.empty() ? m_config.identity : "stratum-pool";
-            reg_cfg.nominal_hashrate = m_config.nominal_hashrate;
-            reg_cfg.user_agent = m_config.user_agent;
-            reg_cfg.expected_magic = m_config.magic;
-
-            return performUpstreamRegistration(
-                       *m_upstream_stream, m_config.upstream_endpoint.to_string(), reg_cfg)
-                .then([this](UpstreamSessionInfo info) {
-                    m_upstream_identity = std::move(info.server_identity);
-                    m_upstream_agent = std::move(info.server_agent);
-                    m_session_extranonce = std::move(info.session_extranonce);
-                    uint32_t magic = info.network_magic;
-                    if (m_downstream_server) {
-                        m_downstream_server->setNetworkMagic(magic);
-                        m_downstream_server->slicer().set_base(m_session_extranonce, m_upstream_extranonce2_len);
-                    }
-                });
-        })
-        .then([this]() -> kj::Promise<void> {
-            upstreamReadLoop().detach([this](kj::Exception&& e) {
-                // Teardown cancels the pending read; that is not a failure.
-                if (m_running.load()) {
-                    SL_LOG_WARN("[UPSTREAM] " << upstream_name() << " disconnected: "
-                                << e.getDescription().cStr());
-                }
-                m_upstream_connected.store(false);
-                m_upstream_stream = nullptr;
-            });
-            return kj::READY_NOW;
-        })
-        .catch_([this](kj::Exception&& e) -> kj::Promise<void> {
-            m_upstream_connected.store(false);
-            m_upstream_stream = nullptr;
-            // Teardown cancels the pending connect; that is not a failure.
-            if (!m_running.load()) return kj::READY_NOW;
-            SL_LOG_WARN("[UPSTREAM] " << m_config.upstream_endpoint.to_string() << " connection failed: "
-                        << e.getDescription().cStr() << ". Retrying in 2s...");
-
-            return m_context.provider->getTimer().afterDelay(2 * kj::SECONDS).then([this]() {
-                return connectUpstream();
-            });
+    return performUpstreamRegistration(
+               stream, m_config.upstream_endpoint.to_string(), reg_cfg)
+        .then([this](UpstreamSessionInfo info) {
+            m_upstream_identity = std::move(info.server_identity);
+            m_upstream_agent = std::move(info.server_agent);
+            m_session_extranonce = std::move(info.session_extranonce);
+            uint32_t magic = info.network_magic;
+            if (m_downstream_server) {
+                m_downstream_server->setNetworkMagic(magic);
+                m_downstream_server->slicer().set_base(m_session_extranonce, m_upstream_extranonce2_len);
+            }
         });
 }
 
-kj::Promise<void> StratumPool::upstreamReadLoop() {
-    if (!m_running.load() || m_upstream_stream.get() == nullptr) {
+kj::Promise<void> StratumPool::upstreamReadLoop(kj::AsyncIoStream& stream) {
+    if (!m_running.load() || !m_upstream || !m_upstream->isStreamOpen()) {
         return kj::READY_NOW;
     }
 
-    return runFramedMessageLoop(*m_upstream_stream, upstream_name(), [this]() {
-        return m_running.load() && m_upstream_stream.get() != nullptr;
+    return runFramedMessageLoop(stream, upstream_name(), [this]() {
+        return m_running.load() && m_upstream && m_upstream->isStreamOpen();
     }, [this](const stratum::capnp::StratumMessage::Reader& msg) {
         handleUpstreamMessage(msg);
     });
@@ -339,7 +321,7 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
 
     // Check if the share also satisfies the upstream target (or block nbits target) and forward upstream
     bool block_found = false;
-    if (m_upstream_connected.load() && m_upstream_stream.get() != nullptr) {
+    if (isUpstreamConnected()) {
         MiningJobData job_snapshot;
         std::vector<uint8_t> pool_vouts;
         uint16_t pool_vout_count = 0;
@@ -500,7 +482,7 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
                 res.block_found = block_found;
                 res.validated_diff = diff;
 
-                return writeFrame(*m_upstream_stream, up_msg).then([res]() {
+                return m_upstream->writeFrame(up_msg).then([res]() {
                     return res;
                 });
             }
@@ -517,12 +499,12 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
 }
 
 kj::Promise<void> StratumPool::listenDownstream() {
-    SL_LOG_INFO("[NET] Listening: peer=" << m_config.listen_endpoint.to_string()
-                << " role=downstream miners");
-
-    return m_config.listen_endpoint.listen(m_context)
-        .then([this](kj::Own<kj::ConnectionReceiver> receiver) {
+    auto ep = m_config.listen_endpoint;
+    return ep.listen(m_context)
+        .then([this, ep](kj::Own<kj::ConnectionReceiver> receiver) {
             m_downstream_receiver = kj::mv(receiver);
+            SL_LOG_INFO("[NET] Listening: peer=" << ep.to_string()
+                        << " role=downstream proto=stratum-local");
             return runServerAcceptLoop(*m_downstream_receiver, *m_downstream_server);
         });
 }
