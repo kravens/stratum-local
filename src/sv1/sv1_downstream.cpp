@@ -48,7 +48,8 @@ Sv1NotifyParams buildNotifyForJobAndPayout(
     const MiningJobData& jd,
     uint8_t extranonce1_len,
     uint8_t en2_len,
-    std::span<const uint8_t> payout_script) {
+    std::span<const uint8_t> payout_script,
+    std::span<const uint8_t> miner_graffiti = {}) {
 
     std::vector<uint8_t> miner_vouts;
     uint16_t miner_vout_count = 0;
@@ -58,7 +59,7 @@ Sv1NotifyParams buildNotifyForJobAndPayout(
     }
 
     Sv1CoinbaseSplit split;
-    CoinbaseSplitter::split_job_to_coinb(jd, extranonce1_len, en2_len, split, miner_vouts, miner_vout_count);
+    CoinbaseSplitter::split_job_to_coinb(jd, extranonce1_len, en2_len, split, miner_vouts, miner_vout_count, miner_graffiti);
 
     std::array<uint8_t, 32> swapped_prevhash{};
     wire_prevhash_to_sv1(jd.prev_hash, swapped_prevhash);
@@ -80,12 +81,31 @@ Sv1NotifyParams buildNotifyForJobAndPayout(
 
 } // anonymous namespace
 
+std::span<const uint8_t> Sv1DownstreamGateway::effectiveMinerGraffiti(const MiningJobData& jd) const {
+    if (m_config.graffiti.empty() || jd.script_sig_len > 0 || jd.graffiti_budget == 0) {
+        return {};
+    }
+    size_t len = std::min(m_config.graffiti.size(), static_cast<size_t>(jd.graffiti_budget));
+    if (jd.coinbase_weight_budget > 0) {
+        size_t weight_max = jd.coinbase_weight_budget / 4;
+        len = std::min(len, weight_max);
+    }
+    if (len == 0) {
+        return {};
+    }
+    return std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(m_config.graffiti.data()), len);
+}
+
 Sv1DownstreamGateway::Sv1DownstreamGateway(
     kj::AsyncIoContext& context,
     Sv1DownstreamConfig config)
     : m_context(context),
       m_config(std::move(config)),
       m_tasks(m_task_error_handler) {
+
+    if (!m_config.graffiti.empty()) {
+        SL_LOG_STARTUP("  graffiti: \"" << m_config.graffiti << "\" (active on open block templates)");
+    }
 
     if (!m_config.payout.empty()) {
         if (!parse_bitcoin_address_script(m_config.payout, m_locked_payout_address, m_locked_payout_script)) {
@@ -388,8 +408,9 @@ void Sv1DownstreamGateway::handleUpstreamMessage(const stratum::capnp::StratumMe
             m_current_version_mask = jd.version_rolling_mask;
             m_has_job = true;
 
+            auto miner_graf = effectiveMinerGraffiti(jd);
             m_current_notify = buildNotifyForJobAndPayout(
-                jd, extranonce1_len, en2_len, m_locked_payout_script);
+                jd, extranonce1_len, en2_len, m_locked_payout_script, miner_graf);
             m_current_notify.clean_jobs = clean_jobs;
 
             uint32_t effective_server_mask = (jd.version_rolling_mask != 0)
@@ -421,13 +442,14 @@ void Sv1DownstreamGateway::handleUpstreamMessage(const stratum::capnp::StratumMe
         std::unordered_map<std::string, std::shared_ptr<const std::string>> notify_cache;
         {
             std::lock_guard<std::mutex> lock(m_sessions_mutex);
+            auto miner_graf = effectiveMinerGraffiti(jd_copy);
             for (auto& [sid, session] : m_sessions) {
                 if (!session || !session->authorized) continue;
                 std::string cache_key = to_hex(session->payout_script);
                 auto it = notify_cache.find(cache_key);
                 if (it == notify_cache.end()) {
                     Sv1NotifyParams sess_notify = buildNotifyForJobAndPayout(
-                        jd_copy, extranonce1_len, en2_len, session->payout_script);
+                        jd_copy, extranonce1_len, en2_len, session->payout_script, miner_graf);
                     sess_notify.clean_jobs = clean_jobs;
                     auto msg_str = std::make_shared<const std::string>(Sv1Protocol::format_notify(sess_notify));
                     it = notify_cache.emplace(std::move(cache_key), std::move(msg_str)).first;
@@ -897,8 +919,9 @@ void Sv1DownstreamGateway::processClientLine(const std::shared_ptr<Sv1Session>& 
                 uint8_t en2_len = (m_upstream_extranonce2_len >= slot_bytes)
                     ? static_cast<uint8_t>(m_upstream_extranonce2_len - slot_bytes)
                     : ((m_config.extranonce2_size > 0) ? m_config.extranonce2_size : 4);
+                auto miner_graf = effectiveMinerGraffiti(jd);
                 Sv1NotifyParams sess_notify = buildNotifyForJobAndPayout(
-                    jd, extranonce1_len, en2_len, session_payout_script);
+                    jd, extranonce1_len, en2_len, session_payout_script, miner_graf);
                 sess_notify.clean_jobs = true;
                 notify_msg = std::make_shared<const std::string>(
                     Sv1Protocol::format_notify(sess_notify));
@@ -1137,6 +1160,7 @@ void Sv1DownstreamGateway::processClientLine(const std::shared_ptr<Sv1Session>& 
         }
 
         const auto& jd = cached_job.job_data;
+        auto miner_graffiti = effectiveMinerGraffiti(jd);
         std::vector<uint8_t> miner_vouts;
         uint16_t miner_vout_count = 0;
         {
@@ -1153,7 +1177,7 @@ void Sv1DownstreamGateway::processClientLine(const std::shared_ptr<Sv1Session>& 
             jd.script_sig_tail,
             miner_en,
             jd.template_graffiti,
-            std::span<const uint8_t>{},
+            miner_graffiti,
             miner_vouts,
             miner_vout_count,
             jd.template_vouts,
@@ -1297,6 +1321,9 @@ void Sv1DownstreamGateway::processClientLine(const std::shared_ptr<Sv1Session>& 
         sub.setNonce(nonce);
         sub.setNtime(ntime);
         sub.setVersion(full_version);
+        if (!miner_graffiti.empty()) {
+            sub.setMinerGraffiti(capnp::Data::Reader(miner_graffiti.data(), miner_graffiti.size()));
+        }
         if (miner_vout_count > 0 && !miner_vouts.empty()) {
             sub.setMinerVouts(capnp::Data::Reader(miner_vouts.data(), miner_vouts.size()));
             sub.setMinerVoutCount(miner_vout_count);

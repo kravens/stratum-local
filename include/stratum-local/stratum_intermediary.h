@@ -263,7 +263,8 @@ void populate_forwarded_submit_share(
     std::span<const uint8_t> upstream_session_extranonce,
     std::span<const uint8_t> full_miner_extranonce,
     std::span<const uint8_t> extra_appended_vouts = {},
-    uint16_t extra_appended_vout_count = 0);
+    uint16_t extra_appended_vout_count = 0,
+    std::span<const uint8_t> extra_miner_graffiti = {});
 
 /**
  * Tracks a pending upstream share in `share_tracker`, serializes and enqueues the
@@ -279,6 +280,7 @@ kj::Promise<StratumServer::ShareResult> forward_intermediary_share_upstream(
     const ClientSession* session,
     const IntermediaryShareEvaluation& eval,
     std::span<const uint8_t> extra_appended_vouts = {},
-    uint16_t extra_appended_vout_count = 0);
+    uint16_t extra_appended_vout_count = 0,
+    std::span<const uint8_t> extra_miner_graffiti = {});
 
 } // namespace stratum_local

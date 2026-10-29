@@ -9,7 +9,8 @@ bool CoinbaseSplitter::split_job_to_coinb(
     uint8_t extranonce2_len,
     Sv1CoinbaseSplit& out_split,
     std::span<const uint8_t> miner_vouts,
-    uint16_t miner_vout_count) {
+    uint16_t miner_vout_count,
+    std::span<const uint8_t> miner_graffiti) {
 
     out_split.extranonce1_len = extranonce1_len;
     out_split.extranonce2_len = extranonce2_len;
@@ -31,17 +32,20 @@ bool CoinbaseSplitter::split_job_to_coinb(
     // Prevout index (0xFFFFFFFF)
     out_split.coinb1.insert(out_split.coinb1.end(), 4, 0xff);
 
-    // scriptSig length: len(script_sig_head) + extranonce1_len + extranonce2_len + len(template_graffiti) + len(script_sig_tail)
-    size_t total_script_len = job.script_sig_head.size() + extranonce1_len + extranonce2_len + job.template_graffiti.size() + job.script_sig_tail.size();
+    // scriptSig length: len(script_sig_head) + extranonce1_len + extranonce2_len + len(template_graffiti) + len(miner_graffiti) + len(script_sig_tail)
+    size_t total_script_len = job.script_sig_head.size() + extranonce1_len + extranonce2_len + job.template_graffiti.size() + miner_graffiti.size() + job.script_sig_tail.size();
     write_compact_size(total_script_len, out_split.coinb1);
 
     // script_sig_head
     out_split.coinb1.insert(out_split.coinb1.end(), job.script_sig_head.begin(), job.script_sig_head.end());
 
     // 2. coinb2:
-    // template_graffiti + script_sig_tail (if any)
+    // template_graffiti + miner_graffiti + script_sig_tail (if any)
     if (!job.template_graffiti.empty()) {
         out_split.coinb2.insert(out_split.coinb2.end(), job.template_graffiti.begin(), job.template_graffiti.end());
+    }
+    if (!miner_graffiti.empty()) {
+        out_split.coinb2.insert(out_split.coinb2.end(), miner_graffiti.begin(), miner_graffiti.end());
     }
     if (!job.script_sig_tail.empty()) {
         out_split.coinb2.insert(out_split.coinb2.end(), job.script_sig_tail.begin(), job.script_sig_tail.end());

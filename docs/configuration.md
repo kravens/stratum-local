@@ -198,6 +198,7 @@ Section header: `[sv1-miner-gateway]`.
 | `extranonce2size` | `--extranonce2-size <bytes>` | `2` | Extranonce2 length in bytes allocated to SV1 miners (`2` or `4`). |
 | `versionmask` | `--version-mask <mask>` | `0x1fffffe0` | Fallback rolling mask advertised in `mining.configure` before the first upstream job arrives. Once a job is known, its `versionRollingMask` takes precedence. If a later job changes the mask, the gateway pushes `mining.set_version_mask`, intersected with the client's requested mask. |
 | `initial_diff` | `--initial-diff <diff>` | `1.0` | Initial share difficulty assigned to SV1 workers. |
+| `graffiti` | `--graffiti <text>` | *(none)* | Custom farm/miner tag injected into candidate coinbase scriptSig on open templates (`scriptSigLen == 0`). |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
 ---
@@ -216,6 +217,9 @@ Section header: `[sv1-pool-proxy]`.
 | `versionmask` | `--version-mask <mask>` | `0x1fffffe0` | Rolling mask requested during the proxy's `mining.configure` handshake. The pool's response is intersected with this value; if the pool does not negotiate, this value is used as-is. The result is set on downstream `MiningJob.versionRollingMask`. |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
+> [!NOTE]
+> `stratum-sv1-pool-proxy` connects upstream to legacy SV1 mining pools that dictate rigid Closed Mode (`scriptSigLen > 0`) coinbase chunks (`coinb1`/`coinb2`). The legacy Stratum V1 protocol provides no mechanism for miner-supplied graffiti, and altering coinbase bytes would invalidate the upstream pool's Merkle root. Therefore, `stratum-sv1-pool-proxy` does not support custom `graffiti`.
+
 ---
 
 ### 3.5 Multi-Upstream Router (`stratum-router`)
@@ -230,6 +234,7 @@ Section header: `[router]`.
 | `weight` | `--weight <n>` | `1.0` | Weight for the preceding upstream (must be `> 0`). |
 | `select` | `-s, --select <mode>` | `priority` | Selection mode: `priority` or `reward`. |
 | `rotationinterval` | `--rotation-interval <sec>` | `30` | Weighted-mode work quantum, expressed as seconds of fleet work. |
+| `graffiti` | `--graffiti <text>` | *(none)* | Router-level tag appended to template graffiti on open templates (`scriptSigLen == 0`). |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
 **Modes:**
@@ -260,6 +265,7 @@ Section header: `[pool]`.
 | `fee_address` | `--fee-address <addr>` | *(none)* | Bitcoin address for pool fee output (Bech32/Bech32m/Base58). |
 | `fallback_address` | `--fallback-address <addr>`| *(none)* | Optional payout address for 100% coinbase reward on cold start. |
 | `window_diff` | `--window-diff <diff>` | `10000.0` | Sliding window cumulative difficulty capacity $N$. |
+| `graffiti` | `--graffiti <text>` | *(none)* | Pool-level tag appended to template graffiti on open templates (`scriptSigLen == 0`). |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
 ---
@@ -280,6 +286,7 @@ Section header: `[pool]`.
 | **All Services** | `[common]` | `identity` | `--identity` | *(service default)* | Logical node/service identity (alias: `server_identity`) |
 | **All Services** | `[common]` | `server_agent` | `--server-agent` | *(banner)* | Server software banner |
 | **All Services** | `[common]` | `user_agent` | `--user-agent` | *(banner)* | Client User-Agent |
+| **All Services** | `[common]` | `graffiti` | `--graffiti` | *(none)* | Farm/pool/gateway coinbase scriptSig tag |
 | **All Services** | `[common]` | `loglevel` | `--loglevel` | `info` | Log verbosity |
 | **`stratum-locald`** | `[server]` | `bind` | `--bind` | `0.0.0.0` | TCP bind address |
 | **`stratum-locald`** | `[server]` | `port` | `--port` | `3332` | TCP listener port |
@@ -303,6 +310,7 @@ Section header: `[pool]`.
 | **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `upstream` | `--upstream` | `127.0.0.1:3332` | Upstream target |
 | **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `listen` | `--listen` | `0.0.0.0:3333` | Downstream SV1 listener |
 | **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `extranonce2size`| `--extranonce2-size` | `2` | Extranonce2 byte size |
+| **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `graffiti` | `--graffiti` | *(none)* | Coinbase scriptSig tag (open templates) |
 | **`stratum-sv1-pool-proxy`** | `[sv1-pool-proxy]` | `pool` | `--pool` | `127.0.0.1:3333` | Upstream SV1 pool URI |
 | **`stratum-sv1-pool-proxy`** | `[sv1-pool-proxy]` | `listen` | `--listen` | `0.0.0.0:3332` | Downstream listener |
 | **`stratum-sv1-pool-proxy`** | `[sv1-pool-proxy]` | `user` / `pass` | `--user` / `--pass` | `proxy_worker` / `x` | SV1 pool credentials |
@@ -311,12 +319,14 @@ Section header: `[pool]`.
 | **`stratum-router`** | `[router]` | `weight` | `--weight` | `1.0` | Weight for the preceding upstream |
 | **`stratum-router`** | `[router]` | `select` | `-s, --select` | `priority` | `priority` or `reward` |
 | **`stratum-router`** | `[router]` | `rotationinterval` | `--rotation-interval` | `30` | Weighted work quantum in seconds of fleet work |
+| **`stratum-router`** | `[router]` | `graffiti` | `--graffiti` | *(none)* | Coinbase scriptSig tag (open templates) |
 | **`stratum-pool`** | `[pool]` | `upstream` | `-u, --upstream` | `tcp://127.0.0.1:3332` | Upstream target |
 | **`stratum-pool`** | `[pool]` | `listen` | `-l, --listen` | `tcp://0.0.0.0:3333` | Downstream listener |
 | **`stratum-pool`** | `[pool]` | `fee` | `--fee` | `0.0` | PPLNS pool fee percent |
 | **`stratum-pool`** | `[pool]` | `fee_address` | `--fee-address` | *(none)* | Bitcoin address for fee |
 | **`stratum-pool`** | `[pool]` | `fallback_address`| `--fallback-address`| *(none)* | Cold-start 100% address |
 | **`stratum-pool`** | `[pool]` | `window_diff` | `--window-diff` | `10000.0` | PPLNS window difficulty |
+| **`stratum-pool`** | `[pool]` | `graffiti` | `--graffiti` | *(none)* | Coinbase scriptSig tag (open templates) |
 
 ---
 

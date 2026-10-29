@@ -42,7 +42,8 @@ Bridges upstream `stratum-local` (Cap'n Proto framed TCP or UNIX socket) to down
   - `extranonce2_size` is allocated to the miner for rolling.
   - On downstream `mining.submit`, the gateway maps the share to upstream `SubmitShare` with `minerExtranonce = extranonce1 || extranonce2`.
 - **Coinbase Splicing (`CoinbaseSplitter`):**
-  - Converts upstream `MiningJob` block templates into SV1 `coinb1` and `coinb2` chunks (`scriptSigHead || minerExtranonce || templateGraffiti || scriptSigTail`).
+  - Converts upstream `MiningJob` block templates into SV1 `coinb1` and `coinb2` chunks (`scriptSigHead || minerExtranonce || templateGraffiti || minerGraffiti || scriptSigTail`).
+  - Supports custom farm/miner `--graffiti` injection when upstream provides open templates (`scriptSigLen == 0`), bounded by the upstream template graffiti budget and transaction weight limits.
 - **Share Translation & Status Codes:**
   - Converts incoming JSON-RPC `mining.submit` (containing miner nonce, extranonce2, ntime, version) into framed `SubmitShare` messages with `minerExtranonce`.
   - Translates upstream `ShareResponse` status codes into SV1 JSON-RPC responses (`true` on accept, or error codes: stale = 21, duplicate = 22, low-difficulty = 23, other = 20).
@@ -62,6 +63,7 @@ Bridges upstream legacy Stratum V1 pools (e.g. Braiins Pool, Antpool, F2Pool, pu
   - Runs an embedded `StratumTcpServer` delivering framed `MiningJob` templates and `SetTarget` to connected `stratum-local` miners.
 - **Share Translation & Submission:**
   - Receives downstream framed `SubmitShare` messages, reconstructs `mining.submit`, forwards it upstream, and maps pool acknowledgements back to downstream miners.
+  - *Note on Graffiti:* Legacy SV1 upstream pools mandate strict Closed Mode (`scriptSigLen > 0`) with predetermined `coinb1`/`coinb2` byte sequences. The SV1 protocol contains no provision for miner-specified graffiti, and altering coinbase bytes would invalidate the pool's Merkle root. Therefore, `stratum-sv1-pool-proxy` intentionally does not support the `--graffiti` option.
 
 ---
 
@@ -79,6 +81,7 @@ stratum-sv1-miner-gateway [options]
 - `--listen <endpoint>`: Downstream listener endpoint for SV1 miners (TCP host:port or `unix:///...`; default: `0.0.0.0:3333`).
 - `--extranonce2-size <bytes>`: Extranonce2 length in bytes (`2` or `4`, default: `2`).
 - `--initial-diff <val>`: Initial difficulty (default: `1.0`).
+- `--graffiti <text>`: Custom farm/miner tag injected into candidate coinbase scriptSig on open templates (`scriptSigLen == 0`).
 - `--magic <hex|dec>`: 4-byte Bitcoin network magic (default: `0xD9B4BEF9`).
 - `--loglevel <level>`: Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`).
 - `-h, --help`: Display help and options.

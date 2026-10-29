@@ -587,6 +587,7 @@ void test_service_config_loaders() {
               << "listen = 0.0.0.0:3333\n"
               << "extranonce2size = 4\n"
               << "initial_diff = 2.5\n"
+              << "graffiti = /GatewayFarm/\n"
               << "versionmask = 0x1fffe000\n"
               << "loglevel = warn\n";
         }
@@ -597,8 +598,13 @@ void test_service_config_loaders() {
         assert(config.listen == "0.0.0.0:3333");
         assert(config.extranonce2_size == 4);
         assert(config.initial_difficulty == 5.0); // CLI override
+        assert(config.graffiti == "/GatewayFarm/");
         assert(config.version_rolling_mask == 0x1fffe000);
         assert(config.log_level == stratum_local::LogLevel::WARN);
+
+        const char* argv2[] = {"stratum-sv1-miner-gateway", "-c", conf_file.c_str(), "--graffiti=/CliGateway/"};
+        assert(stratum_local::load_sv1_miner_gateway_config(4, const_cast<char**>(argv2), config, err));
+        assert(config.graffiti == "/CliGateway/");
         std::filesystem::remove(conf_file);
 
         // Verify default initial_difficulty for Sv1MinerGatewayConfig is 1024.0
@@ -846,6 +852,7 @@ void test_common_service_config() {
           << "timeout = 120\n"
           << "hashrate = 500000000000\n"
           << "useragent = custom-agent/1.0\n"
+          << "graffiti = /CommonFarm/\n"
           << "[router]\n"
           << "upstream = tcp://127.0.0.1:3332\n"
           << "upstream = tcp://backup.pool:3332 weight=2\n"
@@ -869,6 +876,7 @@ void test_common_service_config() {
         assert(cfg.inactivity_timeout_seconds == 120);
         assert(cfg.nominal_hashrate == 500000000000ULL);
         assert(cfg.user_agent == "custom-agent/1.0");
+        assert(cfg.graffiti == "/CommonFarm/");
         assert(cfg.upstreams.size() == 2);
         assert(cfg.upstreams[1].weight == 2.0);
         assert(cfg.mode == stratum_local::RouterMode::WEIGHTED);
@@ -928,6 +936,7 @@ void test_common_service_config() {
         assert(cfg.inactivity_timeout_seconds == 120);
         assert(cfg.nominal_hashrate == 500000000000ULL);
         assert(cfg.user_agent == "custom-agent/1.0");
+        assert(cfg.graffiti == "/CommonFarm/");
 
         // CLI overrides with --initial-diff
         const char* cli_argv[] = {
@@ -954,6 +963,7 @@ void test_common_service_config() {
         assert(cfg.inactivity_timeout_seconds == 120);
         assert(cfg.nominal_hashrate == 500000000000ULL);
         assert(cfg.user_agent == "custom-agent/1.0");
+        assert(cfg.graffiti == "/CommonFarm/");
 
         // CLI overrides
         const char* cli_argv[] = {
@@ -978,6 +988,7 @@ void test_common_service_config() {
         assert(cfg.min_difficulty == 0.5);
         assert(cfg.max_difficulty == 500000.0);
         assert(cfg.initial_difficulty.has_value() && *cfg.initial_difficulty == 2.0);
+        assert(cfg.graffiti == "/CommonFarm/");
         assert(cfg.inactivity_timeout_seconds == 120);
 
         // CLI override with -initial-diff, -target-interval, -retarget-interval, and -vardiff-trigger

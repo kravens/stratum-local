@@ -88,6 +88,7 @@ private:
         size_t upstream_idx{0};
         uint32_t real_job_id{0};
         std::shared_ptr<const MiningJobData> downstream_job;
+        std::vector<uint8_t> router_graffiti;
     };
 
     struct SessionRoute {

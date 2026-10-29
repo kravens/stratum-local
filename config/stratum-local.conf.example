@@ -187,6 +187,8 @@ listen=0.0.0.0:3333
 # Extranonce2 byte size allocated to SV1 miners: 2 or 4 (default: 2)
 extranonce2size=4
 initial_diff=1.0
+# Optional gateway graffiti tag for open block templates (e.g. /BitaxeGateway/)
+# graffiti=/BitaxeGateway/
 # Fallback nVersion rolling mask advertised before the first upstream job arrives (default: 0x1fffffe0)
 # versionmask=0x1fffffe0
 loglevel=info
@@ -224,6 +226,8 @@ upstream=tcp://127.0.0.1:3332
 # Selection mode: priority (default) or reward (highest reward)
 # select=priority
 # select=reward
+# Optional router graffiti tag appended in open block templates (e.g. /MyRouter/)
+# graffiti=/MyRouter/
 loglevel=info
 
 [pool]
@@ -248,4 +252,6 @@ window_multiplier=720.0
 window_diff=10000.0
 # On-disk JSON state persistence file path (saved on block found and clean shutdown)
 # state_file=/var/lib/stratum-pool/state.json
+# Optional pool graffiti tag appended in open block templates (e.g. /MyPPLNSPool/)
+# graffiti=/MyPPLNSPool/
 loglevel=info

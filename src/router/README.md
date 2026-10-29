@@ -48,7 +48,7 @@ All routed shares go through one pipeline:
 2. Validate the miner's payout outputs against the template (`unallocatedSats`).
 3. Reconstruct the full extranonce from the upstream prefix, router session prefix, and miner suffix.
 4. Evaluate the share hash against the upstream target. Shares below the upstream target are acknowledged locally as `ACCEPTED` without being forwarded.
-5. Otherwise rewrite the real job ID and forward the share upstream, tracking it for the response.
+5. Otherwise rewrite the real job ID, prepend router graffiti (`extra_miner_graffiti`) to `SubmitShare.minerGraffiti` if configured on open templates, and forward the share upstream, tracking it for the response.
 
 ---
 
@@ -73,6 +73,7 @@ stratum-router [options]
 - `-l, --listen <uri>`: Downstream miner listening endpoint (default: `tcp://0.0.0.0:3332`).
 - `-s, --select <priority|reward>`: Fleet selection mode (default: `priority`).
 - `--rotation-interval <sec>`: Weighted-mode work quantum, expressed as seconds of fleet work at the measured hashrate (default: `30`).
+- `--graffiti <text>`: Router graffiti text appended to template graffiti on open templates.
 - `--magic <hex|dec>`: 4-byte Bitcoin network magic (default: `0xD9B4BEF9`).
 - `--user-agent <string>`: Upstream client user agent string.
 - `--timeout <sec>`: Client inactivity timeout in seconds (default: `180s`).

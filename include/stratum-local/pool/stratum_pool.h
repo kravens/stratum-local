@@ -44,6 +44,7 @@ private:
         MiningJobData downstream_job;
         std::vector<uint8_t> pool_vouts;
         uint16_t pool_vout_count{0};
+        std::vector<uint8_t> pool_graffiti;
     };
 
     kj::AsyncIoContext& m_context;

@@ -402,7 +402,8 @@ bool handle_common_param(
     LogLevel& log_level,
     const ConfigEntry& entry,
     std::string* identity = nullptr,
-    std::string* server_agent = nullptr) {
+    std::string* server_agent = nullptr,
+    std::string* graffiti = nullptr) {
 
     const auto& key = entry.key;
     const auto& val = entry.val;
@@ -418,6 +419,11 @@ bool handle_common_param(
     } else if (key == "serveragent") {
         if (server_agent) {
             *server_agent = val;
+            return true;
+        }
+    } else if (key == "graffiti") {
+        if (graffiti) {
+            *graffiti = val;
             return true;
         }
     } else if (key == "targetinterval") {
@@ -694,7 +700,7 @@ bool handle_router_param(
 
     if (!section_matches(entry.section, {"router"}, is_dedicated)) return true;
 
-    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.identity, &config.server_agent)) {
+    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.identity, &config.server_agent, &config.graffiti)) {
         return true;
     }
 
@@ -790,7 +796,7 @@ bool handle_pool_param(
     (void)err_msg;
     if (!section_matches(entry.section, {"pool"}, is_dedicated)) return true;
 
-    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.identity, &config.server_agent)) {
+    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.identity, &config.server_agent, &config.graffiti)) {
         config.vardiff_min_diff = config.vardiff.min_difficulty;
         return true;
     }
@@ -844,7 +850,7 @@ bool handle_sv1_miner_gateway_param(
 
     if (!section_matches(entry.section, {"sv1minergateway", "sv1-miner-gateway"}, is_dedicated)) return true;
 
-    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.identity, nullptr)) {
+    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.identity, nullptr, &config.graffiti)) {
         config.initial_difficulty = config.vardiff.initial_difficulty;
         return true;
     }
@@ -1180,6 +1186,7 @@ static constexpr const char* ROUTER_HELP_TEXT =
     "  --user-agent <string>        Upstream client user agent\n"
     "  --timeout <sec>              Client inactivity timeout in seconds (default: 180s)\n"
     "  --allow-non-standard-payouts Allow non-standard miner payout scripts (default: false, standard scripts only)\n"
+    "  --graffiti <text>            Coinbase graffiti tag for open block templates\n"
     "  --loglevel <level>           Log level: trace, debug, info, warn, error (default: info)\n"
     "  -v, --verbose                Verbose logging (alias for --loglevel debug)\n"
     "  -q, --quiet                  Quiet logging (alias for --loglevel warn)\n"
@@ -1233,6 +1240,7 @@ static constexpr const char* POOL_HELP_TEXT =
     "  --identity, --server-identity <name> Pool coordinator logical identity for registration and logging\n"
     "  --server-agent <string>      Server software banner string (default: stratum-pool/0.1.0)\n"
     "  --user-agent <string>        Upstream client user agent (default: stratum-pool/0.1.0)\n"
+    "  --graffiti <text>            Coinbase graffiti tag for open block templates\n"
     "  --loglevel <level>           Log level: trace, debug, info, warn, error (default: info)\n"
     "  -v, --verbose                Verbose logging (alias for --loglevel debug)\n"
     "  -q, --quiet                  Quiet logging (alias for --loglevel warn)\n"
@@ -1265,6 +1273,7 @@ static constexpr const char* SV1_MINER_GATEWAY_HELP_TEXT =
     "  --version-mask <mask>        Fallback nVersion rolling mask before the first job (default: 0x1fffffe0)\n"
     "  --initial-diff <d>           Initial difficulty for downstream miners (default: 1024.0)\n"
     "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
+    "  --graffiti <text>            Coinbase graffiti tag for open block templates\n"
     "  --loglevel <level>           Log level: trace, debug, info, warn, error (default: info)\n"
     "  -v, --verbose                Verbose logging (alias for --loglevel debug)\n"
     "  -q, --quiet                  Quiet logging (alias for --loglevel warn)\n"

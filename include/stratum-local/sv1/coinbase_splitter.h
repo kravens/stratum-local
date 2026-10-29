@@ -32,7 +32,7 @@ public:
      *
      * Mapping:
      *   coinb1 = tx_header || scriptSigHead
-     *   coinb2 = templateGraffiti || scriptSigTail || tx_suffix
+     *   coinb2 = templateGraffiti || minerGraffiti || scriptSigTail || tx_suffix
      *   SV1 extranonce1 and extranonce2 concatenate to form minerExtranonce.
      */
     static bool split_job_to_coinb(
@@ -41,7 +41,8 @@ public:
         uint8_t extranonce2_len,
         Sv1CoinbaseSplit& out_split,
         std::span<const uint8_t> miner_vouts = {},
-        uint16_t miner_vout_count = 0);
+        uint16_t miner_vout_count = 0,
+        std::span<const uint8_t> miner_graffiti = {});
 
     /**
      * Parses an SV1 template into a Stratum Local MiningJobData (Mode B).

@@ -171,9 +171,54 @@ static void test_prevhash_endian_swap() {
     assert(wire == wire_back);
 }
 
+static void test_split_and_assemble_with_miner_graffiti() {
+    MiningJobData job;
+    job.coinbase_version = 2;
+    job.coinbase_sequence = 0xFFFFFFFE;
+    job.coinbase_lock_time = 840000;
+    job.script_sig_head = encode_bip34_height(840001);
+    job.script_sig_head.push_back(0x42);
+    job.template_graffiti = {'/', 'P', 'o', 'o', 'l', '/'};
+    job.script_sig_tail = {0xAA, 0xBB};
+
+    std::vector<uint8_t> miner_graffiti = {'/', 'B', 'i', 't', 'a', 'x', 'e', '/'};
+
+    Sv1CoinbaseSplit split;
+    bool ok = CoinbaseSplitter::split_job_to_coinb(job, 2, 2, split, {}, 0, miner_graffiti);
+    assert(ok);
+
+    const uint8_t extranonce1[2] = {0x12, 0x34};
+    const uint8_t en2[2] = {0x56, 0x78};
+    uint8_t full_en[4] = {0x12, 0x34, 0x56, 0x78};
+
+    auto sv1_cb = CoinbaseSplitter::assemble_coinbase_from_coinb(
+        split.coinb1, extranonce1, en2, split.coinb2);
+
+    auto local_cb = assemble_legacy_coinbase(
+        job.coinbase_version,
+        job.script_sig_head,
+        job.script_sig_tail,
+        full_en,
+        job.template_graffiti,
+        miner_graffiti,
+        {}, 0,
+        job.template_vouts,
+        job.template_vout_count,
+        job.coinbase_sequence,
+        job.coinbase_lock_time);
+
+    assert(sv1_cb.size() == local_cb.size());
+    assert(sv1_cb == local_cb);
+
+    auto txid1 = CoinbaseSplitter::compute_cb_txid(split.coinb1, extranonce1, en2, split.coinb2);
+    auto txid2 = sha256d(local_cb);
+    assert(txid1 == txid2);
+}
+
 int main() {
     std::cout << "Running CoinbaseSplitter and SV1 translation tests..." << std::endl;
     test_split_and_assemble_mode_a();
+    test_split_and_assemble_with_miner_graffiti();
     test_parse_mode_b();
     test_diff_target_conversions();
     test_prevhash_endian_swap();

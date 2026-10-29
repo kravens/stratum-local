@@ -47,6 +47,8 @@ Observability, browser WebSockets, Prometheus metrics, and REST polling are deco
    - Fits entire candidate block templates into a single ~800–850 byte datagram for $O(1)$ distribution across dense local mining farms without network fragmentation.
 7. **Zero HTTP/SSL Overhead (Decoupled Telemetry)**:
    - Eliminates web servers and runtime SSL dependencies from the mining daemon. Telemetry, Prometheus `/metrics`, and WebSockets are served out-of-band by the companion `stratum-observer` daemon over the local UNIX domain socket.
+8. **Coinbase Graffiti & ScriptSig Composition**:
+   - For open templates (`scriptSigLen == 0`), candidate coinbase scriptSigs support associative chaining (`scriptSigHead || minerExtranonce || templateGraffiti || minerGraffiti || scriptSigTail`). Operator-configured `--graffiti` is placed in `templateGraffiti`, while remaining budget is delegated downstream for proxy, pool, or miner graffiti.
 
 ---
 

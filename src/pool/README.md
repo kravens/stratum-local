@@ -39,6 +39,13 @@ A naive on-chain pool design might set `MiningJob.unallocatedSats = 0` so the po
      `minerVouts_up = V_miner || V_pool`
    - By associativity of concatenation, `(V_miner || V_pool) || T_up == V_miner || (V_pool || T_up)`, allowing the upstream `stratum-locald` daemon to reconstruct the exact coinbase transaction hashed by the leaf ASIC without post-PoW mutation.
 
+5. **Associative Coinbase Graffiti Chaining**:
+   - For open templates (`scriptSigLen == 0`), candidate coinbase scriptSig is structured deterministically as:
+     `scriptSig = scriptSigHead || minerExtranonce || templateGraffiti || minerGraffiti || scriptSigTail`
+   - `stratum-pool` appends its configured `--graffiti` to upstream `templateGraffiti` in synthesized downstream jobs (`templateGraffiti_down = templateGraffiti_up || poolGraffiti`) while adjusting remaining graffiti and weight budgets.
+   - When forwarding shares upstream, `stratum-pool` prepends `poolGraffiti` ahead of `downstream_share.minerGraffiti` (`minerGraffiti_up = poolGraffiti || minerGraffiti_down`).
+   - By associativity of string concatenation, upstream `templateGraffiti_up || (poolGraffiti || minerGraffiti_down) == (templateGraffiti_up || poolGraffiti) || minerGraffiti_down`, ensuring that the candidate block template hashed by downstream miners is 100% hash-identical to the block solution validated by upstream Bitcoin Core.
+
 ---
 
 ## Reward Accounting Methods
@@ -145,6 +152,7 @@ stratum-pool \
 | `--fee <percent>` | `0.0` | Pool fee percentage deducted from `available_sats`. |
 | `--fee-address <addr>` | *(none)* | Bitcoin address (Bech32/Bech32m/Base58) for pool fee output. |
 | `--fallback-address <addr>` | *(none)* | Optional fallback address when the PPLNS window is empty. |
+| `--graffiti <text>` | *(none)* | Pool graffiti text appended to template graffiti on open templates. |
 | `--magic <hex\|dec>` | `0xD9B4BEF9` | 4-byte Bitcoin network magic. |
 | `--loglevel <level>` | `INFO` | Log verbosity (`DEBUG`, `INFO`, `WARN`, `ERROR`). |
 

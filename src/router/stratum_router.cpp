@@ -35,6 +35,10 @@ StratumRouter::StratumRouter(kj::AsyncIoContext& context, RouterConfig config)
     }
     m_weight_credits.assign(m_upstreams.size(), 0.0);
 
+    if (!m_config.graffiti.empty()) {
+        SL_LOG_STARTUP("  graffiti: \"" << m_config.graffiti << "\" (active on open block templates)");
+    }
+
     m_downstream_server = create_intermediary_downstream_server(
         m_config.listen_endpoint.port,
         ServerInitOptions{
@@ -559,6 +563,34 @@ void StratumRouter::publishJob(size_t idx) {
     downstream_job.job_id = virtual_job_id;
     append_upstream_extranonce_to_job(downstream_job, upstream.session_extranonce);
 
+    std::vector<uint8_t> router_graffiti;
+    if (!m_config.graffiti.empty() && downstream_job.script_sig_len == 0 && downstream_job.graffiti_budget > 0) {
+        size_t current_fixed = downstream_job.script_sig_head.size()
+                             + 16 // MAX_MINER_EXTRANONCE_LEN
+                             + downstream_job.template_graffiti.size()
+                             + downstream_job.script_sig_tail.size();
+        size_t available = (current_fixed < 100) ? (100 - current_fixed) : 0;
+        size_t add_len = std::min(m_config.graffiti.size(), available);
+        if (add_len > 0) {
+            router_graffiti.assign(
+                m_config.graffiti.begin(),
+                m_config.graffiti.begin() + static_cast<std::ptrdiff_t>(add_len));
+            downstream_job.template_graffiti.insert(
+                downstream_job.template_graffiti.end(),
+                router_graffiti.begin(),
+                router_graffiti.end());
+
+            size_t new_fixed = current_fixed + add_len;
+            size_t new_headroom = (new_fixed < 100) ? (100 - new_fixed) : 0;
+            if (new_headroom < downstream_job.graffiti_budget) {
+                downstream_job.graffiti_budget = static_cast<uint8_t>(new_headroom);
+            }
+            uint32_t graf_wu = static_cast<uint32_t>(add_len * 4);
+            downstream_job.coinbase_weight_budget = (downstream_job.coinbase_weight_budget > graf_wu)
+                ? (downstream_job.coinbase_weight_budget - graf_wu) : 0;
+        }
+    }
+
     std::vector<uint8_t> payload = serialize_mining_job(downstream_job);
     if (payload.size() > MAX_FRAME_SIZE) {
         SL_LOG_ERROR("[JOB] Refusing to broadcast MiningJob: payload exceeds 16 KiB ceiling ("
@@ -569,7 +601,7 @@ void StratumRouter::publishJob(size_t idx) {
     auto snapshot = std::make_shared<const MiningJobData>(std::move(downstream_job));
     m_virtual_jobs.insert(
         virtual_job_id,
-        VirtualJobMapping{idx, cached.job_id, std::move(snapshot)},
+        VirtualJobMapping{idx, cached.job_id, std::move(snapshot), std::move(router_graffiti)},
         idx);
 
     upstream.downstream_job = payload;
@@ -731,7 +763,8 @@ kj::Promise<StratumTcpServer::ShareResult> StratumRouter::handleDownstreamShare(
 
     recordWeightedWork(eval.effective_target_diff);
     return forward_intermediary_share_upstream(
-        upstream, m_share_tracker, upstream_idx, mapping->real_job_id, share, session.get(), eval);
+        upstream, m_share_tracker, upstream_idx, mapping->real_job_id, share, session.get(), eval,
+        {}, 0, mapping->router_graffiti);
 }
 
 } // namespace stratum_local

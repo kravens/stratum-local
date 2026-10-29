@@ -55,7 +55,12 @@ kj::Promise<void> writeLine(kj::AsyncOutputStream& stream, const std::string& li
     return stream.write(slice.begin(), slice.size()).attach(kj::mv(arr));
 }
 
-std::vector<uint8_t> make_dummy_job_bytes(uint32_t job_id, uint32_t version_mask = 0) {
+std::vector<uint8_t> make_dummy_job_bytes(
+    uint32_t job_id,
+    uint32_t version_mask = 0,
+    uint8_t graffiti_budget = 16,
+    uint8_t script_sig_len = 0) {
+
     ::capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
     auto job = root.initMiningJob();
@@ -90,6 +95,8 @@ std::vector<uint8_t> make_dummy_job_bytes(uint32_t job_id, uint32_t version_mask
     job.setTemplateVouts(capnp::Data::Reader(tvouts.data(), tvouts.size()));
     job.setTemplateVoutCount(1);
     job.setTxCount(1);
+    job.setGraffitiBudget(graffiti_budget);
+    job.setScriptSigLen(script_sig_len);
 
     auto words = capnp::messageToFlatArray(msg);
     auto bytes = words.asBytes();
@@ -1289,6 +1296,152 @@ void test_sv1_suggest_difficulty_and_per_client_vardiff_e2e() {
     gateway->stop();
 }
 
+// =============================================================================
+// Test 8: SV1 Miner Gateway Graffiti Injection (Open Template Mode vs Closed)
+// =============================================================================
+void test_sv1_miner_gateway_graffiti_e2e() {
+    std::cout << "[RUN] test_sv1_miner_gateway_graffiti_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    const uint16_t upstream_port = 29566;
+    const uint16_t sv1_listen_port = 29567;
+
+    // 1. Setup upstream Stratum Local server with initial Open Mode job
+    stratum_local::StratumTcpServer upstream_server(upstream_port);
+    upstream_server.setCurrentJob(make_dummy_job_bytes(101, 0, 16, 0)); // open mode, graffiti_budget = 16
+
+    std::string received_miner_graffiti;
+    uint32_t last_share_job_id = 0;
+    upstream_server.setAsyncShareCallback([&received_miner_graffiti, &last_share_job_id](
+        const stratum::capnp::SubmitShare::Reader& share,
+        std::shared_ptr<stratum_local::ClientSession>) -> kj::Promise<stratum_local::StratumTcpServer::ShareResult> {
+
+        last_share_job_id = share.getJobId();
+        if (share.hasMinerGraffiti()) {
+            auto graf = share.getMinerGraffiti();
+            received_miner_graffiti.assign(reinterpret_cast<const char*>(graf.begin()), graf.size());
+        } else {
+            received_miner_graffiti.clear();
+        }
+
+        stratum_local::StratumTcpServer::ShareResult res;
+        res.status = stratum::capnp::ShareStatus::ACCEPTED;
+        res.reason = "";
+        return kj::Promise<stratum_local::StratumTcpServer::ShareResult>(res);
+    });
+
+    auto upstream_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", upstream_port).wait(waitScope);
+    auto upstream_receiver = upstream_addr->listen();
+    runServerAcceptLoop(*upstream_receiver, upstream_server).detach([](kj::Exception&&) {});
+
+    // 2. Start gateway with configured graffiti
+    stratum_local::Sv1DownstreamConfig config;
+    config.upstream_host = "127.0.0.1";
+    config.upstream_port = upstream_port;
+    config.listen_host = "127.0.0.1";
+    config.listen_port = sv1_listen_port;
+    config.extranonce2_size = 2;
+    config.initial_difficulty = 1e-30;
+    config.graffiti = "/BitaxeGW/";
+
+    auto gateway = std::make_unique<stratum_local::Sv1DownstreamGateway>(io_context, config);
+    gateway->start().detach([](kj::Exception&& e) {
+        std::cerr << "Gateway start error: " << e.getDescription().cStr() << std::endl;
+    });
+
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
+
+    // 3. Connect downstream SV1 client
+    auto client_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", sv1_listen_port).wait(waitScope);
+    auto client_stream = client_addr->connect().wait(waitScope);
+    std::string client_buf;
+
+    writeLine(*client_stream, R"({"id": 1, "method": "mining.subscribe", "params": ["bitaxe/1.0"]})").wait(waitScope);
+    std::string sub_resp = readLine(*client_stream, client_buf).wait(waitScope);
+    assert(sub_resp.find("\"result\":") != std::string::npos);
+
+    writeLine(*client_stream, R"({"id": 2, "method": "mining.extranonce.subscribe", "params": []})").wait(waitScope);
+    std::string ext_resp = readLine(*client_stream, client_buf).wait(waitScope);
+    assert(ext_resp.find("\"result\":true") != std::string::npos);
+
+    writeLine(*client_stream, R"({"id": 3, "method": "mining.authorize", "params": ["miner1", "x"]})").wait(waitScope);
+
+    std::string job_id_hex, coinb2_hex, ntime_hex;
+    bool got_notify = false;
+    for (int i = 0; i < 5; ++i) {
+        std::string line = readLine(*client_stream, client_buf).wait(waitScope);
+        stratum_local::Sv1Message msg;
+        if (stratum_local::Sv1Protocol::parse_line(line, msg)) {
+            if (msg.method == stratum_local::Sv1Method::NOTIFY) {
+                job_id_hex = msg.params[0];
+                coinb2_hex = msg.params[3];
+                ntime_hex = msg.params[7];
+                got_notify = true;
+                break;
+            }
+        }
+    }
+    assert(got_notify);
+
+    // Verify coinb2 contains the gateway's graffiti string
+    auto cb2_bytes = stratum_local::from_hex(coinb2_hex);
+    std::string cb2_str(cb2_bytes.begin(), cb2_bytes.end());
+    assert(cb2_str.find("/BitaxeGW/") != std::string::npos);
+    std::cout << "  [PASS] coinb2 contains gateway graffiti /BitaxeGW/ in Open Mode!" << std::endl;
+
+    // 4. Submit share for Open Mode job -> upstream must receive minerGraffiti = "/BitaxeGW/"
+    std::string submit_req = R"({"id": 3, "method": "mining.submit", "params": ["miner1", ")" + job_id_hex + R"(", "0001", ")" + ntime_hex + R"(", "00000002"]})";
+    writeLine(*client_stream, submit_req).wait(waitScope);
+
+    std::string submit_resp = readLine(*client_stream, client_buf).wait(waitScope);
+    assert(submit_resp.find("\"result\":true") != std::string::npos);
+    assert(last_share_job_id == 101);
+    assert(received_miner_graffiti == "/BitaxeGW/");
+    std::cout << "  [PASS] Upstream received SubmitShare with minerGraffiti: " << received_miner_graffiti << std::endl;
+
+    // 5. Broadcast Closed Mode job (script_sig_len > 0, graffiti_budget = 0)
+    received_miner_graffiti = "UNTOUCHED";
+    upstream_server.queueBroadcast(make_dummy_job_bytes(102, 0, 0, 11)); // Closed Mode
+    upstream_server.processPendingBroadcasts();
+
+    got_notify = false;
+    std::string closed_job_id_hex;
+    for (int i = 0; i < 5; ++i) {
+        std::string line = readLine(*client_stream, client_buf).wait(waitScope);
+        stratum_local::Sv1Message msg;
+        if (stratum_local::Sv1Protocol::parse_line(line, msg)) {
+            if (msg.method == stratum_local::Sv1Method::NOTIFY) {
+                closed_job_id_hex = msg.params[0];
+                coinb2_hex = msg.params[3];
+                ntime_hex = msg.params[7];
+                got_notify = true;
+                break;
+            }
+        }
+    }
+    assert(got_notify);
+
+    // In closed mode, coinb2 must NOT contain the graffiti string
+    cb2_bytes = stratum_local::from_hex(coinb2_hex);
+    cb2_str.assign(cb2_bytes.begin(), cb2_bytes.end());
+    assert(cb2_str.find("/BitaxeGW/") == std::string::npos);
+    std::cout << "  [PASS] coinb2 correctly omits gateway graffiti in Closed Mode!" << std::endl;
+
+    // Submit share for Closed Mode job -> upstream must receive empty minerGraffiti
+    std::string closed_submit_req = R"({"id": 4, "method": "mining.submit", "params": ["miner1", ")" + closed_job_id_hex + R"(", "0002", ")" + ntime_hex + R"(", "00000002"]})";
+    writeLine(*client_stream, closed_submit_req).wait(waitScope);
+
+    std::string closed_submit_resp = readLine(*client_stream, client_buf).wait(waitScope);
+    assert(closed_submit_resp.find("\"result\":true") != std::string::npos);
+    assert(last_share_job_id == 102);
+    assert(received_miner_graffiti.empty());
+    std::cout << "  [PASS] Upstream received empty minerGraffiti in Closed Mode!" << std::endl;
+
+    gateway->stop();
+}
+
 int main() {
     stratum_local::init_crypto();
     test_sv1_downstream_gateway_e2e();
@@ -1298,6 +1451,7 @@ int main() {
     test_sv1_bitaxe_pipelining_disconnect_and_slicer_regression();
     test_sv1_upstream_reconnect_regression();
     test_sv1_suggest_difficulty_and_per_client_vardiff_e2e();
+    test_sv1_miner_gateway_graffiti_e2e();
     std::cout << "\n>>> ALL SV1 PROXY END-TO-END TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }

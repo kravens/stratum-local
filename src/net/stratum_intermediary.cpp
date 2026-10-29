@@ -218,7 +218,8 @@ void populate_forwarded_submit_share(
     std::span<const uint8_t> upstream_session_extranonce,
     std::span<const uint8_t> full_miner_extranonce,
     std::span<const uint8_t> extra_appended_vouts,
-    uint16_t extra_appended_vout_count) {
+    uint16_t extra_appended_vout_count,
+    std::span<const uint8_t> extra_miner_graffiti) {
 
     std::vector<uint8_t> forwarded_extranonce;
     forwarded_extranonce.reserve(upstream_session_extranonce.size() + full_miner_extranonce.size());
@@ -238,7 +239,19 @@ void populate_forwarded_submit_share(
     forwarded.setVersion(version);
     forwarded.setMinerExtranonce(
         capnp::Data::Reader(forwarded_extranonce.data(), forwarded_extranonce.size()));
-    forwarded.setMinerGraffiti(downstream_share.getMinerGraffiti());
+
+    if (extra_miner_graffiti.empty()) {
+        if (downstream_share.hasMinerGraffiti()) {
+            forwarded.setMinerGraffiti(downstream_share.getMinerGraffiti());
+        }
+    } else {
+        auto downstream_graf = downstream_share.getMinerGraffiti();
+        std::vector<uint8_t> combined_graf;
+        combined_graf.reserve(extra_miner_graffiti.size() + downstream_graf.size());
+        combined_graf.insert(combined_graf.end(), extra_miner_graffiti.begin(), extra_miner_graffiti.end());
+        combined_graf.insert(combined_graf.end(), downstream_graf.begin(), downstream_graf.end());
+        forwarded.setMinerGraffiti(capnp::Data::Reader(combined_graf.data(), combined_graf.size()));
+    }
 
     if (extra_appended_vout_count == 0 && extra_appended_vouts.empty()) {
         if (downstream_share.hasMinerVouts()) {
@@ -267,7 +280,8 @@ kj::Promise<StratumServer::ShareResult> forward_intermediary_share_upstream(
     const ClientSession* session,
     const IntermediaryShareEvaluation& eval,
     std::span<const uint8_t> extra_appended_vouts,
-    uint16_t extra_appended_vout_count) {
+    uint16_t extra_appended_vout_count,
+    std::span<const uint8_t> extra_miner_graffiti) {
 
     auto tracked = share_tracker.trackShare(
         upstream_idx,
@@ -286,7 +300,8 @@ kj::Promise<StratumServer::ShareResult> forward_intermediary_share_upstream(
         upstream_peer.session_extranonce,
         eval.full_miner_extranonce,
         extra_appended_vouts,
-        extra_appended_vout_count);
+        extra_appended_vout_count,
+        extra_miner_graffiti);
 
     upstream_peer.connection->enqueueFrame(
         forward_msg,

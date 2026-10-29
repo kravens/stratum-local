@@ -49,6 +49,7 @@ struct Sv1DownstreamConfig {
     std::string identity{"stratum-sv1-miner-gateway"};
     std::string user_agent{"stratum-sv1-miner-gateway/0.1.0"};
     std::string payout;
+    std::string graffiti;
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};
 
@@ -202,6 +203,7 @@ private:
     // Write helpers for downstream
     void enqueueToClient(const std::shared_ptr<Sv1Session>& session, std::shared_ptr<const std::string> msg);
     void enqueueClientShutdown(const std::shared_ptr<Sv1Session>& session);
+    std::span<const uint8_t> effectiveMinerGraffiti(const MiningJobData& jd) const;
     void broadcastNotify(const Sv1NotifyParams& notify);
     uint32_t currentServerVersionMask();
     // Caller must hold m_sessions_mutex; updates the session and pushes
