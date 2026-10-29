@@ -1,12 +1,13 @@
 #pragma once
 
 #include <kj/async-io.h>
-#include <iostream>
 #include <atomic>
 #include <csignal>
 #include <string>
 #include <type_traits>
 #include <utility>
+
+#include "stratum-local/logging.h"
 
 namespace stratum_local {
 
@@ -56,7 +57,10 @@ int run_daemon_loop(
 
     DaemonSignalWatcher::install();
     auto promise = component.start().eagerlyEvaluate([&name](kj::Exception&& e) {
-        std::cerr << "[" << name << " FATAL ERROR] " << e.getDescription().cStr() << "\n";
+        // Teardown cancels the pending start() promise; that is not a failure.
+        if (DaemonSignalWatcher::is_running()) {
+            SL_LOG_ERROR("[FATAL] " << name << ": " << e.getDescription().cStr());
+        }
         DaemonSignalWatcher::request_stop();
     });
 
@@ -68,7 +72,7 @@ int run_daemon_loop(
     }
 
     if (!name.empty()) {
-        std::cout << "\nShutting down " << name << " cleanly...\n";
+        SL_LOG_INFO("[SHUTDOWN] Stopping " << name << "...");
     }
     try {
         component.stop();
@@ -76,7 +80,7 @@ int run_daemon_loop(
     } catch (...) {}
 
     if (!name.empty()) {
-        std::cout << name << " terminated cleanly.\n";
+        SL_LOG_INFO("[SHUTDOWN] " << name << " terminated cleanly");
     }
     return 0;
 }
@@ -101,7 +105,7 @@ int run_daemon(
     std::string err_msg;
     if (!config_loader(argc, argv, config, err_msg)) {
         if (err_msg == "help") return 0;
-        std::cerr << "Configuration error: " << err_msg << "\n";
+        SL_LOG_ERROR("[CONFIG] " << err_msg);
         return 1;
     }
 

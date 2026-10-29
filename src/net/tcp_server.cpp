@@ -416,10 +416,6 @@ kj::Promise<void> StratumServer::handleRegister(
         session->target = session->vardiff_state.current_target;
     }
 
-    if (m_register_callback) {
-        m_register_callback(session, req);
-    }
-
     if (session->nominal_hash_rate > 0) {
         SL_LOG_INFO("[CLIENT REGISTER] conn=" << session->session_id
                     << (session->prefix_alloc ? (" slot=" + std::to_string(session->prefix_alloc->slot_id) + " en=" + to_hex(session->session_extranonce)) : "")
@@ -434,6 +430,10 @@ kj::Promise<void> StratumServer::handleRegister(
                     << " (dynamic/proxy)"
                     << " agent=" << session->user_agent
                     << " initial_diff=" << format_difficulty(vardiff ? session->vardiff_state.current_difficulty : 1.0));
+    }
+
+    if (m_register_callback) {
+        m_register_callback(session, req);
     }
 
     // 1. Construct RegisterResponse conforming to bip-stratum-local
@@ -686,7 +686,7 @@ kj::Promise<void> StratumServer::handleSubmitShare(
 
 void StratumServer::setCurrentJob(std::vector<uint8_t> job_bytes) {
     if (job_bytes.size() > MAX_FRAME_SIZE) {
-        SL_LOG_ERROR("Refusing to set MiningJob: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
+        SL_LOG_ERROR("[JOB] Refusing to set MiningJob: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
         return;
     }
     try {
@@ -715,7 +715,7 @@ std::vector<uint8_t> StratumServer::getCurrentJob() const {
 
 void StratumServer::queueBroadcast(std::vector<uint8_t> job_bytes) {
     if (job_bytes.size() > MAX_FRAME_SIZE) {
-        SL_LOG_ERROR("Refusing to broadcast MiningJob: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
+        SL_LOG_ERROR("[JOB] Refusing to broadcast MiningJob: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
         return;
     }
     try {

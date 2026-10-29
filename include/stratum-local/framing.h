@@ -113,7 +113,7 @@ kj::Promise<void> runFramedMessageLoop(
         stratum::capnp::StratumMessage::Reader msg;
         std::string err;
         if (!MessageValidator::validateReader(reader, msg, err)) {
-            SL_LOG_ERROR(tag << " Rejecting invalid message: " << err);
+            SL_LOG_ERROR("[UPSTREAM] " << tag << " rejecting invalid message: " << err);
             return runFramedMessageLoop(stream, tag, should_run, std::move(on_msg));
         }
 

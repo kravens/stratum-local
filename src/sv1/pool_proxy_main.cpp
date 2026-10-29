@@ -17,8 +17,8 @@ int main(int argc, char* argv[]) {
             auto pool_ep = config.effective_pool_endpoint();
             auto listen_ep = config.effective_listen_endpoint();
 
-            SL_LOG_INFO("=== Stratum SV1 Pool Proxy (Upstream Pool Proxy) ===");
-            SL_LOG_INFO("Pool (Legacy SV1 Pool):    " << pool_ep.to_string());
-            SL_LOG_INFO("Listening (stratum-local): " << listen_ep.to_string());
+            SL_LOG_STARTUP("stratum-sv1-pool-proxy: Upstream Pool Proxy");
+            SL_LOG_STARTUP("  pool  : " << pool_ep.to_string());
+            SL_LOG_STARTUP("  listen: " << listen_ep.to_string());
         });
 }

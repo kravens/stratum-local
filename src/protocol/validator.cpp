@@ -88,7 +88,7 @@ void StratumValidator::logShareReject(
     if (should_warn) {
         SL_LOG_WARN(ss.str());
     } else {
-        SL_LOG_DEBUG(ss.str() << " [suppressed flood]");
+        SL_LOG_DEBUG(ss.str() << " (suppressed flood)");
     }
 }
 

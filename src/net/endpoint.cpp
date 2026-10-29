@@ -45,7 +45,7 @@ kj::TlsContext& get_custom_tls_context(const std::string& ca) {
             ss << f.rdbuf();
             pem_content = ss.str();
         } else {
-            SL_LOG_WARN("Could not open custom CA file: " << ca << ", falling back to system trust store");
+            SL_LOG_WARN("[NET] Could not open custom CA file: " << ca << ", falling back to system trust store");
             return get_default_tls_context();
         }
     }

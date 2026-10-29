@@ -217,7 +217,7 @@ std::optional<MiningJobData> MiningClient::createNewBlock() {
     } catch (const kj::Exception& e) {
         // Bitcoin Core 32+ rejects out-of-range IPC template options instead of clamping
         // them, so surface the reason rather than silently reconnecting in a loop.
-        SL_LOG_ERROR("[IPC ERROR] createNewBlock: " << e.getDescription().cStr()
+        SL_LOG_ERROR("[IPC] createNewBlock: " << e.getDescription().cStr()
                      << " (check node -blockreservedweight/-blockmaxweight; the node requires "
                         "-blockmaxweight >= -blockreservedweight)");
         disconnect();
@@ -256,7 +256,7 @@ std::optional<MiningJobData> MiningClient::waitNext(double timeout_seconds, int6
 
         return extractJobData(tpl, job_id);
     } catch (const kj::Exception& e) {
-        SL_LOG_ERROR("[IPC ERROR] waitNext: " << e.getDescription().cStr());
+        SL_LOG_ERROR("[IPC] waitNext: " << e.getDescription().cStr());
         disconnect();
         return std::nullopt;
     }
@@ -343,7 +343,7 @@ SubmitSolutionResult MiningClient::submitSolution(uint32_t job_id, uint32_t vers
             return classify_submit_response(resp.getResult(), resp.getReason().cStr(), resp.getDebug().cStr());
         } catch (const kj::Exception& e) {
             if (!is_unimplemented_method(e)) {
-                SL_LOG_ERROR("[IPC ERROR] submitSolution for job " << job_id << " failed: " << e.getDescription().cStr());
+                SL_LOG_ERROR("[IPC] submitSolution for job " << job_id << " failed: " << e.getDescription().cStr());
                 return {SubmitStatus::IPC_ERROR, std::string("ipc-exception: ") + e.getDescription().cStr(), ""};
             }
             // Bitcoin Core 31.x implements only submitSolution @7. Fall back once
@@ -365,7 +365,7 @@ SubmitSolutionResult MiningClient::submitSolution(uint32_t job_id, uint32_t vers
         auto resp = req.send().wait(ws);
         return {resp.getResult() ? SubmitStatus::ACCEPTED : SubmitStatus::INCONCLUSIVE, "", ""};
     } catch (const kj::Exception& e) {
-        SL_LOG_ERROR("[IPC ERROR] legacy submitSolution for job " << job_id << " failed: " << e.getDescription().cStr());
+        SL_LOG_ERROR("[IPC] legacy submitSolution for job " << job_id << " failed: " << e.getDescription().cStr());
         return {SubmitStatus::IPC_ERROR, std::string("ipc-exception: ") + e.getDescription().cStr(), ""};
     }
 }

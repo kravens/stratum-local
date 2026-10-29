@@ -13,7 +13,6 @@
 #include <capnp/serialize.h>
 #include <arpa/inet.h>
 
-#include <iostream>
 #include <string>
 #include <vector>
 #include <memory>
@@ -58,15 +57,12 @@ private:
     kj::Own<kj::AsyncIoStream> m_stream_holder;
     std::string m_server_identity;
     std::string m_server_agent;
-    std::string upstream_name() const {
-        return !m_server_identity.empty() ? m_server_identity : "UPSTREAM";
-    }
     std::vector<uint8_t> m_session_extranonce;
 
     kj::Promise<void> connectAndRun() {
         if (!stratum_local::DaemonSignalWatcher::is_running()) return kj::READY_NOW;
 
-        SL_LOG_INFO("[" << upstream_name() << "] Connecting to " << m_endpoint.to_string() << "...");
+        SL_LOG_INFO("[UPSTREAM] Connecting: peer=" << m_endpoint.to_string());
 
         kj::Promise<kj::Own<kj::NetworkAddress>> addrPromise = nullptr;
         if (m_endpoint.type == stratum_local::EndpointType::UNIX_SOCKET) {
@@ -82,7 +78,6 @@ private:
             .then([this](kj::Own<kj::AsyncIoStream> stream) mutable -> kj::Promise<void> {
                 m_stream = stream.get();
                 m_stream_holder = kj::mv(stream);
-                SL_LOG_INFO("[" << upstream_name() << "] Connected to " << m_endpoint.to_string() << "!");
 
                 stratum_local::UpstreamRegistrationConfig reg_cfg;
                 reg_cfg.user_identity = !m_identity.empty() ? m_identity : "stratum-observer";
@@ -90,7 +85,7 @@ private:
                 reg_cfg.user_agent = "stratum-observer/0.1.0";
                 reg_cfg.expected_magic = m_expected_magic;
 
-                return stratum_local::performUpstreamRegistration(*m_stream, upstream_name(), reg_cfg)
+                return stratum_local::performUpstreamRegistration(*m_stream, m_endpoint.to_string(), reg_cfg)
                     .then([this](stratum_local::UpstreamSessionInfo info) {
                         m_server_identity = std::move(info.server_identity);
                         m_server_agent = std::move(info.server_agent);
@@ -104,8 +99,13 @@ private:
                 return readLoop();
             })
             .catch_([this](kj::Exception&& e) -> kj::Promise<void> {
-                SL_LOG_WARN("[" << upstream_name() << "] Connection error: " << e.getDescription().cStr() << ". Reconnecting in 2s...");
                 m_stream = nullptr;
+                // Teardown cancels the pending read; that is not a failure.
+                if (!stratum_local::DaemonSignalWatcher::is_running()) {
+                    return kj::READY_NOW;
+                }
+                SL_LOG_WARN("[UPSTREAM] " << m_endpoint.to_string() << " connection failed: "
+                            << e.getDescription().cStr() << ". Retrying in 2s...");
                 return m_timer.afterDelay(2 * kj::SECONDS).then([this]() {
                     return connectAndRun();
                 });
@@ -125,14 +125,14 @@ private:
             stratum::capnp::StratumMessage::Reader msg;
             std::string err;
             if (!stratum_local::MessageValidator::validateReader(reader, msg, err)) {
-                SL_LOG_ERROR("[" << upstream_name() << "] Invalid message: " << err);
+                SL_LOG_ERROR("[UPSTREAM] Invalid message: " << err);
                 return readLoop();
             }
 
                     if (msg.isMiningJob()) {
                         auto job = msg.getMiningJob();
                         g_tip_height.store(job.getHeight());
-                        SL_LOG_INFO("[" << upstream_name() << "] Received MiningJob: height=" << job.getHeight()
+                        SL_LOG_INFO("[JOB] Received: height=" << job.getHeight()
                                     << " id=" << job.getJobId()
                                     << " reward=" << job.getTotalSats() << " sats");
 
@@ -140,7 +140,7 @@ private:
                         m_ws_server.queueBroadcast(std::move(frame_bytes));
                         m_ws_server.processPendingBroadcasts();
                     } else if (msg.isSetTarget()) {
-                        SL_LOG_DEBUG("[" << upstream_name() << "] Received SetTarget");
+                        SL_LOG_DEBUG("[UPSTREAM] Received SetTarget");
                     }
 
                     return readLoop();
@@ -155,7 +155,7 @@ int main(int argc, char* argv[]) {
     std::string err_msg;
     if (!stratum_local::load_observer_config(argc, argv, config, err_msg)) {
         if (err_msg == "help") return 0;
-        std::cerr << "Configuration error: " << err_msg << "\n";
+        SL_LOG_ERROR("[CONFIG] " << err_msg);
         return 1;
     }
 
@@ -163,24 +163,25 @@ int main(int argc, char* argv[]) {
 
     stratum_local::DaemonSignalWatcher::install();
 
-    std::cout << "========================================================================\n"
-              << " Stratum Local Observability & Telemetry Gateway (stratum-observer)     \n"
-              << "========================================================================\n"
-              << "  Upstream stratum-locald : " << config.upstream_endpoint.to_string() << "\n"
-              << "  HTTP / WebSockets Port  : " << config.http_port << " (" << config.bind_address << ":" << config.http_port << ")\n"
-              << "    * Binary WebSocket    : /ws/capnp (stratum-local)\n"
-              << "    * JSON WebSocket      : /ws/json (text JSON stream)\n"
-              << "    * REST Polling        : /job.json\n"
-              << "    * REST Status         : / or /status\n"
-              << "    * REST Prometheus     : /metrics\n"
-              << "  Share Submission Policy : " << (config.accept_shares ? "ENABLED (shares accepted)" : "DISABLED (broadcast-only)") << "\n";
+    SL_LOG_STARTUP("stratum-observer: Observability & Telemetry Gateway");
+    SL_LOG_STARTUP("  upstream      : " << config.upstream_endpoint.to_string());
+    SL_LOG_STARTUP("  http / ws     : " << config.bind_address << ":" << config.http_port);
+    SL_LOG_STARTUP("  binary ws     : /ws/capnp (stratum-local)");
+    SL_LOG_STARTUP("  json ws       : /ws/json (text JSON stream)");
+    SL_LOG_STARTUP("  rest polling  : /job.json");
+    SL_LOG_STARTUP("  rest status   : / or /status");
+    SL_LOG_STARTUP("  rest metrics  : /metrics");
+    SL_LOG_STARTUP("  shares        : " << (config.accept_shares ? "ENABLED (shares accepted)" : "DISABLED (broadcast-only)"));
     if (!config.allowed_origins.empty()) {
-        std::cout << "  CSWSH Allowed Origins   : ";
+        std::string origins;
         for (size_t i = 0; i < config.allowed_origins.size(); ++i) {
-            std::cout << config.allowed_origins[i] << (i + 1 < config.allowed_origins.size() ? ", " : "\n");
+            if (i > 0) {
+                origins += ", ";
+            }
+            origins += config.allowed_origins[i];
         }
+        SL_LOG_STARTUP("  allowed origins: " << origins);
     }
-    std::cout << "========================================================================\n" << std::endl;
 
     auto ioContext = kj::setupAsyncIo();
     auto& waitScope = ioContext.waitScope;
@@ -206,15 +207,22 @@ int main(int argc, char* argv[]) {
     auto httpReceiver = httpAddr->listen();
     kj::HttpServer kjHttpServer(timer, wsServer.getHeaderTable(), wsServer);
     auto httpListenPromise = kjHttpServer.listenHttp(*httpReceiver).eagerlyEvaluate([](kj::Exception&& e) {
-        SL_LOG_ERROR("[HTTP ACCEPT ERROR] " << e.getDescription().cStr());
+        // Teardown cancels the accept loop; that is not a failure.
+        if (stratum_local::DaemonSignalWatcher::is_running()) {
+            SL_LOG_ERROR("[NET] HTTP accept error: " << e.getDescription().cStr());
+        }
     });
 
-    SL_LOG_INFO("[NET] WebSocket & REST Gateway listening on " << config.bind_address << ":" << config.http_port);
+    SL_LOG_INFO("[NET] Listening: peer=http://" << config.bind_address << ":" << config.http_port
+                << " role=http/ws");
 
     // 2. Connect to Upstream stratum-locald
     UpstreamBridge bridge(network, timer, wsServer, config.upstream_endpoint, config.magic, config.identity);
     auto bridgePromise = bridge.start().eagerlyEvaluate([](kj::Exception&& e) {
-        SL_LOG_ERROR("[BRIDGE FATAL ERROR] " << e.getDescription().cStr());
+        // Teardown cancels the pending bridge; that is not a failure.
+        if (stratum_local::DaemonSignalWatcher::is_running()) {
+            SL_LOG_ERROR("[FATAL] Upstream bridge failed: " << e.getDescription().cStr());
+        }
     });
 
     // Wait until interrupted
@@ -223,6 +231,9 @@ int main(int argc, char* argv[]) {
         wsServer.processPendingBroadcasts();
     }
 
-    SL_LOG_INFO("[SHUTDOWN] Exiting stratum-observer cleanly.");
+    SL_LOG_INFO("[SHUTDOWN] Stopping stratum-observer...");
+    bridgePromise = kj::Promise<void>(kj::READY_NOW);
+    httpListenPromise = kj::Promise<void>(kj::READY_NOW);
+    SL_LOG_INFO("[SHUTDOWN] stratum-observer terminated cleanly");
     return 0;
 }

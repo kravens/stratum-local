@@ -78,13 +78,12 @@ kj::Promise<void> StratumPool::start() {
 kj::Promise<void> StratumPool::connectUpstream() {
     if (!m_running.load()) return kj::READY_NOW;
 
-    SL_LOG_INFO("[POOL] Connecting to upstream: " << m_config.upstream_endpoint.to_string());
+    SL_LOG_INFO("[UPSTREAM] Connecting: peer=" << m_config.upstream_endpoint.to_string());
 
     return m_config.upstream_endpoint.connect(m_context)
         .then([this](kj::Own<kj::AsyncIoStream> stream) mutable -> kj::Promise<void> {
             m_upstream_stream = kj::mv(stream);
             m_upstream_connected.store(true);
-            SL_LOG_INFO("[POOL] Connected to upstream: " << m_config.upstream_endpoint.to_string());
 
             UpstreamRegistrationConfig reg_cfg;
             reg_cfg.user_identity = !m_config.identity.empty() ? m_config.identity : "stratum-pool";
@@ -92,7 +91,8 @@ kj::Promise<void> StratumPool::connectUpstream() {
             reg_cfg.user_agent = m_config.user_agent;
             reg_cfg.expected_magic = m_config.magic;
 
-            return performUpstreamRegistration(*m_upstream_stream, upstream_name(), reg_cfg)
+            return performUpstreamRegistration(
+                       *m_upstream_stream, m_config.upstream_endpoint.to_string(), reg_cfg)
                 .then([this](UpstreamSessionInfo info) {
                     m_upstream_identity = std::move(info.server_identity);
                     m_upstream_agent = std::move(info.server_agent);
@@ -106,7 +106,11 @@ kj::Promise<void> StratumPool::connectUpstream() {
         })
         .then([this]() -> kj::Promise<void> {
             upstreamReadLoop().detach([this](kj::Exception&& e) {
-                SL_LOG_WARN("[POOL] " << upstream_name() << " read loop terminated: " << e.getDescription().cStr());
+                // Teardown cancels the pending read; that is not a failure.
+                if (m_running.load()) {
+                    SL_LOG_WARN("[UPSTREAM] " << upstream_name() << " disconnected: "
+                                << e.getDescription().cStr());
+                }
                 m_upstream_connected.store(false);
                 m_upstream_stream = nullptr;
             });
@@ -115,9 +119,11 @@ kj::Promise<void> StratumPool::connectUpstream() {
         .catch_([this](kj::Exception&& e) -> kj::Promise<void> {
             m_upstream_connected.store(false);
             m_upstream_stream = nullptr;
-            SL_LOG_WARN("[POOL] " << upstream_name() << " connection failed: " << e.getDescription().cStr() << ". Retrying in 2s...");
-
+            // Teardown cancels the pending connect; that is not a failure.
             if (!m_running.load()) return kj::READY_NOW;
+            SL_LOG_WARN("[UPSTREAM] " << m_config.upstream_endpoint.to_string() << " connection failed: "
+                        << e.getDescription().cStr() << ". Retrying in 2s...");
+
             return m_context.provider->getTimer().afterDelay(2 * kj::SECONDS).then([this]() {
                 return connectUpstream();
             });
@@ -144,7 +150,7 @@ void StratumPool::handleUpstreamMessage(const stratum::capnp::StratumMessage::Re
         auto st = msg.getSetTarget();
         std::lock_guard<std::mutex> lock(m_target_mutex);
         std::memcpy(m_upstream_target.data(), st.getTarget().begin(), 32);
-        SL_LOG_INFO("[POOL] " << upstream_name() << " set target: diff "
+        SL_LOG_INFO("[UPSTREAM] " << upstream_name() << " set target: diff "
                     << format_difficulty(difficulty_from_target(m_upstream_target)));
     }
 }
@@ -157,7 +163,7 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
 
     if (unallocated_sats == 0 || unallocated_sats < m_ledger.config().dust_threshold_sats || unallocated_sats > total_sats) {
         m_rejected_upstream_jobs.fetch_add(1);
-        SL_LOG_ERROR("[POOL] Rejecting " << upstream_name() << " MiningJob ID=" << base_job.getJobId()
+        SL_LOG_ERROR("[JOB] Rejecting " << upstream_name() << " MiningJob ID=" << base_job.getJobId()
                      << ": insufficient or invalid unallocatedSats=" << unallocated_sats
                      << " (totalSats=" << total_sats << "; upstream allocated all funds)");
         return;
@@ -270,7 +276,7 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
     auto bytes = words.asBytes();
 
     if (bytes.size() > MAX_FRAME_SIZE) {
-        SL_LOG_ERROR("[POOL] Refusing to broadcast PPLNS job: payload exceeds 16 KiB ceiling (" << bytes.size() << " bytes)");
+        SL_LOG_ERROR("[JOB] Refusing to broadcast PPLNS job: payload exceeds 16 KiB ceiling (" << bytes.size() << " bytes)");
         return;
     }
 
@@ -283,20 +289,19 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
     m_downstream_server->queueBroadcast(m_latest_broadcast_job);
     m_downstream_server->processPendingBroadcasts();
 
-    SL_LOG_INFO("[POOL] Broadcasted PPLNS job ID=" << base_job.getJobId()
-                << " with " << synthetic_vout_count << " on-chain coinbase outputs (reward="
-                << total_sats << " sats)");
+    SL_LOG_INFO("[JOB] Broadcasting: id=" << base_job.getJobId()
+                << " outputs=" << synthetic_vout_count
+                << " reward=" << total_sats << " sats");
 }
 
 void StratumPool::onClientRegister(
     std::shared_ptr<ClientSession> session,
     const stratum::capnp::RegisterRequest::Reader& req) {
 
-    std::string identity = req.getUserIdentity().cStr();
-
-    SL_LOG_INFO("[POOL CLIENT] Registered: ID=" << session->session_id
-                << " identity=" << identity
-                << " sessionExtranonce len=" << session->session_extranonce.size());
+    // StratumTcpServer logs the shared [CLIENT REGISTER] line; the pool has no
+    // extra per-client state to announce here.
+    (void)session;
+    (void)req;
 }
 
 std::vector<uint8_t> StratumPool::onClientGetJob(const ClientSession&) {
@@ -450,10 +455,10 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
                 }
 
                 m_ledger.onBlockFound(job_snapshot.height, hash_hex, finder_addr, reward_sats, pool_fee_sats);
-                SL_LOG_INFO("[POOL] *** BLOCK FOUND! Height: " << job_snapshot.height
-                            << " Hash: " << hash_hex
-                            << " Finder: " << (finder_addr.empty() ? "unknown" : finder_addr)
-                            << " Reward: " << reward_sats << " sats ***");
+                SL_LOG_INFO("[WINNING BLOCK] Pool block found: height=" << job_snapshot.height
+                            << " hash=" << hash_hex
+                            << " finder=" << (finder_addr.empty() ? "unknown" : finder_addr)
+                            << " reward=" << reward_sats << " sats");
             }
 
             if (meets_upstream) {
@@ -512,7 +517,8 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
 }
 
 kj::Promise<void> StratumPool::listenDownstream() {
-    SL_LOG_INFO("[POOL] Listening for miners on: " << m_config.listen_endpoint.to_string());
+    SL_LOG_INFO("[NET] Listening: peer=" << m_config.listen_endpoint.to_string()
+                << " role=downstream miners");
 
     return m_config.listen_endpoint.listen(m_context)
         .then([this](kj::Own<kj::ConnectionReceiver> receiver) {

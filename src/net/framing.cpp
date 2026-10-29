@@ -84,17 +84,17 @@ kj::Promise<UpstreamSessionInfo> performUpstreamRegistration(
             ValidatedRegisterResponse vrr;
             std::string val_err;
             if (!MessageValidator::validateRegisterResponse(resp, vrr, val_err)) {
-                SL_LOG_ERROR(upstream_name << " invalid RegisterResponse: " << val_err);
+                SL_LOG_ERROR("[UPSTREAM] " << upstream_name << " invalid RegisterResponse: " << val_err);
                 return KJ_EXCEPTION(FAILED, val_err.c_str());
             }
 
             if (vrr.status != stratum::capnp::RegisterStatus::ACCEPTED) {
-                SL_LOG_WARN(upstream_name << " registration rejected: " << vrr.reject_reason);
+                SL_LOG_WARN("[UPSTREAM] " << upstream_name << " registration rejected: " << vrr.reject_reason);
                 return KJ_EXCEPTION(FAILED, "Upstream registration rejected");
             }
 
             if (config.expected_magic != 0 && vrr.network_magic != config.expected_magic) {
-                SL_LOG_ERROR(upstream_name << " networkMagic mismatch! Expected 0x"
+                SL_LOG_ERROR("[UPSTREAM] " << upstream_name << " networkMagic mismatch: expected 0x"
                              << std::hex << config.expected_magic << " but upstream returned 0x"
                              << vrr.network_magic << std::dec << ". Rejecting upstream connection.");
                 return KJ_EXCEPTION(FAILED, "Upstream networkMagic mismatch");
@@ -106,11 +106,11 @@ kj::Promise<UpstreamSessionInfo> performUpstreamRegistration(
             info.session_extranonce = std::move(vrr.session_extranonce);
             info.network_magic = vrr.network_magic;
 
-            std::string display_name = !info.server_identity.empty() ? info.server_identity : upstream_name;
-            SL_LOG_INFO(display_name << " registered! "
-                        << (!info.server_agent.empty() ? ("serverAgent=" + info.server_agent + " ") : "")
-                        << "networkMagic=0x" << std::hex << info.network_magic << std::dec
-                        << " sessionExtranonce=" << to_hex(info.session_extranonce));
+            SL_LOG_INFO("[UPSTREAM] Registered: peer=" << upstream_name
+                        << " identity=" << (info.server_identity.empty() ? "-" : info.server_identity)
+                        << " agent=" << (info.server_agent.empty() ? "-" : info.server_agent)
+                        << " magic=0x" << std::hex << info.network_magic << std::dec
+                        << " extranonce=" << to_hex(info.session_extranonce));
 
             return info;
         });

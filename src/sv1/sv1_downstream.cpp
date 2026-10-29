@@ -38,12 +38,11 @@ kj::Promise<void> Sv1DownstreamGateway::start() {
 
 kj::Promise<void> Sv1DownstreamGateway::connectUpstream() {
     auto ep = m_config.effective_upstream_endpoint();
-    SL_LOG_INFO("[GATEWAY] Connecting to " << upstream_name() << " at " << ep.to_string() << "...");
+    SL_LOG_INFO("[UPSTREAM] Connecting: peer=" << ep.to_string());
 
     return ep.connect(m_context)
         .then([this](kj::Own<kj::AsyncIoStream> stream) mutable -> kj::Promise<void> {
             m_upstream_stream = kj::mv(stream);
-            SL_LOG_INFO("[GATEWAY] Connected to " << upstream_name() << "!");
 
             UpstreamRegistrationConfig reg_cfg;
             reg_cfg.user_identity = !m_config.identity.empty() ? m_config.identity : "stratum-sv1-miner-gateway";
@@ -51,7 +50,8 @@ kj::Promise<void> Sv1DownstreamGateway::connectUpstream() {
             reg_cfg.user_agent = m_config.user_agent;
             reg_cfg.expected_magic = m_config.magic;
 
-            return performUpstreamRegistration(*m_upstream_stream, upstream_name(), reg_cfg)
+            return performUpstreamRegistration(
+                       *m_upstream_stream, m_config.effective_upstream_endpoint().to_string(), reg_cfg)
                 .then([this](UpstreamSessionInfo info) {
                     m_upstream_identity = std::move(info.server_identity);
                     m_upstream_agent = std::move(info.server_agent);
@@ -67,12 +67,19 @@ kj::Promise<void> Sv1DownstreamGateway::connectUpstream() {
         .then([this]() -> kj::Promise<void> {
             // Spawn upstream reader in background
             upstreamReadLoop().detach([this](kj::Exception&& e) {
-                SL_LOG_WARN("[GATEWAY] " << upstream_name() << " reader disconnected: " << e.getDescription().cStr());
+                // Teardown cancels the pending read; that is not a failure.
+                if (m_running.load()) {
+                    SL_LOG_WARN("[UPSTREAM] " << upstream_name() << " disconnected: "
+                                << e.getDescription().cStr());
+                }
             });
             return kj::READY_NOW;
         })
         .catch_([this](kj::Exception&& e) -> kj::Promise<void> {
-            SL_LOG_WARN("[GATEWAY] " << upstream_name() << " connection failed: " << e.getDescription().cStr() << ". Retrying in 2s...");
+            // Teardown cancels the pending connect; that is not a failure.
+            if (!m_running.load()) return kj::READY_NOW;
+            SL_LOG_WARN("[UPSTREAM] " << m_config.effective_upstream_endpoint().to_string()
+                        << " connection failed: " << e.getDescription().cStr() << ". Retrying in 2s...");
             return m_context.provider->getTimer().afterDelay(2 * kj::SECONDS).then([this]() {
                 return connectUpstream();
             });
@@ -143,7 +150,7 @@ void Sv1DownstreamGateway::handleUpstreamMessage(const stratum::capnp::StratumMe
             : ((m_config.extranonce2_size > 0) ? m_config.extranonce2_size : 4);
         Sv1CoinbaseSplit split;
         if (!CoinbaseSplitter::split_job_to_coinb(jd, extranonce1_len, en2_len, split)) {
-            SL_LOG_ERROR("[GATEWAY] Failed to split coinbase for job " << jd.job_id);
+            SL_LOG_ERROR("[JOB] Failed to split coinbase for job " << jd.job_id);
             return;
         }
 
@@ -172,7 +179,7 @@ void Sv1DownstreamGateway::handleUpstreamMessage(const stratum::capnp::StratumMe
             m_has_job = true;
         }
 
-        SL_LOG_INFO("[GATEWAY] New MiningJob: height=" << jd.height << " id=" << jd.job_id
+        SL_LOG_INFO("[JOB] Received: height=" << jd.height << " id=" << jd.job_id
                     << " clean=" << (notify.clean_jobs ? "true" : "false"));
         m_tip_height.store(jd.height, std::memory_order_relaxed);
         broadcastVersionMask(currentServerVersionMask());
@@ -184,7 +191,7 @@ void Sv1DownstreamGateway::handleUpstreamMessage(const stratum::capnp::StratumMe
         std::memcpy(target.data(), st.getTarget().begin(), 32);
         double diff = difficulty_from_target(target);
         m_current_diff = diff;
-        SL_LOG_INFO("[GATEWAY] " << upstream_name() << " set target: diff " << format_difficulty(diff));
+        SL_LOG_INFO("[UPSTREAM] " << upstream_name() << " set target: diff " << format_difficulty(diff));
         broadcastDifficulty(diff);
 
     } else if (msg.isShareResponse()) {
@@ -248,7 +255,7 @@ void Sv1DownstreamGateway::handleUpstreamMessage(const stratum::capnp::StratumMe
 
 kj::Promise<void> Sv1DownstreamGateway::listenDownstream() {
     auto ep = m_config.effective_listen_endpoint();
-    SL_LOG_INFO("[GATEWAY] Listening for downstream SV1 miners on " << ep.to_string() << "...");
+    SL_LOG_INFO("[NET] Listening: peer=" << ep.to_string() << " role=downstream SV1 miners");
 
     return ep.listen(m_context).then([this](kj::Own<kj::ConnectionReceiver> receiver) {
         auto receiver_ptr = receiver.get();
@@ -259,7 +266,7 @@ kj::Promise<void> Sv1DownstreamGateway::listenDownstream() {
 kj::Promise<void> Sv1DownstreamGateway::acceptLoop(kj::ConnectionReceiver& receiver) {
     return receiver.accept().then([this, &receiver](kj::Own<kj::AsyncIoStream> client_stream) {
         handleClient(kj::mv(client_stream)).detach([](kj::Exception&& e) {
-            SL_LOG_DEBUG("[GATEWAY] Client session ended: " << e.getDescription().cStr());
+            SL_LOG_DEBUG("[NET] Client session ended: " << e.getDescription().cStr());
         });
         return acceptLoop(receiver);
     });
@@ -289,8 +296,8 @@ kj::Promise<void> Sv1DownstreamGateway::handleClient(kj::Own<kj::AsyncIoStream> 
         m_sessions[sid] = session;
     }
 
-    SL_LOG_INFO("[GATEWAY] Downstream miner connected: session=" << sid
-                << " extranonce1=" << to_hex(session->extranonce1));
+    SL_LOG_DEBUG("[CLIENT CONNECT] conn=" << sid
+                 << " extranonce1=" << to_hex(session->extranonce1));
 
     return clientReadLoop(session).attach(kj::mv(stream)).then([this, sid, session]() {
         // Clean up on disconnect
@@ -299,7 +306,7 @@ kj::Promise<void> Sv1DownstreamGateway::handleClient(kj::Own<kj::AsyncIoStream> 
         if (m_slicer) {
             m_slicer->release(session->prefix_alloc);
         }
-        SL_LOG_INFO("[GATEWAY] Downstream miner disconnected: session=" << sid);
+        SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << sid);
     });
 }
 
@@ -352,7 +359,9 @@ kj::Promise<void> Sv1DownstreamGateway::processClientLine(std::shared_ptr<Sv1Ses
             session->worker_name = msg.params[0];
         }
         session->authorized = true;
-        SL_LOG_INFO("[GATEWAY] Worker authorized: " << session->worker_name);
+        SL_LOG_INFO("[CLIENT REGISTER] conn=" << session->session_id
+                    << " user=" << session->worker_name
+                    << " en=" << to_hex(session->extranonce1));
 
         std::string auth_resp = Sv1Protocol::format_authorize_response(msg.id_str, true);
         std::string diff_msg = Sv1Protocol::format_set_difficulty(session->difficulty);

@@ -3,8 +3,6 @@
 #include "stratum-local/logging.h"
 #include "stratum-local/stratum_router.h"
 
-#include <iostream>
-
 using namespace stratum_local;
 
 int main(int argc, char* argv[]) {
@@ -20,13 +18,13 @@ int main(int argc, char* argv[]) {
                 });
             }
 
-            std::cout << "Starting stratum-router with " << config.upstreams.size()
-                      << " upstreams (mode: " << router_mode_name(config.mode) << ")...\n";
+            SL_LOG_STARTUP("stratum-router: Unified Multi-Upstream Router");
+            SL_LOG_STARTUP("  mode      : " << router_mode_name(config.mode));
             for (size_t i = 0; i < config.upstreams.size(); ++i) {
                 const auto& upstream = config.upstreams[i];
-                std::cout << "  [" << i << "] " << upstream.endpoint.to_string()
-                          << " (weight: " << upstream.weight << ")\n";
+                SL_LOG_STARTUP("  upstream[" << i << "]: " << upstream.endpoint.to_string()
+                               << " weight=" << upstream.weight);
             }
-            std::cout << "  Listen: " << config.listen_endpoint.to_string() << "\n";
+            SL_LOG_STARTUP("  listen    : " << config.listen_endpoint.to_string());
         });
 }

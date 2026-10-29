@@ -74,3 +74,11 @@ void log_message(LogLevel level, std::string_view msg);
         stratum_local::log_message(stratum_local::LogLevel::ERROR, _sl_oss.str()); \
     } \
 } while (0)
+
+// Startup banners share one tag so every component looks the same in the journal.
+#define SL_LOG_STARTUP(expr) do { \
+    if (stratum_local::should_log(stratum_local::LogLevel::INFO)) { \
+        std::ostringstream _sl_oss; _sl_oss << "[STARTUP] " << expr; \
+        stratum_local::log_message(stratum_local::LogLevel::INFO, _sl_oss.str()); \
+    } \
+} while (0)

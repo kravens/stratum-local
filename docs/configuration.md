@@ -75,6 +75,46 @@ Options specified under `[common]` apply as defaults across all companion servic
 | `verbose` | `-v, --verbose` | Boolean | `false` | Verbose logging (alias for `--loglevel debug`). |
 | `quiet` | `-q, --quiet` | Boolean | `false` | Quiet logging (alias for `--loglevel warn`). |
 
+### Logging Format
+
+Every component writes the same shape to the journal:
+
+```text
+2026-10-29T10:14:48Z [TAG] key=value key=value
+```
+
+`INFO` and `DEBUG` lines go to stdout; `WARN` and `ERROR` lines go to stderr. The bracketed tag names the event rather than the binary, so the same tag means the same thing across components:
+
+| Tag | Meaning |
+| :--- | :--- |
+| `[STARTUP]` | Startup banner and resolved configuration. |
+| `[CONFIG]` | Configuration parsing or validation failure. |
+| `[NET]` | Listeners, accepts, and transport errors. |
+| `[UPSTREAM]` | Upstream connection, registration, target, and disconnect lifecycle. |
+| `[CLIENT CONNECT]` / `[CLIENT DISCONNECT]` | Downstream session started or ended. |
+| `[CLIENT REGISTER]` / `[CLIENT REGISTER REJECT]` | Downstream registration accepted or rejected. |
+| `[CLIENT DISPATCH]` | Message dispatched within a downstream session. |
+| `[ROUTE]` | Router upstream selection, session routing, and rebalancing. |
+| `[JOB]` | Mining job received, synthesized, or broadcast. |
+| `[MINING]` | Periodic miner count, hashrate, and share telemetry. |
+| `[VARDIFF]`, `[SHARE ACCEPTED]`, `[SHARE REJECT]` | Difficulty and share events. |
+| `[PRE-VALIDATION REJECT]` | Share rejected by consensus pre-validation. |
+| `[IPC]`, `[CONSENSUS]`, `[MCAST]` | Bitcoin Core IPC, consensus validation, and multicast. |
+| `[WINNING BLOCK]`, `[SOLUTION QUEUE]` | Block found and solution relay. |
+| `[FATAL]`, `[SHUTDOWN]` | Unrecoverable failure and clean shutdown. |
+
+Downstream registration uses one field vocabulary across daemons:
+
+```text
+[CLIENT REGISTER] conn=4 slot=2 en=02 user=farm-node agent=ESP-Miner/2.15.0 initial_diff=1.00
+```
+
+Upstream registration reports both the configured peer and the identity returned by it:
+
+```text
+[UPSTREAM] Registered: peer=tcp://127.0.0.1:3332 identity=stratum-locald agent=stratum-locald/0.1.0 magic=0xd9b4bef9 extranonce=01
+```
+
 ---
 
 ## 3. Component Configuration Reference

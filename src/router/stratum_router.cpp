@@ -111,9 +111,6 @@ uint64_t StratumRouter::allocatedHashrateOnUpstream(size_t idx) const {
 }
 
 kj::Promise<void> StratumRouter::start() {
-    SL_LOG_INFO("[ROUTER] Starting with mode=" << router_mode_name(m_config.mode)
-                << " upstreams=" << m_upstreams.size());
-
     for (size_t i = 0; i < m_upstreams.size(); ++i) {
         connectUpstream(i).detach([](kj::Exception&&) {});
     }
@@ -132,7 +129,7 @@ kj::Promise<void> StratumRouter::connectUpstream(size_t idx) {
     }
     upstream.connecting = true;
 
-    SL_LOG_INFO("[ROUTER] Connecting to " << upstream.name() << ": " << upstream.config.endpoint.to_string());
+    SL_LOG_INFO("[UPSTREAM] Connecting: peer=" << upstream.config.endpoint.to_string());
 
     return upstream.config.endpoint.connect(m_context)
         .then([this, idx](kj::Own<kj::AsyncIoStream> stream) mutable -> kj::Promise<void> {
@@ -147,7 +144,8 @@ kj::Promise<void> StratumRouter::connectUpstream(size_t idx) {
             reg_cfg.user_agent = m_config.user_agent;
             reg_cfg.expected_magic = m_config.magic;
 
-            return performUpstreamRegistration(*upstream.stream, upstream.name(), reg_cfg)
+            return performUpstreamRegistration(
+                       *upstream.stream, upstream.config.endpoint.to_string(), reg_cfg)
                 .then([this, idx](UpstreamSessionInfo info) {
                     auto& upstream = *m_upstreams[idx];
                     upstream.server_identity = std::move(info.server_identity);
@@ -157,14 +155,15 @@ kj::Promise<void> StratumRouter::connectUpstream(size_t idx) {
                     upstream.downstream_job.clear();
                     upstream.connecting = false;
                     upstream.connected.store(true);
-                    SL_LOG_INFO("[ROUTER] Connected to " << upstream.name()
-                                << ": " << upstream.config.endpoint.to_string());
                 });
         })
         .then([this, idx]() -> kj::Promise<void> {
             upstreamReadLoop(idx).detach([this, idx](kj::Exception&& e) {
-                SL_LOG_WARN("[ROUTER] " << m_upstreams[idx]->name() << " read loop terminated: "
-                            << e.getDescription().cStr());
+                // Teardown cancels the pending read; that is not a failure.
+                if (m_running.load()) {
+                    SL_LOG_WARN("[UPSTREAM] " << m_upstreams[idx]->name() << " disconnected: "
+                                << e.getDescription().cStr());
+                }
                 handleUpstreamDisconnect(idx);
 
                 if (!m_running.load()) {
@@ -179,8 +178,11 @@ kj::Promise<void> StratumRouter::connectUpstream(size_t idx) {
         .catch_([this, idx](kj::Exception&& e) -> kj::Promise<void> {
             auto& upstream = *m_upstreams[idx];
             upstream.connecting = false;
-            SL_LOG_WARN("[ROUTER] " << upstream.name() << " connection failed: "
-                        << e.getDescription().cStr());
+            // Teardown cancels the pending connect; that is not a failure.
+            if (m_running.load()) {
+                SL_LOG_WARN("[UPSTREAM] " << upstream.config.endpoint.to_string() << " connection failed: "
+                            << e.getDescription().cStr() << ". Retrying in 2s...");
+            }
             handleUpstreamDisconnect(idx);
 
             if (!m_running.load()) {
@@ -235,7 +237,7 @@ void StratumRouter::handleUpstreamMessage(size_t idx, const stratum::capnp::Stra
         auto& upstream = *m_upstreams[idx];
         upstream.upstream_target = target;
         upstream.has_upstream_target = true;
-        SL_LOG_INFO("[ROUTER] " << upstream.name() << " set target: diff "
+        SL_LOG_INFO("[UPSTREAM] " << upstream.name() << " set target: diff "
                     << format_difficulty(difficulty_from_target(upstream.upstream_target)));
     } else if (msg.isShareResponse()) {
         m_share_tracker.handleShareResponse(idx, msg.getShareResponse(), m_downstream_server.get());
@@ -267,13 +269,11 @@ void StratumRouter::handleUpstreamDisconnect(size_t idx) {
         return;
     }
 
-    SL_LOG_WARN("[ROUTER] " << upstream.name() << " disconnected");
-
     size_t active = m_active_upstream_idx.load();
     if (idx == active) {
         size_t next = selectFleetFailover();
         if (next != kNoUpstream) {
-            SL_LOG_INFO("[ROUTER] Switching active upstream to " << m_upstreams[next]->name());
+            SL_LOG_INFO("[ROUTE] Switching active upstream to " << m_upstreams[next]->name());
             setActiveUpstream(next);
             if (m_upstreams[next]->has_job) {
                 publishJob(next);
@@ -489,8 +489,8 @@ void StratumRouter::setActiveUpstream(size_t idx) {
         return;
     }
 
-    SL_LOG_INFO("[ROUTER] Active upstream is now " << upstream.name()
-                << ": " << upstream.config.endpoint.to_string());
+    SL_LOG_INFO("[ROUTE] Active upstream is now " << upstream.name()
+                << " (" << upstream.config.endpoint.to_string() << ")");
 
     std::lock_guard<std::mutex> lock(m_routes_mutex);
     for (auto& [session_id, route] : m_session_routes) {
@@ -532,7 +532,7 @@ void StratumRouter::reassignOrphans(size_t publishing_idx) {
         groups[move.new_upstream_idx].push_back(move.session_id);
     }
 
-    SL_LOG_INFO("[ROUTER] Re-routed " << moves.size() << " orphaned session(s)");
+    SL_LOG_INFO("[ROUTE] Re-routed " << moves.size() << " orphaned session(s)");
 
     for (auto& [idx, session_ids] : groups) {
         auto& upstream = *m_upstreams[idx];
@@ -612,7 +612,7 @@ bool StratumRouter::evaluateSwitchOnJob(size_t idx) {
 
     if (m_config.mode == RouterMode::HIGHEST_REWARD) {
         if (upstream.last_height > m_active_height) {
-            SL_LOG_INFO("[ROUTER REWARD] " << upstream.name() << " has a newer tip at height "
+            SL_LOG_INFO("[ROUTE] " << upstream.name() << " has a newer tip at height "
                         << upstream.last_height);
             return true;
         }
@@ -622,7 +622,7 @@ bool StratumRouter::evaluateSwitchOnJob(size_t idx) {
         if (upstream.last_height == m_active_height &&
             upstream.last_prev_hash == m_active_prev_hash &&
             upstream.last_reward_sats > m_active_reward_sats) {
-            SL_LOG_INFO("[ROUTER REWARD] " << upstream.name() << " offers a higher reward ("
+            SL_LOG_INFO("[ROUTE] " << upstream.name() << " offers a higher reward ("
                         << upstream.last_reward_sats << " sats)");
             return true;
         }
@@ -705,7 +705,7 @@ void StratumRouter::publishJob(size_t idx) {
     auto words = capnp::messageToFlatArray(out_msg);
     auto bytes = words.asBytes();
     if (bytes.size() > MAX_FRAME_SIZE) {
-        SL_LOG_ERROR("[ROUTER] Refusing to broadcast MiningJob: payload exceeds 16 KiB ceiling ("
+        SL_LOG_ERROR("[JOB] Refusing to broadcast MiningJob: payload exceeds 16 KiB ceiling ("
                      << bytes.size() << " bytes)");
         return;
     }
@@ -725,6 +725,10 @@ void StratumRouter::publishJob(size_t idx) {
     }
 
     upstream.downstream_job = payload;
+    SL_LOG_INFO("[JOB] Broadcasting: id=" << virtual_job_id
+                << " height=" << cached.height
+                << " reward=" << cached.total_sats << " sats"
+                << " upstream=" << upstream.name());
     m_downstream_server->setNetworkTarget(target_from_nbits(cached.nbits));
     m_downstream_server->setCurrentJob(payload);
     broadcastToUpstreamSessions(idx, payload);
@@ -797,10 +801,11 @@ void StratumRouter::onClientRegister(
         session->target = upstream.upstream_target;
     }
 
-    SL_LOG_INFO("[ROUTER ROUTE] Client ID=" << session->session_id
+    SL_LOG_INFO("[ROUTE] conn=" << session->session_id
                 << " user=" << identity
-                << " routed to " << upstream.name()
-                << " workers_now=" << workers_now);
+                << " agent=" << req.getUserAgent().cStr()
+                << " upstream=" << upstream.name()
+                << " workers=" << workers_now);
 }
 
 std::vector<uint8_t> StratumRouter::onClientGetJob(const ClientSession& session) {
@@ -840,8 +845,8 @@ void StratumRouter::onClientDisconnect(uint32_t session_id) {
         if (upstream.worker_count > 0) {
             --upstream.worker_count;
         }
-        SL_LOG_INFO("[ROUTER DISCONNECT] Client ID=" << session_id
-                    << " removed from " << upstream.name()
+        SL_LOG_INFO("[ROUTE] conn=" << session_id
+                    << " released upstream=" << upstream.name()
                     << " workers_remaining=" << upstream.worker_count);
     }
     m_session_routes.erase(it);
@@ -1019,7 +1024,7 @@ kj::Promise<StratumTcpServer::ShareResult> StratumRouter::handleDownstreamShare(
 }
 
 kj::Promise<void> StratumRouter::listenDownstream() {
-    SL_LOG_INFO("[ROUTER] Listening downstream on: " << m_config.listen_endpoint.to_string());
+    SL_LOG_INFO("[NET] Listening: peer=" << m_config.listen_endpoint.to_string() << " role=downstream");
 
     return m_config.listen_endpoint.listen(m_context)
         .then([this](kj::Own<kj::ConnectionReceiver> receiver) {

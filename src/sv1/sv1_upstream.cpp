@@ -40,7 +40,7 @@ kj::Promise<void> Sv1UpstreamBridge::start() {
             return handleDownstreamShare(share, session);
         });
 
-    SL_LOG_INFO("[BRIDGE] Starting downstream server on " << listen_ep.to_string() << "...");
+    SL_LOG_INFO("[NET] Listening: peer=" << listen_ep.to_string() << " role=stratum-local");
 
     // Start listening downstream
     auto listen_promise = listen_ep.listen(m_context)
@@ -50,7 +50,7 @@ kj::Promise<void> Sv1UpstreamBridge::start() {
         });
 
     listen_promise.detach([](kj::Exception&& e) {
-        SL_LOG_ERROR("[BRIDGE] Downstream listener failed: " << e.getDescription().cStr());
+        SL_LOG_ERROR("[NET] Downstream listener failed: " << e.getDescription().cStr());
     });
 
     // Connect to upstream pool
@@ -59,25 +59,32 @@ kj::Promise<void> Sv1UpstreamBridge::start() {
 
 kj::Promise<void> Sv1UpstreamBridge::connectPool() {
     auto pool_ep = m_config.effective_pool_endpoint();
-    SL_LOG_INFO("[BRIDGE] Connecting to upstream SV1 pool at " << pool_ep.to_string() << "...");
+    SL_LOG_INFO("[UPSTREAM] Connecting: peer=" << pool_ep.to_string());
 
     return pool_ep.connect(m_context)
         .then([this](kj::Own<kj::AsyncIoStream> stream) mutable -> kj::Promise<void> {
             m_pool_stream = kj::mv(stream);
-            SL_LOG_INFO("[BRIDGE] Connected to upstream SV1 pool!");
+            SL_LOG_INFO("[UPSTREAM] Connected: peer=" << m_config.effective_pool_endpoint().to_string());
 
             // Send mining.subscribe
             std::string sub_req = Sv1Protocol::format_subscribe_request(1, "stratum-sv1-pool-proxy/0.1.0");
             return sendToPool(std::move(sub_req));
         })
         .then([this]() -> kj::Promise<void> {
-            poolReadLoop().detach([](kj::Exception&& e) {
-                SL_LOG_WARN("[BRIDGE] Pool reader disconnected: " << e.getDescription().cStr());
+            poolReadLoop().detach([this](kj::Exception&& e) {
+                // Teardown cancels the pending read; that is not a failure.
+                if (m_running.load()) {
+                    SL_LOG_WARN("[UPSTREAM] " << m_config.effective_pool_endpoint().to_string()
+                                << " disconnected: " << e.getDescription().cStr());
+                }
             });
             return kj::READY_NOW;
         })
         .catch_([this](kj::Exception&& e) -> kj::Promise<void> {
-            SL_LOG_WARN("[BRIDGE] Pool connection failed: " << e.getDescription().cStr() << ". Retrying in 2s...");
+            // Teardown cancels the pending connect; that is not a failure.
+            if (!m_running.load()) return kj::READY_NOW;
+            SL_LOG_WARN("[UPSTREAM] " << m_config.effective_pool_endpoint().to_string()
+                        << " connection failed: " << e.getDescription().cStr() << ". Retrying in 2s...");
             return m_context.provider->getTimer().afterDelay(2 * kj::SECONDS).then([this]() {
                 return connectPool();
             });
@@ -129,7 +136,7 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             if (Sv1Protocol::parse_subscribe_response(msg, res)) {
                 m_extranonce1 = res.extranonce1;
                 m_extranonce2_size = res.extranonce2_size;
-                SL_LOG_INFO("[BRIDGE] Pool subscribe accepted: extranonce1="
+                SL_LOG_INFO("[UPSTREAM] Pool subscribe accepted: extranonce1="
                             << to_hex(m_extranonce1) << " extranonce2_size="
                             << static_cast<int>(m_extranonce2_size));
 
@@ -138,7 +145,7 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                 sendToPool(std::move(auth_req)).detach([](kj::Exception&&) {});
             }
         } else if (msg.id == 2) {
-            SL_LOG_INFO("[BRIDGE] Authorized on pool as " << m_config.user);
+            SL_LOG_INFO("[UPSTREAM] Authorized on pool as " << m_config.user);
 
             // BIP 310 version rolling negotiation. Pools that do not implement it
             // simply reply with an error or a result without a mask.
@@ -157,10 +164,10 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             }
             if (negotiated != 0) {
                 m_version_rolling_mask = negotiated;
-                SL_LOG_INFO("[BRIDGE] Pool version rolling mask: 0x"
+                SL_LOG_INFO("[UPSTREAM] Pool version rolling mask: 0x"
                             << std::hex << negotiated << std::dec);
             } else {
-                SL_LOG_DEBUG("[BRIDGE] Pool did not negotiate version rolling; using configured mask 0x"
+                SL_LOG_DEBUG("[UPSTREAM] Pool did not negotiate version rolling; using configured mask 0x"
                              << std::hex << m_version_rolling_mask << std::dec);
             }
 
@@ -205,13 +212,13 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                 double diff = std::stod(msg.params[0]);
                 auto target = target_from_difficulty(diff);
                 m_tcp_server->setNetworkTarget(target);
-                SL_LOG_INFO("[BRIDGE] Pool set difficulty: diff=" << diff);
+                SL_LOG_INFO("[UPSTREAM] Pool set difficulty: diff=" << diff);
             }
 
         } else if (msg.method == Sv1Method::NOTIFY) {
             Sv1NotifyParams notify;
             if (!Sv1Protocol::parse_notify_params(msg, notify)) {
-                SL_LOG_WARN("[BRIDGE] Failed to parse pool mining.notify");
+                SL_LOG_WARN("[JOB] Failed to parse pool mining.notify");
                 return;
             }
 
@@ -220,7 +227,7 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
 
             MiningJobData job;
             if (!CoinbaseSplitter::parse_coinb_to_job(coinb1, coinb2, m_extranonce1, m_extranonce2_size, job)) {
-                SL_LOG_ERROR("[BRIDGE] Failed to parse coinb1/coinb2 into MiningJob");
+                SL_LOG_ERROR("[JOB] Failed to parse coinb1/coinb2 into MiningJob");
                 return;
             }
 
@@ -293,8 +300,8 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             m_tcp_server->queueBroadcast(std::move(frame_bytes));
             m_tcp_server->processPendingBroadcasts();
 
-            SL_LOG_INFO("[BRIDGE] Broadcasted MiningJob to downstream miners: id="
-                        << job.job_id << " clean=" << (notify.clean_jobs ? "true" : "false"));
+            SL_LOG_INFO("[JOB] Broadcasting: id=" << job.job_id
+                        << " clean=" << (notify.clean_jobs ? "true" : "false"));
         }
     }
 }
