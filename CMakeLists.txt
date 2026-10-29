@@ -27,7 +27,7 @@ pkg_check_modules(CAPNP REQUIRED IMPORTED_TARGET capnp capnp-rpc capnp-json kj k
 find_package(Threads REQUIRED)
 
 # Optional TLS client support via kj-tls
-option(ENABLE_TLS "Enable native TLS client support via kj-tls" ON)
+option(ENABLE_TLS "Enable native TLS client support via kj-tls" OFF)
 if(ENABLE_TLS)
     pkg_check_modules(KJ_TLS IMPORTED_TARGET kj-tls)
     if(KJ_TLS_FOUND)

@@ -27,7 +27,7 @@ Building this repository (`cmake --build build`) produces the following componen
 ## Key Features
 
 * **Default Transport: Direct Framed TCP (`stratum-local://`):** Uses standard port `3332` with a 4-byte big-endian length prefix and unpacked Cap'n Proto serialization. Inbound server endpoints are cleanly decoupled from TLS, allowing edge termination on port `4332` (`stratum-local+tls://`) via standard reverse proxies (HAProxy, Caddy, nginx).
-* **Native Outbound TLS Client Support (`kj-tls`):** Outbound client and proxy connections (`stratum-router`, `stratum-pool`, `stratum-sv1-miner-gateway`, `stratum-sv1-pool-proxy`) support native embedded TLS encryption (`stratum-local+tls://` on port `4332`, `stratum-local+wss://` on port `443`) via Cap'n Proto's async stream wrapper (`kj-tls`). Connects directly to TLS upstreams and pools with system CA trust store verification and custom CA pinning (`?ca=/path/to/ca.crt`), eliminating the need for external port-forwarding utilities like `stunnel` or `socat`.
+* **Native Outbound TLS Client Support (`kj-tls`, opt-in):** Build with `-DENABLE_TLS=ON` to let outbound client and proxy connections (`stratum-router`, `stratum-pool`, `stratum-sv1-miner-gateway`, `stratum-sv1-pool-proxy`) use native embedded TLS encryption (`stratum-local+tls://` on port `4332`, `stratum-local+wss://` on port `443`) via Cap'n Proto's async stream wrapper (`kj-tls`). Connects directly to TLS upstreams and pools with system CA trust store verification and custom CA pinning (`?ca=/path/to/ca.crt`), eliminating the need for external port-forwarding utilities like `stunnel` or `socat`.
 * **Optional Multicast Job Distribution (`stratum-local+mcast://`):** UDP multicast job distribution fits an entire candidate block template into a single ~800–850 byte datagram for O(1) distribution across dense local mining farms.
 * **Modular Companion Proxies:** A composable suite of companion proxies (`ws`, `sv1`, `router`) decouples transcoding, fleet routing, and dashboard traffic from the core mining loop.
 * **Vendored Bitcoin Core SHA-256 & Zero Crypto Dependencies:** Incorporates Bitcoin Core's hardware-accelerated `CSHA256` (AVX2, SSE4.1, x86 SHA-NI, ARMv8 Crypto), eliminating external `libssl`/`libcrypto` runtime dependencies for PoW validation and mining routines.
@@ -91,7 +91,8 @@ stratum-local/
 ### Prerequisites
 * CMake 3.20+
 * Clang 14+ or GCC 11+ (C++20 support)
-* Cap'n Proto compiler, C++ runtime, and async TLS (`capnproto`, `libcapnp-dev`, `kj-tls`)
+* Cap'n Proto compiler and C++ runtime (`capnproto`, `libcapnp-dev`)
+* Optional: `kj-tls` and OpenSSL for native outbound TLS (`-DENABLE_TLS=ON`)
 
 ### Compiling & Testing
 ```bash
@@ -110,8 +111,8 @@ Bitcoin Core 32+ validates Mining IPC template options instead of clamping them,
 ### Build Configuration Options
 | CMake Option | Default | Description |
 | :--- | :--- | :--- |
-| `-DENABLE_TLS=ON` | `ON` | Enables native outbound TLS client support via `kj-tls`. Automatically detects system `kj-tls` and OpenSSL. |
-| `-DENABLE_TLS=OFF` | - | Disables TLS client support for minimal, zero-dependency embedded environments without OpenSSL. |
+| `-DENABLE_TLS=ON` | `OFF` | Enables native outbound TLS client support via `kj-tls`. Automatically detects system `kj-tls` and OpenSSL. |
+| `-DENABLE_TLS=OFF` | `OFF` | Default. Keeps the build free of OpenSSL and `kj-tls`, suitable for local and embedded deployments. |
 
 ### Running Regtest Integration Test
 ```bash

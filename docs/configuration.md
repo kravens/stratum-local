@@ -378,6 +378,9 @@ upstream=tcp://backup-node.lan:3332
 upstream=stratum-local+tls://remote.mining.example.com:4332
 ```
 
+> [!NOTE]
+> Native outbound TLS requires a build with `-DENABLE_TLS=ON` and the `kj-tls` package. Builds without it accept `tls://` endpoints but fail the connection with an explicit "TLS disabled in this build" error.
+
 Divide a fleet's hashrate 70% to solo mining and 30% to a pool by rotating the active multicast job stream as share work is delivered:
 
 ```ini
