@@ -137,6 +137,21 @@ Stratum Local's associative output composition (`TxOut_total = V_miner || V_prox
 * **Monetary Distribution Proxies (Value-Bearing `TxOut` Generators):** Non-custodial on-chain reward slicing such as facility hosting fee deduction (`stratum-fee-proxy`), mining syndicate splits (`stratum-coop-proxy`), and autonomous PPLNS pooling (`stratum-pool`).
 * **Header Governance Proxies (`versionRollingMask` Modulators):** Soft-fork signaling proxies (`stratum-voting-proxy`) that dynamically unmask BIP 8/9 version bits, delegating consensus voting to individual ASICs rather than centralized pools.
 
+### Embedded Accumulators & Non-IP Transports
+
+These directions are exploratory and not implemented in this repository.
+
+The static-buffer profile in [Appendix B](spec/bip-stratum-local.md#appendix-b-minimal-embedded-profile--buffer-sizing) makes a **single-upstream MCU accumulator** practical on ESP32- or STM32-class hardware: it registers upstream with `nominalHashRate = 0`, allocates per-miner `sessionExtranonce` prefixes, runs downstream vardiff, and aggregates shares over one connection.
+
+Broadcast-identical `MiningJob` messages also open non-IP fan-out options:
+
+* **Thread / 802.15.4:** IPv6 multicast for one-to-many job delivery, with unicast registration and shares.
+* **BLE 5:** extended or periodic advertising for job broadcast, with L2CAP CoC connections or PAwR response slots for shares.
+* **ESP-NOW, CAN/CAN-FD, raw sub-GHz:** native broadcast job delivery plus a small reliable-unicast layer for shares.
+* **LoRaWAN:** telemetry and status only; payload, duty-cycle, and latency limits rule out the mining data path.
+
+Thread multicast removes per-miner job transfers outright. BLE broadcast scales the job downlink, while the share return path (connection slots or PAwR response slots) sets the practical miner count.
+
 For complete data-flow diagrams and operational invariants, see [Topology 8: Auxiliary Commitments & Non-Custodial Output Injection](docs/topologies.md#topology-8-auxiliary-commitments--non-custodial-output-injection-rsk-ots-bmm-facility-fees).
 
 ---
