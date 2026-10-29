@@ -1,7 +1,6 @@
 #include "stratum-local/framing.h"
 #include "stratum-local/tcp_server.h"
-#include "stratum-local/failover_arbiter.h"
-#include "stratum-local/hashrate_splitter.h"
+#include "stratum-local/stratum_router.h"
 #include "proto/stratum.capnp.h"
 
 #include <kj/async-io.h>
@@ -153,9 +152,9 @@ void test_framed_message_loop() {
 void test_upstream_state_identity_naming() {
     std::cout << "[TEST] test_upstream_state_identity_naming..." << std::endl;
 
-    // 1. FailoverArbiter::UpstreamState
+    // 1. Without a tag or server identity.
     {
-        FailoverArbiter::UpstreamState u;
+        StratumRouter::UpstreamState u;
         u.index = 0;
         assert(u.name() == "Upstream[0]");
 
@@ -165,19 +164,6 @@ void test_upstream_state_identity_naming() {
         u.index = 1;
         u.server_identity = "ocean-pool";
         assert(u.name() == "ocean-pool");
-    }
-
-    // 2. HashrateSplitter::UpstreamState
-    {
-        HashrateSplitter::UpstreamState u;
-        u.index = 0;
-        assert(u.name() == "Upstream[0]");
-
-        u.config.tag = "solo";
-        assert(u.name() == "Upstream[0:solo]");
-
-        u.server_identity = "solo-primary";
-        assert(u.name() == "solo-primary");
     }
 
     std::cout << "  -> PASSED" << std::endl;

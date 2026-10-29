@@ -18,8 +18,7 @@ Building this repository (`cmake --build build`) produces the following componen
 | **`stratum-observer`** | [`src/observer/`](src/observer/README.md) | Web & Observability | Telemetry, Prometheus, and WebSocket gateway (formerly `ws-proxy`). Serves binary WebSockets (`/ws/capnp`), real-time JSON event streams (`/ws/json`), REST polling (`/job.json`), status telemetry (`/status`), and Prometheus metrics (`/metrics`). |
 | **`stratum-sv1-miner-gateway`** | [`src/sv1/`](src/sv1/README.md) | Miner Gateway | Downstream Stratum V1 gateway. Translates legacy SV1 miners (ASICs, Bitaxe, ESP32) into high-efficiency Stratum Local binary streams. |
 | **`stratum-sv1-pool-proxy`** | [`src/sv1/`](src/sv1/README.md) | Pool Proxy | Upstream Stratum V1 pool proxy. Connects native Stratum Local miners to external legacy SV1 mining pools. |
-| **`stratum-failover`** | [`src/failover/`](src/failover/README.md) | High Availability | Upstream failover arbiter and template multiplexer. Maintains persistent connections across multiple upstreams with Hot Standby, Cold Standby, and Highest-Reward policies. |
-| **`stratum-splitter`** | [`src/splitter/`](src/splitter/README.md) | Traffic Management | Hashrate splitter and fleet router. Distributes connected miners across multiple upstream targets by proportional weight (e.g. 70/30 split) or worker identity tags. |
+| **`stratum-router`** | [`src/router/`](src/router/README.md) | Traffic Management | Unified multi-upstream router. Selects an active upstream by priority or highest reward, or rotates a shared fleet-wide job stream by weight, with mid-session failover and virtual job IDs. |
 | **`stratum-pool`** | [`src/pool/`](src/pool/README.md) | Micro-Pool | Accountless on-chain PPLNS pool coordinator. Reserves a ≥ 546-sat `unallocatedSats` finder slot so miners self-declare PoW-committed `scriptPubKey`s via `SubmitShare.minerVouts` from share #1 while keeping `MiningJob` broadcasts byte-identical. |
 | **`stratum-miner-sim`** | [`tools/stratum-miner-sim.cpp`](tools/stratum-miner-sim.cpp) | Test Harness | Headless simulated miner client for benchmarking, automated testing, and network verification. |
 
@@ -28,16 +27,16 @@ Building this repository (`cmake --build build`) produces the following componen
 ## Key Features
 
 * **Default Transport: Direct Framed TCP (`stratum-local://`):** Uses standard port `3332` with a 4-byte big-endian length prefix and unpacked Cap'n Proto serialization. Inbound server endpoints are cleanly decoupled from TLS, allowing edge termination on port `4332` (`stratum-local+tls://`) via standard reverse proxies (HAProxy, Caddy, nginx).
-* **Native Outbound TLS Client Support (`kj-tls`):** Outbound client and proxy connections (`stratum-failover`, `stratum-splitter`, `stratum-pool`, `stratum-sv1-miner-gateway`, `stratum-sv1-pool-proxy`) support native embedded TLS encryption (`stratum-local+tls://` on port `4332`, `stratum-local+wss://` on port `443`) via Cap'n Proto's async stream wrapper (`kj-tls`). Connects directly to TLS upstreams and pools with system CA trust store verification and custom CA pinning (`?ca=/path/to/ca.crt`), eliminating the need for external port-forwarding utilities like `stunnel` or `socat`.
+* **Native Outbound TLS Client Support (`kj-tls`):** Outbound client and proxy connections (`stratum-router`, `stratum-pool`, `stratum-sv1-miner-gateway`, `stratum-sv1-pool-proxy`) support native embedded TLS encryption (`stratum-local+tls://` on port `4332`, `stratum-local+wss://` on port `443`) via Cap'n Proto's async stream wrapper (`kj-tls`). Connects directly to TLS upstreams and pools with system CA trust store verification and custom CA pinning (`?ca=/path/to/ca.crt`), eliminating the need for external port-forwarding utilities like `stunnel` or `socat`.
 * **Optional Multicast Job Distribution (`stratum-local+mcast://`):** UDP multicast job distribution fits an entire candidate block template into a single ~800–850 byte datagram for O(1) distribution across dense local mining farms.
-* **Modular Companion Proxies:** A composable suite of companion proxies (`ws`, `sv1`, `failover`, `splitter`) decouples transcoding, fleet routing, and dashboard traffic from the core mining loop.
+* **Modular Companion Proxies:** A composable suite of companion proxies (`ws`, `sv1`, `router`) decouples transcoding, fleet routing, and dashboard traffic from the core mining loop.
 * **Vendored Bitcoin Core SHA-256 & Zero Crypto Dependencies:** Incorporates Bitcoin Core's hardware-accelerated `CSHA256` (AVX2, SSE4.1, x86 SHA-NI, ARMv8 Crypto), eliminating external `libssl`/`libcrypto` runtime dependencies for PoW validation and mining routines.
 * **Cap'n Proto Zero-Copy Serialization:** Embedded-friendly binary schema eliminating JSON heap fragmentation, ASCII string parsing, and hexadecimal decoding on microcontrollers.
 * **Autonomous & Delegated Templates:** Autonomous miners can specify custom payout addresses and soft-fork versionbits, while fleet managers can configure centralized cold-storage payouts with `unallocatedSats = 0`.
 * **Accountless On-Chain PPLNS Pooling (`stratum-pool`):** Leaves a ≥ 546-sat `unallocatedSats` finder reservation on synthesized jobs so miners automatically include PoW-committed payout `scriptPubKey`s in `SubmitShare.minerVouts` on every share without misusing `RegisterRequest.userIdentity`, while preserving byte-identical `MiningJob` broadcasts and associative coinbase output composition (`V_miner || V_pool || T_up`).
 * **Consensus Pre-Validation:** Leverages Bitcoin Core's `Mining.checkBlock(checkPow = false)` IPC interface to validate custom coinbase constructions, BIP 34 height commitments, and BIP 141 SegWit commitments on lower-difficulty shares before a block is solved.
 * **Non-Custodial Fee & Output Injection:** Intermediary proxies and pools can inject mandatory fee payouts with O(1) computational complexity (0 SHA-256 hashes, 0 Merkle recalculations).
-* **Decoupled Search-Space Partitioning (`sessionExtranonce`):** Self-describing High-Bit prefix slicing (`PrefixSlicer`) assigns disjoint worker partitions at registration (`RegisterResponse.sessionExtranonce`) while keeping `MiningJob` messages 100% broadcast-identical across multi-hop proxy trees, failovers, and splitters.
+* **Decoupled Search-Space Partitioning (`sessionExtranonce`):** Self-describing High-Bit prefix slicing (`PrefixSlicer`) assigns disjoint worker partitions at registration (`RegisterResponse.sessionExtranonce`) while keeping `MiningJob` messages 100% broadcast-identical across multi-hop proxy trees, failover, and weighted job rotation.
 * **Single MTU Efficiency:** All candidate mining jobs fit within ~800–850 bytes (≤ 58% of standard 1,448-byte TCP MSS), preventing network fragmentation and Wi-Fi packet assembly jitter.
 
 ---
@@ -67,8 +66,7 @@ stratum-local/
 │   ├── locald/                # stratum-locald (core companion mining daemon)
 │   ├── pool/                  # stratum-pool (accountless PPLNS micro-pool coordinator)
 │   ├── observer/              # stratum-observer (observability, Prometheus metrics, REST, WS)
-│   ├── failover/              # stratum-failover (upstream failover & template arbiter)
-│   ├── splitter/              # stratum-splitter (dynamic hashrate splitter & fleet router)
+│   ├── router/                # stratum-router (multi-upstream failover & weighted job rotation)
 │   ├── sv1/                   # stratum-sv1-miner-gateway & stratum-sv1-pool-proxy (Stratum V1 miner gateway & pool proxy)
 │   ├── protocol/              # Wire & validation logic (validator, prefix slicer, vardiff, codecs)
 │   ├── net/                   # Direct Framed TCP server, endpoints, UDP multicast, HTTP/WS
@@ -151,8 +149,7 @@ For complete data-flow diagrams and operational invariants, see [Topology 8: Aux
 * **Core Mining Daemon:** [src/locald/README.md](src/locald/README.md)
 * **Observability & Web Gateway:** [src/observer/README.md](src/observer/README.md)
 * **Stratum V1 Gateway & Bridge:** [src/sv1/README.md](src/sv1/README.md)
-* **Failover Arbiter:** [src/failover/README.md](src/failover/README.md)
-* **Hashrate Splitter:** [src/splitter/README.md](src/splitter/README.md)
+* **Multi-Upstream Router:** [src/router/README.md](src/router/README.md)
 * **PPLNS Micro-Pool (`stratum-pool`):** [src/pool/README.md](src/pool/README.md)
 * **Protocol Translation Reference:** [docs/translation-reference.md](docs/translation-reference.md)
 * **Web & Browser Bindings:** [docs/web-bindings.md](docs/web-bindings.md)

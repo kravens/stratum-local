@@ -14,7 +14,7 @@
 ##   - Options are specified as key=value (whitespace around '=' is optional)
 ##   - Boolean options can be specified as 1/0, true/false, y/n, yes/no, on/off, or bare key / nokey
 ##   - Component options are grouped under their respective section header:
-##     [server], [observer], [sv1-miner-gateway], [sv1-pool-proxy], [failover], [splitter], or [pool]
+##     [server], [observer], [sv1-miner-gateway], [sv1-pool-proxy], [router], or [pool]
 ##   - Shared defaults across services can be grouped under [common]
 ##   - Options placed at the top-level (before any section header) apply to [server]
 ##
@@ -117,7 +117,7 @@ workers=0
 # ==============================================================================
 # Common Shared Settings across Companion Services
 # Options placed under [common] apply to all companion services (stratum-sv1-miner-gateway,
-# stratum-sv1-pool-proxy, stratum-failover, stratum-splitter, stratum-pool) unless explicitly overridden
+# stratum-sv1-pool-proxy, stratum-router, stratum-pool) unless explicitly overridden
 # in their specific service section.
 # ==============================================================================
 
@@ -206,29 +206,24 @@ pass=x
 # versionmask=0x1fffffe0
 loglevel=info
 
-[failover]
-# Stratum Local Multi-Node Failover Arbiter (stratum-failover)
+[router]
+# Stratum Local Multi-Upstream Router (stratum-router)
 # Local listener endpoint for downstream miners/proxies (TCP or unix:///...)
 listen=tcp://0.0.0.0:3332
-# Upstream Stratum Local endpoints in priority order (first = primary, rest = backups)
-# Can be specified multiple times. Supports TCP (tcp://...) and UNIX sockets (unix:///...).
+# Upstreams (can be specified multiple times, in priority order)
+#   upstream=<endpoint>            plain upstream, weight 1.0
+#   upstream=<endpoint> weight=<n> weighted job-stream rotation (selects weighted mode)
 upstream=tcp://127.0.0.1:3332
 # upstream=unix:///run/stratum-local/stratum.sock
-# upstream=tcp://backup-node.local:3332
-# Arbitration policy: hot, cold, highest-reward (default: hot)
-policy=hot
-loglevel=info
-
-[splitter]
-# Stratum Local Hashrate Splitter & Multiplexer (stratum-splitter)
-# Local listener endpoint for downstream miners/proxies (TCP or unix:///...)
-listen=tcp://0.0.0.0:3332
-# Upstream routing targets (can be specified multiple times)
-# Route syntax: weight:<pct>=<endpoint> or tag:<id>=<endpoint>
-route=weight:70=tcp://node-a.local:3332
-route=weight:30=tcp://node-b.local:3332
-# route=tag:solo=unix:///run/stratum-local/stratum.sock
-# route=tag:ocean=unix:///run/bitcoin/ocean.sock
+# upstream=tcp://node-a.local:3332 weight=70
+# upstream=tcp://node-b.local:3332 weight=30
+# Weighted-mode work quantum in seconds of fleet work; the whole fleet shares
+# one job stream and rotates between upstreams as share work is delivered
+# (default: 30)
+# rotationinterval=30
+# Selection mode: priority (default) or reward (highest reward)
+# select=priority
+# select=reward
 loglevel=info
 
 [pool]

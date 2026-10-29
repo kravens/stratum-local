@@ -46,8 +46,7 @@ COPY --from=builder /workspace/build/stratum-locald /usr/local/bin/stratum-local
 COPY --from=builder /workspace/build/stratum-observer /usr/local/bin/stratum-observer
 COPY --from=builder /workspace/build/stratum-sv1-miner-gateway /usr/local/bin/stratum-sv1-miner-gateway
 COPY --from=builder /workspace/build/stratum-sv1-pool-proxy /usr/local/bin/stratum-sv1-pool-proxy
-COPY --from=builder /workspace/build/stratum-failover /usr/local/bin/stratum-failover
-COPY --from=builder /workspace/build/stratum-splitter /usr/local/bin/stratum-splitter
+COPY --from=builder /workspace/build/stratum-router /usr/local/bin/stratum-router
 COPY --from=builder /workspace/build/stratum-pool /usr/local/bin/stratum-pool
 COPY --from=builder /workspace/build/stratum-miner-sim /usr/local/bin/stratum-miner-sim
 

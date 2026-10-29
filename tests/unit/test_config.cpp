@@ -624,52 +624,151 @@ void test_service_config_loaders() {
         std::filesystem::remove(conf_file);
     }
 
-    // 3. FailoverConfig: Multi-upstream from file & CLI overrides
+    // 3. RouterConfig: priority is the default selection
     {
-        std::string conf_file = "test_failover.conf";
+        std::string conf_file = "test_router.conf";
         {
             std::ofstream f(conf_file);
             f << "upstream = tcp://10.0.0.1:3332\n"
               << "upstream = tcp://10.0.0.2:3332\n"
               << "listen = tcp://0.0.0.0:3332\n"
-              << "policy = highest-reward\n"
               << "loglevel = error\n";
         }
-        stratum_local::FailoverConfig config;
-        const char* argv[] = {"stratum-failover", "-c", conf_file.c_str()};
-        assert(stratum_local::load_failover_config(3, const_cast<char**>(argv), config, err));
+        stratum_local::RouterConfig config;
+        const char* argv[] = {"stratum-router", "-c", conf_file.c_str()};
+        assert(stratum_local::load_router_config(3, const_cast<char**>(argv), config, err));
         assert(config.upstreams.size() == 2);
-        assert(config.upstreams[0].host_or_path == "10.0.0.1");
-        assert(config.upstreams[1].host_or_path == "10.0.0.2");
+        assert(config.upstreams[0].endpoint.host_or_path == "10.0.0.1");
+        assert(config.upstreams[1].endpoint.host_or_path == "10.0.0.2");
         assert(config.listen_endpoint.port == 3332);
-        assert(config.policy == stratum_local::FailoverPolicy::HIGHEST_REWARD);
+        assert(config.mode == stratum_local::RouterMode::PRIORITY);
         assert(config.log_level == stratum_local::LogLevel::ERROR);
         std::filesystem::remove(conf_file);
     }
 
-    // 4. SplitterConfig: Multi-route from file & CLI overrides
+    // 4. RouterConfig: select=reward chooses highest-reward
     {
-        std::string conf_file = "test_splitter.conf";
+        std::string conf_file = "test_router_reward.conf";
         {
             std::ofstream f(conf_file);
-            f << "route = tag:solo=tcp://127.0.0.1:3332\n"
-              << "route = weight:30=tcp://backup.pool:3332\n"
-              << "listen = tcp://0.0.0.0:3332\n"
-              << "loglevel = info\n";
+            f << "upstream = tcp://10.0.0.1:3332\n"
+              << "upstream = tcp://10.0.0.2:3332\n"
+              << "select = reward\n";
         }
-        stratum_local::SplitterConfig config;
-        const char* argv[] = {"stratum-splitter", "-c", conf_file.c_str()};
-        assert(stratum_local::load_splitter_config(3, const_cast<char**>(argv), config, err));
-        assert(config.routes.size() == 2);
-        assert(config.routes[0].tag == "solo");
-        assert(config.routes[0].endpoint.host_or_path == "127.0.0.1");
-        assert(config.routes[1].weight == 30.0);
-        assert(config.routes[1].endpoint.host_or_path == "backup.pool");
-        assert(config.listen_endpoint.port == 3332);
+        stratum_local::RouterConfig config;
+        const char* argv[] = {"stratum-router", "-c", conf_file.c_str()};
+        assert(stratum_local::load_router_config(3, const_cast<char**>(argv), config, err));
+        assert(config.upstreams.size() == 2);
+        assert(config.mode == stratum_local::RouterMode::HIGHEST_REWARD);
         std::filesystem::remove(conf_file);
     }
 
-    // 5. Unified stratum-local.conf with sections ([observer], [sv1-miner-gateway], [sv1-pool-proxy], [failover], [splitter])
+    // 5. RouterConfig: inline weights select weighted mode
+    {
+        std::string conf_file = "test_router_weighted.conf";
+        {
+            std::ofstream f(conf_file);
+            f << "upstream = tcp://127.0.0.1:3332 weight=70\n"
+              << "upstream = tcp://backup.pool:3332 weight=30\n"
+              << "listen = tcp://0.0.0.0:3332\n"
+              << "rotationinterval = 15\n"
+              << "loglevel = info\n";
+        }
+        stratum_local::RouterConfig config;
+        const char* argv[] = {"stratum-router", "-c", conf_file.c_str()};
+        assert(stratum_local::load_router_config(3, const_cast<char**>(argv), config, err));
+        assert(config.upstreams.size() == 2);
+        assert(config.upstreams[0].endpoint.host_or_path == "127.0.0.1");
+        assert(config.upstreams[0].weight == 70.0);
+        assert(config.upstreams[1].endpoint.host_or_path == "backup.pool");
+        assert(config.upstreams[1].weight == 30.0);
+        assert(config.listen_endpoint.port == 3332);
+        assert(config.rotation_interval_s == 15.0);
+        assert(config.mode == stratum_local::RouterMode::WEIGHTED);
+        std::filesystem::remove(conf_file);
+    }
+
+    // 6. CLI routes replace file routes; --weight selects weighted mode
+    {
+        std::string conf_file = "test_router_cli_override.conf";
+        {
+            std::ofstream f(conf_file);
+            f << "upstream = tcp://node-a:3332 weight=70\n";
+        }
+        {
+            stratum_local::RouterConfig config;
+            const char* argv[] = {"stratum-router", "-c", conf_file.c_str(), "-u", "tcp://backup.pool:3332"};
+            assert(stratum_local::load_router_config(5, const_cast<char**>(argv), config, err));
+            assert(config.upstreams.size() == 1);
+            assert(config.upstreams[0].endpoint.host_or_path == "backup.pool");
+            assert(config.mode == stratum_local::RouterMode::PRIORITY);
+        }
+        {
+            stratum_local::RouterConfig config;
+            const char* argv[] = {
+                "stratum-router", "-c", conf_file.c_str(),
+                "-u", "tcp://backup.pool:3332", "--weight", "25"
+            };
+            assert(stratum_local::load_router_config(7, const_cast<char**>(argv), config, err));
+            assert(config.upstreams.size() == 1);
+            assert(config.upstreams[0].weight == 25.0);
+            assert(config.mode == stratum_local::RouterMode::WEIGHTED);
+        }
+        std::filesystem::remove(conf_file);
+    }
+
+    // 7. RouterConfig: URI query values contain '=' and stay part of the endpoint
+    {
+        std::string conf_file = "test_router_query.conf";
+        {
+            std::ofstream f(conf_file);
+            f << "upstream = stratum-local+tls://127.0.0.1:3332/?ca=/etc/stratum/ca.crt\n";
+        }
+        stratum_local::RouterConfig config;
+        const char* argv[] = {"stratum-router", "-c", conf_file.c_str()};
+        assert(stratum_local::load_router_config(3, const_cast<char**>(argv), config, err));
+        assert(config.upstreams.size() == 1);
+        assert(config.upstreams[0].endpoint.port == 3332);
+        assert(config.upstreams[0].endpoint.ca_file == "/etc/stratum/ca.crt");
+        std::filesystem::remove(conf_file);
+    }
+
+    // 8. Invalid router configs are rejected
+    {
+        std::string conf_file = "test_router_invalid.conf";
+        {
+            std::ofstream f(conf_file);
+            f << "upstream = tcp://127.0.0.1:3332 weight=0\n";
+        }
+        stratum_local::RouterConfig config;
+        const char* argv[] = {"stratum-router", "-c", conf_file.c_str()};
+        assert(!stratum_local::load_router_config(3, const_cast<char**>(argv), config, err));
+
+        {
+            std::ofstream f(conf_file);
+            f << "upstream = tcp://127.0.0.1:3332 weight=10\n"
+              << "select = reward\n";
+        }
+        config = stratum_local::RouterConfig{};
+        assert(!stratum_local::load_router_config(3, const_cast<char**>(argv), config, err));
+
+        {
+            std::ofstream f(conf_file);
+            f << "route = tag:solo=tcp://127.0.0.1:3332\n";
+        }
+        config = stratum_local::RouterConfig{};
+        assert(!stratum_local::load_router_config(3, const_cast<char**>(argv), config, err));
+
+        {
+            std::ofstream f(conf_file);
+            f << "rotationinterval = 0\n";
+        }
+        config = stratum_local::RouterConfig{};
+        assert(!stratum_local::load_router_config(3, const_cast<char**>(argv), config, err));
+        std::filesystem::remove(conf_file);
+    }
+
+    // 9. Unified stratum-local.conf with sections ([observer], [sv1-miner-gateway], [sv1-pool-proxy], [router])
     {
         std::string unified_conf = "test_unified_proxies.conf";
         {
@@ -686,10 +785,10 @@ void test_service_config_loaders() {
               << "[sv1-pool-proxy]\n"
               << "pool = stratum+tcp://pool.example.com:3333\n"
               << "user = pooluser\n"
-              << "[failover]\n"
-              << "policy = highest-reward\n"
-              << "[splitter]\n"
-              << "route = tag:ocean=tcp://ocean.pool:3332\n";
+              << "[router]\n"
+              << "upstream = tcp://primary.pool:3332\n"
+              << "select = reward\n"
+              << "upstream = tcp://ocean.pool:3332\n";
         }
 
         stratum_local::ObserverConfig obs_cfg;
@@ -710,16 +809,13 @@ void test_service_config_loaders() {
         assert(br_cfg.pool == "stratum+tcp://pool.example.com:3333");
         assert(br_cfg.user == "pooluser");
 
-        stratum_local::FailoverConfig fo_cfg;
-        const char* fo_argv[] = {"stratum-failover", "-c", unified_conf.c_str()};
-        assert(stratum_local::load_failover_config(3, const_cast<char**>(fo_argv), fo_cfg, err));
-        assert(fo_cfg.policy == stratum_local::FailoverPolicy::HIGHEST_REWARD);
-
-        stratum_local::SplitterConfig sp_cfg;
-        const char* sp_argv[] = {"stratum-splitter", "-c", unified_conf.c_str()};
-        assert(stratum_local::load_splitter_config(3, const_cast<char**>(sp_argv), sp_cfg, err));
-        assert(sp_cfg.routes.size() == 1);
-        assert(sp_cfg.routes[0].tag == "ocean");
+        stratum_local::RouterConfig router_cfg;
+        const char* router_argv[] = {"stratum-router", "-c", unified_conf.c_str()};
+        assert(stratum_local::load_router_config(3, const_cast<char**>(router_argv), router_cfg, err));
+        assert(router_cfg.upstreams.size() == 2);
+        assert(router_cfg.upstreams[0].endpoint.host_or_path == "primary.pool");
+        assert(router_cfg.upstreams[1].endpoint.host_or_path == "ocean.pool");
+        assert(router_cfg.mode == stratum_local::RouterMode::HIGHEST_REWARD);
 
         std::filesystem::remove(unified_conf);
     }
@@ -745,21 +841,20 @@ void test_common_service_config() {
           << "timeout = 120\n"
           << "hashrate = 500000000000\n"
           << "useragent = custom-agent/1.0\n"
-          << "[failover]\n"
+          << "[router]\n"
           << "upstream = tcp://127.0.0.1:3332\n"
-          << "[splitter]\n"
-          << "route = tag:solo=tcp://127.0.0.1:3332\n"
+          << "upstream = tcp://backup.pool:3332 weight=2\n"
           << "[sv1-miner-gateway]\n"
           << "upstream = tcp://127.0.0.1:3332\n"
           << "[pool]\n"
           << "upstream = tcp://127.0.0.1:3332\n";
     }
 
-    // 1. FailoverConfig inherits [common]
+    // 1. RouterConfig inherits [common]
     {
-        stratum_local::FailoverConfig cfg;
-        const char* argv[] = {"stratum-failover", "-c", common_conf.c_str()};
-        assert(stratum_local::load_failover_config(3, const_cast<char**>(argv), cfg, err));
+        stratum_local::RouterConfig cfg;
+        const char* argv[] = {"stratum-router", "-c", common_conf.c_str()};
+        assert(stratum_local::load_router_config(3, const_cast<char**>(argv), cfg, err));
         assert(cfg.vardiff.target_share_interval_s == 8.5);
         assert(cfg.vardiff.retarget_interval_s == 25.0);
         assert(cfg.vardiff.vardiff_trigger_interval_s == 45.0);
@@ -769,10 +864,13 @@ void test_common_service_config() {
         assert(cfg.inactivity_timeout_seconds == 120);
         assert(cfg.nominal_hashrate == 500000000000ULL);
         assert(cfg.user_agent == "custom-agent/1.0");
+        assert(cfg.upstreams.size() == 2);
+        assert(cfg.upstreams[1].weight == 2.0);
+        assert(cfg.mode == stratum_local::RouterMode::WEIGHTED);
 
         // CLI overrides
         const char* cli_argv[] = {
-            "stratum-failover", "-c", common_conf.c_str(),
+            "stratum-router", "-c", common_conf.c_str(),
             "--target-interval", "15.0",
             "--retarget-interval", "40.0",
             "--vardiff-trigger", "90.0",
@@ -783,7 +881,7 @@ void test_common_service_config() {
             "--hashrate", "2000000000000",
             "--user-agent", "cli-agent/2.0"
         };
-        assert(stratum_local::load_failover_config(21, const_cast<char**>(cli_argv), cfg, err));
+        assert(stratum_local::load_router_config(21, const_cast<char**>(cli_argv), cfg, err));
         assert(cfg.vardiff.target_share_interval_s == 15.0);
         assert(cfg.vardiff.retarget_interval_s == 40.0);
         assert(cfg.vardiff.vardiff_trigger_interval_s == 90.0);
@@ -795,28 +893,21 @@ void test_common_service_config() {
         assert(cfg.user_agent == "cli-agent/2.0");
     }
 
-    // 2. SplitterConfig inherits [common]
+    // 2. RouterConfig CLI routes replace config-file routes
     {
-        stratum_local::SplitterConfig cfg;
-        const char* argv[] = {"stratum-splitter", "-c", common_conf.c_str()};
-        assert(stratum_local::load_splitter_config(3, const_cast<char**>(argv), cfg, err));
-        assert(cfg.vardiff.target_share_interval_s == 8.5);
-        assert(cfg.vardiff.min_difficulty == 0.5);
-        assert(cfg.vardiff.max_difficulty == 500000.0);
-        assert(cfg.vardiff.initial_difficulty == 2.0);
-        assert(cfg.inactivity_timeout_seconds == 120);
-        assert(cfg.nominal_hashrate == 500000000000ULL);
-        assert(cfg.user_agent == "custom-agent/1.0");
-
-        // CLI overrides with --initial-diff
-        const char* cli_argv[] = {
-            "stratum-splitter", "-c", common_conf.c_str(),
+        stratum_local::RouterConfig cfg;
+        const char* argv[] = {
+            "stratum-router", "-c", common_conf.c_str(),
             "--target-interval", "20.0",
-            "--initial-diff", "16.0"
+            "--initial-diff", "16.0",
+            "-u", "tcp://backup.pool:3332"
         };
-        assert(stratum_local::load_splitter_config(7, const_cast<char**>(cli_argv), cfg, err));
+        assert(stratum_local::load_router_config(9, const_cast<char**>(argv), cfg, err));
         assert(cfg.vardiff.target_share_interval_s == 20.0);
         assert(cfg.vardiff.initial_difficulty == 16.0);
+        assert(cfg.upstreams.size() == 1);
+        assert(cfg.upstreams[0].endpoint.host_or_path == "backup.pool");
+        assert(cfg.mode == stratum_local::RouterMode::PRIORITY);
     }
 
     // 3. Sv1MinerGatewayConfig inherits [common]
@@ -1037,16 +1128,15 @@ void test_network_magic_config() {
           << "magic = 0x283F161C\n";
     }
     {
-        stratum_local::FailoverConfig fo;
+        stratum_local::RouterConfig rt;
         std::string err;
-        const char* argv[] = {"stratum-failover", "-conf", test_magic_conf.c_str()};
-        assert(stratum_local::load_failover_config(3, const_cast<char**>(argv), fo, err));
-        assert(fo.magic == 0x283F161C);
+        const char* argv[] = {"stratum-router", "-conf", test_magic_conf.c_str()};
+        assert(stratum_local::load_router_config(3, const_cast<char**>(argv), rt, err));
+        assert(rt.magic == 0x283F161C);
 
-        stratum_local::SplitterConfig sp;
-        const char* argv_sp[] = {"stratum-splitter", "-conf", test_magic_conf.c_str(), "--magic=0xDAB5BFFA"};
-        assert(stratum_local::load_splitter_config(4, const_cast<char**>(argv_sp), sp, err));
-        assert(sp.magic == 0xDAB5BFFA);
+        const char* argv_cli[] = {"stratum-router", "-conf", test_magic_conf.c_str(), "--magic=0xDAB5BFFA"};
+        assert(stratum_local::load_router_config(4, const_cast<char**>(argv_cli), rt, err));
+        assert(rt.magic == 0xDAB5BFFA);
 
         stratum_local::PoolConfig pl;
         const char* argv_pl[] = {"stratum-pool", "-conf", test_magic_conf.c_str()};
@@ -1350,13 +1440,10 @@ void test_server_identity_and_agent_config() {
         assert(def_srv.identity == "stratum-locald");
         assert(def_srv.server_agent == "stratum-locald/0.1.0");
 
-        stratum_local::FailoverConfig def_fo;
-        assert(def_fo.identity == "stratum-failover");
-        assert(def_fo.server_agent == "stratum-failover/0.1.0");
-
-        stratum_local::SplitterConfig def_sp;
-        assert(def_sp.identity == "stratum-splitter");
-        assert(def_sp.server_agent == "stratum-splitter/0.1.0");
+        stratum_local::RouterConfig def_rt;
+        assert(def_rt.identity == "stratum-router");
+        assert(def_rt.server_agent == "stratum-router/0.1.0");
+        assert(def_rt.user_agent == "stratum-router/0.1.0");
 
         stratum_local::PoolConfig def_pl;
         assert(def_pl.identity == "stratum-pool");
@@ -1419,10 +1506,9 @@ void test_server_identity_and_agent_config() {
             f << "[common]\n"
               << "identity = cluster-alpha\n"
               << "server_agent = stratum-cluster/2.0\n"
-              << "[failover]\n"
+              << "[router]\n"
               << "upstream = tcp://127.0.0.1:3332\n"
-              << "[splitter]\n"
-              << "route = tag:solo=tcp://127.0.0.1:3332\n"
+              << "upstream = tcp://backup.pool:3332 weight=2\n"
               << "[pool]\n"
               << "upstream = tcp://127.0.0.1:3332\n"
               << "[sv1-miner-gateway]\n"
@@ -1433,24 +1519,17 @@ void test_server_identity_and_agent_config() {
               << "upstream = tcp://127.0.0.1:3332\n";
         }
 
-        // Failover
-        stratum_local::FailoverConfig fo_cfg;
-        const char* fo_argv[] = {"stratum-failover", "-c", common_conf.c_str()};
-        assert(stratum_local::load_failover_config(3, const_cast<char**>(fo_argv), fo_cfg, err));
-        assert(fo_cfg.identity == "cluster-alpha");
-        assert(fo_cfg.server_agent == "stratum-cluster/2.0");
+        // Router
+        stratum_local::RouterConfig rt_cfg;
+        const char* rt_argv[] = {"stratum-router", "-c", common_conf.c_str()};
+        assert(stratum_local::load_router_config(3, const_cast<char**>(rt_argv), rt_cfg, err));
+        assert(rt_cfg.identity == "cluster-alpha");
+        assert(rt_cfg.server_agent == "stratum-cluster/2.0");
 
-        const char* fo_cli[] = {"stratum-failover", "-c", common_conf.c_str(), "--identity", "failover-override"};
-        assert(stratum_local::load_failover_config(5, const_cast<char**>(fo_cli), fo_cfg, err));
-        assert(fo_cfg.identity == "failover-override");
-        assert(fo_cfg.server_agent == "stratum-cluster/2.0");
-
-        // Splitter
-        stratum_local::SplitterConfig sp_cfg;
-        const char* sp_argv[] = {"stratum-splitter", "-c", common_conf.c_str()};
-        assert(stratum_local::load_splitter_config(3, const_cast<char**>(sp_argv), sp_cfg, err));
-        assert(sp_cfg.identity == "cluster-alpha");
-        assert(sp_cfg.server_agent == "stratum-cluster/2.0");
+        const char* rt_cli[] = {"stratum-router", "-c", common_conf.c_str(), "--identity", "router-override"};
+        assert(stratum_local::load_router_config(5, const_cast<char**>(rt_cli), rt_cfg, err));
+        assert(rt_cfg.identity == "router-override");
+        assert(rt_cfg.server_agent == "stratum-cluster/2.0");
 
         // Pool
         stratum_local::PoolConfig pl_cfg;

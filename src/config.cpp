@@ -323,25 +323,71 @@ void apply_server_policy(const ServerConfig& config, MiningJobData& job) {
 
 namespace {
 
-SplitterRouteConfig parse_splitter_route_spec(const std::string& spec) {
-    SplitterRouteConfig route;
-    auto eq_pos = spec.find('=');
-    if (eq_pos != std::string::npos) {
-        std::string prefix = spec.substr(0, eq_pos);
-        std::string uri = spec.substr(eq_pos + 1);
-        route.endpoint = Endpoint::parse(uri);
-        if (prefix.rfind("tag:", 0) == 0) {
-            route.tag = prefix.substr(4);
-        } else if (prefix.rfind("weight:", 0) == 0) {
-            route.weight = std::stod(prefix.substr(7));
-        } else {
-            route.tag = prefix;
-        }
-    } else {
-        route.endpoint = Endpoint::parse(spec);
+bool parse_router_upstream_spec(const std::string& spec, RouterUpstreamConfig& upstream,
+                                bool& weight_specified, std::string& err_msg) {
+    upstream = RouterUpstreamConfig{};
+    weight_specified = false;
+
+    std::istringstream stream(spec);
+    std::vector<std::string> tokens;
+    for (std::string token; stream >> token;) {
+        tokens.push_back(std::move(token));
     }
-    return route;
+    if (tokens.empty()) {
+        err_msg = "empty upstream spec";
+        return false;
+    }
+
+    // Catch the retired `<prefix>=<endpoint>` route syntax with a useful message.
+    // An '=' after '://' belongs to the URI (for example ?ca=/path/to/ca.crt).
+    const auto& endpoint_token = tokens.front();
+    auto eq_pos = endpoint_token.find('=');
+    auto scheme_pos = endpoint_token.find("://");
+    if (eq_pos != std::string::npos &&
+        (scheme_pos == std::string::npos || eq_pos < scheme_pos)) {
+        err_msg = "route prefix syntax was removed; use `upstream=<endpoint> weight=<n>`: " + spec;
+        return false;
+    }
+    if (endpoint_token.rfind("tag:", 0) == 0) {
+        err_msg = "tag routing was removed; use `upstream=<endpoint> weight=<n>`: " + spec;
+        return false;
+    }
+    upstream.endpoint = Endpoint::parse(endpoint_token);
+
+    for (size_t i = 1; i < tokens.size(); ++i) {
+        const auto& token = tokens[i];
+        if (token.rfind("weight=", 0) == 0) {
+            if (weight_specified) {
+                err_msg = "duplicate weight in upstream spec: " + spec;
+                return false;
+            }
+            std::string weight_text = token.substr(7);
+            size_t consumed = 0;
+            try {
+                upstream.weight = std::stod(weight_text, &consumed);
+            } catch (...) {
+                err_msg = "invalid weight in upstream spec: " + spec;
+                return false;
+            }
+            if (consumed != weight_text.size() || !std::isfinite(upstream.weight) || upstream.weight <= 0.0) {
+                err_msg = "invalid weight in upstream spec: " + spec + " (must be > 0)";
+                return false;
+            }
+            weight_specified = true;
+        } else {
+            err_msg = "unknown upstream attribute: " + token + " (expected weight=<n>)";
+            return false;
+        }
+    }
+    return true;
 }
+
+struct RouterParseState {
+    bool cli_routes_set{false};
+    bool select_reward{false};
+    bool has_weight{false};
+    bool last_upstream_from_cli{false};
+};
 
 // ==============================================================================
 // 3. Parameter Handling Engine (Domain Semantics)
@@ -639,14 +685,14 @@ bool handle_server_param(
     return true;
 }
 
-bool handle_failover_param(
-    FailoverConfig& config,
+bool handle_router_param(
+    RouterConfig& config,
     const ConfigEntry& entry,
     bool is_dedicated,
-    bool& cli_upstreams_set,
+    RouterParseState& state,
     std::string& err_msg) {
 
-    if (!section_matches(entry.section, {"failover"}, is_dedicated)) return true;
+    if (!section_matches(entry.section, {"router"}, is_dedicated)) return true;
 
     if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.identity, &config.server_agent)) {
         return true;
@@ -656,55 +702,79 @@ bool handle_failover_param(
     const auto& val = entry.val;
 
     if (key == "upstream" || key == "u") {
-        if (!cli_upstreams_set && entry.section.empty()) {
+        if (!state.cli_routes_set && entry.lineno == 0) {
             config.upstreams.clear();
-            cli_upstreams_set = true;
+            state.has_weight = false;
+            state.cli_routes_set = true;
         }
-        config.upstreams.push_back(Endpoint::parse(val));
-    } else if (key == "listen" || key == "l") {
-        config.listen_endpoint = Endpoint::parse(val);
-    } else if (key == "policy" || key == "p") {
-        std::string p = normalize_key(val);
-        if (p == "hot") config.policy = FailoverPolicy::HOT_STANDBY;
-        else if (p == "cold") config.policy = FailoverPolicy::COLD_STANDBY;
-        else if (p == "highestreward") config.policy = FailoverPolicy::HIGHEST_REWARD;
-        else {
-            err_msg = "unknown policy: " + val;
+        RouterUpstreamConfig upstream;
+        bool weight_specified = false;
+        if (!parse_router_upstream_spec(val, upstream, weight_specified, err_msg)) {
             return false;
         }
-    } else if (key == "allownonstandardpayouts" || key == "allownonstandard" || key == "allowcustompayouts") {
-        parse_bool_val(val, config.allow_non_standard_payouts);
-    }
-    return true;
-}
-
-bool handle_splitter_param(
-    SplitterConfig& config,
-    const ConfigEntry& entry,
-    bool is_dedicated,
-    bool& cli_routes_set,
-    std::string& err_msg) {
-
-    (void)err_msg;
-    if (!section_matches(entry.section, {"splitter"}, is_dedicated)) return true;
-
-    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.identity, &config.server_agent)) {
-        return true;
-    }
-
-    const auto& key = entry.key;
-    const auto& val = entry.val;
-
-    if (key == "route" || key == "r") {
-        if (!cli_routes_set && entry.section.empty()) {
-            config.routes.clear();
-            cli_routes_set = true;
+        if (weight_specified) {
+            state.has_weight = true;
         }
-        config.routes.push_back(parse_splitter_route_spec(val));
+        config.upstreams.push_back(std::move(upstream));
+        state.last_upstream_from_cli = (entry.lineno == 0);
+    } else if (key == "weight" || key == "w") {
+        if (entry.lineno != 0) {
+            err_msg = "weight must be inline on the upstream line: upstream=<endpoint> weight=<n>";
+            return false;
+        }
+        if (config.upstreams.empty() || !state.last_upstream_from_cli) {
+            err_msg = "--weight must follow a CLI --upstream";
+            return false;
+        }
+        size_t consumed = 0;
+        double weight = 0.0;
+        try {
+            weight = std::stod(val, &consumed);
+        } catch (...) {
+            err_msg = "invalid weight: " + val;
+            return false;
+        }
+        if (consumed != val.size() || !std::isfinite(weight) || weight <= 0.0) {
+            err_msg = "invalid weight: " + val + " (must be > 0)";
+            return false;
+        }
+        config.upstreams.back().weight = weight;
+        state.has_weight = true;
+    } else if (key == "select" || key == "s") {
+        std::string selection = normalize_key(val);
+        if (selection == "priority") {
+            state.select_reward = false;
+        } else if (selection == "reward" || selection == "highestreward") {
+            state.select_reward = true;
+        } else {
+            err_msg = "unknown selection: " + val + " (expected: priority, reward)";
+            return false;
+        }
     } else if (key == "listen" || key == "l") {
         config.listen_endpoint = Endpoint::parse(val);
+    } else if (key == "rotationinterval") {
+        try {
+            config.rotation_interval_s = std::stod(val);
+        } catch (...) {
+            err_msg = "invalid rotation interval: " + val;
+            return false;
+        }
+        if (!std::isfinite(config.rotation_interval_s) || config.rotation_interval_s <= 0.0) {
+            err_msg = "rotation interval must be > 0: " + val;
+            return false;
+        }
+    } else if (key == "policy" || key == "p") {
+        err_msg = "policy was removed; use select=priority|reward and weight= on upstreams";
+        return false;
+    } else if (key == "route" || key == "r") {
+        err_msg = "route was removed; use upstream=<endpoint> weight=<n>";
+        return false;
     } else if (key == "fallback") {
-        parse_bool_val(val, config.allow_fallback);
+        err_msg = "fallback was removed with tag routing";
+        return false;
+    } else if (key == "tag") {
+        err_msg = "tag routing was removed";
+        return false;
     } else if (key == "allownonstandardpayouts" || key == "allownonstandard" || key == "allowcustompayouts") {
         parse_bool_val(val, config.allow_non_standard_payouts);
     }
@@ -1071,57 +1141,34 @@ static bool load_component_config_impl(
     return true;
 }
 
-static constexpr const char* FAILOVER_HELP_TEXT =
-    "Usage: stratum-failover [options]\n\n"
-    "Stratum Local Zero-Drop Failover Arbiter\n\n"
-    "Configuration File (Bitcoin Core INI style):\n"
-    "  -c, -conf, --config <path>   Path to configuration file\n"
-    "                               (default search: ./stratum-failover.conf,\n"
-    "                                ~/.stratum-local/stratum-failover.conf,\n"
-    "                                /etc/stratum-local/stratum-failover.conf,\n"
-    "                                /etc/stratum-failover.conf)\n\n"
-    "Options:\n"
-    "  --listen <endpoint>          Downstream listener endpoint (default: tcp://0.0.0.0:3332)\n"
-    "  --upstream <endpoint>        Upstream Stratum Local endpoint (repeatable, priority order)\n"
-    "  --policy <policy>            Failover policy: hot, cold, highest-reward (default: hot)\n"
-    "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
-    "  --identity, --server-identity <name> Failover arbiter logical identity for registration and logging\n"
-    "  --server-agent <string>      Server software banner string (default: stratum-failover/0.1.0)\n"
-    "  --user-agent <string>        Upstream client user agent\n"
-    "  --timeout <sec>              Client inactivity timeout in seconds (default: 180s)\n"
-    "  --allow-non-standard-payouts Allow non-standard miner payout scripts (default: false, standard scripts only)\n"
-    "  --loglevel <level>           Log level: trace, debug, info, warn, error (default: info)\n"
-    "  -v, --verbose                Verbose logging (alias for --loglevel debug)\n"
-    "  -q, --quiet                  Quiet logging (alias for --loglevel warn)\n"
-    "  -h, --help                   Display this help message\n";
-
-bool load_failover_config(int argc, char* argv[], FailoverConfig& config, std::string& err_msg) {
-    bool cli_upstreams_set = false;
-    return load_component_config_impl(
-        argc, argv, "stratum-failover.conf", FAILOVER_HELP_TEXT,
-        config.config_file_path, err_msg,
-        [&](const ConfigEntry& entry, bool is_dedicated, std::string& err) {
-            return handle_failover_param(config, entry, is_dedicated, cli_upstreams_set, err);
-        });
+const char* router_mode_name(RouterMode mode) {
+    switch (mode) {
+        case RouterMode::PRIORITY: return "priority";
+        case RouterMode::HIGHEST_REWARD: return "highest-reward";
+        case RouterMode::WEIGHTED: return "weighted";
+    }
+    return "priority";
 }
 
-static constexpr const char* SPLITTER_HELP_TEXT =
-    "Usage: stratum-splitter [options]\n\n"
-    "Stratum Local Hashrate Splitter & Fleet Multiplexer\n\n"
+static constexpr const char* ROUTER_HELP_TEXT =
+    "Usage: stratum-router [options]\n\n"
+    "Stratum Local Multi-Upstream Router (priority, reward, and weighted modes)\n\n"
     "Configuration File (Bitcoin Core INI style):\n"
     "  -c, -conf, --config <path>   Path to configuration file\n"
-    "                               (default search: ./stratum-splitter.conf,\n"
-    "                                ~/.stratum-local/stratum-splitter.conf,\n"
-    "                                /etc/stratum-local/stratum-splitter.conf,\n"
-    "                                /etc/stratum-splitter.conf)\n\n"
+    "                               (default search: ./stratum-router.conf,\n"
+    "                                ~/.stratum-local/stratum-router.conf,\n"
+    "                                /etc/stratum-local/stratum-router.conf,\n"
+    "                                /etc/stratum-router.conf)\n\n"
     "Options:\n"
-    "  --listen <endpoint>          Downstream listener endpoint (default: tcp://0.0.0.0:3332)\n"
-    "  --route <spec>               Routing rule: weight:<pct>=<endpoint> or tag:<id>=<endpoint>\n"
-    "  --fallback                   Fall back to connected routes if upstream drops (default: true)\n"
-    "  --no-fallback                Disable fallback routing\n"
+    "  -l, --listen <endpoint>      Downstream listener endpoint (default: tcp://0.0.0.0:3332)\n"
+    "  -u, --upstream <spec>        Upstream endpoint, optionally followed by weight=<n>\n"
+    "                               (repeatable; priority order; weights select weighted mode)\n"
+    "  --weight <n>                 Weight for the preceding CLI --upstream (must be > 0)\n"
+    "  --select <mode>              Selection: priority (default) or reward (highest reward)\n"
+    "  --rotation-interval <sec>    Weighted-mode work quantum in seconds of fleet work (default: 30s)\n"
     "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
-    "  --identity, --server-identity <name> Hashrate splitter logical identity for registration and logging\n"
-    "  --server-agent <string>      Server software banner string (default: stratum-splitter/0.1.0)\n"
+    "  --identity, --server-identity <name> Router logical identity for registration and logging\n"
+    "  --server-agent <string>      Server software banner string (default: stratum-router/0.1.0)\n"
     "  --user-agent <string>        Upstream client user agent\n"
     "  --timeout <sec>              Client inactivity timeout in seconds (default: 180s)\n"
     "  --allow-non-standard-payouts Allow non-standard miner payout scripts (default: false, standard scripts only)\n"
@@ -1130,14 +1177,29 @@ static constexpr const char* SPLITTER_HELP_TEXT =
     "  -q, --quiet                  Quiet logging (alias for --loglevel warn)\n"
     "  -h, --help                   Display this help message\n";
 
-bool load_splitter_config(int argc, char* argv[], SplitterConfig& config, std::string& err_msg) {
-    bool cli_routes_set = false;
-    return load_component_config_impl(
-        argc, argv, "stratum-splitter.conf", SPLITTER_HELP_TEXT,
+bool load_router_config(int argc, char* argv[], RouterConfig& config, std::string& err_msg) {
+    RouterParseState state;
+    bool loaded = load_component_config_impl(
+        argc, argv, "stratum-router.conf", ROUTER_HELP_TEXT,
         config.config_file_path, err_msg,
         [&](const ConfigEntry& entry, bool is_dedicated, std::string& err) {
-            return handle_splitter_param(config, entry, is_dedicated, cli_routes_set, err);
+            return handle_router_param(config, entry, is_dedicated, state, err);
         });
+    if (!loaded) {
+        return false;
+    }
+    if (state.has_weight && state.select_reward) {
+        err_msg = "select=reward cannot be combined with upstream weights";
+        return false;
+    }
+    if (state.has_weight) {
+        config.mode = RouterMode::WEIGHTED;
+    } else if (state.select_reward) {
+        config.mode = RouterMode::HIGHEST_REWARD;
+    } else {
+        config.mode = RouterMode::PRIORITY;
+    }
+    return true;
 }
 
 static constexpr const char* POOL_HELP_TEXT =

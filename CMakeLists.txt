@@ -321,11 +321,10 @@ target_link_libraries(stratum_pool_lib PUBLIC
     stratum_core
 )
 
-# 3f. Routing & Translation Services (Failover, Splitter, SV1 Bridge, Unified Config)
+# 3f. Routing & Translation Services (Router, SV1 Bridge, Unified Config)
 add_library(stratum_routing STATIC
     src/config.cpp
-    src/failover/failover_arbiter.cpp
-    src/splitter/hashrate_splitter.cpp
+    src/router/stratum_router.cpp
     src/sv1/sv1_protocol.cpp
     src/sv1/sv1_downstream.cpp
     src/sv1/sv1_upstream.cpp
@@ -403,20 +402,11 @@ target_link_libraries(stratum-sv1-pool-proxy PRIVATE
     stratum_proto
 )
 
-# Stratum Failover & Template Arbiter (stratum-failover)
-add_executable(stratum-failover
-    src/failover/failover_main.cpp
+# Stratum Multi-Upstream Router (stratum-router)
+add_executable(stratum-router
+    src/router/router_main.cpp
 )
-target_link_libraries(stratum-failover PRIVATE
-    stratum_common
-    stratum_proto
-)
-
-# Stratum Hashrate Splitter & Fleet Router (stratum-splitter)
-add_executable(stratum-splitter
-    src/splitter/splitter_main.cpp
-)
-target_link_libraries(stratum-splitter PRIVATE
+target_link_libraries(stratum-router PRIVATE
     stratum_common
     stratum_proto
 )
@@ -447,8 +437,7 @@ install(TARGETS
     stratum-observer
     stratum-sv1-miner-gateway
     stratum-sv1-pool-proxy
-    stratum-failover
-    stratum-splitter
+    stratum-router
     stratum-pool
     stratum-miner-sim
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}

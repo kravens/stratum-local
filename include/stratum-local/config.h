@@ -89,44 +89,28 @@ struct ServerConfig {
 // 2. Companion Service Configurations
 // ==============================================================================
 
-enum class FailoverPolicy {
-    HOT_STANDBY,     // Active priority index; switches on disconnect
-    COLD_STANDBY,    // Connects to backup only if primary fails
-    HIGHEST_REWARD,  // Fastest to new tip; highest fee reward on matching tip wins
+enum class RouterMode {
+    PRIORITY,        // All upstreams connected; route to the highest-priority connected upstream
+    HIGHEST_REWARD,  // All upstreams connected; follow the newest tip, then the highest reward
+    WEIGHTED,        // All clients share one active job stream, rotated between upstreams by weight
 };
 
-struct FailoverConfig {
-    std::vector<Endpoint> upstreams;
-    Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3332")};
-    FailoverPolicy policy{FailoverPolicy::HOT_STANDBY};
-    std::string identity{"stratum-failover"};
-    std::string server_agent{"stratum-failover/0.1.0"};
-    std::string user_agent{"stratum-failover/0.1.0"};
-    VardiffConfig vardiff;
-    uint32_t inactivity_timeout_seconds{180};
-    uint64_t nominal_hashrate{0};
-    uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet
-    bool allow_non_standard_payouts{false};
-    std::string config_file_path;
-    LogLevel log_level{LogLevel::INFO};
-};
-
-struct SplitterRouteConfig {
+struct RouterUpstreamConfig {
     Endpoint endpoint;
-    std::string tag;      // e.g. "solo", "ocean"
-    double weight{1.0};   // proportional weight
+    double weight{1.0};   // relative weight; any non-default weight selects weighted mode
 };
 
-struct SplitterConfig {
-    std::vector<SplitterRouteConfig> routes;
+struct RouterConfig {
+    std::vector<RouterUpstreamConfig> upstreams;
     Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3332")};
-    std::string identity{"stratum-splitter"};
-    std::string server_agent{"stratum-splitter/0.1.0"};
-    std::string user_agent{"stratum-splitter/0.1.0"};
-    bool allow_fallback{true};
+    RouterMode mode{RouterMode::PRIORITY};
+    std::string identity{"stratum-router"};
+    std::string server_agent{"stratum-router/0.1.0"};
+    std::string user_agent{"stratum-router/0.1.0"};
     VardiffConfig vardiff;
     uint32_t inactivity_timeout_seconds{180};
     uint64_t nominal_hashrate{0};
+    double rotation_interval_s{30.0}; // Weighted-mode work quantum in seconds of fleet work (default: 30s)
     uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet
     bool allow_non_standard_payouts{false};
     std::string config_file_path;
@@ -188,9 +172,9 @@ void apply_server_policy(const ServerConfig& config, MiningJobData& job);
 // 4. Configuration Loaders (Unified INI & CLI)
 // ==============================================================================
 
+const char* router_mode_name(RouterMode mode);
 bool load_server_config(int argc, char* argv[], ServerConfig& config, std::string& err_msg);
-bool load_failover_config(int argc, char* argv[], FailoverConfig& config, std::string& err_msg);
-bool load_splitter_config(int argc, char* argv[], SplitterConfig& config, std::string& err_msg);
+bool load_router_config(int argc, char* argv[], RouterConfig& config, std::string& err_msg);
 bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& err_msg);
 bool load_sv1_miner_gateway_config(int argc, char* argv[], Sv1MinerGatewayConfig& config, std::string& err_msg);
 bool load_sv1_pool_proxy_config(int argc, char* argv[], Sv1PoolProxyConfig& config, std::string& err_msg);

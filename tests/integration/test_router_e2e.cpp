@@ -1,0 +1,662 @@
+#include "stratum-local/common.h"
+#include "stratum-local/framing.h"
+#include "stratum-local/stratum_router.h"
+#include "stratum-local/tcp_server.h"
+#include "proto/stratum.capnp.h"
+
+#include <capnp/message.h>
+#include <capnp/serialize.h>
+#include <kj/async-io.h>
+
+#include <cassert>
+#include <cstring>
+#include <iostream>
+#include <memory>
+#include <vector>
+
+namespace {
+
+using stratum_local::readFrame;
+using stratum_local::writeFrame;
+using stratum_local::runServerAcceptLoop;
+
+struct InitialJob {
+    uint32_t job_id{0};
+    uint64_t total_sats{0};
+};
+
+std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats,
+                                    uint8_t fill_byte = 0x11, uint32_t height = 840001) {
+    ::capnp::MallocMessageBuilder msg;
+    auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+    auto job = root.initMiningJob();
+
+    job.setJobId(job_id);
+    job.setHeight(height);
+    job.setVersion(0x20000000);
+    std::array<uint8_t, 32> prevhash{};
+    prevhash.fill(fill_byte);
+    job.setPrevHash(capnp::Data::Reader(prevhash.data(), 32));
+    job.setNbits(0x1d00ffff);
+    job.setNtime(1700000000);
+    job.setTotalSats(total_sats);
+    job.setCoinbaseVersion(2);
+    job.setCoinbaseSequence(0xfffffffe);
+    job.setCoinbaseLockTime(height > 0 ? height - 1 : 0);
+    job.setTxCount(1);
+
+    auto head = stratum_local::encode_bip34_height(height);
+    head.push_back(0x42);
+    job.setScriptSigHead(capnp::Data::Reader(head.data(), head.size()));
+
+    std::vector<uint8_t> tvouts = {
+        0x00, 0xF2, 0x05, 0x2A, 0x01, 0x00, 0x00, 0x00,
+        0x19,
+        0x76, 0xa9, 0x14,
+        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a,
+        0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14,
+        0x88, 0xac
+    };
+    job.setTemplateVouts(capnp::Data::Reader(tvouts.data(), tvouts.size()));
+    job.setTemplateVoutCount(1);
+
+    auto words = capnp::messageToFlatArray(msg);
+    auto bytes = words.asBytes();
+    return std::vector<uint8_t>(bytes.begin(), bytes.end());
+}
+
+std::shared_ptr<stratum_local::VardiffEngine> make_easy_vardiff() {
+    stratum_local::VardiffConfig cfg;
+    cfg.initial_difficulty = 1e-30;
+    cfg.min_difficulty = 1e-30;
+    return std::make_shared<stratum_local::VardiffEngine>(cfg);
+}
+
+stratum_local::RouterUpstreamConfig upstream(const std::string& uri, double weight = 1.0) {
+    return stratum_local::RouterUpstreamConfig{
+        stratum_local::Endpoint::parse(uri), weight
+    };
+}
+
+InitialJob register_miner(kj::AsyncIoStream& stream, const std::string& identity,
+                          uint64_t nominal_hashrate, kj::WaitScope& wait_scope,
+                          bool expect_target = true) {
+    ::capnp::MallocMessageBuilder reg_msg;
+    auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
+    auto req = root.initRegisterRequest();
+    req.setUserIdentity(identity);
+    req.setNominalHashRate(nominal_hashrate);
+    writeFrame(stream, reg_msg).wait(wait_scope);
+
+    auto reg_words = readFrame(stream).wait(wait_scope);
+    capnp::FlatArrayMessageReader reg_reader(reg_words);
+    assert(reg_reader.getRoot<stratum::capnp::StratumMessage>().isRegisterResponse());
+
+    // The server omits SetTarget when the client reports zero hashrate.
+    if (expect_target) {
+        auto target_words = readFrame(stream).wait(wait_scope);
+        capnp::FlatArrayMessageReader target_reader(target_words);
+        assert(target_reader.getRoot<stratum::capnp::StratumMessage>().isSetTarget());
+    }
+
+    auto job_words = readFrame(stream).wait(wait_scope);
+    capnp::FlatArrayMessageReader job_reader(job_words);
+    auto msg = job_reader.getRoot<stratum::capnp::StratumMessage>();
+    assert(msg.isMiningJob());
+    auto job = msg.getMiningJob();
+    return InitialJob{job.getJobId(), job.getTotalSats()};
+}
+
+std::pair<uint32_t, uint64_t> read_job(kj::AsyncIoStream& stream, kj::WaitScope& wait_scope) {
+    auto words = readFrame(stream).wait(wait_scope);
+    capnp::FlatArrayMessageReader reader(words);
+    auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+    assert(msg.isMiningJob());
+    auto job = msg.getMiningJob();
+    return {job.getJobId(), job.getTotalSats()};
+}
+
+void submit_share(kj::AsyncIoStream& stream, uint32_t share_id, uint32_t job_id,
+                  kj::WaitScope& wait_scope, const uint8_t* extranonce = nullptr,
+                  size_t extranonce_size = 0, uint32_t nonce = 1) {
+    ::capnp::MallocMessageBuilder sub_msg;
+    auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
+    auto sub = root.initSubmitShare();
+    sub.setShareId(static_cast<uint8_t>(share_id));
+    sub.setJobId(job_id);
+    if (extranonce != nullptr) {
+        sub.setMinerExtranonce(capnp::Data::Reader(extranonce, extranonce_size));
+    }
+    sub.setNonce(nonce);
+    sub.setNtime(1700000000);
+    sub.setVersion(0x20000000);
+    writeFrame(stream, sub_msg).wait(wait_scope);
+
+    auto words = readFrame(stream).wait(wait_scope);
+    capnp::FlatArrayMessageReader reader(words);
+    auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+    assert(msg.isShareResponse());
+    assert(msg.getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
+}
+
+} // anonymous namespace
+
+void test_router_priority_e2e() {
+    std::cout << "[RUN] test_router_priority_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& wait_scope = io_context.waitScope;
+
+    const uint16_t primary_port = 29770;
+    const uint16_t backup_port = 29771;
+    const uint16_t downstream_port = 29772;
+
+    stratum_local::StratumTcpServer primary_server(primary_port);
+    primary_server.setCurrentJob(make_job_bytes(101, 312500000ULL));
+    primary_server.setVardiffEngine(make_easy_vardiff());
+    bool primary_share_received = false;
+    std::vector<uint8_t> primary_received_extranonce;
+    primary_server.setAsyncShareCallback([&primary_share_received, &primary_received_extranonce](
+        const stratum::capnp::SubmitShare::Reader& share,
+        std::shared_ptr<stratum_local::ClientSession>) -> kj::Promise<stratum_local::StratumTcpServer::ShareResult> {
+        primary_share_received = true;
+        assert(share.getJobId() == 101);
+        if (share.hasMinerExtranonce()) {
+            auto extranonce = share.getMinerExtranonce();
+            primary_received_extranonce.assign(extranonce.begin(), extranonce.end());
+        }
+        stratum_local::StratumTcpServer::ShareResult result;
+        result.status = stratum::capnp::ShareStatus::ACCEPTED;
+        return kj::Promise<stratum_local::StratumTcpServer::ShareResult>(result);
+    });
+
+    auto primary_addr = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", primary_port).wait(wait_scope);
+    auto primary_receiver = primary_addr->listen();
+    runServerAcceptLoop(*primary_receiver, primary_server).detach([](kj::Exception&&) {});
+
+    stratum_local::StratumTcpServer backup_server(backup_port);
+    backup_server.setCurrentJob(make_job_bytes(202, 312500000ULL));
+    backup_server.setVardiffEngine(make_easy_vardiff());
+    bool backup_share_received = false;
+    backup_server.setAsyncShareCallback([&backup_share_received](
+        const stratum::capnp::SubmitShare::Reader& share,
+        std::shared_ptr<stratum_local::ClientSession>) -> kj::Promise<stratum_local::StratumTcpServer::ShareResult> {
+        backup_share_received = true;
+        assert(share.getJobId() == 202 || share.getJobId() == 203);
+        stratum_local::StratumTcpServer::ShareResult result;
+        result.status = stratum::capnp::ShareStatus::ACCEPTED;
+        return kj::Promise<stratum_local::StratumTcpServer::ShareResult>(result);
+    });
+
+    auto backup_addr = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", backup_port).wait(wait_scope);
+    auto backup_receiver = backup_addr->listen();
+    runServerAcceptLoop(*backup_receiver, backup_server).detach([](kj::Exception&&) {});
+
+    stratum_local::RouterConfig config;
+    config.upstreams = {
+        upstream("tcp://127.0.0.1:" + std::to_string(primary_port)),
+        upstream("tcp://127.0.0.1:" + std::to_string(backup_port)),
+    };
+    config.listen_endpoint = stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(downstream_port));
+    config.mode = stratum_local::RouterMode::PRIORITY;
+
+    auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
+    router->start().detach([](kj::Exception&& e) {
+        std::cerr << "Router start error: " << e.getDescription().cStr() << std::endl;
+    });
+
+    io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
+    assert(router->isUpstreamConnected(0));
+    assert(router->isUpstreamConnected(1));
+    assert(router->activeUpstreamIndex() == 0);
+
+    auto client_addr = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", downstream_port).wait(wait_scope);
+    auto client = client_addr->connect().wait(wait_scope);
+    InitialJob initial = register_miner(*client, "miner_01", 500000000000ULL, wait_scope);
+
+    submit_share(*client, 10, initial.job_id, wait_scope,
+                 reinterpret_cast<const uint8_t*>("\x11\x22\x33"), 3, 0x02);
+    assert(primary_share_received);
+    assert(primary_received_extranonce.size() == 5);
+    assert(primary_received_extranonce[0] == 0x00);
+    assert(primary_received_extranonce[1] == 0x00);
+    assert(primary_received_extranonce[2] == 0x11);
+    assert(primary_received_extranonce[3] == 0x22);
+    assert(primary_received_extranonce[4] == 0x33);
+    std::cout << "  [PASS] Primary upstream verified share with associative extranonce chaining" << std::endl;
+
+    primary_receiver = nullptr;
+    primary_server.disconnectAllSessions();
+    io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
+
+    auto [virtual_job_2, total_sats_2] = read_job(*client, wait_scope);
+    assert(virtual_job_2 != initial.job_id);
+    assert(total_sats_2 == 312500000ULL);
+    std::cout << "  [PASS] Miner received failover job without reconnecting" << std::endl;
+
+    submit_share(*client, 11, virtual_job_2, wait_scope,
+                 reinterpret_cast<const uint8_t*>("\x55\x66\x77"), 3, 0x04);
+    assert(backup_share_received);
+
+    backup_share_received = false;
+    backup_server.queueBroadcast(make_job_bytes(203, 312500000ULL, 0x22));
+    backup_server.processPendingBroadcasts();
+    auto [virtual_job_3, total_sats_3] = read_job(*client, wait_scope);
+    assert(virtual_job_3 != virtual_job_2);
+    assert(total_sats_3 == 312500000ULL);
+    submit_share(*client, 12, virtual_job_3, wait_scope,
+                 reinterpret_cast<const uint8_t*>("\x99\x88\x77"), 3, 0x05);
+    assert(backup_share_received);
+    std::cout << "  [PASS] Priority failover test completed successfully" << std::endl;
+
+    router->stop();
+}
+
+void test_router_highest_reward_policy() {
+    std::cout << "[RUN] test_router_highest_reward_policy..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& wait_scope = io_context.waitScope;
+
+    const uint16_t u1_port = 29773;
+    const uint16_t u2_port = 29774;
+    const uint16_t downstream_port = 29775;
+
+    stratum_local::StratumTcpServer u1_server(u1_port);
+    u1_server.setCurrentJob(make_job_bytes(10, 314000000ULL, 0xaa));
+    u1_server.setVardiffEngine(make_easy_vardiff());
+    auto u1_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", u1_port).wait(wait_scope);
+    auto u1_receiver = u1_addr->listen();
+
+    stratum_local::StratumTcpServer u2_server(u2_port);
+    u2_server.setCurrentJob(make_job_bytes(20, 325000000ULL, 0xaa));
+    u2_server.setVardiffEngine(make_easy_vardiff());
+    bool u2_share_received = false;
+    u2_server.setAsyncShareCallback([&u2_share_received](
+        const stratum::capnp::SubmitShare::Reader& share,
+        std::shared_ptr<stratum_local::ClientSession>) -> kj::Promise<stratum_local::StratumTcpServer::ShareResult> {
+        u2_share_received = true;
+        assert(share.getJobId() == 20);
+        stratum_local::StratumTcpServer::ShareResult result;
+        result.status = stratum::capnp::ShareStatus::ACCEPTED;
+        return kj::Promise<stratum_local::StratumTcpServer::ShareResult>(result);
+    });
+    auto u2_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", u2_port).wait(wait_scope);
+    auto u2_receiver = u2_addr->listen();
+
+    runServerAcceptLoop(*u1_receiver, u1_server).detach([](kj::Exception&&) {});
+    runServerAcceptLoop(*u2_receiver, u2_server).detach([](kj::Exception&&) {});
+
+    stratum_local::RouterConfig config;
+    config.upstreams = {
+        upstream("tcp://127.0.0.1:" + std::to_string(u1_port)),
+        upstream("tcp://127.0.0.1:" + std::to_string(u2_port)),
+    };
+    config.listen_endpoint = stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(downstream_port));
+    config.mode = stratum_local::RouterMode::HIGHEST_REWARD;
+
+    auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
+    router->start().detach([](kj::Exception&&) {});
+
+    io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
+    assert(router->activeUpstreamIndex() == 1);
+    std::cout << "  [PASS] Router selected the higher fee yield upstream" << std::endl;
+
+    auto client_addr = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", downstream_port).wait(wait_scope);
+    auto client = client_addr->connect().wait(wait_scope);
+    InitialJob initial = register_miner(*client, "miner_reward", 500000000000ULL, wait_scope);
+    assert(initial.total_sats == 325000000ULL);
+
+    submit_share(*client, 1, initial.job_id, wait_scope);
+    assert(u2_share_received);
+
+    u1_server.queueBroadcast(make_job_bytes(11, 312500000ULL, 0xbb, 840002));
+    u1_server.processPendingBroadcasts();
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(wait_scope);
+    assert(router->activeUpstreamIndex() == 0);
+    read_job(*client, wait_scope);
+
+    u2_server.queueBroadcast(make_job_bytes(21, 350000000ULL, 0xaa, 840001));
+    u2_server.processPendingBroadcasts();
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(wait_scope);
+    assert(router->activeUpstreamIndex() == 0);
+
+    u2_server.queueBroadcast(make_job_bytes(22, 360000000ULL, 0xcc, 840002));
+    u2_server.processPendingBroadcasts();
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(wait_scope);
+    assert(router->activeUpstreamIndex() == 0);
+
+    u2_server.queueBroadcast(make_job_bytes(23, 360000000ULL, 0xbb, 840002));
+    u2_server.processPendingBroadcasts();
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(wait_scope);
+    assert(router->activeUpstreamIndex() == 1);
+    auto [job_id, total_sats] = read_job(*client, wait_scope);
+    (void)job_id;
+    assert(total_sats == 360000000ULL);
+    std::cout << "  [PASS] Highest reward policy test completed successfully" << std::endl;
+
+    router->stop();
+}
+
+void test_router_network_magic_mismatch_rejection() {
+    std::cout << "[RUN] test_router_network_magic_mismatch_rejection..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& wait_scope = io_context.waitScope;
+
+    const uint16_t primary_port = 29790;
+    const uint16_t backup_port = 29791;
+    const uint16_t downstream_port = 29792;
+
+    stratum_local::StratumTcpServer primary_server(primary_port);
+    primary_server.setNetworkMagic(0xD9B4BEF9);
+    primary_server.setCurrentJob(make_job_bytes(101, 312500000ULL));
+    auto primary_addr = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", primary_port).wait(wait_scope);
+    auto primary_receiver = primary_addr->listen();
+    runServerAcceptLoop(*primary_receiver, primary_server).detach([](kj::Exception&&) {});
+
+    stratum_local::StratumTcpServer backup_server(backup_port);
+    backup_server.setNetworkMagic(0x11223344);
+    backup_server.setCurrentJob(make_job_bytes(202, 312500000ULL));
+    auto backup_addr = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", backup_port).wait(wait_scope);
+    auto backup_receiver = backup_addr->listen();
+    runServerAcceptLoop(*backup_receiver, backup_server).detach([](kj::Exception&&) {});
+
+    stratum_local::RouterConfig config;
+    config.upstreams = {
+        upstream("tcp://127.0.0.1:" + std::to_string(primary_port)),
+        upstream("tcp://127.0.0.1:" + std::to_string(backup_port)),
+    };
+    config.listen_endpoint = stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(downstream_port));
+    config.mode = stratum_local::RouterMode::PRIORITY;
+
+    auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
+    router->start().detach([](kj::Exception&&) {});
+
+    io_context.provider->getTimer().afterDelay(150 * kj::MILLISECONDS).wait(wait_scope);
+    assert(router->isUpstreamConnected(0));
+    assert(!router->isUpstreamConnected(1));
+    std::cout << "  [PASS] Network magic mismatch across upstreams rejected" << std::endl;
+
+    router->stop();
+}
+
+void test_router_weighted_rotation_e2e() {
+    std::cout << "[RUN] test_router_weighted_rotation_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& wait_scope = io_context.waitScope;
+
+    const uint16_t p1_port = 29783;
+    const uint16_t p2_port = 29784;
+    const uint16_t router_port = 29785;
+
+    stratum_local::StratumTcpServer p1_server(p1_port);
+    p1_server.setCurrentJob(make_job_bytes(1, 111000000ULL));
+    auto p1_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", p1_port).wait(wait_scope);
+    auto p1_receiver = p1_addr->listen();
+    runServerAcceptLoop(*p1_receiver, p1_server).detach([](kj::Exception&&) {});
+
+    stratum_local::StratumTcpServer p2_server(p2_port);
+    p2_server.setCurrentJob(make_job_bytes(2, 222000000ULL));
+    auto p2_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", p2_port).wait(wait_scope);
+    auto p2_receiver = p2_addr->listen();
+    runServerAcceptLoop(*p2_receiver, p2_server).detach([](kj::Exception&&) {});
+
+    stratum_local::RouterConfig config;
+    config.upstreams = {
+        upstream("tcp://127.0.0.1:" + std::to_string(p1_port), 3.0),
+        upstream("tcp://127.0.0.1:" + std::to_string(p2_port), 1.0),
+    };
+    config.listen_endpoint = stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(router_port));
+    config.mode = stratum_local::RouterMode::WEIGHTED;
+    config.rotation_interval_s = 3600.0; // drive rotations manually
+
+    auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
+    router->start().detach([](kj::Exception&&) {});
+    io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
+
+    auto client_addr = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", router_port).wait(wait_scope);
+
+    std::vector<kj::Own<kj::AsyncIoStream>> miners;
+    std::vector<InitialJob> initial_jobs;
+    for (int i = 0; i < 4; ++i) {
+        auto miner = client_addr->connect().wait(wait_scope);
+        initial_jobs.push_back(register_miner(*miner, "worker_" + std::to_string(i),
+                                              100000000000ULL, wait_scope));
+        miners.push_back(kj::mv(miner));
+    }
+
+    // Every client must receive the same active job at any instant.
+    size_t initial_active = router->activeUpstreamIndex();
+    uint64_t initial_total = initial_jobs[0].total_sats;
+    assert(initial_total == 111000000ULL || initial_total == 222000000ULL);
+    for (const auto& job : initial_jobs) {
+        assert(job.total_sats == initial_total);
+        assert(job.job_id == initial_jobs[0].job_id);
+    }
+    assert(router->activeWorkersOnUpstream(initial_active) == 4);
+    assert(router->activeWorkersOnUpstream(1 - initial_active) == 0);
+
+    // 3:1 weights produce the deterministic sequence 0,0,1,0 per four ticks.
+    int selected_0 = 0;
+    int selected_1 = 0;
+    for (int tick = 0; tick < 8; ++tick) {
+        size_t before = router->activeUpstreamIndex();
+        router->rotateWeighted();
+        size_t active = router->activeUpstreamIndex();
+        assert(active == 0 || active == 1);
+
+        if (active == 0) {
+            ++selected_0;
+        } else {
+            ++selected_1;
+        }
+
+        assert(router->activeWorkersOnUpstream(active) == 4);
+        assert(router->activeWorkersOnUpstream(1 - active) == 0);
+        assert(router->allocatedHashrateOnUpstream(active) == 400000000000ULL);
+        assert(router->allocatedHashrateOnUpstream(1 - active) == 0);
+
+        if (active != before) {
+            uint64_t expected_total = active == 0 ? 111000000ULL : 222000000ULL;
+            std::vector<std::pair<uint32_t, uint64_t>> moved_jobs;
+            for (auto& miner : miners) {
+                moved_jobs.push_back(read_job(*miner, wait_scope));
+            }
+            for (const auto& [job_id, total_sats] : moved_jobs) {
+                assert(total_sats == expected_total);
+                assert(job_id == moved_jobs[0].first);
+            }
+        }
+    }
+
+    assert(selected_0 == 6);
+    assert(selected_1 == 2);
+    std::cout << "  [PASS] Weighted rotation multicast the same job 6:2 for 3:1 weights" << std::endl;
+
+    router->stop();
+}
+
+void test_router_work_credit_rotation_e2e() {
+    std::cout << "[RUN] test_router_work_credit_rotation_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& wait_scope = io_context.waitScope;
+
+    const uint16_t p1_port = 29803;
+    const uint16_t p2_port = 29804;
+    const uint16_t router_port = 29805;
+
+    stratum_local::StratumTcpServer p1_server(p1_port);
+    p1_server.setCurrentJob(make_job_bytes(1, 111000000ULL));
+    auto p1_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", p1_port).wait(wait_scope);
+    auto p1_receiver = p1_addr->listen();
+    runServerAcceptLoop(*p1_receiver, p1_server).detach([](kj::Exception&&) {});
+
+    stratum_local::StratumTcpServer p2_server(p2_port);
+    p2_server.setCurrentJob(make_job_bytes(2, 222000000ULL));
+    auto p2_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", p2_port).wait(wait_scope);
+    auto p2_receiver = p2_addr->listen();
+    runServerAcceptLoop(*p2_receiver, p2_server).detach([](kj::Exception&&) {});
+
+    stratum_local::RouterConfig config;
+    config.upstreams = {
+        upstream("tcp://127.0.0.1:" + std::to_string(p1_port), 1.0),
+        upstream("tcp://127.0.0.1:" + std::to_string(p2_port), 1.0),
+    };
+    config.listen_endpoint = stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(router_port));
+    config.mode = stratum_local::RouterMode::WEIGHTED;
+    // A 2^32 H/s miner with a 1s interval makes one quantum exactly 1.0
+    // difficulty.
+    config.rotation_interval_s = 1.0;
+
+    auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
+    router->start().detach([](kj::Exception&&) {});
+    io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
+
+    // Force the initial selection to upstream 0 from a zero-credit state.
+    router->rotateWeighted();
+    assert(router->activeUpstreamIndex() == 0);
+
+    auto client_addr = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", router_port).wait(wait_scope);
+    auto miner = client_addr->connect().wait(wait_scope);
+    // The measured fleet hashrate sizes the quantum; there is no fallback.
+    InitialJob initial = register_miner(*miner, "worker", 4294967296ULL, wait_scope);
+    assert(initial.total_sats == 111000000ULL);
+
+    // One quantum of work advances one Bresenham tick and switches to upstream 1.
+    router->recordWeightedWork(1.0);
+    assert(router->activeUpstreamIndex() == 1);
+    auto [switched_id, switched_total] = read_job(*miner, wait_scope);
+    assert(switched_total == 222000000ULL);
+
+    // Partial work accumulates without switching.
+    router->recordWeightedWork(0.5);
+    assert(router->activeUpstreamIndex() == 1);
+
+    // The next half quantum completes the work unit and switches back.
+    router->recordWeightedWork(0.5);
+    assert(router->activeUpstreamIndex() == 0);
+    auto [back_id, back_total] = read_job(*miner, wait_scope);
+    assert(back_total == 111000000ULL);
+    assert(back_id != switched_id);
+
+    std::cout << "  [PASS] Weighted rotation advanced on delivered work" << std::endl;
+
+    router->stop();
+}
+
+void test_router_weighted_mid_session_failover_e2e() {
+    std::cout << "[RUN] test_router_weighted_mid_session_failover_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& wait_scope = io_context.waitScope;
+
+    const uint16_t p1_port = 29793;
+    const uint16_t p2_port = 29794;
+    const uint16_t router_port = 29795;
+
+    stratum_local::StratumTcpServer p1_server(p1_port);
+    p1_server.setCurrentJob(make_job_bytes(1, 111000000ULL, 0x11));
+    auto p1_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", p1_port).wait(wait_scope);
+    auto p1_receiver = p1_addr->listen();
+    runServerAcceptLoop(*p1_receiver, p1_server).detach([](kj::Exception&&) {});
+
+    stratum_local::StratumTcpServer p2_server(p2_port);
+    p2_server.setCurrentJob(make_job_bytes(2, 222000000ULL, 0x22));
+    bool p2_share_received = false;
+    p2_server.setAsyncShareCallback([&p2_share_received](
+        const stratum::capnp::SubmitShare::Reader& share,
+        std::shared_ptr<stratum_local::ClientSession>) -> kj::Promise<stratum_local::StratumTcpServer::ShareResult> {
+        p2_share_received = true;
+        assert(share.getJobId() == 2);
+        stratum_local::StratumTcpServer::ShareResult result;
+        result.status = stratum::capnp::ShareStatus::ACCEPTED;
+        return kj::Promise<stratum_local::StratumTcpServer::ShareResult>(result);
+    });
+    auto p2_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", p2_port).wait(wait_scope);
+    auto p2_receiver = p2_addr->listen();
+    runServerAcceptLoop(*p2_receiver, p2_server).detach([](kj::Exception&&) {});
+
+    stratum_local::RouterConfig config;
+    config.upstreams = {
+        upstream("tcp://127.0.0.1:" + std::to_string(p1_port), 1.0),
+        upstream("tcp://127.0.0.1:" + std::to_string(p2_port), 1.0),
+    };
+    config.listen_endpoint = stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(router_port));
+    config.mode = stratum_local::RouterMode::WEIGHTED;
+    config.rotation_interval_s = 3600.0; // drive rotations manually
+
+    auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
+    router->start().detach([](kj::Exception&&) {});
+    io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
+
+    // Equal weights select upstream 0 from a zero credit state.
+    router->rotateWeighted();
+    assert(router->activeUpstreamIndex() == 0);
+
+    auto client_addr = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", router_port).wait(wait_scope);
+
+    auto miner_a = client_addr->connect().wait(wait_scope);
+    InitialJob job_a = register_miner(*miner_a, "worker_a", 100000000000ULL, wait_scope);
+    assert(job_a.total_sats == 111000000ULL);
+
+    auto miner_b = client_addr->connect().wait(wait_scope);
+    InitialJob job_b = register_miner(*miner_b, "worker_b", 100000000000ULL, wait_scope);
+    assert(job_b.total_sats == 111000000ULL);
+    assert(job_b.job_id == job_a.job_id);
+
+    assert(router->activeWorkersOnUpstream(0) == 2);
+    assert(router->activeWorkersOnUpstream(1) == 0);
+    assert(router->allocatedHashrateOnUpstream(0) == 200000000000ULL);
+    assert(router->allocatedHashrateOnUpstream(1) == 0);
+
+    p1_receiver = nullptr;
+    p1_server.disconnectAllSessions();
+    io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
+
+    auto [moved_job_id, moved_total_sats] = read_job(*miner_a, wait_scope);
+    auto [moved_job_id_b, moved_total_sats_b] = read_job(*miner_b, wait_scope);
+    assert(moved_job_id != job_a.job_id);
+    assert(moved_job_id_b == moved_job_id);
+    assert(moved_total_sats == 222000000ULL);
+    assert(moved_total_sats_b == 222000000ULL);
+    assert(router->activeWorkersOnUpstream(0) == 0);
+    assert(router->activeWorkersOnUpstream(1) == 2);
+    assert(router->allocatedHashrateOnUpstream(0) == 0);
+    assert(router->allocatedHashrateOnUpstream(1) == 200000000000ULL);
+
+    submit_share(*miner_a, 20, moved_job_id, wait_scope,
+                 reinterpret_cast<const uint8_t*>("\x01\x02\x03"), 3, 0x07);
+    assert(p2_share_received);
+    std::cout << "  [PASS] Weighted fleet moved to the backup upstream on disconnect" << std::endl;
+
+    router->stop();
+}
+
+int main() {
+    test_router_priority_e2e();
+    test_router_highest_reward_policy();
+    test_router_network_magic_mismatch_rejection();
+    test_router_weighted_rotation_e2e();
+    test_router_work_credit_rotation_e2e();
+    test_router_weighted_mid_session_failover_e2e();
+    std::cout << "\n>>> ALL ROUTER TESTS PASSED! <<<\n" << std::endl;
+    return 0;
+}

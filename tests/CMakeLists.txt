@@ -124,15 +124,10 @@ add_executable(test_sv1_proxy_e2e integration/test_sv1_proxy_e2e.cpp)
 target_link_libraries(test_sv1_proxy_e2e PRIVATE stratum_common stratum_proto)
 add_test(NAME test_sv1_proxy_e2e COMMAND test_sv1_proxy_e2e)
 
-# 21. Failover Arbiter End-to-End Integration Tests
-add_executable(test_failover_e2e integration/test_failover_e2e.cpp)
-target_link_libraries(test_failover_e2e PRIVATE stratum_common stratum_proto)
-add_test(NAME test_failover_e2e COMMAND test_failover_e2e)
-
-# 22. Hashrate Splitter & Fleet Router End-to-End Integration Tests
-add_executable(test_splitter_e2e integration/test_splitter_e2e.cpp)
-target_link_libraries(test_splitter_e2e PRIVATE stratum_common stratum_proto)
-add_test(NAME test_splitter_e2e COMMAND test_splitter_e2e)
+# 22. Multi-Upstream Router End-to-End Integration Tests
+add_executable(test_router_e2e integration/test_router_e2e.cpp)
+target_link_libraries(test_router_e2e PRIVATE stratum_common stratum_proto)
+add_test(NAME test_router_e2e COMMAND test_router_e2e)
 
 # 23. Stratum Pool End-to-End PPLNS On-Chain Payout Tests
 add_executable(test_pool_e2e integration/test_pool_e2e.cpp)

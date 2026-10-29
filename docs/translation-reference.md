@@ -36,7 +36,7 @@ This document provides a translation reference for developers implementing proxy
 | :--- | :--- | :--- | :--- | :--- |
 | `userIdentity` | `Text` | `params[0]` in `mining.authorize` | `OpenStandardMiningChannel.user_identity` | Worker account name or local identifier (e.g. `"axe01"`). |
 | `nominalHashRate` | `UInt64` | *None* (server estimates via vardiff) | `OpenStandardMiningChannel.nominal_hash_rate` | Device hashrate in Hashes/sec (`UInt64`). Translators bridging to SV1 consume this locally to set an appropriate initial diff. |
-| `userAgent` | `Text` | `params[1]` in `mining.subscribe` | `SetupConnection.vendor` | Client, proxy, or server software/firmware/hardware banner formatted per BIP 14 (e.g. `"ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)"`, `"stratum-failover/0.1.0"`). |
+| `userAgent` | `Text` | `params[1]` in `mining.subscribe` | `SetupConnection.vendor` | Client, proxy, or server software/firmware/hardware banner formatted per BIP 14 (e.g. `"ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)"`, `"stratum-router/0.1.0"`). |
 
 #### `RegisterResponse` (Server → Miner)
 

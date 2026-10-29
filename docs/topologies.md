@@ -1,6 +1,6 @@
 # Stratum Local: Deployment Topologies & Network Architectures
 
-This document details common network topologies, routing patterns, and deployment architectures for **Stratum Local** and its companion suite (`stratum-locald`, `stratum-observer`, `stratum-sv1-miner-gateway`, `stratum-sv1-pool-proxy`, `stratum-failover`, `stratum-splitter`, and `stratum-pool`).
+This document details common network topologies, routing patterns, and deployment architectures for **Stratum Local** and its companion suite (`stratum-locald`, `stratum-observer`, `stratum-sv1-miner-gateway`, `stratum-sv1-pool-proxy`, `stratum-router`, and `stratum-pool`).
 
 ---
 
@@ -10,7 +10,7 @@ This document details common network topologies, routing patterns, and deploymen
 3. [Topology 2: Legacy SV1 ASIC Fleet Integration](#topology-2-legacy-sv1-asic-fleet-integration)
 4. [Topology 3: Multi-Node High-Availability Failover](#topology-3-multi-node-high-availability-failover)
 5. [Topology 4: Hybrid Failover (Local Node → External SV1 Mining Pools)](#topology-4-hybrid-failover-local-node--external-sv1-mining-pools)
-6. [Topology 5: Proportional Hashrate Splitting & Identity Routing](#topology-5-proportional-hashrate-splitting--identity-routing)
+6. [Topology 5: Proportional Job-Stream Rotation](#topology-5-proportional-job-stream-rotation)
 7. [Topology 6: Accountless On-Chain PPLNS Micro-Pool](#topology-6-accountless-on-chain-pplns-micro-pool)
 8. [Topology 7: Enterprise Farm Architecture (Full Suite Integration)](#topology-7-enterprise-farm-architecture-full-suite-integration)
 9. [Topology 8: Auxiliary Commitments & Non-Custodial Output Injection (RSK, OTS, BMM, Facility Fees)](#topology-8-auxiliary-commitments--non-custodial-output-injection-rsk-ots-bmm-facility-fees)
@@ -98,11 +98,11 @@ loglevel=info
 
 ## Topology 3: Multi-Node High-Availability Failover
 
-Ensure continuous mining even during node maintenance, reindexing, or network outages. Miners connect to `stratum-failover` on port `3332`. The arbiter prioritizes a local Bitcoin Core node, failing over seamlessly to a LAN secondary node, and finally to an off-site remote node over native TLS (`stratum-local+tls://` on port `4332`).
+Ensure continuous mining even during node maintenance, reindexing, or network outages. Miners connect to `stratum-router` on port `3332`. The router prioritizes a local Bitcoin Core node, failing over seamlessly to a LAN secondary node, and finally to an off-site remote node over native TLS (`stratum-local+tls://` on port `4332`).
 
 ```
  ┌──────────────────────┐             ┌────────────────────┐             ┌─────────────────────┐
- │  Downstream Miners   │  Framed TCP │  stratum-failover  │   Cap'n     │  Primary Node       │
+ │  Downstream Miners   │  Framed TCP │  stratum-router    │   Cap'n     │  Primary Node       │
  │  (Bitaxe, ASICs)     │ ──────────> │  (:3332)           │ ──────────> │  (Local UNIX Socket)│
  └──────────────────────┘             └─────────┬──────────┘             └─────────────────────┘
                                                 │
@@ -124,9 +124,8 @@ listensocket=/run/stratum-local/stratum.sock
 ipcsocket=/run/bitcoind/mining.sock
 payout=bc1qxxxxxx...:100%
 
-[failover]
+[router]
 listen=tcp://0.0.0.0:3332
-policy=hot
 
 # Priority order
 upstream=unix:///run/stratum-local/stratum.sock
@@ -140,11 +139,11 @@ upstream=stratum-local+tls://backup.site:4332
 
 Maintain self-sovereign solo mining as primary, but automatically fail over to external legacy Stratum V1 mining pools (e.g. Braiins Pool, Ocean, CKPool) if the local Bitcoin Core node loses peer connectivity or falls behind on sync.
 
-`stratum-sv1-pool-proxy` acts as an upstream client connecting to external SV1 pools and exposes a local Stratum Local endpoint consumed by `stratum-failover`:
+`stratum-sv1-pool-proxy` acts as an upstream client connecting to external SV1 pools and exposes a local Stratum Local endpoint consumed by `stratum-router`:
 
 ```
  ┌──────────────────────┐             ┌────────────────────┐             ┌─────────────────────┐
- │  Downstream Miners   │  Framed TCP │  stratum-failover  │   Cap'n     │  Local stratum-locald
+ │  Downstream Miners   │  Framed TCP │  stratum-router    │   Cap'n     │  Local stratum-locald
  │  (Bitaxe, ASICs)     │ ──────────> │  (:3332)           │ ──────────> │  (unix:///run/.../stratum.sock)
  └──────────────────────┘             └─────────┬──────────┘             └─────────────────────┘
                                                 │
@@ -179,9 +178,8 @@ user=myuser.worker1
 pass=x
 
 # 3. High-Availability Failover Arbiter
-[failover]
+[router]
 listen=tcp://0.0.0.0:3332
-policy=hot
 
 # Priority 1: Local Bitcoin Core solo daemon (0% fee, full sovereignty)
 upstream=unix:///run/stratum-local/stratum.sock
@@ -195,30 +193,26 @@ upstream=unix:///run/stratum-local/bridge-ckpool.sock
 
 ---
 
-## Topology 5: Proportional Hashrate Splitting & Identity Routing
+## Topology 5: Proportional Job-Stream Rotation
 
 Divide a single local mining farm across multiple targets without changing hardware configurations on individual mining devices.
 
-### A. Proportional Weighted Split (e.g. 70% Solo, 30% Pool)
-`stratum-splitter` balances incoming miner connections probabilistically to maintain the aggregate target ratio:
+### Proportional Weighted Rotation (e.g. 70% Solo, 30% Pool)
+`stratum-router` connects to every upstream but makes only one active at a time. Each accepted share contributes its difficulty to a pending work counter; when a quantum completes, Bresenham credits pick the next upstream and the whole fleet switches. The long-run share of delivered work matches the configured weights exactly. Every client receives the same job at any instant, keeping job delivery multicast-identical:
 
 ```ini
-[splitter]
+[router]
 listen=tcp://0.0.0.0:3332
-route=weight:70=unix:///run/stratum-local/stratum.sock
-route=weight:30=unix:///run/stratum-local/bridge-braiins.sock
+upstream=unix:///run/stratum-local/stratum.sock weight=70
+upstream=unix:///run/stratum-local/bridge-braiins.sock weight=30
+# Work quantum for the shared job stream, as seconds of fleet work (default: 30)
+rotationinterval=30
 ```
 
-### B. Worker Tag Routing (e.g. `solo.*` vs `ocean.*`)
-Miners declare their identity during `RegisterRequest` (e.g. username `solo.rig01` or `ocean.rig02`). `stratum-splitter` inspects the prefix and directs the connection to the designated target:
+Shares submitted against a job from the previous upstream still resolve correctly through the virtual job ID, so rotation does not discard work in flight.
 
-```ini
-[splitter]
-listen=tcp://0.0.0.0:3332
-route=tag:solo=unix:///run/stratum-local/stratum.sock
-route=tag:ocean=unix:///run/stratum-local/bridge-ocean.sock
-fallback=1
-```
+### Per-Worker Targets
+Miners that need a specific target connect directly to it. A miner pointed at `stratum-locald` or a pool bridge avoids the router; the router remains useful for fleet-wide failover or proportional rotation.
 
 ---
 
@@ -264,7 +258,7 @@ target_interval=10.0
 
 ## Topology 7: Enterprise Farm Architecture (Full Suite Integration)
 
-A comprehensive enterprise deployment combining legacy SV1 ASICs, modern Stratum Local miners, multi-node failover, proportional splitting, and observability:
+A comprehensive enterprise deployment combining legacy SV1 ASICs, modern Stratum Local miners, multi-node failover, proportional job-stream rotation, and observability:
 
 ```
                                   Downstream Mining Fleet
@@ -282,14 +276,14 @@ A comprehensive enterprise deployment combining legacy SV1 ASICs, modern Stratum
                                  └─────────────┬────────────┘
                                                ▼
                                  ┌────────────────────────┐
-                                 │    stratum-splitter    │ (70% Solo / 30% Pool)
+                                 │    stratum-router      │ (70% Solo / 30% Pool)
                                  └──────┬──────────┬──────┘
                                         │          │
-                  70% Solo Hashrate     │          │ 30% Pool Hashrate
+                  70% Job Time         │          │ 30% Job Time
                                         ▼          ▼
              ┌─────────────────────────────┐    ┌─────────────────────────────┐
-             │      stratum-failover       │    │   stratum-sv1-pool-proxy    │
-             │  (Policy: Hot Standby)      │    │  (Braiins Pool Upstream)    │
+             │      stratum-router         │    │   stratum-sv1-pool-proxy    │
+             │  (Mode: Priority)           │    │  (Braiins Pool Upstream)    │
              └──────┬───────────────┬──────┘    └─────────────────────────────┘
                     │               │
        Primary Link │               │ Secondary Backup Link
@@ -307,7 +301,12 @@ A comprehensive enterprise deployment combining legacy SV1 ASICs, modern Stratum
        └─────────────────────┘
 ```
 
-### Combined Unified Configuration (`/etc/stratum-local/stratum-local.conf`):
+### Combined Configuration
+
+Shared services use `/etc/stratum-local/stratum-local.conf`. Because both routers use the `[router]` section, each router instance reads a dedicated file.
+
+**Shared services (`/etc/stratum-local/stratum-local.conf`):**
+
 ```ini
 # --- 1. Shared Tuning ---
 [common]
@@ -331,30 +330,36 @@ listen=0.0.0.0:3333
 extranonce2size=4
 initial_diff=2048.0
 
-# --- 4. Fleet Router & Hashrate Splitter ---
-[splitter]
-listen=tcp://0.0.0.0:3332
-route=weight:70=tcp://127.0.0.1:3334
-route=weight:30=unix:///run/stratum-local/bridge-braiins.sock
-
-# --- 5. High-Availability Failover Arbiter ---
-[failover]
-listen=tcp://127.0.0.1:3334
-policy=hot
-upstream=unix:///run/stratum-local/stratum.sock
-upstream=stratum-local+tls://backup-node.example.com:4332
-
-# --- 6. Upstream Pool Proxy ---
+# --- 4. Upstream Pool Proxy ---
 [sv1-pool-proxy]
 pool=stratum+tcp://pool.braiins.com:3333
 listen=unix:///run/stratum-local/bridge-braiins.sock
 user=farm_worker.shared
 pass=x
 
-# --- 7. Farm Observability Gateway ---
+# --- 5. Farm Observability Gateway ---
 [observer]
 upstream=tcp://0.0.0.0:3332
 listen=0.0.0.0:8080
+```
+
+**Front-facing weighted router (`/etc/stratum-local/stratum-router-front.conf`):**
+
+```ini
+[router]
+listen=tcp://0.0.0.0:3332
+upstream=tcp://127.0.0.1:3334 weight=70
+upstream=unix:///run/stratum-local/bridge-braiins.sock weight=30
+rotationinterval=30
+```
+
+**Back-end priority router (`/etc/stratum-local/stratum-router-back.conf`):**
+
+```ini
+[router]
+listen=tcp://127.0.0.1:3334
+upstream=unix:///run/stratum-local/stratum.sock
+upstream=stratum-local+tls://backup-node.example.com:4332
 ```
 
 ---

@@ -1,6 +1,6 @@
 # Stratum Local: Comprehensive Configuration Guide
 
-This document provides a complete reference for configuring **Stratum Local** (`stratum-locald`) and all companion daemons (`stratum-observer`, `stratum-sv1-miner-gateway`, `stratum-sv1-pool-proxy`, `stratum-failover`, `stratum-splitter`, and `stratum-pool`).
+This document provides a complete reference for configuring **Stratum Local** (`stratum-locald`) and all companion daemons (`stratum-observer`, `stratum-sv1-miner-gateway`, `stratum-sv1-pool-proxy`, `stratum-router`, and `stratum-pool`).
 
 ---
 
@@ -15,16 +15,14 @@ This document provides a complete reference for configuring **Stratum Local** (`
    - [Observability Gateway (`stratum-observer`)](#32-observability-gateway-stratum-observer)
    - [SV1 Miner Gateway (`stratum-sv1-miner-gateway`)](#33-sv1-miner-gateway-stratum-sv1-miner-gateway)
    - [SV1 Pool Proxy (`stratum-sv1-pool-proxy`)](#34-sv1-pool-proxy-stratum-sv1-pool-proxy)
-   - [Failover Arbiter (`stratum-failover`)](#35-failover-arbiter-stratum-failover)
-   - [Hashrate Splitter (`stratum-splitter`)](#36-hashrate-splitter-stratum-splitter)
-   - [PPLNS Micro-Pool (`stratum-pool`)](#37-pplns-micro-pool-stratum-pool)
+   - [Multi-Upstream Router (`stratum-router`)](#35-multi-upstream-router-stratum-router)
+   - [PPLNS Micro-Pool (`stratum-pool`)](#36-pplns-micro-pool-stratum-pool)
 4. [Master Configuration Matrix](#4-master-configuration-matrix)
 5. [Quickstart Configuration Snippets](#5-quickstart-configuration-snippets)
    - [5.1 Solo Sovereign Mining (`stratum-locald` + `stratum-observer`)](#51-solo-sovereign-mining-stratum-locald--stratum-observer)
    - [5.2 Legacy SV1 Miner Gateway (`stratum-sv1-miner-gateway`)](#52-legacy-sv1-miner-gateway-stratum-sv1-miner-gateway)
-   - [5.3 High-Availability Failover (`stratum-failover`)](#53-high-availability-failover-stratum-failover)
-   - [5.4 Hashrate Splitter (`stratum-splitter`)](#54-hashrate-splitter-stratum-splitter)
-   - [5.5 Accountless PPLNS Micro-Pool (`stratum-pool`)](#55-accountless-pplns-micro-pool-stratum-pool)
+   - [5.3 Multi-Upstream Routing (`stratum-router`)](#53-multi-upstream-routing-stratum-router)
+   - [5.4 Accountless PPLNS Micro-Pool (`stratum-pool`)](#54-accountless-pplns-micro-pool-stratum-pool)
 6. [Deployment Topologies & Architectures Guide](topologies.md)
 
 ---
@@ -37,7 +35,7 @@ Configuration files use **Bitcoin Core INI-style syntax**:
 * Directives are expressed as `key=value` (whitespace surrounding `=` is ignored).
 * Directives placed before any section header belong to the default `[server]` section.
 * **Boolean values** accept: `1` / `0`, `true` / `false`, `yes` / `no`, `y` / `n`, `on` / `off`, or bare key (`allowunallocated`) vs. negation (`noallowunallocated`).
-* **Section headers** demarcate component configurations: `[server]`, `[common]`, `[observer]`, `[sv1-miner-gateway]`, `[sv1-pool-proxy]`, `[failover]`, `[splitter]`, and `[pool]`.
+* **Section headers** demarcate component configurations: `[server]`, `[common]`, `[observer]`, `[sv1-miner-gateway]`, `[sv1-pool-proxy]`, `[router]`, and `[pool]`.
 
 ### Search Hierarchy
 When launched without an explicit path, each daemon searches for its configuration in the following order (first match wins):
@@ -56,7 +54,7 @@ When launched without an explicit path, each daemon searches for its configurati
 
 ## 2. Shared Companion Settings (`[common]`)
 
-Options specified under `[common]` apply as defaults across all companion services (`stratum-sv1-miner-gateway`, `stratum-sv1-pool-proxy`, `stratum-failover`, `stratum-splitter`, and `stratum-pool`) unless explicitly overridden in that service's specific section:
+Options specified under `[common]` apply as defaults across all companion services (`stratum-sv1-miner-gateway`, `stratum-sv1-pool-proxy`, `stratum-router`, and `stratum-pool`) unless explicitly overridden in that service's specific section:
 
 | INI Key | CLI Flag | Type | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
@@ -169,44 +167,36 @@ Section header: `[sv1-pool-proxy]`.
 
 ---
 
-### 3.5 Failover Arbiter (`stratum-failover`)
-Section header: `[failover]`.
+### 3.5 Multi-Upstream Router (`stratum-router`)
+Section header: `[router]`.
 
-`stratum-failover` maintains persistent connections across multiple upstream nodes, arbitrating work according to selectable failover policies.
-
-| INI Key | CLI Flag | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `listen` | `-l, --listen <uri>` | `tcp://0.0.0.0:3332` | Downstream listener endpoint (`tcp://` or `unix://`). |
-| `upstream` | `-u, --upstream <uri>` | *(repeatable)* | Upstream endpoints in priority order (`tcp://` or `unix://`). |
-| `policy` | `-p, --policy <policy>` | `hot` | Arbitration policy: `hot`, `cold`, or `highest-reward`. |
-| `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
-
-**Policy Descriptions:**
-* `hot`: Maintains active connections with all upstreams. Fails over immediately with zero reconnection delay.
-* `cold`: Connects to backup nodes only on-demand when the active link drops.
-* `highest-reward`: Concurrently watches all upstreams, immediately switching to whichever node announces a new block height first, and selecting the highest fee reward (`totalSats`) among templates matching the active tip (`prevHash`).
-
----
-
-### 3.6 Hashrate Splitter (`stratum-splitter`)
-Section header: `[splitter]`.
-
-`stratum-splitter` multiplexes a mining fleet across multiple targets based on proportional weights or worker identity tags.
+`stratum-router` maintains connections to multiple upstream nodes and picks one active upstream for the whole fleet according to a selectable mode. It replaces the former `stratum-failover` and `stratum-splitter` daemons.
 
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `listen` | `-l, --listen <uri>` | `tcp://0.0.0.0:3332` | Downstream listener endpoint (`tcp://` or `unix://`). |
-| `route` | `-r, --route <spec>` | *(repeatable)* | Target route. Formats: `weight:<pct>=<uri>`, `tag:<id>=<uri>`, or `<uri>`. |
-| `fallback` | *(INI only)* | `true` | Fall back to default route if worker tag does not match any rule. |
+| `upstream` | `-u, --upstream <spec>` | *(repeatable)* | Upstream endpoint in priority order, optionally followed by `weight=<n>` (`tcp://` or `unix://`). |
+| `weight` | `--weight <n>` | `1.0` | Weight for the preceding upstream (must be `> 0`). |
+| `select` | `-s, --select <mode>` | `priority` | Selection mode: `priority` or `reward`. |
+| `rotationinterval` | `--rotation-interval <sec>` | `30` | Weighted-mode work quantum, expressed as seconds of fleet work. |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
-**Route Syntax:**
-* `weight:70=tcp://node-a.local:3332`: 70% proportional hashrate allocation.
-* `tag:solo=unix:///run/stratum-local/stratum.sock`: Matches workers with username prefix `solo.*`.
+**Modes:**
+* `priority`: Maintains active connections with all upstreams. Routes to the highest-priority connected upstream and switches instantly on disconnect or higher-priority reconnect.
+* `reward`: Concurrently watches all upstreams, follows whichever node announces a new block height first, and selects the highest fee reward (`totalSats`) among templates matching the active tip (`prevHash`).
+* `weighted`: Selected automatically when any upstream carries a weight. Keeps all sessions on one active upstream and rotates the active job stream between connected upstreams as share work is delivered. Bresenham credits make the long-run work ratio match the weights exactly, and every client always receives the same job, so job delivery stays multicast-identical. The router sizes each work quantum from the fleet's measured hashrate and `rotationinterval`, and a quiet fleet does not rotate.
+
+`select=reward` cannot be combined with weights.
+
+**Upstream Syntax:**
+* `upstream=tcp://node-a.local:3332 weight=70`: Relative weight for weighted rotation.
+* `upstream=unix:///run/stratum-local/stratum.sock`: Plain upstream with weight 1.0.
+
+When the active upstream disconnects, the whole fleet moves to a healthy upstream and receives its current job without reconnecting. The router's downstream vardiff owns each miner's target; targets are not forwarded when the fleet moves.
 
 ---
 
-### 3.7 PPLNS Micro-Pool (`stratum-pool`)
+### 3.6 PPLNS Micro-Pool (`stratum-pool`)
 Section header: `[pool]`.
 
 `stratum-pool` is an accountless, non-custodial PPLNS micro-pool coordinator settling payouts directly on-chain within candidate block coinbase outputs.
@@ -265,12 +255,11 @@ Section header: `[pool]`.
 | **`stratum-sv1-pool-proxy`** | `[sv1-pool-proxy]` | `pool` | `--pool` | `127.0.0.1:3333` | Upstream SV1 pool URI |
 | **`stratum-sv1-pool-proxy`** | `[sv1-pool-proxy]` | `listen` | `--listen` | `0.0.0.0:3332` | Downstream listener |
 | **`stratum-sv1-pool-proxy`** | `[sv1-pool-proxy]` | `user` / `pass` | `--user` / `--pass` | `proxy_worker` / `x` | SV1 pool credentials |
-| **`stratum-failover`** | `[failover]` | `listen` | `-l, --listen` | `tcp://0.0.0.0:3332` | Downstream listener |
-| **`stratum-failover`** | `[failover]` | `upstream` | `-u, --upstream` | *(repeatable)* | Priority upstreams |
-| **`stratum-failover`** | `[failover]` | `policy` | `-p, --policy` | `hot` | Failover arbiter policy |
-| **`stratum-splitter`** | `[splitter]` | `listen` | `-l, --listen` | `tcp://0.0.0.0:3332` | Downstream listener |
-| **`stratum-splitter`** | `[splitter]` | `route` | `-r, --route` | *(repeatable)* | Target routes |
-| **`stratum-splitter`** | `[splitter]` | `fallback` | *(INI only)* | `true` | Unmatched tag fallback |
+| **`stratum-router`** | `[router]` | `listen` | `-l, --listen` | `tcp://0.0.0.0:3332` | Downstream listener |
+| **`stratum-router`** | `[router]` | `upstream` | `-u, --upstream` | *(repeatable)* | Priority upstreams with optional weights |
+| **`stratum-router`** | `[router]` | `weight` | `--weight` | `1.0` | Weight for the preceding upstream |
+| **`stratum-router`** | `[router]` | `select` | `-s, --select` | `priority` | `priority` or `reward` |
+| **`stratum-router`** | `[router]` | `rotationinterval` | `--rotation-interval` | `30` | Weighted work quantum in seconds of fleet work |
 | **`stratum-pool`** | `[pool]` | `upstream` | `-u, --upstream` | `tcp://127.0.0.1:3332` | Upstream target |
 | **`stratum-pool`** | `[pool]` | `listen` | `-l, --listen` | `tcp://0.0.0.0:3333` | Downstream listener |
 | **`stratum-pool`** | `[pool]` | `fee` | `--fee` | `0.0` | PPLNS pool fee percent |
@@ -283,7 +272,7 @@ Section header: `[pool]`.
 ## 5. Quickstart Configuration Snippets
 
 > [!TIP]
-> For comprehensive network diagrams, routing patterns, and multi-daemon farm architectures (including multi-node failover, hybrid SV1 pool bridges, and proportional splitters), consult the dedicated guide: **[Deployment Topologies & Network Architectures](topologies.md)**.
+> For comprehensive network diagrams, routing patterns, and multi-daemon farm architectures (including multi-node failover, hybrid SV1 pool bridges, and proportional job-stream rotation), consult the dedicated guide: **[Deployment Topologies & Network Architectures](topologies.md)**.
 
 ### 5.1 Solo Sovereign Mining (`stratum-locald` + `stratum-observer`)
 Direct solo mining from a local Bitcoin Core multiprocess node with browser telemetry:
@@ -317,30 +306,28 @@ extranonce2size=4
 initial_diff=2048.0
 ```
 
-### 5.3 High-Availability Failover (`stratum-failover`)
+### 5.3 Multi-Upstream Routing (`stratum-router`)
 Zero-downtime failover between a local node, a secondary LAN node, and an off-site TLS backup:
 
 ```ini
-[failover]
+[router]
 listen=tcp://0.0.0.0:3332
-policy=hot
 upstream=unix:///run/stratum-local/stratum.sock
 upstream=tcp://backup-node.lan:3332
 upstream=stratum-local+tls://remote.mining.example.com:4332
 ```
 
-### 5.4 Hashrate Splitter (`stratum-splitter`)
-Divide a fleet's hashrate 70% to solo mining and 30% to a pool, or route by worker tag:
+Divide a fleet's hashrate 70% to solo mining and 30% to a pool by rotating the active multicast job stream as share work is delivered:
 
 ```ini
-[splitter]
+[router]
 listen=tcp://0.0.0.0:3332
-route=weight:70=unix:///run/stratum-local/stratum.sock
-route=weight:30=tcp://pool.example.com:3332
-fallback=1
+upstream=unix:///run/stratum-local/stratum.sock weight=70
+upstream=tcp://pool.example.com:3332 weight=30
+rotationinterval=30
 ```
 
-### 5.5 Accountless PPLNS Micro-Pool (`stratum-pool`)
+### 5.4 Accountless PPLNS Micro-Pool (`stratum-pool`)
 Non-custodial micro-pool with automatic on-chain coinbase settlement:
 
 ```ini
