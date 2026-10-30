@@ -401,7 +401,10 @@ void test_sv1_upstream_bridge_e2e() {
         received_job_id = job.getJobId();
         assert(received_job_id == 0x65); // "65" in hex = 101
         assert(job.getVersionRollingMask() == 0x1fffe000); // narrowed by the pool during mining.configure
-        std::cout << "  [PASS] Bridge downstream client received MiningJob: jobId=" << received_job_id << std::endl;
+        // The miner's 4-byte extranonce occupies 16 WU and must fit the budget.
+        assert(job.getCoinbaseWeightBudget() >= 16);
+        std::cout << "  [PASS] Bridge downstream client received MiningJob: jobId=" << received_job_id
+                  << " coinbaseWeightBudget=" << job.getCoinbaseWeightBudget() << std::endl;
     }
 
     // E. Downstream client submits share

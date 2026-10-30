@@ -351,7 +351,12 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             mj.setUnallocatedSats(0);
             mj.setGraffitiBudget(job.graffiti_budget);
             mj.setScriptSigLen(job.script_sig_len);
-            mj.setCoinbaseWeightBudget(0);
+            // Headroom below the 8000 WU coinbase limit. The miner extranonce
+            // replaces a reserved pool slot, but validators charge it against
+            // this budget, so it must be included.
+            size_t cb_bytes = coinb1.size() + m_extranonce1.size() + m_extranonce2_size + coinb2.size();
+            uint32_t cb_weight = static_cast<uint32_t>(compute_coinbase_weight(cb_bytes, {}));
+            mj.setCoinbaseWeightBudget(cb_weight < job.max_coinbase_weight ? job.max_coinbase_weight - cb_weight : 0);
             uint16_t tx_count = job.merkle_path.empty()
                 ? 1
                 : (job.merkle_path.size() >= 15 ? 0x7fff : static_cast<uint16_t>(1U << job.merkle_path.size()));
