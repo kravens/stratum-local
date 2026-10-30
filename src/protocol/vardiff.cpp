@@ -242,6 +242,21 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
     if (new_diff > m_config.max_difficulty) new_diff = m_config.max_difficulty;
     if (new_diff < effective_min_diff) new_diff = effective_min_diff;
 
+    // A declared hardware rate is a trusted prior. A connection-start burst (e.g. a
+    // device flushing queued shares or a duplicate probe connect) can otherwise look
+    // like a flood and push the target orders of magnitude past what the hardware can
+    // sustain, which then takes many drought step-downs to undo.
+    if (is_flood && state.nominal_hashrate > 0 && m_config.target_share_interval_s > 0.0) {
+        double nominal_diff = difficulty_for_hashrate(
+            static_cast<double>(state.nominal_hashrate), m_config.target_share_interval_s);
+        double flood_ceiling = std::max(nominal_diff * m_config.max_step_up, effective_min_diff);
+        // SV1 sessions carry a placeholder nominal of 1 H/s, whose implied target sits
+        // below the floor; only cap when the declaration is meaningful.
+        if (nominal_diff * m_config.max_step_up > effective_min_diff && new_diff > flood_ceiling) {
+            new_diff = flood_ceiling;
+        }
+    }
+
     if (new_diff == state.current_difficulty) {
         return std::nullopt;
     }
@@ -345,6 +360,17 @@ RetargetResult VardiffEngine::evaluateDrought(
     double new_diff = state.current_difficulty * factor;
     if (new_diff < effective_min_diff) {
         new_diff = effective_min_diff;
+    }
+
+    // Recover directly to the declared rate instead of decaying for minutes when the
+    // target sits far above it (typically after an overshoot).
+    if (state.nominal_hashrate > 0 && m_config.target_share_interval_s > 0.0) {
+        double nominal_diff = difficulty_for_hashrate(
+            static_cast<double>(state.nominal_hashrate), m_config.target_share_interval_s);
+        double nominal_ceiling = std::max(nominal_diff * m_config.max_step_up, effective_min_diff);
+        if (state.current_difficulty > nominal_ceiling && new_diff > nominal_ceiling) {
+            new_diff = nominal_ceiling;
+        }
     }
 
     if (new_diff >= state.current_difficulty) {

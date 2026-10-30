@@ -555,6 +555,47 @@ void test_proxy_aggregator_vardiff() {
     std::cout << "  [✓] Proxy aggregator maintains floor difficulty and updates aggregate hashrate" << std::endl;
 }
 
+void test_flood_ceiling_for_declared_hashrate() {
+    std::cout << "[TEST] Running test_flood_ceiling_for_declared_hashrate..." << std::endl;
+    stratum_local::VardiffEngine engine;
+    auto net_target = stratum_local::target_from_difficulty(1000000.0);
+
+    const double nominal = 4.9e12;
+    auto session = engine.initSession(1, static_cast<uint64_t>(nominal), net_target);
+    double nominal_diff = session.current_difficulty;
+    assert(nominal_diff > 10000.0);
+
+    // A probe connect plus queued shares deliver a burst well inside one second.
+    auto t0 = std::chrono::steady_clock::now();
+    std::optional<std::array<uint8_t, 32>> retarget;
+    for (int i = 1; i <= stratum_local::VardiffConfig{}.min_shares_for_retarget; ++i) {
+        retarget = engine.recordShare(session, net_target, t0 + std::chrono::milliseconds(i * 20), 1.0);
+    }
+    assert(retarget.has_value());
+    assert(session.current_difficulty <= nominal_diff * stratum_local::VardiffConfig{}.max_step_up * 1.01);
+    std::cout << "  [✓] Start burst cannot push a declared-rate session far past its hardware rate" << std::endl;
+}
+
+void test_drought_recovers_to_declared_hashrate() {
+    std::cout << "[TEST] Running test_drought_recovers_to_declared_hashrate..." << std::endl;
+    stratum_local::VardiffEngine engine;
+    auto net_target = stratum_local::target_from_difficulty(1000000.0);
+
+    const double nominal = 4.9e12;
+    auto session = engine.initSession(1, static_cast<uint64_t>(nominal), net_target);
+    double nominal_diff = session.current_difficulty;
+
+    session.current_difficulty = 620000000.0;
+    session.current_target = stratum_local::target_from_difficulty(session.current_difficulty, net_target);
+    auto t0 = std::chrono::steady_clock::now();
+    session.last_share_time = t0;
+
+    auto res = engine.evaluateDrought(session, net_target, t0 + std::chrono::seconds(61));
+    assert(res.action == stratum_local::RetargetAction::UPDATE_TARGET);
+    assert(session.current_difficulty <= nominal_diff * stratum_local::VardiffConfig{}.max_step_up * 1.01);
+    std::cout << "  [✓] Drought drops straight back to the declared rate instead of decaying for minutes" << std::endl;
+}
+
 void test_vardiff_rapid_flood_damping_and_hashrate_stability() {
     std::cout << "[TEST] Running test_vardiff_rapid_flood_damping_and_hashrate_stability..." << std::endl;
     stratum_local::VardiffEngine engine;
@@ -637,6 +678,8 @@ int main() {
     test_high_hashrate_pool_vardiff();
     test_vardiff_drought_decay_lifeline();
     test_proxy_aggregator_vardiff();
+    test_flood_ceiling_for_declared_hashrate();
+    test_drought_recovers_to_declared_hashrate();
     test_vardiff_rapid_flood_damping_and_hashrate_stability();
     test_mining_telemetry_ticker();
 
