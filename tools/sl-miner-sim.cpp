@@ -214,9 +214,10 @@ int main(int argc, char* argv[]) {
     std::string identity = "sim_miner_01";
     std::string worker_graffiti = "/sim/";
     uint32_t expected_magic = 0;
-    uint64_t nominal_hashrate = 10000000ULL;
+    uint64_t nominal_hashrate = 1000000ULL;
     uint32_t shares = 1;
-    uint64_t search_budget = 1000000;
+    uint64_t search_budget = 0; // 0 = no nonce budget
+    uint32_t solve_timeout_s = 15;
     bool nonce_given = false;
     uint32_t start_nonce = 0;
 
@@ -257,6 +258,10 @@ int main(int argc, char* argv[]) {
             search_budget = std::strtoull(next("--search-budget").c_str(), nullptr, 10);
         } else if (arg.rfind("--search-budget=", 0) == 0) {
             search_budget = std::strtoull(arg.substr(16).c_str(), nullptr, 10);
+        } else if (arg == "--solve-timeout") {
+            solve_timeout_s = static_cast<uint32_t>(std::strtoul(next("--solve-timeout").c_str(), nullptr, 10));
+        } else if (arg.rfind("--solve-timeout=", 0) == 0) {
+            solve_timeout_s = static_cast<uint32_t>(std::strtoul(arg.substr(16).c_str(), nullptr, 10));
         } else if (arg == "--nonce") {
             start_nonce = static_cast<uint32_t>(std::strtoul(next("--nonce").c_str(), nullptr, 0));
             nonce_given = true;
@@ -270,8 +275,11 @@ int main(int argc, char* argv[]) {
         } else if (arg == "-h" || arg == "--help") {
             std::cout << "usage: sl-miner-sim [--endpoint URI | --port N] [--worker NAME]\n"
                          "                    [--graffiti TEXT] [--hashrate HASHES_PER_SECOND]\n"
-                         "                    [--shares N] [--search-budget N] [--nonce HEX]\n"
-                         "                    [--magic HEX]\n";
+                         "                    [--shares N] [--search-budget N | --solve-timeout SECONDS]\n"
+                         "                    [--nonce HEX] [--magic HEX]\n"
+                         "  A share needs about 2^32 * difficulty hashes on average. Declare a\n"
+                         "  hashrate the machine can actually reach, and run the upstream with a\n"
+                         "  low vardiff min_difficulty when the difficulty is not already low.\n";
             return 0;
         } else {
             std::cerr << "[MINER ERROR] Unknown option: " << arg << std::endl;
@@ -344,7 +352,23 @@ int main(int argc, char* argv[]) {
         uint32_t chosen = nonce;
         bool met = false;
         uint64_t attempts = 0;
-        for (; attempts < search_budget; ++attempts) {
+        auto expected_hashes = 4294967296.0 * state.job.target_difficulty;
+        std::cout << "[MINER] Share #" << (n + 1) << " at target_diff="
+                  << state.job.target_difficulty << " (expected ~" << static_cast<uint64_t>(expected_hashes)
+                  << " hashes)" << std::endl;
+        if (expected_hashes > 1e10) {
+            std::cout << "[MINER] Warning: that is far above what a CPU reaches in the timeout;"
+                         " use a low-difficulty upstream for this test" << std::endl;
+        }
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(solve_timeout_s);
+        for (;; ++attempts) {
+            if (search_budget != 0 && attempts >= search_budget) {
+                break;
+            }
+            if (solve_timeout_s != 0 && attempts % 4096 == 0 &&
+                std::chrono::steady_clock::now() >= deadline) {
+                break;
+            }
             chosen = nonce++;
             auto pow = stratum_local::evaluate_share_pow(
                 state.job.coinbase_version,
@@ -371,7 +395,7 @@ int main(int argc, char* argv[]) {
             }
         }
         if (!met) {
-            std::cout << "[MINER] Search budget exhausted after " << attempts
+            std::cout << "[MINER] Search stopped after " << attempts
                       << " nonces at target_diff=" << state.job.target_difficulty
                       << "; submitting anyway" << std::endl;
         }

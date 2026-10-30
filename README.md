@@ -20,7 +20,7 @@ Building this repository (`cmake --build build`) produces the following componen
 | **`sl-sv1-upstream`** | [`src/sv1/`](src/sv1/README.md) | SV1 Upstream | SV1 upstream client for legacy pools. Connects native Stratum Local miners to external legacy SV1 mining pools. |
 | **`sl-router`** | [`src/router/`](src/router/README.md) | Traffic Management | Unified multi-upstream router. Selects an active upstream by priority or highest reward, or rotates a shared fleet-wide job stream by weight, with mid-session failover and virtual job IDs. |
 | **`sl-pool`** | [`src/pool/`](src/pool/README.md) | Micro-Pool | Accountless on-chain PPLNS pool coordinator. Reserves a ≥ 546-sat `unallocatedSats` finder slot so miners self-declare PoW-committed `scriptPubKey`s via `SubmitShare.minerVouts` from share #1 while keeping `MiningJob` broadcasts byte-identical. |
-| **`sl-miner-sim`** | [`tools/sl-miner-sim.cpp`](tools/sl-miner-sim.cpp) | Test Harness | Headless simulated miner client for benchmarking, automated testing, and network verification. |
+| **`sl-miner-sim`** | [`tools/sl-miner-sim.cpp`](tools/sl-miner-sim.cpp) | Test Harness | Headless simulated miner client for benchmarking, automated testing, and network verification. It searches a real nonce range against the delivered target, so point it at an upstream with a low `mindiff` when a share would otherwise need more hashes than a CPU can do. |
 
 ---
 
