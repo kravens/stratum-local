@@ -16,6 +16,12 @@ constexpr size_t kMaxClientReadBufferBytes = 65536;
 constexpr size_t kMaxRecentJobs = 64;
 constexpr size_t kMaxSeenShareHashes = 65536;
 
+// The 8-bit downstream shareId space allows 256 unacknowledged shares in total.
+// Clients SHOULD also stay within 16 in-flight shares per session; the gateway
+// forwards SV1 submissions asynchronously, so it must enforce both windows itself.
+constexpr size_t kMaxInFlightShares = 256;
+constexpr size_t kMaxInFlightSharesPerSession = 16;
+
 bool parse_bitcoin_address_script(
     const std::string& addr_or_identity,
     std::string& out_address,
@@ -1291,21 +1297,37 @@ void Sv1DownstreamGateway::processClientLine(const std::shared_ptr<Sv1Session>& 
 
         uint8_t share_id = 0;
         bool allocated_share_id = false;
+        bool session_window_full = false;
         {
             std::lock_guard<std::mutex> lock(m_shares_mutex);
-            for (size_t attempt = 0; attempt < 256; ++attempt) {
-                uint8_t candidate = m_next_share_id++;
-                if (m_pending_shares.find(candidate) == m_pending_shares.end()) {
-                    share_id = candidate;
-                    m_pending_shares[share_id] = PendingShare{
-                        session->session_id,
-                        msg.id_str,
-                        effective_target_diff,
-                        pow.net_target};
-                    allocated_share_id = true;
-                    break;
+            size_t session_in_flight = 0;
+            for (const auto& [id, pending] : m_pending_shares) {
+                (void)id;
+                if (pending.session_id == session->session_id) {
+                    ++session_in_flight;
                 }
             }
+            if (session_in_flight >= kMaxInFlightSharesPerSession) {
+                session_window_full = true;
+            } else {
+                for (size_t attempt = 0; attempt < kMaxInFlightShares; ++attempt) {
+                    uint8_t candidate = m_next_share_id++;
+                    if (m_pending_shares.find(candidate) == m_pending_shares.end()) {
+                        share_id = candidate;
+                        m_pending_shares[share_id] = PendingShare{
+                            session->session_id,
+                            msg.id_str,
+                            effective_target_diff,
+                            pow.net_target};
+                        allocated_share_id = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (session_window_full) {
+            reject_share(20, "Too many in-flight shares for session");
+            return;
         }
         if (!allocated_share_id) {
             reject_share(20, "Too many in-flight shares");

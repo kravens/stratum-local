@@ -15,8 +15,10 @@
 #include <sys/socket.h>
 
 #include <iostream>
+#include <atomic>
 #include <cassert>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <vector>
@@ -1435,6 +1437,112 @@ void test_sv1_listener_graffiti_e2e() {
     gateway->stop();
 }
 
+// =============================================================================
+// Test: Downstream in-flight share window
+// An SV1 miner may pipeline submissions; the gateway must forward at most 16
+// unacknowledged shares per session and reject the 17th until one drains.
+// =============================================================================
+void test_sv1_in_flight_share_cap() {
+    std::cout << "[RUN] test_sv1_in_flight_share_cap..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    const uint16_t upstream_port = 29562;
+    const uint16_t sv1_listen_port = 29563;
+
+    stratum_local::StratumTcpServer upstream_server(upstream_port);
+    upstream_server.setCurrentJob(make_dummy_job_bytes(101));
+
+    std::atomic<int> forwarded{0};
+    upstream_server.setAsyncShareCallback([&](const stratum::capnp::SubmitShare::Reader&,
+                                             std::shared_ptr<stratum_local::ClientSession>)
+        -> kj::Promise<stratum_local::StratumTcpServer::ShareResult> {
+        forwarded.fetch_add(1);
+        // Hold each response so forwarded shares stay unacknowledged downstream.
+        return io_context.provider->getTimer().afterDelay(30 * kj::MILLISECONDS).then([]() {
+            stratum_local::StratumTcpServer::ShareResult res;
+            res.status = stratum::capnp::ShareStatus::ACCEPTED;
+            return res;
+        });
+    });
+
+    auto upstream_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", upstream_port).wait(waitScope);
+    auto upstream_receiver = upstream_addr->listen();
+    runServerAcceptLoop(*upstream_receiver, upstream_server).detach([](kj::Exception&&) {});
+
+    stratum_local::Sv1DownstreamConfig config;
+    config.upstream_host = "127.0.0.1";
+    config.upstream_port = upstream_port;
+    config.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(sv1_listen_port));
+    config.extranonce2_size = 2;
+    config.initial_difficulty = 1e-30;
+
+    auto gateway = std::make_unique<stratum_local::Sv1DownstreamGateway>(io_context, config);
+    gateway->start().detach([](kj::Exception&& e) {
+        std::cerr << "Gateway start error: " << e.getDescription().cStr() << std::endl;
+    });
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
+
+    auto client_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", sv1_listen_port).wait(waitScope);
+    auto client_stream = client_addr->connect().wait(waitScope);
+    std::string client_buf;
+
+    writeLine(*client_stream, R"({"id": 1, "method": "mining.subscribe", "params": ["bitaxe/1.0"]})").wait(waitScope);
+    assert(readLine(*client_stream, client_buf).wait(waitScope).find("\"result\":") != std::string::npos);
+    writeLine(*client_stream, R"({"id": 2, "method": "mining.authorize", "params": ["miner1", "x"]})").wait(waitScope);
+
+    std::string job_id_hex, ntime_hex;
+    bool got_notify = false;
+    for (int i = 0; i < 5 && !got_notify; ++i) {
+        std::string line = readLine(*client_stream, client_buf).wait(waitScope);
+        stratum_local::Sv1Message msg;
+        if (stratum_local::Sv1Protocol::parse_line(line, msg) &&
+            msg.method == stratum_local::Sv1Method::NOTIFY) {
+            job_id_hex = msg.params[0];
+            ntime_hex = msg.params[7];
+            got_notify = true;
+        }
+    }
+    assert(got_notify);
+
+    // Pipeline 17 submissions in one write; the 17th exceeds the 16-share window.
+    std::string burst;
+    for (int i = 0; i < 17; ++i) {
+        char en2[5];
+        std::snprintf(en2, sizeof(en2), "%04x", i);
+        burst += R"({"id": )" + std::to_string(100 + i) +
+                 R"(, "method": "mining.submit", "params": ["miner1", ")" + job_id_hex +
+                 R"(", ")" + en2 + R"(", ")" + ntime_hex + R"(", "00000002"]})";
+        if (i + 1 < 17) {
+            burst += "\n";
+        }
+    }
+    writeLine(*client_stream, burst).wait(waitScope);
+
+    int accepted = 0;
+    int window_rejects = 0;
+    int responses = 0;
+    for (int i = 0; i < 64 && responses < 17; ++i) {
+        std::string line = readLine(*client_stream, client_buf).wait(waitScope);
+        if (line.find("\"id\":null") != std::string::npos) {
+            continue; // set_difficulty / notify interleaved by vardiff
+        }
+        ++responses;
+        if (line.find("\"result\":true") != std::string::npos) {
+            ++accepted;
+        } else if (line.find("Too many in-flight shares for session") != std::string::npos) {
+            ++window_rejects;
+        }
+    }
+    assert(window_rejects == 1 || (std::cerr << "window_rejects=" << window_rejects << " accepted=" << accepted << " forwarded=" << forwarded.load() << std::endl, false));
+    assert(accepted == 16 || (std::cerr << "accepted=" << accepted << " window_rejects=" << window_rejects << " forwarded=" << forwarded.load() << std::endl, false));
+    assert(forwarded.load() == 16);
+    std::cout << "  [PASS] 17 pipelined shares -> 16 forwarded, 1 rejected over the window" << std::endl;
+
+    gateway->stop();
+}
+
 int main() {
     stratum_local::init_crypto();
     test_sv1_downstream_gateway_e2e();
@@ -1442,6 +1550,7 @@ int main() {
     test_sv1_chained_bridge_and_gateway_e2e();
     test_sv1_chained_8byte_mode_a_e2e();
     test_sv1_bitaxe_pipelining_disconnect_and_slicer_regression();
+    test_sv1_in_flight_share_cap();
     test_sv1_upstream_reconnect_regression();
     test_sv1_suggest_difficulty_and_per_client_vardiff_e2e();
     test_sv1_listener_graffiti_e2e();

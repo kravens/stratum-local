@@ -287,7 +287,13 @@ kj::Promise<StratumServer::ShareResult> forward_intermediary_share_upstream(
         upstream_idx,
         downstream_share.getShareId(),
         session != nullptr ? session->session_id : 0);
-    uint8_t upstream_share_id = tracked.upstream_share_id;
+    if (!tracked.has_value()) {
+        StratumServer::ShareResult result;
+        result.status = stratum::capnp::ShareStatus::REJECTED;
+        result.reason = "too-many-in-flight-shares";
+        return kj::Promise<StratumServer::ShareResult>(result);
+    }
+    uint8_t upstream_share_id = tracked->upstream_share_id;
 
     ::capnp::MallocMessageBuilder forward_msg;
     populate_forwarded_submit_share(
@@ -311,7 +317,7 @@ kj::Promise<StratumServer::ShareResult> forward_intermediary_share_upstream(
 
     double effective_target_diff = eval.effective_target_diff;
     bool local_block_found = eval.pow.block_found;
-    return tracked.promise.then([effective_target_diff, local_block_found](StratumServer::ShareResult res) {
+    return kj::mv(tracked->promise).then([effective_target_diff, local_block_found](StratumServer::ShareResult res) {
         if (res.status == stratum::capnp::ShareStatus::ACCEPTED) {
             if (res.validated_diff == 0.0) {
                 res.validated_diff = effective_target_diff;

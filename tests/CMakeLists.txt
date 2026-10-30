@@ -85,6 +85,11 @@ add_executable(test_prefix_slicer unit/test_prefix_slicer.cpp)
 target_link_libraries(test_prefix_slicer PRIVATE stratum_common stratum_proto)
 add_test(NAME test_prefix_slicer COMMAND test_prefix_slicer)
 
+# 15b. Upstream Share Tracker Unit Tests
+add_executable(test_upstream_share_tracker unit/test_upstream_share_tracker.cpp)
+target_link_libraries(test_upstream_share_tracker PRIVATE stratum_common stratum_proto)
+add_test(NAME test_upstream_share_tracker COMMAND test_upstream_share_tracker)
+
 # 16. Coinbase Splitter Unit Tests
 add_executable(test_coinbase_splitter unit/test_coinbase_splitter.cpp)
 target_link_libraries(test_coinbase_splitter PRIVATE stratum_common stratum_proto)

@@ -5,6 +5,7 @@
 
 #include <kj/async.h>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <cstdint>
 #include <string>
@@ -29,18 +30,34 @@ public:
         kj::Promise<StratumServer::ShareResult> promise;
     };
 
-    TrackedShare trackShare(size_t upstream_idx, uint8_t downstream_share_id, uint32_t session_id) {
+    /**
+     * Allocates a free upstream shareId and registers the pending downstream
+     * promise. The shareId space is 8-bit, so at most 256 shares can be in
+     * flight to one upstream; returns nullopt when that window is full.
+     */
+    std::optional<TrackedShare> trackShare(size_t upstream_idx, uint8_t downstream_share_id, uint32_t session_id) {
         auto paf = kj::newPromiseAndFulfiller<StratumServer::ShareResult>();
         uint8_t u_share_id = 0;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            u_share_id = m_next_share_id++;
-            uint16_t key = makeKey(upstream_idx, u_share_id);
-            m_pending_shares[key] = PendingShareReq{
-                downstream_share_id,
-                session_id,
-                kj::mv(paf.fulfiller)
-            };
+            bool allocated = false;
+            for (size_t attempt = 0; attempt < 256; ++attempt) {
+                uint8_t candidate = m_next_share_id++;
+                uint16_t candidate_key = makeKey(upstream_idx, candidate);
+                if (m_pending_shares.find(candidate_key) == m_pending_shares.end()) {
+                    u_share_id = candidate;
+                    m_pending_shares[candidate_key] = PendingShareReq{
+                        downstream_share_id,
+                        session_id,
+                        kj::mv(paf.fulfiller)
+                    };
+                    allocated = true;
+                    break;
+                }
+            }
+            if (!allocated) {
+                return std::nullopt;
+            }
         }
         return TrackedShare{u_share_id, kj::mv(paf.promise)};
     }
