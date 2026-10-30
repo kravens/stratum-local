@@ -5,30 +5,282 @@
 #include "stratum-local/prefix_slicer.h"
 #include "stratum-local/framing.h"
 
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <vector>
+
+namespace {
+
+struct JobState {
+    uint32_t job_id{0};
+    uint32_t version{0};
+    uint32_t ntime{0};
+    uint32_t nbits{0};
+    uint32_t coinbase_version{0};
+    uint32_t coinbase_sequence{0};
+    uint32_t coinbase_lock_time{0};
+    uint64_t unallocated_reward{0};
+    uint32_t cb_weight_budget{0};
+    std::array<uint8_t, 32> prev_hash{};
+    std::vector<uint8_t> script_sig_head;
+    std::vector<uint8_t> script_sig_tail;
+    std::vector<uint8_t> template_graffiti;
+    std::vector<uint8_t> template_vouts;
+    uint16_t template_vout_count{0};
+    std::vector<uint8_t> merkle_path_bytes;
+    std::vector<std::array<uint8_t, 32>> merkle_path;
+    double target_difficulty{1.0};
+};
+
+struct SessionState {
+    std::vector<uint8_t> extranonce;
+    std::vector<uint8_t> miner_vouts;
+    uint16_t miner_vout_count{0};
+    std::array<uint8_t, 32> target{};
+    JobState job;
+};
+
+bool set_target(SessionState& state, const stratum::capnp::SetTarget::Reader& st) {
+    stratum_local::ValidatedSetTarget vst;
+    std::string err;
+    if (!stratum_local::MessageValidator::validateSetTarget(st, vst, err)) {
+        std::cerr << "[MINER ERROR] Invalid SetTarget: " << err << std::endl;
+        return false;
+    }
+    std::memcpy(state.target.data(), vst.target.data(), state.target.size());
+    state.job.target_difficulty = stratum_local::difficulty_from_target(state.target);
+    return true;
+}
+
+bool load_job(SessionState& state, const stratum::capnp::MiningJob::Reader& job) {
+    auto& j = state.job;
+    j.job_id = job.getJobId();
+    j.version = job.getVersion();
+    j.ntime = job.getNtime();
+    j.nbits = job.getNbits();
+    j.coinbase_version = job.getCoinbaseVersion();
+    j.coinbase_sequence = job.getCoinbaseSequence();
+    j.coinbase_lock_time = job.getCoinbaseLockTime();
+
+    if (job.getPrevHash().size() != j.prev_hash.size()) {
+        std::cerr << "[MINER ERROR] Invalid prevHash length" << std::endl;
+        return false;
+    }
+    std::memcpy(j.prev_hash.data(), job.getPrevHash().begin(), j.prev_hash.size());
+
+    auto copy = [](auto reader, std::vector<uint8_t>& out) {
+        out.assign(reader.begin(), reader.end());
+    };
+    copy(job.getScriptSigHead(), j.script_sig_head);
+    copy(job.getScriptSigTail(), j.script_sig_tail);
+    copy(job.getTemplateGraffiti(), j.template_graffiti);
+    copy(job.getTemplateVouts(), j.template_vouts);
+    copy(job.getMerklePath(), j.merkle_path_bytes);
+    j.template_vout_count = job.getTemplateVoutCount();
+    j.merkle_path = stratum_local::parse_merkle_branches(j.merkle_path_bytes);
+
+    j.unallocated_reward = job.getUnallocatedSats();
+    j.cb_weight_budget = job.getCoinbaseWeightBudget();
+
+    // A miner that builds custom payouts must verify the reward split before hashing.
+    uint64_t total_sats = job.getTotalSats();
+    auto template_vouts = job.getTemplateVouts();
+    uint64_t template_sum = 0;
+    size_t offset = 0;
+    bool parse_ok = true;
+    for (uint16_t i = 0; i < j.template_vout_count; ++i) {
+        if (offset + 8 > template_vouts.size()) { parse_ok = false; break; }
+        uint64_t value = 0;
+        for (size_t b = 0; b < 8; ++b) {
+            value |= static_cast<uint64_t>(template_vouts[offset + b]) << (8 * b);
+        }
+        offset += 8;
+
+        uint64_t spk_len = 0;
+        size_t cs_len = 0;
+        std::span<const uint8_t> remaining(
+            reinterpret_cast<const uint8_t*>(template_vouts.begin()) + offset,
+            template_vouts.size() - offset);
+        if (!stratum_local::read_compact_size(remaining, spk_len, cs_len)) {
+            parse_ok = false;
+            break;
+        }
+        offset += cs_len;
+        if (offset + spk_len > template_vouts.size()) { parse_ok = false; break; }
+        offset += spk_len;
+        template_sum += value;
+    }
+    if (!parse_ok || offset != template_vouts.size() ||
+        j.unallocated_reward > total_sats ||
+        j.unallocated_reward + template_sum != total_sats) {
+        std::cerr << "[MINER ERROR] MiningJob reward invariant violated "
+                  << "(unallocatedSats=" << j.unallocated_reward
+                  << " + templateVouts=" << template_sum
+                  << " != totalSats=" << total_sats << "); refusing to hash" << std::endl;
+        return false;
+    }
+
+    state.miner_vouts.clear();
+    state.miner_vout_count = 0;
+    if (j.unallocated_reward > 0) {
+        state.miner_vout_count = 1;
+        state.miner_vouts.resize(31);
+        for (size_t i = 0; i < 8; ++i) {
+            state.miner_vouts[i] = static_cast<uint8_t>((j.unallocated_reward >> (8 * i)) & 0xFF);
+        }
+        state.miner_vouts[8] = 22; // CompactSize scriptPubKey length (22 bytes)
+        state.miner_vouts[9] = 0x00; // OP_0
+        state.miner_vouts[10] = 0x14; // PUSH 20
+        for (size_t i = 0; i < 20; ++i) {
+            state.miner_vouts[11 + i] = 0x42; // dummy pubkeyhash
+        }
+    }
+
+    // (len(miner_extranonce) + len(miner_graffiti) + len(minerVouts)) * 4 <= cb_weight_budget
+    size_t additions_wu = (state.extranonce.size() + state.miner_vouts.size()) * 4;
+    if (additions_wu > j.cb_weight_budget) {
+        std::cerr << "[MINER ERROR] Candidate additions weight " << additions_wu
+                  << " WU exceeds coinbaseWeightBudget " << j.cb_weight_budget << " WU" << std::endl;
+        return false;
+    }
+
+    std::cout << "[MINER] Received MiningJob: job_id=" << j.job_id
+              << " height=" << job.getHeight()
+              << " merkle_branches=" << j.merkle_path.size()
+              << " unallocatedSats=" << j.unallocated_reward << " sats"
+              << " coinbaseWeightBudget=" << j.cb_weight_budget << " WU"
+              << " target_diff=" << j.target_difficulty << std::endl;
+    return true;
+}
+
+/**
+ * Reads the next frame, absorbing asynchronous SetTarget and MiningJob
+ * broadcasts. Returns the first ShareResponse reached.
+ */
+struct ShareVerdict {
+    int status{0};
+    std::string reason;
+    bool block_found{false};
+};
+
+bool read_until_response(kj::AsyncIoStream& stream,
+                         kj::WaitScope& waitScope,
+                         SessionState& state,
+                         ShareVerdict& out) {
+    for (;;) {
+        auto words = stratum_local::readFrame(stream).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(words);
+        stratum::capnp::StratumMessage::Reader msg;
+        std::string val_err;
+        if (!stratum_local::MessageValidator::validateReader(reader, msg, val_err)) {
+            out.reason = "invalid message: " + val_err;
+            return false;
+        }
+        if (msg.isSetTarget()) {
+            if (!set_target(state, msg.getSetTarget())) {
+                out.reason = "invalid SetTarget";
+                return false;
+            }
+            std::cout << "[MINER] Received SetTarget: target_diff=" << state.job.target_difficulty << std::endl;
+            continue;
+        }
+        if (msg.isMiningJob()) {
+            if (!load_job(state, msg.getMiningJob())) {
+                out.reason = "invalid MiningJob";
+                return false;
+            }
+            continue;
+        }
+        if (!msg.isShareResponse()) {
+            out.reason = "unexpected message type " + std::to_string(static_cast<int>(msg.which()));
+            return false;
+        }
+        auto resp = msg.getShareResponse();
+        out.status = static_cast<int>(resp.getStatus());
+        out.reason = resp.hasReason() ? resp.getReason().cStr() : "";
+        out.block_found = resp.getBlockFound();
+        return true;
+    }
+}
+
+} // namespace
+
 int main(int argc, char* argv[]) {
     std::string endpoint_uri = "stratum-local://127.0.0.1:3332";
     std::string identity = "sim_miner_01";
+    std::string worker_graffiti = "/sim/";
     uint32_t expected_magic = 0;
+    uint64_t nominal_hashrate = 10000000ULL;
+    uint32_t shares = 1;
+    uint64_t search_budget = 1000000;
+    bool nonce_given = false;
+    uint32_t start_nonce = 0;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--port" && i + 1 < argc) {
-            endpoint_uri = "stratum-local://127.0.0.1:" + std::string(argv[++i]);
+        auto next = [&](const char* name) -> std::string {
+            if (i + 1 >= argc) {
+                std::cerr << "[MINER ERROR] " << name << " needs a value" << std::endl;
+                std::exit(1);
+            }
+            return argv[++i];
+        };
+        if (arg == "--port") {
+            endpoint_uri = "stratum-local://127.0.0.1:" + next("--port");
         } else if (arg.rfind("--port=", 0) == 0) {
             endpoint_uri = "stratum-local://127.0.0.1:" + arg.substr(7);
-        } else if (arg == "--endpoint" && i + 1 < argc) {
-            endpoint_uri = argv[++i];
+        } else if (arg == "--endpoint") {
+            endpoint_uri = next("--endpoint");
         } else if (arg.rfind("--endpoint=", 0) == 0) {
             endpoint_uri = arg.substr(11);
-        } else if (arg == "--worker" && i + 1 < argc) {
-            identity = argv[++i];
+        } else if (arg == "--worker") {
+            identity = next("--worker");
         } else if (arg.rfind("--worker=", 0) == 0) {
             identity = arg.substr(9);
-        } else if (arg == "--magic" && i + 1 < argc) {
-            stratum_local::parse_magic(argv[++i], expected_magic);
+        } else if (arg == "--graffiti") {
+            worker_graffiti = next("--graffiti");
+        } else if (arg.rfind("--graffiti=", 0) == 0) {
+            worker_graffiti = arg.substr(11);
+        } else if (arg == "--hashrate") {
+            nominal_hashrate = std::strtoull(next("--hashrate").c_str(), nullptr, 10);
+        } else if (arg.rfind("--hashrate=", 0) == 0) {
+            nominal_hashrate = std::strtoull(arg.substr(11).c_str(), nullptr, 10);
+        } else if (arg == "--shares") {
+            shares = static_cast<uint32_t>(std::strtoul(next("--shares").c_str(), nullptr, 10));
+        } else if (arg.rfind("--shares=", 0) == 0) {
+            shares = static_cast<uint32_t>(std::strtoul(arg.substr(9).c_str(), nullptr, 10));
+        } else if (arg == "--search-budget") {
+            search_budget = std::strtoull(next("--search-budget").c_str(), nullptr, 10);
+        } else if (arg.rfind("--search-budget=", 0) == 0) {
+            search_budget = std::strtoull(arg.substr(16).c_str(), nullptr, 10);
+        } else if (arg == "--nonce") {
+            start_nonce = static_cast<uint32_t>(std::strtoul(next("--nonce").c_str(), nullptr, 0));
+            nonce_given = true;
+        } else if (arg.rfind("--nonce=", 0) == 0) {
+            start_nonce = static_cast<uint32_t>(std::strtoul(arg.substr(8).c_str(), nullptr, 0));
+            nonce_given = true;
+        } else if (arg == "--magic") {
+            stratum_local::parse_magic(next("--magic"), expected_magic);
         } else if (arg.rfind("--magic=", 0) == 0) {
             stratum_local::parse_magic(arg.substr(8), expected_magic);
+        } else if (arg == "-h" || arg == "--help") {
+            std::cout << "usage: sl-miner-sim [--endpoint URI | --port N] [--worker NAME]\n"
+                         "                    [--graffiti TEXT] [--hashrate HASHES_PER_SECOND]\n"
+                         "                    [--shares N] [--search-budget N] [--nonce HEX]\n"
+                         "                    [--magic HEX]\n";
+            return 0;
+        } else {
+            std::cerr << "[MINER ERROR] Unknown option: " << arg << std::endl;
+            return 1;
         }
+    }
+
+    if (!nonce_given) {
+        start_nonce = static_cast<uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count());
     }
 
     auto ioContext = kj::setupAsyncIo();
@@ -39,201 +291,128 @@ int main(int argc, char* argv[]) {
     auto stream = ep.connect(ioContext).wait(waitScope);
     std::cout << "[MINER] Connection established!" << std::endl;
 
-    std::vector<uint8_t> session_extranonce;
-    try {
-        auto session_info = stratum_local::performUpstreamRegistration(
-            *stream,
-            "MINER",
-            {
-                .user_identity = identity,
-                .nominal_hashrate = 500000000000ULL,
-                .user_agent = "Bitaxe Ultra Regtest",
-                .expected_magic = expected_magic
-            }
-        ).wait(waitScope);
-        session_extranonce = std::move(session_info.session_extranonce);
-    } catch (const kj::Exception& e) {
-        std::cerr << "[MINER ERROR] Registration failed: " << e.getDescription().cStr() << std::endl;
-        return 1;
+    SessionState state;
+    {
+        std::vector<uint8_t> ex;
+        try {
+            auto session_info = stratum_local::performUpstreamRegistration(
+                *stream,
+                "MINER",
+                {
+                    .user_identity = identity,
+                    .nominal_hashrate = nominal_hashrate,
+                    .user_agent = "sl-miner-sim/0.1.0",
+                    .expected_magic = expected_magic
+                }
+            ).wait(waitScope);
+            state.extranonce = std::move(session_info.session_extranonce);
+        } catch (const kj::Exception& e) {
+            std::cerr << "[MINER ERROR] Registration failed: " << e.getDescription().cStr() << std::endl;
+            return 1;
+        }
     }
 
-    // 2. Receive initial framed SetTarget
+    // Initial SetTarget and MiningJob arrive before the first share.
     {
-        auto words = stratum_local::readFrame(*stream).wait(waitScope);
-        capnp::FlatArrayMessageReader reader(words);
-        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
-        if (!msg.isSetTarget()) {
-            std::cerr << "[MINER ERROR] Expected SetTarget, got: " << static_cast<int>(msg.which()) << std::endl;
+        bool got_target = false;
+        bool got_job = false;
+        for (int i = 0; i < 6 && !(got_target && got_job); ++i) {
+            auto words = stratum_local::readFrame(*stream).wait(waitScope);
+            capnp::FlatArrayMessageReader reader(words);
+            auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+            if (msg.isSetTarget()) {
+                if (!set_target(state, msg.getSetTarget())) return 1;
+                got_target = true;
+            } else if (msg.isMiningJob()) {
+                if (!load_job(state, msg.getMiningJob())) return 1;
+                got_job = true;
+            }
+        }
+        if (!got_target || !got_job) {
+            std::cerr << "[MINER ERROR] Missing initial SetTarget or MiningJob" << std::endl;
             return 1;
         }
-
-        auto st = msg.getSetTarget();
-        stratum_local::ValidatedSetTarget vst;
-        std::string err;
-        if (!stratum_local::MessageValidator::validateSetTarget(st, vst, err)) {
-            std::cerr << "[MINER ERROR] Invalid SetTarget: " << err << std::endl;
-            return 1;
-        }
-        std::cout << "[MINER] Received initial SetTarget: target_len=" << vst.target.size() << std::endl;
     }
 
-    // 3. Receive framed MiningJob
-    uint32_t job_id = 0;
-    uint32_t version = 0;
-    uint32_t ntime = 0;
-    uint64_t unallocated_reward = 0;
-    uint32_t cb_weight_budget = 0;
-    {
-        auto words = stratum_local::readFrame(*stream).wait(waitScope);
+    uint8_t share_id = 1;
+    uint32_t nonce = start_nonce;
+    uint32_t accepted = 0;
+    uint32_t rejected = 0;
+    std::vector<uint8_t> miner_graffiti(worker_graffiti.begin(), worker_graffiti.end());
 
-        capnp::FlatArrayMessageReader reader(words);
-        stratum::capnp::StratumMessage::Reader msg;
-        std::string val_err;
-        if (!stratum_local::MessageValidator::validateReader(reader, msg, val_err)) {
-            std::cerr << "[MINER ERROR] Invalid message from server: " << val_err << std::endl;
-            return 1;
-        }
-        if (!msg.isMiningJob()) {
-            std::cerr << "[MINER ERROR] Expected MiningJob, got: " << static_cast<int>(msg.which()) << std::endl;
-            return 1;
-        }
-
-        auto job = msg.getMiningJob();
-        job_id = job.getJobId();
-        version = job.getVersion();
-        ntime = job.getNtime();
-        unallocated_reward = job.getUnallocatedSats();
-        cb_weight_budget = job.getCoinbaseWeightBudget();
-
-        // A miner that builds custom payouts must verify the reward split before hashing.
-        uint64_t total_sats = job.getTotalSats();
-        auto template_vouts = job.getTemplateVouts();
-        uint16_t template_vout_count = job.getTemplateVoutCount();
-        uint64_t template_sum = 0;
-        size_t offset = 0;
-        bool parse_ok = true;
-        for (uint16_t i = 0; i < template_vout_count; ++i) {
-            if (offset + 8 > template_vouts.size()) { parse_ok = false; break; }
-            uint64_t value = 0;
-            for (size_t b = 0; b < 8; ++b) {
-                value |= static_cast<uint64_t>(template_vouts[offset + b]) << (8 * b);
-            }
-            offset += 8;
-
-            uint64_t spk_len = 0;
-            size_t cs_len = 0;
-            std::span<const uint8_t> remaining(
-                reinterpret_cast<const uint8_t*>(template_vouts.begin()) + offset,
-                template_vouts.size() - offset);
-            if (!stratum_local::read_compact_size(remaining, spk_len, cs_len)) {
-                parse_ok = false;
+    for (uint32_t n = 0; n < shares; ++n) {
+        uint32_t chosen = nonce;
+        bool met = false;
+        uint64_t attempts = 0;
+        for (; attempts < search_budget; ++attempts) {
+            chosen = nonce++;
+            auto pow = stratum_local::evaluate_share_pow(
+                state.job.coinbase_version,
+                state.job.script_sig_head,
+                state.job.script_sig_tail,
+                state.extranonce,
+                state.job.template_graffiti,
+                miner_graffiti,
+                state.miner_vouts,
+                state.miner_vout_count,
+                state.job.template_vouts,
+                state.job.template_vout_count,
+                state.job.coinbase_sequence,
+                state.job.coinbase_lock_time,
+                state.job.merkle_path,
+                state.job.version,
+                state.job.prev_hash,
+                state.job.ntime,
+                state.job.nbits,
+                chosen);
+            if (stratum_local::check_target(pow.header_hash, state.target)) {
+                met = true;
                 break;
             }
-            offset += cs_len;
-            if (offset + spk_len > template_vouts.size()) { parse_ok = false; break; }
-            offset += spk_len;
-            template_sum += value;
         }
-        if (!parse_ok || offset != template_vouts.size() ||
-            unallocated_reward > total_sats ||
-            unallocated_reward + template_sum != total_sats) {
-            std::cerr << "[MINER ERROR] MiningJob reward invariant violated "
-                      << "(unallocatedSats=" << unallocated_reward
-                      << " + templateVouts=" << template_sum
-                      << " != totalSats=" << total_sats << "); refusing to hash" << std::endl;
-            return 1;
+        if (!met) {
+            std::cout << "[MINER] Search budget exhausted after " << attempts
+                      << " nonces at target_diff=" << state.job.target_difficulty
+                      << "; submitting anyway" << std::endl;
         }
 
-        std::cout << "[MINER] Received MiningJob: job_id=" << job_id
-                  << " height=" << job.getHeight()
-                  << " merkle_branches=" << (job.getMerklePath().size() / 32)
-                  << " unallocatedSats=" << unallocated_reward << " sats"
-                  << " coinbaseWeightBudget=" << cb_weight_budget << " WU" << std::endl;
-    }
-
-    // 5. Submit Proof-of-Work Solution Share
-    {
         ::capnp::MallocMessageBuilder share_msg;
         auto root = share_msg.initRoot<stratum::capnp::StratumMessage>();
         auto submit = root.initSubmitShare();
-        submit.setShareId(1);
-        submit.setJobId(job_id);
-        submit.setNonce(0x12345678);
-        submit.setNtime(ntime);
-        submit.setVersion(version);
-
-        std::vector<uint8_t> miner_extranonce = session_extranonce;
-        miner_extranonce.push_back(0x01);
-        miner_extranonce.push_back(0x02);
-        miner_extranonce.push_back(0x03);
-        miner_extranonce.push_back(0x04);
-        submit.setMinerExtranonce(capnp::Data::Reader(miner_extranonce.data(), miner_extranonce.size()));
-        submit.setMinerGraffiti(kj::arrayPtr(static_cast<const capnp::byte*>(nullptr), 0));
-
-        std::vector<uint8_t> miner_vouts;
-        uint16_t miner_vout_count = 0;
-        if (unallocated_reward > 0) {
-            miner_vout_count = 1;
-            miner_vouts.resize(31);
-            for (size_t i = 0; i < 8; ++i) {
-                miner_vouts[i] = static_cast<uint8_t>((unallocated_reward >> (8 * i)) & 0xFF);
-            }
-            miner_vouts[8] = 22; // CompactSize scriptPubKey length (22 bytes)
-            miner_vouts[9] = 0x00; // OP_0
-            miner_vouts[10] = 0x14; // PUSH 20
-            for (size_t i = 0; i < 20; ++i) {
-                miner_vouts[11 + i] = 0x42; // dummy pubkeyhash
-            }
-        }
-
-        // Verify coinbase weight budget invariant: (len(miner_extranonce) + len(miner_graffiti) + len(minerVouts)) * 4 <= cb_weight_budget
-        size_t additions_wu = (miner_extranonce.size() + 0 + miner_vouts.size()) * 4;
-        if (additions_wu > cb_weight_budget) {
-            std::cerr << "[MINER ERROR] Candidate additions weight " << additions_wu
-                      << " WU exceeds coinbaseWeightBudget " << cb_weight_budget << " WU" << std::endl;
-            return 1;
-        }
-
-        submit.setMinerVoutCount(miner_vout_count);
-        if (!miner_vouts.empty()) {
-            submit.setMinerVouts(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(miner_vouts.data()), miner_vouts.size()));
+        submit.setShareId(share_id);
+        submit.setJobId(state.job.job_id);
+        submit.setNonce(chosen);
+        submit.setNtime(state.job.ntime);
+        submit.setVersion(state.job.version);
+        submit.setMinerExtranonce(capnp::Data::Reader(state.extranonce.data(), state.extranonce.size()));
+        submit.setMinerGraffiti(capnp::Data::Reader(miner_graffiti.data(), miner_graffiti.size()));
+        submit.setMinerVoutCount(state.miner_vout_count);
+        if (!state.miner_vouts.empty()) {
+            submit.setMinerVouts(capnp::Data::Reader(state.miner_vouts.data(), state.miner_vouts.size()));
         }
 
         stratum_local::writeFrame(*stream, share_msg).wait(waitScope);
-        std::cout << "[MINER] Submitted share #1 for job_id=" << job_id << " nonce=0x12345678 (miner_vout_count=" << miner_vout_count << ")" << std::endl;
-    }
+        std::cout << "[MINER] Submitted share #" << (n + 1) << " id=" << static_cast<int>(share_id)
+                  << " job_id=" << state.job.job_id << " nonce=0x" << std::hex << chosen << std::dec
+                  << " attempts=" << attempts << std::endl;
+        share_id = static_cast<uint8_t>(share_id + 1);
 
-    // 5. Receive ShareResponse
-    {
-        while (true) {
-            auto words = stratum_local::readFrame(*stream).wait(waitScope);
-
-            capnp::FlatArrayMessageReader reader(words);
-            stratum::capnp::StratumMessage::Reader msg;
-            std::string val_err;
-            if (!stratum_local::MessageValidator::validateReader(reader, msg, val_err)) {
-                std::cerr << "[MINER ERROR] Invalid message from server: " << val_err << std::endl;
-                return 1;
-            }
-            if (msg.isSetTarget()) {
-                auto target = msg.getSetTarget().getTarget();
-                std::cout << "[MINER] Received SetTarget frame: len=" << target.size() << std::endl;
-                continue;
-            }
-            if (!msg.isShareResponse()) {
-                std::cerr << "[MINER ERROR] Expected ShareResponse, got: " << static_cast<int>(msg.which()) << std::endl;
-                return 1;
-            }
-
-            auto resp = msg.getShareResponse();
-            std::string reason_str = resp.hasReason() ? resp.getReason().cStr() : "";
-            std::cout << "[MINER] Received ShareResponse: status=" << static_cast<int>(resp.getStatus())
-                      << " reason=" << reason_str
-                      << " blockFound=" << (resp.getBlockFound() ? "true" : "false") << std::endl;
-            break;
+        ShareVerdict verdict;
+        if (!read_until_response(*stream, waitScope, state, verdict)) {
+            std::cerr << "[MINER ERROR] " << verdict.reason << std::endl;
+            return 1;
         }
+        bool ok = verdict.status == static_cast<int>(stratum::capnp::ShareStatus::ACCEPTED);
+        if (ok) {
+            ++accepted;
+        } else {
+            ++rejected;
+        }
+        std::cout << "[MINER] ShareResponse: accepted=" << (ok ? "true" : "false")
+                  << " reason=" << verdict.reason
+                  << " blockFound=" << (verdict.block_found ? "true" : "false") << std::endl;
     }
 
-    std::cout << "[MINER] Share cycle successfully completed." << std::endl;
-    return 0;
+    std::cout << "[MINER] Done: accepted=" << accepted << " rejected=" << rejected << std::endl;
+    return accepted > 0 ? 0 : 2;
 }
