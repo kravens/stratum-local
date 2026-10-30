@@ -564,7 +564,7 @@ void Sv1DownstreamGateway::handleUpstreamMessage(const stratum::capnp::StratumMe
 }
 
 kj::Promise<void> Sv1DownstreamGateway::listenDownstream() {
-    auto ep = m_config.effective_listen_endpoint();
+    auto ep = m_config.listen_endpoint;
     return ep.listen(m_context).then([this, ep](kj::Own<kj::ConnectionReceiver> receiver) {
         auto receiver_ptr = receiver.get();
         SL_LOG_INFO("[NET] Listening: peer=" << ep.to_string() << " role=downstream proto=sv1");

@@ -15,7 +15,7 @@ int main(int argc, char* argv[]) {
             init_crypto();
 
             auto pool_ep = config.effective_pool_endpoint();
-            auto listen_ep = config.effective_listen_endpoint();
+            auto listen_ep = config.listen_endpoint;
 
             SL_LOG_STARTUP("stratum-sv1-pool-proxy: Upstream Pool Proxy");
             SL_LOG_STARTUP("  pool  : " << pool_ep.to_string());

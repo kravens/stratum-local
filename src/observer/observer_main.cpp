@@ -166,7 +166,7 @@ int main(int argc, char* argv[]) {
 
     SL_LOG_STARTUP("stratum-observer: Observability & Telemetry Gateway");
     SL_LOG_STARTUP("  upstream      : " << config.upstream_endpoint.to_string());
-    SL_LOG_STARTUP("  http / ws     : " << config.bind_address << ":" << config.http_port);
+    SL_LOG_STARTUP("  http / ws     : " << config.listen_endpoint.to_string());
     SL_LOG_STARTUP("  binary ws     : /ws/capnp (stratum-local)");
     SL_LOG_STARTUP("  json ws       : /ws/json (text JSON stream)");
     SL_LOG_STARTUP("  rest polling  : /job.json");
@@ -189,7 +189,7 @@ int main(int argc, char* argv[]) {
     auto& network = ioContext.provider->getNetwork();
     auto& timer = ioContext.provider->getTimer();
 
-    stratum_local::StratumWsServer wsServer(config.http_port, config.accept_shares, config.allowed_origins);
+    stratum_local::StratumWsServer wsServer(config.listen_endpoint.port, config.accept_shares, config.allowed_origins);
 
     wsServer.setStatsProvider([&wsServer]() -> stratum_local::ServerTelemetryStats {
         stratum_local::ServerTelemetryStats stats;
@@ -205,8 +205,7 @@ int main(int argc, char* argv[]) {
 
     {
         // 1. Bind HTTP/WS Server
-        auto httpAddr = network.parseAddress(config.bind_address.c_str(), config.http_port).wait(waitScope);
-        auto httpReceiver = httpAddr->listen();
+        auto httpReceiver = config.listen_endpoint.listen(ioContext).wait(waitScope);
         kj::HttpServer kjHttpServer(timer, wsServer.getHeaderTable(), wsServer);
         auto httpListenPromise = kjHttpServer.listenHttp(*httpReceiver).eagerlyEvaluate([](kj::Exception&& e) {
             // Teardown cancels the accept loop; that is not a failure.
@@ -216,7 +215,7 @@ int main(int argc, char* argv[]) {
             }
         });
 
-        SL_LOG_INFO("[NET] Listening: peer=http://" << config.bind_address << ":" << config.http_port
+        SL_LOG_INFO("[NET] Listening: peer=" << config.listen_endpoint.to_string()
                     << " role=http/ws");
 
         // 2. Connect to Upstream stratum-locald

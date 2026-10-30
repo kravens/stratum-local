@@ -78,7 +78,7 @@ stratum-sv1-miner-gateway [options]
 #### Options:
 - `-c, --config <path>`: Path to configuration file (default search: `./stratum-sv1-miner-gateway.conf`, `~/.stratum-local/stratum-sv1-miner-gateway.conf`, `/etc/stratum-local/stratum-sv1-miner-gateway.conf`, or `[sv1-miner-gateway]` in `stratum-local.conf`).
 - `--upstream <endpoint>`: Upstream `stratum-locald` endpoint (TCP host:port or `unix:///...`; default: `127.0.0.1:3332`).
-- `--listen <endpoint>`: Downstream listener endpoint for SV1 miners (TCP host:port or `unix:///...`; default: `0.0.0.0:3333`).
+- `--listen <endpoint>`: Downstream listener endpoint for SV1 miners (`tcp://host:port` or `unix:///...`; default: `tcp://0.0.0.0:3333`).
 - `--extranonce2-size <bytes>`: Extranonce2 length in bytes (`2` or `4`, default: `2`).
 - `--initial-diff <val>`: Initial difficulty (default: `1.0`).
 - `--graffiti <text>`: Custom farm/miner tag placed in the candidate coinbase miner graffiti slot on open templates (`scriptSigLen == 0`).
@@ -89,7 +89,7 @@ stratum-sv1-miner-gateway [options]
 #### Example:
 Connect to local `stratum-locald` via UNIX domain socket and serve SV1 miners on port 3333:
 ```bash
-./build/stratum-sv1-miner-gateway --upstream unix:///run/stratum-local/stratum.sock --listen 0.0.0.0:3333
+./build/stratum-sv1-miner-gateway --upstream unix:///run/stratum-local/stratum.sock --listen tcp://0.0.0.0:3333
 ```
 
 ---
@@ -103,7 +103,7 @@ stratum-sv1-pool-proxy [options]
 #### Options:
 - `-c, --config <path>`: Path to configuration file (default search: `./stratum-sv1-pool-proxy.conf`, `~/.stratum-local/stratum-sv1-pool-proxy.conf`, `/etc/stratum-local/stratum-sv1-pool-proxy.conf`, or `[sv1-pool-proxy]` in `stratum-local.conf`).
 - `--pool <endpoint>`: Upstream legacy SV1 pool endpoint (default: `127.0.0.1:3333`).
-- `--listen <endpoint>`: Downstream listener endpoint for Stratum Local miners (TCP host:port or `unix:///...`; default: `0.0.0.0:3332`).
+- `--listen <endpoint>`: Downstream listener endpoint for Stratum Local miners (`tcp://host:port` or `unix:///...`; default: `tcp://0.0.0.0:3332`).
 - `--user <username>`: SV1 pool username/worker (default: `proxy_worker`).
 - `--pass <password>`: SV1 pool worker password (default: `x`).
 - `--loglevel <level>`: Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`).
@@ -112,7 +112,7 @@ stratum-sv1-pool-proxy [options]
 #### Example:
 Connect to an external legacy pool and expose a Stratum Local endpoint:
 ```bash
-./build/stratum-sv1-pool-proxy --pool stratum+tcp://solo.ckpool.org:3333 --user bc1qmyaddress.worker1 --pass x --listen 0.0.0.0:3332
+./build/stratum-sv1-pool-proxy --pool stratum+tcp://solo.ckpool.org:3333 --user bc1qmyaddress.worker1 --pass x --listen tcp://0.0.0.0:3332
 ```
 
 ---

@@ -64,9 +64,7 @@ stratum-locald [options]
 | :--- | :--- | :--- | :--- |
 | `-c, --config` | `<path>` | *(search path)* | Path to configuration file (`stratum-local.conf`). |
 | `--magic` | `<hex\|dec>` | `0xD9B4BEF9` | 4-byte Bitcoin P2P network magic (mainnet: `0xD9B4BEF9`, regtest: `0xDAB5BFFA`). |
-| `--bind` | `<address>` | `0.0.0.0` | IP address to bind listeners. |
-| `--port` | `<port>` | `3332` | Direct Framed TCP listener port. |
-| `--listensocket` | `<path>` | `/run/stratum-local/stratum.sock` | Local UNIX domain socket listener (`none` to disable). |
+| `-l, --listen` | `<endpoint>` | `tcp://0.0.0.0:3332`, `unix:///run/stratum-local/stratum.sock` | Listener endpoint, repeatable (`tcp://` or `unix://`; `none` disables all). |
 | `--ipcsocket` | `<path>` | `/run/bitcoind/mining.sock` | Path to `bitcoin-node` multiprocess mining IPC socket. |
 | `--payout` | `<addr[:spec]>` | *(none)* | Server payout rule (repeatable). E.g. `bc1q...:100%` or `bc1q...:100bps`. |
 | `--allow-unallocated` | *(none)* | `false` | Allow shares that leave unallocated block rewards. |
@@ -103,10 +101,9 @@ Options can be defined inside the `[server]` section of `stratum-local.conf` (or
 
 [server]
 magic=0xD9B4BEF9
-bind=0.0.0.0
-port=3332
+listen=tcp://0.0.0.0:3332
+listen=unix:///run/stratum-local/stratum.sock
 ipcsocket=/run/bitcoind/mining.sock
-listensocket=/run/stratum-local/stratum.sock
 
 # Payout destination (100% full solo reward to cold storage)
 payout=bc1qxxxxxxmycoldstorageaddress...:100%
@@ -140,7 +137,7 @@ For the master configuration reference covering all companion daemons, consult t
 ./build/stratum-locald \
   --ipcsocket /run/bitcoind/mining.sock \
   --payout bc1qxxxxxx...:100% \
-  --port 3332
+  --listen tcp://0.0.0.0:3332
 ```
 
 ### 2. Multi-Party Payout Split (e.g. 98% Miner, 2% Dev/Host)
@@ -149,7 +146,7 @@ For the master configuration reference covering all companion daemons, consult t
   --ipcsocket /run/bitcoind/mining.sock \
   --payout bc1qcoldstorage...:98% \
   --payout bc1qhostingfee...:200bps \
-  --port 3332
+  --listen tcp://0.0.0.0:3332
 ```
 
 ### 3. Regtest Testing with Multicast Enabled

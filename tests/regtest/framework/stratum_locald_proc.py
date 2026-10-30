@@ -20,7 +20,7 @@ class StratumLocaldProcess:
         cmd = [
             self.bin_path,
             f"--ipcsocket={self.ipc_sock}",
-            f"--port={self.tcp_port}"
+            f"--listen=tcp://127.0.0.1:{self.tcp_port}"
         ]
         args_to_add = list(extra_args if extra_args is not None else (self.extra_args or []))
         if not any(arg.startswith("--http-port") for arg in args_to_add):

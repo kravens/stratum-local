@@ -88,14 +88,11 @@ int main(int argc, char* argv[]) {
     if (!config.config_file_path.empty()) {
         SL_LOG_STARTUP("  Config File               : " << config.config_file_path);
     }
-    SL_LOG_STARTUP("  Bind Address              : " << config.bind_address);
-    if (config.tcp_port > 0) {
-        SL_LOG_STARTUP("  TCP Port                  : " << config.tcp_port);
-    } else {
-        SL_LOG_STARTUP("  TCP Listener              : DISABLED");
+    if (config.listen_endpoints.empty()) {
+        SL_LOG_STARTUP("  Listeners                 : DISABLED");
     }
-    if (!config.listen_socket.empty()) {
-        SL_LOG_STARTUP("  UNIX Domain Socket        : " << config.listen_socket);
+    for (const auto& ep : config.listen_endpoints) {
+        SL_LOG_STARTUP("  Listener                  : " << ep.to_string());
     }
     if (config.enable_multicast) {
         SL_LOG_STARTUP("  UDP Multicast             : ENABLED (" << config.mcast_group << ":" << config.mcast_port << ", TTL=" << static_cast<int>(config.mcast_ttl) << ")");
@@ -338,11 +335,19 @@ int main(int argc, char* argv[]) {
         startup_futures.push_back(p.get_future());
     }
 
+    uint16_t primary_tcp_port = 0;
+    for (const auto& ep : config.listen_endpoints) {
+        if (ep.type == stratum_local::EndpointType::TCP) {
+            primary_tcp_port = ep.port;
+            break;
+        }
+    }
+
     workers.reserve(num_workers);
     for (uint32_t i = 0; i < num_workers; ++i) {
         auto worker = std::make_unique<WorkerReactor>();
         worker->id = i;
-        worker->server = std::make_shared<stratum_local::StratumServer>(config.tcp_port);
+        worker->server = std::make_shared<stratum_local::StratumServer>(primary_tcp_port);
         init_stratum_server(*worker->server, {
             .server_identity = config.identity,
             .server_agent = config.server_agent,
@@ -380,54 +385,51 @@ int main(int argc, char* argv[]) {
                 WorkerErrorHandler errorHandler(idx);
                 kj::TaskSet tasks(errorHandler);
 
-                // 1. Create SO_REUSEPORT cleartext TCP listener (if enabled)
-                kj::Own<kj::ConnectionReceiver> listener;
-                kj::Promise<void> acceptPromise = kj::NEVER_DONE;
-                if (config.tcp_port > 0) {
-                    listener = stratum_local::create_reuseport_listener(
-                        *ioCtx.lowLevelProvider, config.bind_address, config.tcp_port
-                    );
-
-                    acceptPromise = stratum_local::runServerAcceptLoop(*listener, *w_ptr->server, &tasks)
-                        .eagerlyEvaluate([idx](kj::Exception&& e) {
-                            SL_LOG_ERROR("[NET] worker=" << idx << " TCP accept error: "
-                                         << stratum_local::sanitize_log_field(e.getDescription().cStr(), 512));
-                        });
-                }
-
-                // 2. Create UNIX domain socket listener (Worker 0 only)
-                kj::Own<kj::ConnectionReceiver> unix_listener;
-                kj::Promise<void> unixAcceptPromise = kj::NEVER_DONE;
-                if (idx == 0 && !config.listen_socket.empty()) {
-                    try {
-                        std::filesystem::path sock_path(config.listen_socket);
-                        if (sock_path.has_parent_path()) {
-                            std::error_code ec;
-                            std::filesystem::create_directories(sock_path.parent_path(), ec);
+                // 1. Bind every configured listener. TCP listeners use
+                // SO_REUSEPORT per worker; UNIX sockets bind on worker 0 only.
+                std::vector<kj::Own<kj::ConnectionReceiver>> listeners;
+                std::vector<kj::Promise<void>> accept_promises;
+                for (const auto& ep : config.listen_endpoints) {
+                    if (ep.type == stratum_local::EndpointType::UNIX_SOCKET) {
+                        if (idx != 0) continue;
+                        try {
+                            std::filesystem::path sock_path(ep.host_or_path);
+                            if (sock_path.has_parent_path()) {
+                                std::error_code ec;
+                                std::filesystem::create_directories(sock_path.parent_path(), ec);
+                            }
+                            listeners.push_back(ep.listen(ioCtx).wait(w_waitScope));
+                            if (!ep.host_or_path.empty() && ep.host_or_path.front() != '@') {
+                                chmod(ep.host_or_path.c_str(), 0666);
+                            }
+                            SL_LOG_INFO("[NET] worker=" << idx << " Listening: peer=" << ep.to_string()
+                                        << " role=downstream proto=stratum-local transport=unix");
+                        } catch (const std::exception& e) {
+                            SL_LOG_WARN("[NET] Failed to bind UNIX domain socket " << ep.to_string() << ": "
+                                        << stratum_local::sanitize_log_field(e.what(), 512));
+                            continue;
+                        } catch (const kj::Exception& e) {
+                            SL_LOG_WARN("[NET] Failed to bind UNIX domain socket " << ep.to_string() << ": "
+                                        << stratum_local::sanitize_log_field(e.getDescription().cStr(), 512));
+                            continue;
                         }
-                        if (config.listen_socket.front() != '@') {
-                            unlink(config.listen_socket.c_str());
-                        }
-                        auto ep = stratum_local::Endpoint::parse(config.listen_socket);
-                        unix_listener = ep.listen(ioCtx).wait(w_waitScope);
-                        if (config.listen_socket.front() != '@') {
-                            chmod(config.listen_socket.c_str(), 0666);
-                        }
-
-                        unixAcceptPromise = stratum_local::runServerAcceptLoop(*unix_listener, *w_ptr->server, &tasks)
-                            .eagerlyEvaluate([idx](kj::Exception&& e) {
-                                SL_LOG_ERROR("[NET] worker=" << idx << " UNIX accept error: "
-                                             << stratum_local::sanitize_log_field(e.getDescription().cStr(), 512));
-                            });
-                        SL_LOG_INFO("[NET] Listening: peer=unix:" << config.listen_socket
-                                    << " role=downstream proto=stratum-local transport=unix");
-                    } catch (const std::exception& e) {
-                        SL_LOG_WARN("[NET] Failed to bind UNIX domain socket " << config.listen_socket << ": "
-                                    << stratum_local::sanitize_log_field(e.what(), 512));
-                    } catch (const kj::Exception& e) {
-                        SL_LOG_WARN("[NET] Failed to bind UNIX domain socket " << config.listen_socket << ": "
-                                    << stratum_local::sanitize_log_field(e.getDescription().cStr(), 512));
+                    } else if (ep.port > 0) {
+                        listeners.push_back(stratum_local::create_reuseport_listener(
+                            *ioCtx.lowLevelProvider, ep.host_or_path, ep.port
+                        ));
+                        SL_LOG_INFO("[NET] worker=" << idx << " Listening: peer=" << ep.to_string()
+                                    << " role=downstream proto=stratum-local transport=tcp");
+                    } else {
+                        continue;
                     }
+
+                    auto& bound = *listeners.back();
+                    accept_promises.push_back(
+                        stratum_local::runServerAcceptLoop(bound, *w_ptr->server, &tasks)
+                            .eagerlyEvaluate([idx](kj::Exception&& e) {
+                                SL_LOG_ERROR("[NET] worker=" << idx << " accept error: "
+                                             << stratum_local::sanitize_log_field(e.getDescription().cStr(), 512));
+                            }));
                 }
 
                 startup_promises[idx].set_value(true);
@@ -438,14 +440,15 @@ int main(int argc, char* argv[]) {
                 }
 
                 // Cleanly cancel accept loops and background session tasks
-                acceptPromise = kj::READY_NOW;
-                unixAcceptPromise = kj::READY_NOW;
+                accept_promises.clear();
                 tasks.clear();
-                listener = nullptr;
-                unix_listener = nullptr;
-                if (idx == 0 && !config.listen_socket.empty() && config.listen_socket.front() != '@') {
-                    unlink(config.listen_socket.c_str());
+                for (const auto& ep : config.listen_endpoints) {
+                    if (idx == 0 && ep.type == stratum_local::EndpointType::UNIX_SOCKET &&
+                        !ep.host_or_path.empty() && ep.host_or_path.front() != '@') {
+                        unlink(ep.host_or_path.c_str());
+                    }
                 }
+                listeners.clear();
 
                 // Drop executor reference and drain remaining events
                 w_ptr->executor = nullptr;
@@ -478,8 +481,8 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    SL_LOG_INFO("[NET] Listening: peer=" << config.bind_address << ":" << config.tcp_port
-                << " role=downstream proto=stratum-local transport=tcp workers=" << num_workers
+    SL_LOG_INFO("[NET] Listeners bound: count=" << config.listen_endpoints.size()
+                << " workers=" << num_workers
                 << " reuseport=" << (num_workers == 1 ? "false" : "true"));
 
 

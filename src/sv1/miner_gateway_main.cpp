@@ -15,7 +15,7 @@ int main(int argc, char* argv[]) {
             init_crypto();
 
             auto up_ep = config.effective_upstream_endpoint();
-            auto listen_ep = config.effective_listen_endpoint();
+            auto listen_ep = config.listen_endpoint;
 
             SL_LOG_STARTUP("stratum-sv1-miner-gateway: Downstream Miner Gateway");
             SL_LOG_STARTUP("  upstream: " << up_ep.to_string());

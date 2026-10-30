@@ -153,7 +153,7 @@ void test_config_file_loader() {
         std::ofstream f(test_conf);
         f << "# Stratum Local test configuration\n"
           << "[server]\n"
-          << "port = 8338\n"
+          << "listen = tcp://127.0.0.1:8338\n"
           << "graffiti = /TestFarm/\n"
           << "ipcsocket = /tmp/test_mining.sock\n"
           << "val_cache_size = 2500\n"
@@ -167,7 +167,8 @@ void test_config_file_loader() {
     const char* argv[] = {"stratum-locald", "--conf", test_conf.c_str()};
     assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
 
-    assert(config.tcp_port == 8338);
+    assert(config.listen_endpoints.size() == 1);
+    assert(config.listen_endpoints[0].to_string() == "tcp://127.0.0.1:8338");
     assert(config.graffiti == "/TestFarm/");
     assert(config.socket_path == "/tmp/test_mining.sock");
     assert(config.val_cache_size == 2500);
@@ -180,13 +181,14 @@ void test_config_file_loader() {
     const char* argv_override[] = {
         "stratum-locald",
         "--conf", test_conf.c_str(),
-        "--port=9999",
+        "--listen=tcp://127.0.0.1:9999",
         "--graffiti=/OverrideFarm/",
         "--payout=1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa:100bps"
     };
     stratum_local::ServerConfig config2;
     assert(stratum_local::load_server_config(6, const_cast<char**>(argv_override), config2, err));
-    assert(config2.tcp_port == 9999);
+    assert(config2.listen_endpoints.size() == 1);
+    assert(config2.listen_endpoints[0].to_string() == "tcp://127.0.0.1:9999");
     assert(config2.graffiti == "/OverrideFarm/");
     assert(config2.payouts.size() == 1);
     assert(config2.payouts[0].address == "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa");
@@ -204,8 +206,7 @@ void test_sectioned_config_file_loader() {
         std::ofstream f(test_conf);
         f << "# Stratum Local production sectioned config\n"
           << "[server]\n"
-          << "bind = 192.168.1.50\n"
-          << "port = 3332\n"
+          << "listen = tcp://192.168.1.50:3332\n"
           << "graffiti = /ServerFarm/\n"
           << "[http]\n"
           << "port = 18338\n"
@@ -225,8 +226,8 @@ void test_sectioned_config_file_loader() {
     const char* argv[] = {"stratum-locald", "-c", test_conf.c_str()};
     assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
 
-    assert(config.bind_address == "192.168.1.50");
-    assert(config.tcp_port == 3332);
+    assert(config.listen_endpoints.size() == 1);
+    assert(config.listen_endpoints[0].to_string() == "tcp://192.168.1.50:3332");
     assert(config.graffiti == "/ServerFarm/");
     assert(config.http_port == 18338);
     assert(config.accept_shares == true);
@@ -239,18 +240,18 @@ void test_sectioned_config_file_loader() {
     assert(config.enable_multicast == true);
     assert(config.payouts.size() == 1);
 
-    // Test --config= and --bind= CLI overrides
+    // Test --config= and --listen= CLI overrides
     std::string config_arg = "--config=" + test_conf;
     const char* argv_override[] = {
         "stratum-locald",
         config_arg.c_str(),
-        "--bind=127.0.0.1",
+        "--listen=tcp://127.0.0.1:4444",
         "--http-port=28338"
     };
     stratum_local::ServerConfig config2;
     assert(stratum_local::load_server_config(4, const_cast<char**>(argv_override), config2, err));
-    assert(config2.bind_address == "127.0.0.1");
-    assert(config2.tcp_port == 3332);
+    assert(config2.listen_endpoints.size() == 1);
+    assert(config2.listen_endpoints[0].to_string() == "tcp://127.0.0.1:4444");
     assert(config2.http_port == 28338);
 
     std::filesystem::remove(test_conf);
@@ -265,8 +266,7 @@ void test_bitcoin_core_style_config() {
         std::ofstream f(test_conf);
         f << "# Stratum Local unified configuration\n"
           << "[server]\n"
-          << "bind=127.0.0.1\n"
-          << "port=3332\n"
+          << "listen=tcp://127.0.0.1:3332\n"
           << "ipcsocket=/var/run/default/mining.sock\n"
           << "magic=0xDAB5BFFA\n"
           << "httpport=8080\n"
@@ -282,8 +282,8 @@ void test_bitcoin_core_style_config() {
         const char* argv[] = {"stratum-locald", "-conf", test_conf.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
         assert(config.magic == 0xDAB5BFFA);
-        assert(config.bind_address == "127.0.0.1");
-        assert(config.tcp_port == 3332);
+        assert(config.listen_endpoints.size() == 1);
+        assert(config.listen_endpoints[0].to_string() == "tcp://127.0.0.1:3332");
         assert(config.socket_path == "/var/run/default/mining.sock");
         assert(config.http_port == 8080);
         assert(config.allow_unallocated == true);
@@ -528,19 +528,22 @@ void test_default_ports_config() {
         std::string err;
         const char* argv[] = {"stratum-locald"};
         assert(stratum_local::load_server_config(1, const_cast<char**>(argv), config, err));
-        assert(config.tcp_port == 3332);
+        assert(config.listen_endpoints.size() == 2);
+        assert(config.listen_endpoints[0].to_string() == "tcp://0.0.0.0:3332");
+        assert(config.listen_endpoints[1].to_string() == "unix:///run/stratum-local/stratum.sock");
         assert(config.http_port == 8080);
         assert(config.mcast_port == 3332);
         assert(config.mcast_group == "239.255.33.32");
     }
 
-    // 2. CLI override: --port
+    // 2. CLI override replaces the default listener set
     {
         stratum_local::ServerConfig config;
         std::string err;
-        const char* argv[] = {"stratum-locald", "--port=5555"};
+        const char* argv[] = {"stratum-locald", "--listen=tcp://127.0.0.1:5555"};
         assert(stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
-        assert(config.tcp_port == 5555);
+        assert(config.listen_endpoints.size() == 1);
+        assert(config.listen_endpoints[0].to_string() == "tcp://127.0.0.1:5555");
     }
 
     std::cout << "  [✓] Default ports (TCP 3332, Multicast 3332) and overrides verified" << std::endl;
@@ -557,19 +560,17 @@ void test_service_config_loaders() {
         {
             std::ofstream f(conf_file);
             f << "upstream = 192.168.1.100:3332\n"
-              << "port = 8888\n"
-              << "bind = 127.0.0.1\n"
+              << "listen = tcp://127.0.0.1:8888\n"
               << "acceptshares = 1\n"
               << "allowedorigins = dashboard.local, mynode.lan\n"
               << "loglevel = debug\n";
         }
         stratum_local::ObserverConfig config;
-        const char* argv[] = {"stratum-observer", "-c", conf_file.c_str(), "--port=9999"};
+        const char* argv[] = {"stratum-observer", "-c", conf_file.c_str(), "--listen=tcp://127.0.0.1:9999"};
         assert(stratum_local::load_observer_config(4, const_cast<char**>(argv), config, err));
         assert(config.upstream_host == "192.168.1.100");
         assert(config.upstream_port == 3332);
-        assert(config.http_port == 9999); // CLI override
-        assert(config.bind_address == "127.0.0.1");
+        assert(config.listen_endpoint.to_string() == "tcp://127.0.0.1:9999"); // CLI override
         assert(config.accept_shares == true);
         assert(config.allowed_origins.size() == 2);
         assert(config.allowed_origins[0] == "dashboard.local");
@@ -595,7 +596,7 @@ void test_service_config_loaders() {
         const char* argv[] = {"stratum-sv1-miner-gateway", "-c", conf_file.c_str(), "--initial-diff=5.0"};
         assert(stratum_local::load_sv1_miner_gateway_config(4, const_cast<char**>(argv), config, err));
         assert(config.upstream == "127.0.0.1:3332");
-        assert(config.listen == "0.0.0.0:3333");
+        assert(config.listen_endpoint.to_string() == "tcp://0.0.0.0:3333");
         assert(config.extranonce2_size == 4);
         assert(config.initial_difficulty == 5.0); // CLI override
         assert(config.graffiti == "/GatewayFarm/");
@@ -627,7 +628,7 @@ void test_service_config_loaders() {
         const char* argv[] = {"stratum-sv1-pool-proxy", "-c", conf_file.c_str()};
         assert(stratum_local::load_sv1_pool_proxy_config(3, const_cast<char**>(argv), config, err));
         assert(config.pool == "stratum+tcp://pool.example.com:3333");
-        assert(config.listen == "0.0.0.0:3332");
+        assert(config.listen_endpoint.to_string() == "tcp://0.0.0.0:3332");
         assert(config.user == "miner01");
         assert(config.pass == "secret");
         assert(config.version_rolling_mask == 0x1fffe000);
@@ -786,9 +787,9 @@ void test_service_config_loaders() {
             std::ofstream f(unified_conf);
             f << "# Shared configuration for all stratum-local daemons\n"
               << "[server]\n"
-              << "port = 3332\n"
+              << "listen = tcp://0.0.0.0:3332\n"
               << "[observer]\n"
-              << "port = 8088\n"
+              << "listen = tcp://0.0.0.0:8088\n"
               << "acceptshares = 1\n"
               << "[sv1-miner-gateway]\n"
               << "upstream = 127.0.0.1:3332\n"
@@ -805,7 +806,7 @@ void test_service_config_loaders() {
         stratum_local::ObserverConfig obs_cfg;
         const char* obs_argv[] = {"stratum-observer", "-c", unified_conf.c_str()};
         assert(stratum_local::load_observer_config(3, const_cast<char**>(obs_argv), obs_cfg, err));
-        assert(obs_cfg.http_port == 8088);
+        assert(obs_cfg.listen_endpoint.to_string() == "tcp://0.0.0.0:8088");
         assert(obs_cfg.accept_shares == true);
 
         stratum_local::Sv1MinerGatewayConfig gw_cfg;
@@ -1330,21 +1331,24 @@ void test_unix_socket_config() {
         std::string err;
         const char* argv[] = {"stratum-locald"};
         assert(stratum_local::load_server_config(1, const_cast<char**>(argv), cfg, err));
-        assert(cfg.listen_socket == "/run/stratum-local/stratum.sock");
+        assert(cfg.listen_endpoints.size() == 2);
+        assert(cfg.listen_endpoints[0].to_string() == "tcp://0.0.0.0:3332");
+        assert(cfg.listen_endpoints[1].to_string() == "unix:///run/stratum-local/stratum.sock");
     }
     {
         stratum_local::ServerConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-locald", "--listensocket", "/tmp/custom.sock"};
+        const char* argv[] = {"stratum-locald", "--listen", "unix:///tmp/custom.sock"};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), cfg, err));
-        assert(cfg.listen_socket == "/tmp/custom.sock");
+        assert(cfg.listen_endpoints.size() == 1);
+        assert(cfg.listen_endpoints[0].to_string() == "unix:///tmp/custom.sock");
     }
     {
         stratum_local::ServerConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-locald", "--listensocket", "none"};
+        const char* argv[] = {"stratum-locald", "--listen", "none"};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), cfg, err));
-        assert(cfg.listen_socket.empty());
+        assert(cfg.listen_endpoints.empty());
     }
 
     // 2. ObserverConfig upstream UNIX socket
@@ -1394,7 +1398,7 @@ void test_unix_socket_config() {
     {
         std::ofstream ofs(test_sock_conf);
         ofs << "[server]\n"
-            << "listensocket = /tmp/server.sock\n"
+            << "listen = unix:///tmp/server.sock\n"
             << "[observer]\n"
             << "upstream = unix:///tmp/server.sock\n"
             << "[sv1-miner-gateway]\n"
@@ -1411,7 +1415,8 @@ void test_unix_socket_config() {
         std::string err;
         const char* argv[] = {"stratum-locald", "-c", test_sock_conf.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), s_cfg, err));
-        assert(s_cfg.listen_socket == "/tmp/server.sock");
+        assert(s_cfg.listen_endpoints.size() == 1);
+        assert(s_cfg.listen_endpoints[0].to_string() == "unix:///tmp/server.sock");
     }
     {
         stratum_local::ObserverConfig o_cfg;

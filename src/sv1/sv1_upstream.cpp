@@ -80,7 +80,7 @@ void Sv1UpstreamBridge::onPoolDisconnect(bool was_connected) {
 }
 
 kj::Promise<void> Sv1UpstreamBridge::start() {
-    auto listen_ep = m_config.effective_listen_endpoint();
+    auto listen_ep = m_config.listen_endpoint;
     m_tcp_server = std::make_unique<StratumTcpServer>(listen_ep.port);
     init_stratum_server(*m_tcp_server, {
         .server_identity = m_config.identity,

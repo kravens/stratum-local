@@ -29,10 +29,7 @@ struct Sv1UpstreamConfig {
     std::string pool{"127.0.0.1:3333"};
     std::string user{"proxy_worker"};
     std::string pass{"x"};
-    std::string listen_host{"0.0.0.0"};
-    uint16_t listen_port{3332};
     Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3332")};
-    std::string listen{"0.0.0.0:3332"};
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};
     uint32_t version_rolling_mask{0x1fffffe0}; // Requested nVersion rolling mask; pool may narrow it
@@ -51,20 +48,6 @@ struct Sv1UpstreamConfig {
             return Endpoint::parse(pool, 3333, "127.0.0.1");
         }
         return pool_endpoint;
-    }
-
-    Endpoint effective_listen_endpoint() const {
-        if (listen_endpoint.type == EndpointType::UNIX_SOCKET) return listen_endpoint;
-        if (listen_port == 0 || listen_host.rfind("unix:", 0) == 0 || (!listen_host.empty() && (listen_host.front() == '/' || listen_host.front() == '@'))) {
-            return Endpoint::parse(listen_host, listen_port);
-        }
-        if (listen_port != 3332 || listen_host != "0.0.0.0") {
-            return Endpoint::parse(listen_host + ":" + std::to_string(listen_port), listen_port);
-        }
-        if (!listen.empty() && listen != "0.0.0.0:3332") {
-            return Endpoint::parse(listen, 3332, "0.0.0.0");
-        }
-        return listen_endpoint;
     }
 };
 

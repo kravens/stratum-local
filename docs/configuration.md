@@ -137,9 +137,7 @@ Section header: `[server]` (or top-level directives).
 
 #### Network & Listeners
 * `magic=<hex|dec>` (CLI: `--magic`): Bitcoin network magic. Downstream miners dynamically inherit this value at registration.
-* `bind=<ip>` or `<ip:port>` (CLI: `--bind`): Bind address for network listeners (default: `0.0.0.0`).
-* `port=<port>` (CLI: `--port`): Direct Framed TCP listener port for Stratum Local miners (default: `3332`).
-* `listensocket=<path>` (CLI: `--listensocket`): Path to local UNIX domain socket listener (default: `/run/stratum-local/stratum.sock`). Set to `none` or empty to disable.
+* `listen=<endpoint>` (CLI: `-l, --listen <endpoint>`): Listener endpoint, repeatable. Use `tcp://<ip>:<port>` or `unix://<path>`. Defaults: `tcp://0.0.0.0:3332` and `unix:///run/stratum-local/stratum.sock`. A `tcp://` endpoint without a port uses `3332`; a bare `<ip>:<port>` is accepted as TCP. The first `listen` entry replaces the defaults; `listen=none` disables all listeners.
 * `ipcsocket=<path>` (CLI: `--ipcsocket`): Path to Bitcoin Core multiprocess IPC UNIX socket (default: `/run/bitcoind/mining.sock`).
 
 #### Payout Destination Rules & Autonomy
@@ -179,7 +177,7 @@ Section header: `[observer]`.
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `upstream` | `-u, --upstream <endpoint>` | `127.0.0.1:3332` | Upstream `stratum-locald` endpoint (TCP host:port or `unix:///...`). |
-| `bind`, `port` (or `listen`) | `--bind <ip>`, `--port <port>` | `0.0.0.0:8080` | Bind address and HTTP / WebSocket port. |
+| `listen` | `--listen <endpoint>` | `tcp://0.0.0.0:8080` | HTTP / WebSocket listener endpoint (`tcp://` or `unix://`). |
 | `acceptshares` | `--accept-shares` | `false` | Accept shares over WebSocket (default: broadcast-only). |
 | `allowedorigins` | `--allowed-origins <list>` | *(empty)* | Comma-separated allowed HTTP origins for CSWSH protection. |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity (`debug`, `info`, `warn`, `error`). |
@@ -194,7 +192,7 @@ Section header: `[sv1-miner-gateway]`.
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `upstream` | `--upstream <endpoint>` | `127.0.0.1:3332` | Upstream `stratum-locald` endpoint (TCP or `unix:///...`). |
-| `listen` | `--listen <endpoint>` | `0.0.0.0:3333` | Downstream listener for legacy SV1 ASIC hardware. |
+| `listen` | `--listen <endpoint>` | `tcp://0.0.0.0:3333` | Downstream listener for legacy SV1 ASIC hardware. |
 | `extranonce2size` | `--extranonce2-size <bytes>` | `2` | Extranonce2 length in bytes allocated to SV1 miners (`2` or `4`). |
 | `versionmask` | `--version-mask <mask>` | `0x1fffffe0` | Fallback rolling mask advertised in `mining.configure` before the first upstream job arrives. Once a job is known, its `versionRollingMask` takes precedence. If a later job changes the mask, the gateway pushes `mining.set_version_mask`, intersected with the client's requested mask. |
 | `initial_diff` | `--initial-diff <diff>` | `1.0` | Initial share difficulty assigned to SV1 workers. |
@@ -211,7 +209,7 @@ Section header: `[sv1-pool-proxy]`.
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `pool` | `--pool <uri>` | `127.0.0.1:3333` | Upstream legacy SV1 pool endpoint (e.g. `stratum+tcp://pool:3333`). |
-| `listen` | `--listen <endpoint>` | `0.0.0.0:3332` | Downstream listener for Stratum Local miners. |
+| `listen` | `--listen <endpoint>` | `tcp://0.0.0.0:3332` | Downstream listener for Stratum Local miners. |
 | `user` | `--user <username>` | `proxy_worker` | Upstream pool username / worker identifier. |
 | `pass` | `--pass <password>` | `x` | Upstream pool worker password. |
 | `versionmask` | `--version-mask <mask>` | `0x1fffffe0` | Rolling mask requested during the proxy's `mining.configure` handshake. The pool's response is intersected with this value; if the pool does not negotiate, this value is used as-is. The result is set on downstream `MiningJob.versionRollingMask`. |
@@ -288,9 +286,7 @@ Section header: `[pool]`.
 | **All Services** | `[common]` | `user_agent` | `--user-agent` | *(banner)* | Client User-Agent |
 | **All Services** | `[common]` | `graffiti` | `--graffiti` | *(none)* | Coinbase template/miner graffiti tag |
 | **All Services** | `[common]` | `loglevel` | `--loglevel` | `info` | Log verbosity |
-| **`stratum-locald`** | `[server]` | `bind` | `--bind` | `0.0.0.0` | TCP bind address |
-| **`stratum-locald`** | `[server]` | `port` | `--port` | `3332` | TCP listener port |
-| **`stratum-locald`** | `[server]` | `listensocket` | `--listensocket` | `/run/.../stratum.sock` | Local UNIX domain socket |
+| **`stratum-locald`** | `[server]` | `listen` | `-l, --listen <endpoint>` | `tcp://0.0.0.0:3332`, `unix:///run/.../stratum.sock` | Listener endpoints (repeatable, `none` disables) |
 | **`stratum-locald`** | `[server]` | `ipcsocket` | `--ipcsocket` | `/run/.../mining.sock` | Bitcoin Core IPC socket |
 | **`stratum-locald`** | `[server]` | `payout` | `--payout` | *(none)* | Payout rules (repeatable) |
 | **`stratum-locald`** | `[server]` | `allowunallocated`| `--allow-unallocated`| `0` (false) | Unallocated sats policy |
@@ -304,15 +300,15 @@ Section header: `[pool]`.
 | **`stratum-locald`** | `[server]` | `mcastgroup` | `--mcast-group` | `239.255.33.32:3332` | Multicast group & port |
 | **`stratum-locald`** | `[server]` | `mcastttl` | `--mcast-ttl` | `1` | Multicast TTL |
 | **`stratum-observer`**| `[observer]` | `upstream` | `-u, --upstream` | `127.0.0.1:3332` | Upstream target |
-| **`stratum-observer`**| `[observer]` | `bind`, `port` | `--bind`, `--port` | `0.0.0.0:8080` | Web & telemetry listener |
+| **`stratum-observer`**| `[observer]` | `listen` | `--listen <endpoint>` | `tcp://0.0.0.0:8080` | Web & telemetry listener |
 | **`stratum-observer`**| `[observer]` | `acceptshares` | `--accept-shares` | `false` | Accept WS share submissions |
 | **`stratum-observer`**| `[observer]` | `allowedorigins`| `--allowed-origins` | *(empty)* | CSWSH allowed origins |
 | **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `upstream` | `--upstream` | `127.0.0.1:3332` | Upstream target |
-| **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `listen` | `--listen` | `0.0.0.0:3333` | Downstream SV1 listener |
+| **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `listen` | `--listen` | `tcp://0.0.0.0:3333` | Downstream SV1 listener |
 | **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `extranonce2size`| `--extranonce2-size` | `2` | Extranonce2 byte size |
 | **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `graffiti` | `--graffiti` | *(none)* | Coinbase miner graffiti tag (open templates) |
 | **`stratum-sv1-pool-proxy`** | `[sv1-pool-proxy]` | `pool` | `--pool` | `127.0.0.1:3333` | Upstream SV1 pool URI |
-| **`stratum-sv1-pool-proxy`** | `[sv1-pool-proxy]` | `listen` | `--listen` | `0.0.0.0:3332` | Downstream listener |
+| **`stratum-sv1-pool-proxy`** | `[sv1-pool-proxy]` | `listen` | `--listen` | `tcp://0.0.0.0:3332` | Downstream listener |
 | **`stratum-sv1-pool-proxy`** | `[sv1-pool-proxy]` | `user` / `pass` | `--user` / `--pass` | `proxy_worker` / `x` | SV1 pool credentials |
 | **`stratum-router`** | `[router]` | `listen` | `-l, --listen` | `tcp://0.0.0.0:3332` | Downstream listener |
 | **`stratum-router`** | `[router]` | `upstream` | `-u, --upstream` | *(repeatable)* | Priority upstreams with optional weights |
@@ -341,10 +337,9 @@ Direct solo mining from a local Bitcoin Core multiprocess node with browser tele
 ```ini
 # /etc/stratum-local/stratum-local.conf
 [server]
-bind=0.0.0.0
-port=3332
+listen=tcp://0.0.0.0:3332
+listen=unix:///run/stratum-local/stratum.sock
 ipcsocket=/run/bitcoind/mining.sock
-listensocket=/run/stratum-local/stratum.sock
 payout=bc1qxxxxxxmycoldstorageaddress...:100%
 allowunallocated=0
 graffiti=/SovereignFarm/
@@ -353,7 +348,7 @@ feethreshold=50000
 
 [observer]
 upstream=unix:///run/stratum-local/stratum.sock
-listen=0.0.0.0:8080
+listen=tcp://0.0.0.0:8080
 ```
 
 ### 5.2 Legacy SV1 Miner Gateway (`stratum-sv1-miner-gateway`)
@@ -362,7 +357,7 @@ Bridge stock SV1 miners (ASICs, Bitaxe, ESP32) into a local Stratum Local daemon
 ```ini
 [sv1-miner-gateway]
 upstream=unix:///run/stratum-local/stratum.sock
-listen=0.0.0.0:3333
+listen=tcp://0.0.0.0:3333
 extranonce2size=4
 initial_diff=2048.0
 ```

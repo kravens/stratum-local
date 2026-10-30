@@ -37,17 +37,13 @@
 #
 # magic=0xD9B4BEF9
 
-# Bind to given address to listen for incoming miner connections
-# Use 0.0.0.0 for all interfaces, or 127.0.0.1 for localhost only
-bind=0.0.0.0
-
-# Stratum Local Direct Framed TCP listener port for miners (stratum+tcp://)
-port=3332
-
-# Local UNIX domain socket listener path (stratum-local+unix://, BIP Appendix A.3)
-# Allows local companion services and test harnesses to connect with zero TCP loopback overhead.
-# Default: /run/stratum-local/stratum.sock (set to none or empty to disable)
-listensocket=/run/stratum-local/stratum.sock
+# Listener endpoints for incoming miner connections. Repeatable.
+# Use tcp://<ip>:<port> for TCP (0.0.0.0 for all interfaces, 127.0.0.1 for localhost only)
+# or unix://<path> for a local UNIX domain socket (BIP Appendix A.3).
+# Defaults: tcp://0.0.0.0:3332 and unix:///run/stratum-local/stratum.sock.
+# The first listen line replaces the defaults; set listen=none to disable all listeners.
+listen=tcp://0.0.0.0:3332
+listen=unix:///run/stratum-local/stratum.sock
 
 # Path to Bitcoin Core multiprocess UNIX domain IPC socket (bitcoin-node -ipcbind)
 ipcsocket=/run/bitcoind/mining.sock

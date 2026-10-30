@@ -151,8 +151,7 @@ void test_sv1_downstream_gateway_e2e() {
     stratum_local::Sv1DownstreamConfig config;
     config.upstream_host = "127.0.0.1";
     config.upstream_port = upstream_port;
-    config.listen_host = "127.0.0.1";
-    config.listen_port = sv1_listen_port;
+    config.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(sv1_listen_port));
     config.extranonce2_size = 2;
     config.initial_difficulty = 1e-30;
 
@@ -317,8 +316,7 @@ void test_sv1_upstream_bridge_e2e() {
     config.pool_port = pool_port;
     config.user = "pool_worker";
     config.pass = "x";
-    config.listen_host = "127.0.0.1";
-    config.listen_port = local_listen_port;
+    config.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(local_listen_port));
 
     auto bridge = std::make_unique<stratum_local::Sv1UpstreamBridge>(io_context, config);
     bridge->start().detach([](kj::Exception&& e) {
@@ -508,8 +506,7 @@ void test_sv1_chained_bridge_and_gateway_e2e() {
     bridge_cfg.pool_port = pool_port;
     bridge_cfg.user = "pool_acct";
     bridge_cfg.pass = "x";
-    bridge_cfg.listen_host = "127.0.0.1";
-    bridge_cfg.listen_port = local_bridge_port;
+    bridge_cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(local_bridge_port));
 
     auto bridge = std::make_unique<stratum_local::Sv1UpstreamBridge>(io_context, bridge_cfg);
     bridge->start().detach([](kj::Exception&&) {});
@@ -539,8 +536,7 @@ void test_sv1_chained_bridge_and_gateway_e2e() {
     stratum_local::Sv1DownstreamConfig gw_cfg;
     gw_cfg.upstream_host = "127.0.0.1";
     gw_cfg.upstream_port = local_bridge_port;
-    gw_cfg.listen_host = "127.0.0.1";
-    gw_cfg.listen_port = sv1_gateway_port;
+    gw_cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(sv1_gateway_port));
     gw_cfg.extranonce2_size = 2; // 2B extranonce1 + 2B extranonce2 = 4B pool extranonce2
     gw_cfg.initial_difficulty = 1e-30;
 
@@ -618,8 +614,7 @@ void test_sv1_chained_8byte_mode_a_e2e() {
     bridge_cfg.pool_port = pool_port;
     bridge_cfg.user = "pool_acct_8b";
     bridge_cfg.pass = "x";
-    bridge_cfg.listen_host = "127.0.0.1";
-    bridge_cfg.listen_port = local_bridge_port;
+    bridge_cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(local_bridge_port));
 
     auto bridge = std::make_unique<stratum_local::Sv1UpstreamBridge>(io_context, bridge_cfg);
     bridge->start().detach([](kj::Exception&&) {});
@@ -648,8 +643,7 @@ void test_sv1_chained_8byte_mode_a_e2e() {
     stratum_local::Sv1DownstreamConfig gw_cfg;
     gw_cfg.upstream_host = "127.0.0.1";
     gw_cfg.upstream_port = local_bridge_port;
-    gw_cfg.listen_host = "127.0.0.1";
-    gw_cfg.listen_port = sv1_gateway_port;
+    gw_cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(sv1_gateway_port));
     gw_cfg.extranonce2_size = 4;
     gw_cfg.initial_difficulty = 1e-30;
 
@@ -729,8 +723,7 @@ void test_sv1_bitaxe_pipelining_disconnect_and_slicer_regression() {
     stratum_local::Sv1DownstreamConfig config;
     config.upstream_host = "127.0.0.1";
     config.upstream_port = upstream_port;
-    config.listen_host = "127.0.0.1";
-    config.listen_port = sv1_listen_port;
+    config.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(sv1_listen_port));
     config.extranonce2_size = 2;
     config.initial_difficulty = 1.0;
 
@@ -853,8 +846,7 @@ void test_sv1_upstream_reconnect_regression() {
     stratum_local::Sv1DownstreamConfig config;
     config.upstream_host = "127.0.0.1";
     config.upstream_port = upstream_port;
-    config.listen_host = "127.0.0.1";
-    config.listen_port = sv1_listen_port;
+    config.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(sv1_listen_port));
     config.extranonce2_size = 2;
     config.initial_difficulty = 1e-30;
 
@@ -969,8 +961,7 @@ void test_sv1_suggest_difficulty_and_per_client_vardiff_e2e() {
     stratum_local::Sv1DownstreamConfig config;
     config.upstream_host = "127.0.0.1";
     config.upstream_port = upstream_port;
-    config.listen_host = "127.0.0.1";
-    config.listen_port = sv1_listen_port;
+    config.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(sv1_listen_port));
     config.extranonce2_size = 2;
     config.initial_difficulty = 1e-6;
     config.vardiff.initial_difficulty = 1e-6;
@@ -1340,8 +1331,7 @@ void test_sv1_miner_gateway_graffiti_e2e() {
     stratum_local::Sv1DownstreamConfig config;
     config.upstream_host = "127.0.0.1";
     config.upstream_port = upstream_port;
-    config.listen_host = "127.0.0.1";
-    config.listen_port = sv1_listen_port;
+    config.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(sv1_listen_port));
     config.extranonce2_size = 2;
     config.initial_difficulty = 1e-30;
     config.graffiti = "/BitaxeGW/";

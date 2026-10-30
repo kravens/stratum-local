@@ -31,12 +31,9 @@ namespace stratum_local {
 struct Sv1DownstreamConfig {
     std::string upstream_host{"127.0.0.1"};
     uint16_t upstream_port{3332};
-    std::string listen_host{"0.0.0.0"};
-    uint16_t listen_port{3333};
     Endpoint upstream_endpoint{Endpoint::parse("tcp://127.0.0.1:3332")};
     Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3333")};
     std::string upstream{"127.0.0.1:3332"};
-    std::string listen{"0.0.0.0:3333"};
     uint8_t extranonce2_size{2}; // 2 bytes (default for downstream SV1) or 4 bytes
     double initial_difficulty{1024.0};
     uint32_t version_rolling_mask{0x1fffffe0}; // Fallback before the first upstream job arrives
@@ -65,20 +62,6 @@ struct Sv1DownstreamConfig {
             return Endpoint::parse(upstream, 3332, "127.0.0.1");
         }
         return upstream_endpoint;
-    }
-
-    Endpoint effective_listen_endpoint() const {
-        if (listen_endpoint.type == EndpointType::UNIX_SOCKET) return listen_endpoint;
-        if (listen_port == 0 || listen_host.rfind("unix:", 0) == 0 || (!listen_host.empty() && (listen_host.front() == '/' || listen_host.front() == '@'))) {
-            return Endpoint::parse(listen_host, listen_port);
-        }
-        if (listen_port != 3333 || listen_host != "0.0.0.0") {
-            return Endpoint::parse(listen_host + ":" + std::to_string(listen_port), listen_port);
-        }
-        if (!listen.empty() && listen != "0.0.0.0:3333") {
-            return Endpoint::parse(listen, 3333, "0.0.0.0");
-        }
-        return listen_endpoint;
     }
 };
 

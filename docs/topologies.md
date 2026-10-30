@@ -50,10 +50,9 @@ The canonical solo mining setup. Autonomous local miners connect directly to `st
 ### Configuration (`stratum-local.conf`):
 ```ini
 [server]
-bind=0.0.0.0
-port=3332
+listen=tcp://0.0.0.0:3332
+listen=unix:///run/stratum-local/stratum.sock
 ipcsocket=/run/bitcoind/mining.sock
-listensocket=/run/stratum-local/stratum.sock
 payout=bc1qxxxxxxmycoldstorageaddress...:100%
 allowunallocated=0
 graffiti=/SovereignSolo/
@@ -62,7 +61,7 @@ feethreshold=50000
 
 [observer]
 upstream=unix:///run/stratum-local/stratum.sock
-listen=0.0.0.0:8080
+listen=tcp://0.0.0.0:8080
 ```
 
 ---
@@ -82,13 +81,13 @@ Integrate legacy Stratum V1 ASIC hardware (Antminer S19/S21, Whatsminer, Avalon)
 ### Configuration (`stratum-local.conf`):
 ```ini
 [server]
-listensocket=/run/stratum-local/stratum.sock
+listen=unix:///run/stratum-local/stratum.sock
 ipcsocket=/run/bitcoind/mining.sock
 payout=bc1qxxxxxx...:100%
 
 [sv1-miner-gateway]
 upstream=unix:///run/stratum-local/stratum.sock
-listen=0.0.0.0:3333
+listen=tcp://0.0.0.0:3333
 extranonce2size=4
 initial_diff=2048.0
 loglevel=info
@@ -120,7 +119,7 @@ Ensure continuous mining even during node maintenance, reindexing, or network ou
 ### Configuration (`stratum-local.conf`):
 ```ini
 [server]
-listensocket=/run/stratum-local/stratum.sock
+listen=unix:///run/stratum-local/stratum.sock
 ipcsocket=/run/bitcoind/mining.sock
 payout=bc1qxxxxxx...:100%
 
@@ -166,7 +165,7 @@ Maintain self-sovereign solo mining as primary, but automatically fail over to e
 ```ini
 # 1. Local Bitcoin Core companion daemon
 [server]
-listensocket=/run/stratum-local/stratum.sock
+listen=unix:///run/stratum-local/stratum.sock
 ipcsocket=/run/bitcoind/mining.sock
 payout=bc1qxxxxxx...:100%
 
@@ -236,7 +235,7 @@ Coordinate a non-custodial local micro-pool with friends, family, or hosting cli
 ### Configuration (`stratum-local.conf`):
 ```ini
 [server]
-listensocket=/run/stratum-local/stratum.sock
+listen=unix:///run/stratum-local/stratum.sock
 ipcsocket=/run/bitcoind/mining.sock
 # Server leaves unallocated sats for the pool coordinator
 allowunallocated=1
@@ -317,7 +316,7 @@ loglevel=info
 
 # --- 2. Core Solo Mining Daemon ---
 [server]
-listensocket=/run/stratum-local/stratum.sock
+listen=unix:///run/stratum-local/stratum.sock
 ipcsocket=/run/bitcoind/mining.sock
 payout=bc1qcoldstorage...:100%
 templateinterval=25.0
@@ -326,7 +325,7 @@ feethreshold=50000
 # --- 3. Downstream SV1 Miner Gateway ---
 [sv1-miner-gateway]
 upstream=tcp://127.0.0.1:3332
-listen=0.0.0.0:3333
+listen=tcp://0.0.0.0:3333
 extranonce2size=4
 initial_diff=2048.0
 
@@ -340,7 +339,7 @@ pass=x
 # --- 5. Farm Observability Gateway ---
 [observer]
 upstream=tcp://0.0.0.0:3332
-listen=0.0.0.0:8080
+listen=tcp://0.0.0.0:8080
 ```
 
 **Front-facing weighted router (`/etc/stratum-local/stratum-router-front.conf`):**

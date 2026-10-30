@@ -525,26 +525,24 @@ bool handle_server_param(
 
     if (key == "magic") {
         parse_magic(val, config.magic);
-    } else if (key == "bind") {
-        auto c = val.rfind(':');
-        if (c != std::string::npos && val.find(':') == c) {
-            config.bind_address = val.substr(0, c);
-            config.tcp_port = static_cast<uint16_t>(std::stoi(val.substr(c + 1)));
-        } else {
-            config.bind_address = val;
+    } else if (key == "listen" || key == "l") {
+        const bool from_cli = entry.lineno == 0;
+        if (!config.listen_configured || (from_cli && !config.listen_cli_configured)) {
+            config.listen_endpoints.clear();
+            config.listen_configured = true;
+            config.listen_cli_configured = from_cli;
+        }
+        if (val != "none" && val != "off" && val != "disabled") {
+            config.listen_endpoints.push_back(Endpoint::parse(val, 3332, "0.0.0.0"));
         }
     } else if (key == "port") {
         if (sec == "multicast" || sec == "mcast") {
             config.mcast_port = static_cast<uint16_t>(std::stoi(val));
         } else if (sec == "http") {
             config.http_port = static_cast<uint16_t>(std::stoi(val));
-        } else {
-            config.tcp_port = static_cast<uint16_t>(std::stoi(val));
         }
     } else if (key == "ipcsocket") {
         config.socket_path = val;
-    } else if (key == "listensocket" || key == "socket") {
-        config.listen_socket = (val == "none" || val == "off" || val == "0" || val == "disabled") ? "" : val;
     } else if (key == "payout") {
         PayoutRule rule;
         if (!parse_payout_rule(val, rule, err_msg)) {
@@ -751,7 +749,7 @@ bool handle_router_param(
             return false;
         }
     } else if (key == "listen" || key == "l") {
-        config.listen_endpoint = Endpoint::parse(val);
+        config.listen_endpoint = Endpoint::parse(val, 3332, "0.0.0.0");
     } else if (key == "rotationinterval") {
         try {
             config.rotation_interval_s = std::stod(val);
@@ -801,7 +799,7 @@ bool handle_pool_param(
     if (key == "upstream" || key == "u") {
         config.upstream_endpoint = Endpoint::parse(val);
     } else if (key == "listen" || key == "l") {
-        config.listen_endpoint = Endpoint::parse(val);
+        config.listen_endpoint = Endpoint::parse(val, 3333, "0.0.0.0");
     } else if (key == "accounting" || key == "mode" || key == "pplnsmode") {
         auto parsed = parse_accounting_mode(normalize_key(val));
         if (!parsed) {
@@ -856,7 +854,6 @@ bool handle_sv1_miner_gateway_param(
         config.upstream = val;
         config.upstream_endpoint = Endpoint::parse(val, 3332, "127.0.0.1");
     } else if (key == "listen" || key == "l") {
-        config.listen = val;
         config.listen_endpoint = Endpoint::parse(val, 3333, "0.0.0.0");
     } else if (key == "extranonce2size" || key == "extranonce2-size") {
         config.extranonce2_size = static_cast<uint8_t>(std::stoi(val));
@@ -902,7 +899,6 @@ bool handle_sv1_pool_proxy_param(
         config.pool = val;
         config.pool_endpoint = Endpoint::parse(val, 3333, "127.0.0.1");
     } else if (key == "listen" || key == "l") {
-        config.listen = val;
         config.listen_endpoint = Endpoint::parse(val, 3332, "0.0.0.0");
     } else if (key == "user") {
         config.user = val;
@@ -939,32 +935,8 @@ bool handle_observer_param(
         config.upstream_endpoint = Endpoint::parse(val, 3332, "127.0.0.1");
         config.upstream_host = config.upstream_endpoint.host_or_path;
         config.upstream_port = config.upstream_endpoint.port;
-    } else if (key == "bind") {
-        size_t c = val.rfind(':');
-        if (c != std::string::npos) {
-            config.bind_address = val.substr(0, c);
-            config.http_port = static_cast<uint16_t>(std::stoi(val.substr(c + 1)));
-        } else {
-            config.bind_address = val;
-        }
     } else if (key == "listen" || key == "l") {
-        size_t c = val.rfind(':');
-        if (c != std::string::npos) {
-            config.bind_address = val.substr(0, c);
-            config.http_port = static_cast<uint16_t>(std::stoi(val.substr(c + 1)));
-        } else {
-            if (val.find('.') != std::string::npos) {
-                config.bind_address = val;
-            } else {
-                try {
-                    config.http_port = static_cast<uint16_t>(std::stoi(val));
-                } catch (...) {
-                    config.bind_address = val;
-                }
-            }
-        }
-    } else if (key == "port") {
-        config.http_port = static_cast<uint16_t>(std::stoi(val));
+        config.listen_endpoint = Endpoint::parse(val, 8080, "0.0.0.0");
     } else if (key == "acceptshares") {
         parse_bool_val(val, config.accept_shares);
     } else if (key == "allowedorigins") {
@@ -1017,9 +989,8 @@ bool load_server_config(int argc, char* argv[], ServerConfig& config, std::strin
                   << "Network Selection:\n"
                   << "  --magic <hex|dec>            4-byte Bitcoin P2P network magic (default: 0xD9B4BEF9 mainnet)\n\n"
                   << "Server Options:\n"
-                  << "  --bind <address>             IP address to bind all listeners (default: 0.0.0.0)\n"
-                  << "  --port <port>                Direct Framed TCP listener port (default: 3332)\n"
-                  << "  --listensocket <path>        Path to local UNIX domain socket listener (default: /run/stratum-local/stratum.sock)\n"
+                  << "  -l, --listen <endpoint>       Listener endpoint, repeatable (default: tcp://0.0.0.0:3332\n"
+                  << "                               and unix:///run/stratum-local/stratum.sock; use tcp:// or unix://)\n"
                   << "  --ipcsocket <path>           Path to bitcoind mining:ipc socket (default: /run/bitcoind/mining.sock)\n"
                   << "  --payout <address[:spec]>    Server payout rule (repeatable, e.g. bc1q...:100bps, bc1q...:50000sat)\n"
                   << "  --allow-unallocated          Allow shares leaving unallocated block rewards (default: false)\n"
@@ -1260,7 +1231,7 @@ static constexpr const char* SV1_MINER_GATEWAY_HELP_TEXT =
     "                                /etc/stratum-sv1-miner-gateway.conf)\n\n"
     "Options:\n"
     "  --upstream <endpoint>        stratum-locald upstream address or UNIX socket (default: 127.0.0.1:3332)\n"
-    "  --listen <endpoint>          SV1 miner listening address/port or UNIX socket (default: 0.0.0.0:3333)\n"
+    "  --listen <endpoint>          SV1 miner listener endpoint (default: tcp://0.0.0.0:3333)\n"
     "  --identity, --server-identity <name> Miner gateway logical identity for registration and logging\n"
     "  --payout <address>           Lock all SV1 payouts to this address (closed mode; default: open/derived from worker)\n"
     "  --extranonce2-size <bytes>   Extranonce2 byte size allocated to SV1 miners: 2 or 4 (default: 2)\n"
@@ -1293,7 +1264,7 @@ static constexpr const char* SV1_POOL_PROXY_HELP_TEXT =
     "                                /etc/stratum-sv1-pool-proxy.conf)\n\n"
     "Options:\n"
     "  --pool, --upstream <endpoint> Remote legacy SV1 pool host:port (default: 127.0.0.1:3333)\n"
-    "  --listen <endpoint>           Stratum Local listening address/port or UNIX socket (default: 0.0.0.0:3332)\n"
+    "  --listen <endpoint>           Stratum Local listener endpoint (default: tcp://0.0.0.0:3332)\n"
     "  --identity, --server-identity <name> Pool proxy logical identity for registration and logging\n"
     "  --user <username>             Upstream pool worker username (default: proxy_worker)\n"
     "  --pass <password>             Upstream pool worker password (default: x)\n"
@@ -1323,8 +1294,7 @@ static constexpr const char* OBSERVER_HELP_TEXT =
     "                                /etc/stratum-observer.conf)\n\n"
     "Options:\n"
     "  --upstream <endpoint>        stratum-locald host[:port] or UNIX socket (default: 127.0.0.1:3332)\n"
-    "  --bind <ip>                  HTTP/WebSocket bind IP (default: 0.0.0.0)\n"
-    "  --port <port>                HTTP/WebSocket listener port (default: 8080)\n"
+    "  --listen <endpoint>          HTTP/WebSocket listener endpoint (default: tcp://0.0.0.0:8080)\n"
     "  --identity, --server-identity <name> Observer gateway logical identity for logging\n"
     "  --accept-shares              Accept share submissions via WebSocket (default: false)\n"
     "  --no-accept-shares           Disable share submissions via WebSocket\n"

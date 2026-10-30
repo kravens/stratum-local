@@ -41,10 +41,13 @@ struct ServerPayoutPlan {
 
 struct ServerConfig {
     uint32_t magic = 0xD9B4BEF9; // 4-byte network magic (defaults to Bitcoin Mainnet: 0xD9B4BEF9)
-    std::string bind_address = "0.0.0.0";
     std::string socket_path = "/run/bitcoind/mining.sock";
-    uint16_t tcp_port = 3332;
-    std::string listen_socket = "/run/stratum-local/stratum.sock";
+    std::vector<Endpoint> listen_endpoints{
+        Endpoint::parse("tcp://0.0.0.0:3332"),
+        Endpoint::parse("unix:///run/stratum-local/stratum.sock")
+    };
+    bool listen_configured{false};
+    bool listen_cli_configured{false};
     size_t val_cache_size = 1000;
     bool allow_unallocated = false;
     bool allow_non_standard_payouts = false;
@@ -142,8 +145,7 @@ struct ObserverConfig {
     std::string upstream_host = "127.0.0.1";
     uint16_t upstream_port = 3332;
     Endpoint upstream_endpoint{Endpoint::parse("tcp://127.0.0.1:3332")};
-    std::string bind_address = "0.0.0.0";
-    uint16_t http_port = 8080;
+    Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:8080")};
     bool accept_shares = false;
     std::vector<std::string> allowed_origins;
     uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet

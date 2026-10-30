@@ -47,8 +47,7 @@ stratum-observer [options]
 ### Options:
 - `-c, --config <path>`: Path to configuration file (default search: `./stratum-observer.conf`, `~/.stratum-local/stratum-observer.conf`, `/etc/stratum-local/stratum-observer.conf`, or `[observer]` in `stratum-local.conf`).
 - `-u, --upstream <endpoint>`: Upstream `stratum-locald` endpoint as `host[:port]` or `unix:///path` (default: `127.0.0.1:3332`).
-- `--port <port>`: HTTP / WebSocket listening port (default: `8080`).
-- `--bind <ip>`: Bind address for HTTP / WebSocket server (default: `0.0.0.0`).
+- `--listen <endpoint>`: HTTP / WebSocket listener endpoint as `tcp://<ip>:<port>` or `unix://<path>` (default: `tcp://0.0.0.0:8080`).
 - `--accept-shares`: Accept mining share submissions over WebSocket (default: false, broadcast-only).
 - `--allowed-origins <origins>`: Comma-separated list of allowed HTTP origins for WebSocket connections.
 - `--loglevel <level>`: Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`, default: `info`).
@@ -61,23 +60,23 @@ stratum-observer [options]
 #### 1. Standard Dashboard Gateway:
 Connects to local `stratum-locald` on port 3332 and serves web frontends on port 8080:
 ```bash
-./build/stratum-observer --upstream 127.0.0.1:3332 --port 8080
+./build/stratum-observer --upstream 127.0.0.1:3332 --listen tcp://0.0.0.0:8080
 ```
 
 #### 2. Local UNIX Domain Socket Connection:
 Connects to local `stratum-locald` via UNIX domain socket for zero TCP overhead:
 ```bash
-./build/stratum-observer --upstream unix:///run/stratum-local/stratum.sock --port 8080
+./build/stratum-observer --upstream unix:///run/stratum-local/stratum.sock --listen tcp://0.0.0.0:8080
 ```
 
 #### 3. Public Frontend with Origin Restriction:
 Serves browser clients on port 80, restricting WebSockets to trusted domains:
 ```bash
-./build/stratum-observer --upstream 10.0.0.5:3332 --port 80 --allowed-origins "https://miner.mydomain.com,https://dash.mydomain.com"
+./build/stratum-observer --upstream 10.0.0.5:3332 --listen tcp://0.0.0.0:80 --allowed-origins "https://miner.mydomain.com,https://dash.mydomain.com"
 ```
 
 #### 4. Production Deployment with TLS (HTTPS / WSS):
-`stratum-observer` serves cleartext HTTP/WebSockets on its configured port (default `8080`), avoiding runtime SSL library dependencies. In production environments exposed across public networks, TLS is terminated by an external reverse proxy (e.g., Caddy, nginx, or Cloudflare):
+`stratum-observer` serves cleartext HTTP/WebSockets on its configured endpoint (default `tcp://0.0.0.0:8080`), avoiding runtime SSL library dependencies. In production environments exposed across public networks, TLS is terminated by an external reverse proxy (e.g., Caddy, nginx, or Cloudflare):
 
 ```nginx
 # Example nginx configuration terminating HTTPS / WSS on port 443

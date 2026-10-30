@@ -18,7 +18,7 @@ class StratumObserverProcess:
         cmd = [
             self.bin_path,
             f"--upstream=127.0.0.1:{self.upstream_port}",
-            f"--port={self.http_port}"
+            f"--listen=tcp://127.0.0.1:{self.http_port}"
         ]
         if self.extra_args:
             cmd.extend(self.extra_args)
