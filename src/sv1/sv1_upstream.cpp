@@ -347,6 +347,7 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             }
             mj.setTemplateVouts(capnp::Data::Reader(job.template_vouts.data(), job.template_vouts.size()));
             mj.setTemplateVoutCount(job.template_vout_count);
+            mj.setTotalSats(job.total_sats);
             mj.setUnallocatedSats(0);
             mj.setGraffitiBudget(job.graffiti_budget);
             mj.setScriptSigLen(job.script_sig_len);

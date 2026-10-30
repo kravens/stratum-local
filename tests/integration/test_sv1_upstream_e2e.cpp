@@ -350,7 +350,7 @@ void test_sv1_upstream_bridge_e2e() {
     // C. Send mining.set_difficulty and mining.notify from pool
     writeLine(*pool_stream, R"({"id": null, "method": "mining.set_difficulty", "params": [2.0]})").wait(waitScope);
 
-    std::string notify_msg = R"({"id": null, "method": "mining.notify", "params": ["65", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff2002522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1c2ac4af", "4f4e70e6", true]})";
+    std::string notify_msg = R"({"id": null, "method": "mining.notify", "params": ["65", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1502522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1c2ac4af", "4f4e70e6", true]})";
     writeLine(*pool_stream, notify_msg).wait(waitScope);
 
     // Allow bridge to parse and setup job
@@ -528,7 +528,7 @@ void test_sv1_chained_bridge_and_gateway_e2e() {
     writeLine(*pool_stream, R"({"id": 3, "result": {"version-rolling": true, "version-rolling.mask": "1fffffe0"}, "error": null})").wait(waitScope);
 
     // Pool broadcasts notify
-    std::string notify_msg = R"({"id": null, "method": "mining.notify", "params": ["65", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff2002522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1c2ac4af", "4f4e70e6", true]})";
+    std::string notify_msg = R"({"id": null, "method": "mining.notify", "params": ["65", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1502522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1c2ac4af", "4f4e70e6", true]})";
     writeLine(*pool_stream, notify_msg).wait(waitScope);
     io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
 
@@ -635,7 +635,7 @@ void test_sv1_chained_8byte_mode_a_e2e() {
     assert(cfg_line.find("mining.configure") != std::string::npos);
     writeLine(*pool_stream, R"({"id": 3, "result": {"version-rolling": true, "version-rolling.mask": "1fffffe0"}, "error": null})").wait(waitScope);
 
-    std::string notify_msg = R"({"id": null, "method": "mining.notify", "params": ["65", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff2402522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1c2ac4af", "4f4e70e6", true]})";
+    std::string notify_msg = R"({"id": null, "method": "mining.notify", "params": ["65", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1902522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1c2ac4af", "4f4e70e6", true]})";
     writeLine(*pool_stream, notify_msg).wait(waitScope);
     io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
 

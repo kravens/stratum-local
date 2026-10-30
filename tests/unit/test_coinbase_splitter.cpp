@@ -103,6 +103,7 @@ static void test_parse_mode_b() {
     assert(parsed_job.coinbase_lock_time == 750000);
     assert(parsed_job.template_vout_count == 1);
     assert(parsed_job.template_vouts == original.template_vouts);
+    assert(parsed_job.total_sats == 100000000ULL);
     assert(parsed_job.script_sig_tail == original.script_sig_tail);
 
     // Verify script_sig_head = original bip34 + pool_extranonce1

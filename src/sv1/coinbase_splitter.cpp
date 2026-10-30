@@ -160,6 +160,29 @@ bool CoinbaseSplitter::parse_coinb_to_job(
                                  coinb2.begin() + static_cast<std::ptrdiff_t>(c2_ofs + outputs_len));
     c2_ofs += outputs_len;
 
+    // Sum output values so downstream miners can verify unallocatedSats + templateVouts.
+    {
+        std::span<const uint8_t> outputs(out_job.template_vouts);
+        size_t o_ofs = 0;
+        uint64_t total_sats = 0;
+        for (uint64_t i = 0; i < vout_count; ++i) {
+            if (o_ofs + 8 > outputs.size()) return false;
+            uint64_t value = 0;
+            for (int b = 0; b < 8; ++b) {
+                value |= static_cast<uint64_t>(outputs[o_ofs + static_cast<size_t>(b)]) << (8 * b);
+            }
+            o_ofs += 8;
+            uint64_t spk_len = 0;
+            if (!read_compact_size(outputs.subspan(o_ofs), spk_len, consumed)) return false;
+            o_ofs += consumed;
+            if (o_ofs + spk_len > outputs.size()) return false;
+            o_ofs += spk_len;
+            total_sats += value;
+        }
+        if (o_ofs != outputs.size()) return false;
+        out_job.total_sats = total_sats;
+    }
+
     // 7. Locktime (4 bytes LE)
     out_job.coinbase_lock_time = static_cast<uint32_t>(coinb2[c2_ofs]) |
                                  (static_cast<uint32_t>(coinb2[c2_ofs + 1]) << 8) |
