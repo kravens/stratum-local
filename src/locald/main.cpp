@@ -5,6 +5,7 @@
 #include "stratum-local/ipc/mining_client.h"
 #include "stratum-local/common.h"
 #include "stratum-local/config.h"
+#include "stratum-local/daemon_runner.h"
 #include "stratum-local/framing.h"
 #include "stratum-local/message_validator.h"
 #include "proto/stratum.capnp.h"
@@ -15,7 +16,6 @@
 
 #include <thread>
 #include <atomic>
-#include <csignal>
 #include <chrono>
 #include <vector>
 #include <deque>
@@ -24,18 +24,11 @@
 #include <condition_variable>
 #include <map>
 #include <unordered_set>
-#include <filesystem>
-#include <sys/stat.h>
 #include <unistd.h>
 
 namespace {
 
-std::atomic<bool> g_running{true};
 std::atomic<uint32_t> g_last_tip_height{0};
-
-void handle_signal(int) {
-    g_running.store(false);
-}
 
 struct ValidationTask {
     std::string val_key_hex;
@@ -71,8 +64,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    std::signal(SIGINT, handle_signal);
-    std::signal(SIGTERM, handle_signal);
+    stratum_local::DaemonSignalWatcher::install();
 
     std::string sha_impl = stratum_local::init_crypto();
 
@@ -113,18 +105,16 @@ int main(int argc, char* argv[]) {
     SL_LOG_STARTUP("  SHA-256 Acceleration      : " << sha_impl);
     SL_LOG_STARTUP("  Workers                   : " << config.workers << (config.workers == 1 ? " (single reactor)" : " (SO_REUSEPORT multi-reactor)"));
     SL_LOG_STARTUP("  Coinbase Reserved Weight  : " << config.block_reserved_weight << " WU");
-    SL_LOG_STARTUP("  Min PoW Difficulty        : " << stratum_local::format_difficulty(config.min_difficulty));
-    SL_LOG_STARTUP("  Target Share Interval     : " << config.target_share_interval_s << "s");
-    SL_LOG_STARTUP("  Retarget Interval         : " << config.retarget_interval_s << "s (cooldown & grace)");
-    SL_LOG_STARTUP("  Vardiff Trigger Interval  : " << config.vardiff_trigger_interval_s << "s");
-    if (config.initial_difficulty.has_value()) {
-        SL_LOG_STARTUP("  Initial Difficulty        : " << stratum_local::format_difficulty(*config.initial_difficulty));
-    }
+    SL_LOG_STARTUP("  Min PoW Difficulty        : " << stratum_local::format_difficulty(config.vardiff.min_difficulty));
+    SL_LOG_STARTUP("  Target Share Interval     : " << config.vardiff.target_share_interval_s << "s");
+    SL_LOG_STARTUP("  Retarget Interval         : " << config.vardiff.retarget_interval_s << "s (cooldown & grace)");
+    SL_LOG_STARTUP("  Vardiff Trigger Interval  : " << config.vardiff.vardiff_trigger_interval_s << "s");
+    SL_LOG_STARTUP("  Initial Difficulty        : " << stratum_local::format_difficulty(config.vardiff.initial_difficulty));
     if (config.max_hashrate > 0) {
         SL_LOG_STARTUP("  Worker Hashrate Cap       : " << stratum_local::format_hashrate(static_cast<double>(config.max_hashrate)));
     }
-    if (config.max_difficulty < 1e15) {
-        SL_LOG_STARTUP("  Max Difficulty            : " << stratum_local::format_difficulty(config.max_difficulty));
+    if (config.vardiff.max_difficulty < 1e15) {
+        SL_LOG_STARTUP("  Max Difficulty            : " << stratum_local::format_difficulty(config.vardiff.max_difficulty));
     }
     SL_LOG_STARTUP("  Inactivity Timeout        : " << config.inactivity_timeout_seconds << "s");
     if (!config.graffiti.empty()) {
@@ -150,18 +140,8 @@ int main(int argc, char* argv[]) {
     auto& waitScope = ioContext.waitScope;
     auto& timer = ioContext.provider->getTimer();
 
-    stratum_local::VardiffConfig vardiff_cfg;
-    vardiff_cfg.target_share_interval_s = config.target_share_interval_s;
-    vardiff_cfg.retarget_interval_s = config.retarget_interval_s;
-    vardiff_cfg.vardiff_trigger_interval_s = config.vardiff_trigger_interval_s;
-    vardiff_cfg.min_difficulty = config.min_difficulty;
-    if (config.initial_difficulty.has_value()) {
-        vardiff_cfg.initial_difficulty = *config.initial_difficulty;
-    } else {
-        vardiff_cfg.initial_difficulty = std::max(config.min_difficulty, 1.0);
-    }
-    vardiff_cfg.max_difficulty = config.max_difficulty;
-    if (config.max_hashrate > 0 && config.max_difficulty >= 1e15) {
+    stratum_local::VardiffConfig vardiff_cfg = config.vardiff;
+    if (config.max_hashrate > 0 && vardiff_cfg.max_difficulty >= 1e15) {
         double max_d = stratum_local::difficulty_for_hashrate(static_cast<double>(config.max_hashrate), vardiff_cfg.target_share_interval_s) * 1.5;
         vardiff_cfg.max_difficulty = std::max(vardiff_cfg.min_difficulty, max_d);
     }
@@ -171,7 +151,7 @@ int main(int argc, char* argv[]) {
     shared_validator->setEnabled(true);
     shared_validator->setAllowUnallocated(config.allow_unallocated);
     shared_validator->setAllowNonStandardPayouts(config.allow_non_standard_payouts);
-    shared_validator->setMinDifficulty(config.min_difficulty);
+    shared_validator->setMinDifficulty(config.vardiff.min_difficulty);
     shared_validator->setMaxHashrate(config.max_hashrate);
 
     struct WorkerReactor {
@@ -393,15 +373,7 @@ int main(int argc, char* argv[]) {
                     if (ep.type == stratum_local::EndpointType::UNIX_SOCKET) {
                         if (idx != 0) continue;
                         try {
-                            std::filesystem::path sock_path(ep.host_or_path);
-                            if (sock_path.has_parent_path()) {
-                                std::error_code ec;
-                                std::filesystem::create_directories(sock_path.parent_path(), ec);
-                            }
                             listeners.push_back(ep.listen(ioCtx).wait(w_waitScope));
-                            if (!ep.host_or_path.empty() && ep.host_or_path.front() != '@') {
-                                chmod(ep.host_or_path.c_str(), 0666);
-                            }
                             SL_LOG_INFO("[NET] worker=" << idx << " Listening: peer=" << ep.to_string()
                                         << " role=downstream proto=stratum-local transport=unix");
                         } catch (const std::exception& e) {
@@ -434,7 +406,7 @@ int main(int argc, char* argv[]) {
 
                 startup_promises[idx].set_value(true);
 
-                while (g_running.load(std::memory_order_relaxed)) {
+                while (stratum_local::DaemonSignalWatcher::is_running()) {
                     w_ptr->server->processPendingBroadcasts();
                     w_timer.afterDelay(10 * kj::MILLISECONDS).wait(w_waitScope);
                 }
@@ -474,7 +446,7 @@ int main(int argc, char* argv[]) {
     }
     if (!all_ok) {
         SL_LOG_ERROR("[FATAL] One or more worker reactor threads failed to start.");
-        g_running.store(false);
+        stratum_local::DaemonSignalWatcher::request_stop();
         for (auto& w : workers) {
             if (w->thread.joinable()) w->thread.join();
         }
@@ -493,7 +465,7 @@ int main(int argc, char* argv[]) {
         stratum_local::MiningClient validationClient(config.socket_path);
         validationClient.setBlockReservedWeight(config.block_reserved_weight);
 
-        while (g_running.load() && !validationClient.isConnected()) {
+        while (stratum_local::DaemonSignalWatcher::is_running() && !validationClient.isConnected()) {
             if (validationClient.connect()) {
                 SL_LOG_INFO("[IPC] Consensus validation client connected to Bitcoin Core!");
                 break;
@@ -501,14 +473,14 @@ int main(int argc, char* argv[]) {
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
         }
 
-        while (g_running.load()) {
+        while (stratum_local::DaemonSignalWatcher::is_running()) {
             std::vector<ValidationTask> tasks;
             {
                 std::unique_lock<std::mutex> lock(val_task_mutex);
                 val_cv.wait_for(lock, std::chrono::milliseconds(100), [&]() {
-                    return !pending_validations.empty() || !g_running.load();
+                    return !pending_validations.empty() || !stratum_local::DaemonSignalWatcher::is_running();
                 });
-                if (!g_running.load()) break;
+                if (!stratum_local::DaemonSignalWatcher::is_running()) break;
                 if (pending_validations.empty()) continue;
                 tasks = std::move(pending_validations);
                 pending_validations.clear();
@@ -661,7 +633,7 @@ int main(int argc, char* argv[]) {
             broadcast_job(job_bytes);
         };
 
-        while (g_running.load()) {
+        while (stratum_local::DaemonSignalWatcher::is_running()) {
             // Ingest any pending winning block submissions into active solution queue
             {
                 std::lock_guard<std::mutex> lock(sub_mutex);
@@ -752,7 +724,7 @@ int main(int argc, char* argv[]) {
                                 } else {
                                     SL_LOG_ERROR("[FATAL] Configured server payouts REJECTED by Bitcoin Core consensus: "
                                                  << res.reason << " (" << res.debug << ")");
-                                    g_running.store(false);
+                                    stratum_local::DaemonSignalWatcher::request_stop();
                                     return;
                                 }
                             } else {
@@ -870,7 +842,7 @@ int main(int argc, char* argv[]) {
 
     stratum_local::MiningTickerTracker mining_ticker(std::chrono::seconds(60));
 
-    while (g_running.load()) {
+    while (stratum_local::DaemonSignalWatcher::is_running()) {
         size_t total_miners = 0;
         size_t total_observers = 0;
         double total_hashrate = 0.0;
@@ -902,7 +874,7 @@ int main(int argc, char* argv[]) {
     }
 
     SL_LOG_INFO("[SHUTDOWN] Stopping stratum-locald...");
-    g_running.store(false);
+    stratum_local::DaemonSignalWatcher::request_stop();
 
     // Stop background IPC worker threads first so no new jobs or validations are dispatched
     val_cv.notify_all();

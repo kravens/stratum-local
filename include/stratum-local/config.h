@@ -48,12 +48,14 @@ struct ServerConfig {
     };
     bool listen_configured{false};
     bool listen_cli_configured{false};
+    bool payout_cli_configured{false};
     size_t val_cache_size = 1000;
     bool allow_unallocated = false;
     bool allow_non_standard_payouts = false;
     std::string graffiti;
     std::string identity{"stratum-locald"};
     std::string server_agent{"stratum-locald/0.1.0"};
+    std::string user_agent{"stratum-locald/0.1.0"};
     std::vector<PayoutRule> payouts;
     std::string config_file_path;
     LogLevel log_level = LogLevel::INFO;
@@ -67,13 +69,13 @@ struct ServerConfig {
     uint32_t version_rolling_mask = 0x1fffffe0; // Allowed nVersion rolling bits (BIP 323 reserved range)
 
     // Mining Difficulty & Hashrate Policy
-    double target_share_interval_s = 10.0;
-    double retarget_interval_s = 30.0;
-    double vardiff_trigger_interval_s = 60.0;
-    double min_difficulty = 1.0;
-    std::optional<double> initial_difficulty;
+    VardiffConfig vardiff = [] {
+        VardiffConfig v;
+        v.min_difficulty = 1.0;
+        return v;
+    }();
     uint64_t max_hashrate = 0; // 0 = unlimited
-    double max_difficulty = 1e15;
+    uint64_t nominal_hashrate = 0;
     uint32_t inactivity_timeout_seconds = 180;
 
     // Multicast job distribution (BIP Section A.2)

@@ -387,6 +387,27 @@ struct RouterParseState {
 // 3. Parameter Handling Engine (Domain Semantics)
 // ==============================================================================
 
+static bool apply_log_level_alias(const std::string& key, const std::string& val, LogLevel& log_level) {
+    if (key == "debug" || key == "v" || key == "verbose") {
+        bool b = false;
+        if (parse_bool_val(val, b)) {
+            if (b) log_level = LogLevel::DEBUG;
+        } else {
+            log_level = LogLevel::DEBUG;
+        }
+        return true;
+    }
+    if (key == "q" || key == "quiet") {
+        log_level = LogLevel::WARN;
+        return true;
+    }
+    if (key == "trace") {
+        log_level = LogLevel::TRACE;
+        return true;
+    }
+    return false;
+}
+
 bool handle_common_param(
     VardiffConfig& vardiff,
     uint32_t& timeout_sec,
@@ -459,19 +480,7 @@ bool handle_common_param(
     } else if (key == "loglevel") {
         log_level = parse_log_level(val);
         return true;
-    } else if (key == "debug" || key == "v" || key == "verbose") {
-        bool b = false;
-        if (parse_bool_val(val, b)) {
-            if (b) log_level = LogLevel::DEBUG;
-        } else {
-            log_level = LogLevel::DEBUG;
-        }
-        return true;
-    } else if (key == "q" || key == "quiet") {
-        log_level = LogLevel::WARN;
-        return true;
-    } else if (key == "trace") {
-        log_level = LogLevel::TRACE;
+    } else if (apply_log_level_alias(key, val, log_level)) {
         return true;
     }
     return false;
@@ -523,9 +532,14 @@ bool handle_server_param(
         return true;
     }
 
-    if (key == "magic") {
-        parse_magic(val, config.magic);
-    } else if (key == "listen" || key == "l") {
+    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds,
+                            config.nominal_hashrate, config.user_agent, config.magic,
+                            config.log_level, entry, &config.identity,
+                            &config.server_agent, &config.graffiti)) {
+        return true;
+    }
+
+    if (key == "listen" || key == "l") {
         const bool from_cli = entry.lineno == 0;
         if (!config.listen_configured || (from_cli && !config.listen_cli_configured)) {
             config.listen_endpoints.clear();
@@ -544,14 +558,16 @@ bool handle_server_param(
     } else if (key == "ipcsocket") {
         config.socket_path = val;
     } else if (key == "payout") {
+        if (lineno == 0 && !config.payout_cli_configured) {
+            config.payouts.clear();
+            config.payout_cli_configured = true;
+        }
         PayoutRule rule;
         if (!parse_payout_rule(val, rule, err_msg)) {
             if (lineno > 0) err_msg = "config file line " + std::to_string(lineno) + ": " + err_msg;
             return false;
         }
         config.payouts.push_back(std::move(rule));
-    } else if (key == "graffiti") {
-        config.graffiti = val;
     } else if (key == "valcachesize") {
         config.val_cache_size = static_cast<size_t>(std::stoul(val));
     } else if (key == "templateinterval") {
@@ -614,22 +630,6 @@ bool handle_server_param(
         parse_bool_val(val, config.allow_unallocated);
     } else if (key == "allownonstandardpayouts" || key == "allownonstandard" || key == "allowcustompayouts") {
         parse_bool_val(val, config.allow_non_standard_payouts);
-    } else if (key == "serveridentity" || key == "identity") {
-        config.identity = val;
-    } else if (key == "serveragent") {
-        config.server_agent = val;
-    } else if (key == "targetinterval") {
-        config.target_share_interval_s = std::stod(val);
-    } else if (key == "retargetinterval") {
-        config.retarget_interval_s = std::stod(val);
-    } else if (key == "vardifftrigger") {
-        config.vardiff_trigger_interval_s = std::stod(val);
-    } else if (key == "mindiff") {
-        config.min_difficulty = std::stod(val);
-    } else if (key == "maxdiff") {
-        config.max_difficulty = std::stod(val);
-    } else if (key == "initialdiff") {
-        config.initial_difficulty = std::stod(val);
     } else if (key == "maxhashrate") {
         uint64_t rate = 0;
         std::string parse_err;
@@ -638,8 +638,6 @@ bool handle_server_param(
         } else {
             try { config.max_hashrate = std::stoull(val); } catch (...) {}
         }
-    } else if (key == "timeout") {
-        config.inactivity_timeout_seconds = static_cast<uint32_t>(std::stoul(val));
     } else if (key == "mcast" || (sec == "multicast" && key == "enable")) {
         parse_bool_val(val, config.enable_multicast);
     } else if (key == "mcastgroup" || (sec == "multicast" && key == "group")) {
@@ -666,19 +664,6 @@ bool handle_server_param(
             std::string it = trim(item);
             if (!it.empty()) config.allowed_origins.push_back(it);
         }
-    } else if (key == "loglevel") {
-        config.log_level = parse_log_level(val);
-    } else if (key == "debug" || key == "v" || key == "verbose") {
-        bool b = false;
-        if (parse_bool_val(val, b)) {
-            if (b) config.log_level = LogLevel::DEBUG;
-        } else {
-            config.log_level = LogLevel::DEBUG;
-        }
-    } else if (key == "q" || key == "quiet") {
-        config.log_level = LogLevel::WARN;
-    } else if (key == "trace") {
-        config.log_level = LogLevel::TRACE;
     }
     return true;
 }
@@ -927,11 +912,18 @@ bool handle_observer_param(
     const auto& key = entry.key;
     const auto& val = entry.val;
 
-    if (key == "magic") {
-        parse_magic(val, config.magic);
-    } else if (key == "serveridentity" || key == "identity") {
-        config.identity = val;
-    } else if (key == "upstream" || key == "u") {
+    VardiffConfig dummy_vardiff;
+    uint32_t dummy_timeout = 0;
+    uint64_t dummy_hashrate = 0;
+    std::string dummy_user_agent;
+    std::string dummy_server_agent;
+    if (handle_common_param(dummy_vardiff, dummy_timeout, dummy_hashrate, dummy_user_agent,
+                            config.magic, config.log_level, entry, &config.identity,
+                            &dummy_server_agent, nullptr)) {
+        return true;
+    }
+
+    if (key == "upstream" || key == "u") {
         config.upstream_endpoint = Endpoint::parse(val, 3332, "127.0.0.1");
         config.upstream_host = config.upstream_endpoint.host_or_path;
         config.upstream_port = config.upstream_endpoint.port;
@@ -946,19 +938,6 @@ bool handle_observer_param(
             std::string it = trim(item);
             if (!it.empty()) config.allowed_origins.push_back(it);
         }
-    } else if (key == "loglevel") {
-        config.log_level = parse_log_level(val);
-    } else if (key == "debug" || key == "v" || key == "verbose") {
-        bool b = false;
-        if (parse_bool_val(val, b)) {
-            if (b) config.log_level = LogLevel::DEBUG;
-        } else {
-            config.log_level = LogLevel::DEBUG;
-        }
-    } else if (key == "q" || key == "quiet") {
-        config.log_level = LogLevel::WARN;
-    } else if (key == "trace") {
-        config.log_level = LogLevel::TRACE;
     }
     return true;
 }
@@ -968,103 +947,6 @@ bool handle_observer_param(
 // ==============================================================================
 // 4. Public Configuration Loaders
 // ==============================================================================
-
-bool load_server_config(int argc, char* argv[], ServerConfig& config, std::string& err_msg) {
-    std::vector<ConfigEntry> cli_entries;
-    std::string conf_path;
-    bool conf_explicit = false;
-    bool help_requested = false;
-
-    parse_cli_args(argc, argv, cli_entries, conf_path, conf_explicit, help_requested);
-
-    if (help_requested) {
-        std::cout << "Usage: stratum-locald [options]\n\n"
-                  << "Stratum Local Mining Reactor & Multiprocess Bitcoin Core Companion Daemon\n\n"
-                  << "Configuration File (Bitcoin Core INI style):\n"
-                  << "  -c, -conf, --config <path>   Path to configuration file\n"
-                  << "                               (default search: ./stratum-local.conf,\n"
-                  << "                                ~/.stratum-local/stratum-local.conf,\n"
-                  << "                                /etc/stratum-local/stratum-local.conf,\n"
-                  << "                                /etc/stratum-local.conf)\n\n"
-                  << "Network Selection:\n"
-                  << "  --magic <hex|dec>            4-byte Bitcoin P2P network magic (default: 0xD9B4BEF9 mainnet)\n\n"
-                  << "Server Options:\n"
-                  << "  -l, --listen <endpoint>       Listener endpoint, repeatable (default: tcp://0.0.0.0:3332\n"
-                  << "                               and unix:///run/stratum-local/stratum.sock; use tcp:// or unix://)\n"
-                  << "  --ipcsocket <path>           Path to bitcoind mining:ipc socket (default: /run/bitcoind/mining.sock)\n"
-                  << "  --payout <address[:spec]>    Server payout rule (repeatable, e.g. bc1q...:100bps, bc1q...:50000sat)\n"
-                  << "  --allow-unallocated          Allow shares leaving unallocated block rewards (default: false)\n"
-                  << "  --allow-non-standard-payouts Allow non-standard miner payout scripts (default: false, standard scripts only)\n"
-                  << "  --identity, --server-identity <name> Server/node logical identity for registration and logging\n"
-                  << "  --server-agent <string>      Server software banner string (default: stratum-locald/0.1.0)\n"
-                  << "  --val-cache-size <count>     Maximum number of validated payout scripts to cache (default: 1000)\n"
-                  << "  --graffiti <text>            Server graffiti text appended to scriptSig prefix\n"
-                  << "  --workers <count>            Number of reactor worker threads (default: 1, 0 for auto)\n"
-                  << "  --block-reserved-weight <wu> Coinbase weight reservation in WU (default: 8000, min: 2000)\n"
-                  << "  --version-mask <mask>        Allowed nVersion rolling bits, hex or dec (default: 0x1fffffe0)\n"
-                  << "  --template-interval <sec>    Cadence in seconds to refresh templates and reset miner watchdogs (default: 25.0s, expiry is 3x)\n"
-                  << "  --fee-threshold <sats>       Mempool fee increase in sats to trigger template update (default: 50000, 0 to disable)\n\n"
-                  << "Mining Difficulty & Policy:\n"
-                  << "  --target-interval <sec>      Target share submission cadence for vardiff (default: 10.0s)\n"
-                  << "  --retarget-interval <sec>    Minimum interval between retargets and grace window for prior targets (default: 30.0s)\n"
-                  << "  --vardiff-trigger <sec>      Silence interval before triggering vardiff step-down (default: 60.0s)\n"
-                  << "  --min-diff <d>               Minimum allowed difficulty & valid PoW cutoff (default: 1.0)\n"
-                  << "  --initial-diff <d>           Initial difficulty for miners without declared nominal hashrate (default: 1.0)\n"
-                  << "  --max-hashrate <rate>        Maximum allowed worker hashrate cap (e.g. 5TH, 500GH, default: 0=unlimited)\n"
-                  << "  --max-diff <d>               Maximum allowed difficulty ceiling in vardiff (default: 1e15)\n"
-                  << "  --timeout <sec>              Worker inactivity timeout in seconds (default: 180s)\n\n"
-                  << "UDP Multicast (BIP Section A.2):\n"
-                  << "  --mcast                      Enable UDP multicast job distribution (default: disabled)\n"
-                  << "  --no-mcast                   Disable UDP multicast job distribution\n"
-                  << "  --mcast-group <ip[:port]>    Multicast group IP and optional port (default: 239.255.33.32:3332)\n"
-                  << "  --mcast-ttl <ttl>            Multicast TTL (default: 1)\n\n"
-                  << "HTTP & WebSocket (Appendix C):\n"
-                  << "  --http-port <port>           HTTP / WebSocket observability port (default: 8080, 0 to disable)\n"
-                  << "  --accept-shares              Accept share submissions via WebSocket (default: false)\n"
-                  << "  --no-accept-shares           Disable share submissions via WebSocket\n"
-                  << "  --allowed-origins <origins>  Allowed origins for CSWSH protection (comma-separated)\n\n"
-                  << "Logging & Diagnostics:\n"
-                  << "  --loglevel <level>           Log level: trace, debug, info, warn, error, off (default: info)\n"
-                  << "  -v, --verbose                Verbose logging (alias for --loglevel debug)\n"
-                  << "  -q, --quiet                  Quiet logging (alias for --loglevel warn)\n"
-                  << "  -h, --help                   Display this help message\n";
-        err_msg = "help";
-        return false;
-    }
-
-    bool is_explicit = conf_explicit;
-    std::string final_conf = find_config_path("stratum-local.conf", conf_path, is_explicit);
-    if (!final_conf.empty()) {
-        std::vector<ConfigEntry> ini_entries;
-        if (!parse_ini_file(final_conf, ini_entries, err_msg)) {
-            if (is_explicit) return false;
-        } else {
-            config.config_file_path = final_conf;
-            for (const auto& entry : ini_entries) {
-                if (entry.section == "common") {
-                    if (!handle_server_param(config, entry, err_msg)) return false;
-                }
-            }
-            for (const auto& entry : ini_entries) {
-                if (entry.section != "common") {
-                    if (!handle_server_param(config, entry, err_msg)) return false;
-                }
-            }
-        }
-    }
-
-    bool cli_payouts_set = false;
-    for (const auto& entry : cli_entries) {
-        if (entry.key == "payout" && !cli_payouts_set) {
-            config.payouts.clear();
-            cli_payouts_set = true;
-        }
-        if (!handle_server_param(config, entry, err_msg)) {
-            return false;
-        }
-    }
-    return true;
-}
 
 template <typename ParamHandler>
 static bool load_component_config_impl(
@@ -1118,6 +1000,75 @@ static bool load_component_config_impl(
         }
     }
     return true;
+}
+
+static constexpr const char* SERVER_HELP_TEXT =
+    "Usage: stratum-locald [options]\n"
+    "\n"
+    "Stratum Local Mining Reactor & Multiprocess Bitcoin Core Companion Daemon\n"
+    "\n"
+    "Configuration File (Bitcoin Core INI style):\n"
+    "  -c, -conf, --config <path>   Path to configuration file\n"
+    "                               (default search: ./stratum-local.conf,\n"
+    "                                ~/.stratum-local/stratum-local.conf,\n"
+    "                                /etc/stratum-local/stratum-local.conf,\n"
+    "                                /etc/stratum-local.conf)\n"
+    "\n"
+    "Network Selection:\n"
+    "  --magic <hex|dec>            4-byte Bitcoin P2P network magic (default: 0xD9B4BEF9 mainnet)\n"
+    "\n"
+    "Server Options:\n"
+    "  -l, --listen <endpoint>       Listener endpoint, repeatable (default: tcp://0.0.0.0:3332\n"
+    "                               and unix:///run/stratum-local/stratum.sock; use tcp:// or unix://)\n"
+    "  --ipcsocket <path>           Path to bitcoind mining:ipc socket (default: /run/bitcoind/mining.sock)\n"
+    "  --payout <address[:spec]>    Server payout rule (repeatable, e.g. bc1q...:100bps, bc1q...:50000sat)\n"
+    "  --allow-unallocated          Allow shares leaving unallocated block rewards (default: false)\n"
+    "  --allow-non-standard-payouts Allow non-standard miner payout scripts (default: false, standard scripts only)\n"
+    "  --identity, --server-identity <name> Server/node logical identity for registration and logging\n"
+    "  --server-agent <string>      Server software banner string (default: stratum-locald/0.1.0)\n"
+    "  --val-cache-size <count>     Maximum number of validated payout scripts to cache (default: 1000)\n"
+    "  --graffiti <text>            Server graffiti text appended to scriptSig prefix\n"
+    "  --workers <count>            Number of reactor worker threads (default: 1, 0 for auto)\n"
+    "  --block-reserved-weight <wu> Coinbase weight reservation in WU (default: 8000, min: 2000)\n"
+    "  --version-mask <mask>        Allowed nVersion rolling bits, hex or dec (default: 0x1fffffe0)\n"
+    "  --template-interval <sec>    Cadence in seconds to refresh templates and reset miner watchdogs (default: 25.0s, expiry is 3x)\n"
+    "  --fee-threshold <sats>       Mempool fee increase in sats to trigger template update (default: 50000, 0 to disable)\n"
+    "\n"
+    "Mining Difficulty & Policy:\n"
+    "  --target-interval <sec>      Target share submission cadence for vardiff (default: 10.0s)\n"
+    "  --retarget-interval <sec>    Minimum interval between retargets and grace window for prior targets (default: 30.0s)\n"
+    "  --vardiff-trigger <sec>      Silence interval before triggering vardiff step-down (default: 60.0s)\n"
+    "  --min-diff <d>               Minimum allowed difficulty & valid PoW cutoff (default: 1.0)\n"
+    "  --initial-diff <d>           Initial difficulty for miners without declared nominal hashrate (default: 1.0)\n"
+    "  --max-hashrate <rate>        Maximum allowed worker hashrate cap (e.g. 5TH, 500GH, default: 0=unlimited)\n"
+    "  --max-diff <d>               Maximum allowed difficulty ceiling in vardiff (default: 1e15)\n"
+    "  --timeout <sec>              Worker inactivity timeout in seconds (default: 180s)\n"
+    "\n"
+    "UDP Multicast (BIP Section A.2):\n"
+    "  --mcast                      Enable UDP multicast job distribution (default: disabled)\n"
+    "  --no-mcast                   Disable UDP multicast job distribution\n"
+    "  --mcast-group <ip[:port]>    Multicast group IP and optional port (default: 239.255.33.32:3332)\n"
+    "  --mcast-ttl <ttl>            Multicast TTL (default: 1)\n"
+    "\n"
+    "HTTP & WebSocket (Appendix C):\n"
+    "  --http-port <port>           HTTP / WebSocket observability port (default: 8080, 0 to disable)\n"
+    "  --accept-shares              Accept share submissions via WebSocket (default: false)\n"
+    "  --no-accept-shares           Disable share submissions via WebSocket\n"
+    "  --allowed-origins <origins>  Allowed origins for CSWSH protection (comma-separated)\n"
+    "\n"
+    "Logging & Diagnostics:\n"
+    "  --loglevel <level>           Log level: trace, debug, info, warn, error, off (default: info)\n"
+    "  -v, --verbose                Verbose logging (alias for --loglevel debug)\n"
+    "  -q, --quiet                  Quiet logging (alias for --loglevel warn)\n"
+    "  -h, --help                   Display this help message\n";
+
+bool load_server_config(int argc, char* argv[], ServerConfig& config, std::string& err_msg) {
+    return load_component_config_impl(
+        argc, argv, "stratum-local.conf", SERVER_HELP_TEXT,
+        config.config_file_path, err_msg,
+        [&](const ConfigEntry& entry, bool, std::string& err) {
+            return handle_server_param(config, entry, err);
+        });
 }
 
 const char* router_mode_name(RouterMode mode) {

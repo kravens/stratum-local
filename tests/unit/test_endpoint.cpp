@@ -3,6 +3,9 @@
 #include <iostream>
 #include <cassert>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <sys/stat.h>
 #include <unistd.h>
 
 using namespace stratum_local;
@@ -186,11 +189,24 @@ void test_endpoint_unix_socket_roundtrip() {
     auto io_context = kj::setupAsyncIo();
     auto& waitScope = io_context.waitScope;
 
-    const std::string sock_path = "/tmp/test_endpoint_roundtrip.sock";
-    unlink(sock_path.c_str());
+    const std::string sock_dir = "/tmp/test_endpoint_roundtrip_dir";
+    const std::string sock_path = sock_dir + "/sub/test.sock";
+    std::filesystem::remove_all(sock_dir);
+    std::filesystem::create_directories(sock_dir + "/sub");
+    {
+        // Stale regular file must be replaced by the socket.
+        std::ofstream stale(sock_path);
+        stale << "stale";
+    }
 
     auto server_ep = Endpoint::parse("unix://" + sock_path);
     auto receiver = server_ep.listen(io_context).wait(waitScope);
+
+    // Parent directories are created and the socket is world-accessible.
+    assert(std::filesystem::is_directory(sock_dir + "/sub"));
+    struct stat st {};
+    assert(stat(sock_path.c_str(), &st) == 0);
+    assert((st.st_mode & 0777) == 0666);
 
     auto client_ep = Endpoint::parse(sock_path);
     auto client_stream = client_ep.connect(io_context).wait(waitScope);
@@ -206,6 +222,7 @@ void test_endpoint_unix_socket_roundtrip() {
     assert(std::strcmp(buf, msg) == 0);
 
     unlink(sock_path.c_str());
+    std::filesystem::remove_all(sock_dir);
     std::cout << "  [PASS] Endpoint UNIX domain socket roundtrip passed!" << std::endl;
 }
 

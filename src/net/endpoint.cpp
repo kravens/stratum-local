@@ -3,8 +3,10 @@
 
 #include <kj/debug.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
 
 #ifdef STRATUM_LOCAL_ENABLE_TLS
 #include <kj/compat/tls.h>
@@ -299,12 +301,24 @@ kj::Promise<kj::Own<kj::AsyncIoStream>> Endpoint::connect(kj::AsyncIoContext& co
 }
 
 kj::Promise<kj::Own<kj::ConnectionReceiver>> Endpoint::listen(kj::AsyncIoContext& context) const {
-    if (type == EndpointType::UNIX_SOCKET) {
+    const bool filesystem_socket =
+        type == EndpointType::UNIX_SOCKET && !host_or_path.empty() && host_or_path.front() != '@';
+    if (filesystem_socket) {
+        std::filesystem::path sock_path(host_or_path);
+        if (sock_path.has_parent_path()) {
+            std::error_code ec;
+            std::filesystem::create_directories(sock_path.parent_path(), ec);
+        }
         // Clean up stale socket file if it exists
         unlink(host_or_path.c_str());
     }
-    return resolve(context).then([](kj::Own<kj::NetworkAddress> addr) {
-        return addr->listen();
+    const std::string sock_path = host_or_path;
+    return resolve(context).then([sock_path, filesystem_socket](kj::Own<kj::NetworkAddress> addr) {
+        auto receiver = addr->listen();
+        if (filesystem_socket) {
+            chmod(sock_path.c_str(), 0666);
+        }
+        return receiver;
     });
 }
 
