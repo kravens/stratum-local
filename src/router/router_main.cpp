@@ -19,6 +19,8 @@ int main(int argc, char* argv[]) {
                 SL_LOG_STARTUP("  upstream[" << i << "]: " << upstream.endpoint.to_string()
                                << " weight=" << upstream.weight);
             }
-            SL_LOG_STARTUP("  listen    : " << config.listen_endpoint.to_string());
+            for (const auto& endpoint : config.listen_endpoints) {
+                SL_LOG_STARTUP("  listen    : " << endpoint.to_string());
+            }
         });
 }

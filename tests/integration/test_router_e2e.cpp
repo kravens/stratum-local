@@ -213,8 +213,8 @@ void test_router_priority_e2e() {
         upstream("tcp://127.0.0.1:" + std::to_string(primary_port)),
         upstream("tcp://127.0.0.1:" + std::to_string(backup_port)),
     };
-    config.listen_endpoint = stratum_local::Endpoint::parse(
-        "tcp://127.0.0.1:" + std::to_string(downstream_port));
+    config.listen_endpoints = {stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(downstream_port))};
     config.mode = stratum_local::RouterMode::PRIORITY;
     config.graffiti = "/router/";
 
@@ -314,8 +314,8 @@ void test_router_highest_reward_policy() {
         upstream("tcp://127.0.0.1:" + std::to_string(u1_port)),
         upstream("tcp://127.0.0.1:" + std::to_string(u2_port)),
     };
-    config.listen_endpoint = stratum_local::Endpoint::parse(
-        "tcp://127.0.0.1:" + std::to_string(downstream_port));
+    config.listen_endpoints = {stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(downstream_port))};
     config.mode = stratum_local::RouterMode::HIGHEST_REWARD;
 
     auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
@@ -393,8 +393,8 @@ void test_router_network_magic_mismatch_rejection() {
         upstream("tcp://127.0.0.1:" + std::to_string(primary_port)),
         upstream("tcp://127.0.0.1:" + std::to_string(backup_port)),
     };
-    config.listen_endpoint = stratum_local::Endpoint::parse(
-        "tcp://127.0.0.1:" + std::to_string(downstream_port));
+    config.listen_endpoints = {stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(downstream_port))};
     config.mode = stratum_local::RouterMode::PRIORITY;
 
     auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
@@ -435,8 +435,8 @@ void test_router_weighted_rotation_e2e() {
         upstream("tcp://127.0.0.1:" + std::to_string(p1_port), 3.0),
         upstream("tcp://127.0.0.1:" + std::to_string(p2_port), 1.0),
     };
-    config.listen_endpoint = stratum_local::Endpoint::parse(
-        "tcp://127.0.0.1:" + std::to_string(router_port));
+    config.listen_endpoints = {stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(router_port))};
     config.mode = stratum_local::RouterMode::WEIGHTED;
     config.rotation_interval_s = 3600.0; // drive rotations manually
 
@@ -534,8 +534,8 @@ void test_router_work_credit_rotation_e2e() {
         upstream("tcp://127.0.0.1:" + std::to_string(p1_port), 1.0),
         upstream("tcp://127.0.0.1:" + std::to_string(p2_port), 1.0),
     };
-    config.listen_endpoint = stratum_local::Endpoint::parse(
-        "tcp://127.0.0.1:" + std::to_string(router_port));
+    config.listen_endpoints = {stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(router_port))};
     config.mode = stratum_local::RouterMode::WEIGHTED;
     // A 2^32 H/s miner with a 1s interval makes one quantum exactly 1.0
     // difficulty.
@@ -615,8 +615,8 @@ void test_router_weighted_mid_session_failover_e2e() {
         upstream("tcp://127.0.0.1:" + std::to_string(p1_port), 1.0),
         upstream("tcp://127.0.0.1:" + std::to_string(p2_port), 1.0),
     };
-    config.listen_endpoint = stratum_local::Endpoint::parse(
-        "tcp://127.0.0.1:" + std::to_string(router_port));
+    config.listen_endpoints = {stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(router_port))};
     config.mode = stratum_local::RouterMode::WEIGHTED;
     config.rotation_interval_s = 3600.0; // drive rotations manually
 

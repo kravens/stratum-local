@@ -39,8 +39,11 @@ StratumRouter::StratumRouter(kj::AsyncIoContext& context, RouterConfig config)
         SL_LOG_STARTUP("  graffiti: \"" << m_config.graffiti << "\" (active on open block templates)");
     }
 
+    const uint16_t primary_port = m_config.listen_endpoints.empty()
+        ? 3332
+        : m_config.listen_endpoints.front().port;
     m_downstream_server = create_intermediary_downstream_server(
-        m_config.listen_endpoint.port,
+        primary_port,
         ServerInitOptions{
             .server_identity = m_config.identity,
             .server_agent = m_config.server_agent,
@@ -86,7 +89,7 @@ void StratumRouter::stop() {
             upstream->connection->stop();
         }
     }
-    m_downstream_receiver = nullptr;
+    m_downstream_receivers.clear();
     {
         std::lock_guard<std::mutex> lock(m_routes_mutex);
         m_session_routes.clear();
@@ -124,8 +127,16 @@ kj::Promise<void> StratumRouter::start() {
         }
     }
 
-    return listen_intermediary_downstream(
-        m_context, m_config.listen_endpoint, m_downstream_receiver, *m_downstream_server);
+    kj::Vector<kj::Promise<void>> binds;
+    for (const auto& endpoint : m_config.listen_endpoints) {
+        binds.add(endpoint.listen(m_context)
+            .then([this, endpoint](kj::Own<kj::ConnectionReceiver> receiver) {
+                SL_LOG_INFO("[NET] Listening: peer=" << endpoint.to_string() << " role=downstream");
+                auto& stored = m_downstream_receivers.add(kj::mv(receiver));
+                return runServerAcceptLoop(*stored, *m_downstream_server);
+            }));
+    }
+    return kj::joinPromises(binds.releaseAsArray());
 }
 
 kj::Promise<void> StratumRouter::onUpstreamConnect(size_t idx, kj::AsyncIoStream& stream) {

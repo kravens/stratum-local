@@ -104,8 +104,9 @@ struct RouterUpstreamConfig {
 
 struct RouterConfig {
     std::vector<RouterUpstreamConfig> upstreams;
-    Endpoint listen_endpoint;
+    std::vector<Endpoint> listen_endpoints{Endpoint::parse("tcp://0.0.0.0:3332")};
     bool listen_set{false};
+    bool listen_cli_set{false};
     RouterMode mode{RouterMode::PRIORITY};
     std::string identity{"sl-router"};
     std::string server_agent{"sl-router/0.1.0"};

@@ -650,9 +650,33 @@ void test_service_config_loaders() {
         assert(config.upstreams.size() == 2);
         assert(config.upstreams[0].endpoint.host_or_path == "10.0.0.1");
         assert(config.upstreams[1].endpoint.host_or_path == "10.0.0.2");
-        assert(config.listen_endpoint.port == 3332);
+        assert(config.listen_endpoints.size() == 1);
+        assert(config.listen_endpoints[0].port == 3332);
         assert(config.mode == stratum_local::RouterMode::PRIORITY);
         assert(config.log_level == stratum_local::LogLevel::ERROR);
+        std::filesystem::remove(conf_file);
+    }
+
+    // 3b. RouterConfig: listen is repeatable and CLI replaces file listeners
+    {
+        std::string conf_file = "test_router_listen.conf";
+        {
+            std::ofstream f(conf_file);
+            f << "upstream = tcp://10.0.0.1:3332\n"
+              << "listen = unix:///tmp/router.sock\n"
+              << "listen = tcp://0.0.0.0:3332\n";
+        }
+        stratum_local::RouterConfig config;
+        const char* argv[] = {"sl-router", "-c", conf_file.c_str()};
+        assert(stratum_local::load_router_config(3, const_cast<char**>(argv), config, err));
+        assert(config.listen_endpoints.size() == 2);
+        assert(config.listen_endpoints[0].to_string() == "unix:///tmp/router.sock");
+        assert(config.listen_endpoints[1].to_string() == "tcp://0.0.0.0:3332");
+
+        const char* argv2[] = {"sl-router", "-c", conf_file.c_str(), "--listen", "tcp://127.0.0.1:4444"};
+        assert(stratum_local::load_router_config(5, const_cast<char**>(argv2), config, err));
+        assert(config.listen_endpoints.size() == 1);
+        assert(config.listen_endpoints[0].to_string() == "tcp://127.0.0.1:4444");
         std::filesystem::remove(conf_file);
     }
 
@@ -693,7 +717,8 @@ void test_service_config_loaders() {
         assert(config.upstreams[0].weight == 70.0);
         assert(config.upstreams[1].endpoint.host_or_path == "backup.pool");
         assert(config.upstreams[1].weight == 30.0);
-        assert(config.listen_endpoint.port == 3332);
+        assert(config.listen_endpoints.size() == 1);
+        assert(config.listen_endpoints[0].port == 3332);
         assert(config.rotation_interval_s == 15.0);
         assert(config.mode == stratum_local::RouterMode::WEIGHTED);
         std::filesystem::remove(conf_file);

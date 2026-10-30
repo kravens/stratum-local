@@ -14,6 +14,7 @@
 #include "proto/stratum.capnp.h"
 
 #include <kj/async-io.h>
+#include <kj/vector.h>
 
 #include <array>
 #include <atomic>
@@ -127,7 +128,7 @@ private:
     UpstreamShareTracker m_share_tracker;
 
     std::unique_ptr<StratumTcpServer> m_downstream_server;
-    kj::Own<kj::ConnectionReceiver> m_downstream_receiver;
+    kj::Vector<kj::Own<kj::ConnectionReceiver>> m_downstream_receivers;
 
     // Upstream lifecycle
     kj::Promise<void> onUpstreamConnect(size_t idx, kj::AsyncIoStream& stream);

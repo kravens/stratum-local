@@ -734,8 +734,15 @@ bool handle_router_param(
             return false;
         }
     } else if (key == "listen" || key == "l") {
-        config.listen_endpoint = Endpoint::parse(val, 3332, "0.0.0.0");
-        config.listen_set = true;
+        const bool from_cli = entry.lineno == 0;
+        if (!config.listen_set || (from_cli && !config.listen_cli_set)) {
+            config.listen_endpoints.clear();
+            config.listen_set = true;
+            config.listen_cli_set = from_cli;
+        }
+        if (!val.empty()) {
+            config.listen_endpoints.push_back(Endpoint::parse(val, 3332, "0.0.0.0"));
+        }
     } else if (key == "rotationinterval") {
         try {
             config.rotation_interval_s = std::stod(val);
@@ -1096,7 +1103,7 @@ static constexpr const char* ROUTER_HELP_TEXT =
     "                                /etc/sl/sl-router.conf,\n"
     "                                /etc/sl-router.conf)\n\n"
     "Options:\n"
-    "  -l, --listen <endpoint>      Downstream listener endpoint (required)\n"
+    "  -l, --listen <endpoint>      Downstream listener endpoint, repeatable (required)\n"
     "  -u, --upstream <spec>        Upstream endpoint (required), optionally followed by weight=<n>\n"
     "                               (repeatable; priority order; weights select weighted mode)\n"
     "  --weight <n>                 Weight for the preceding CLI --upstream (must be > 0)\n"
