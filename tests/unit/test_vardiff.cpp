@@ -555,29 +555,6 @@ void test_proxy_aggregator_vardiff() {
     std::cout << "  [✓] Proxy aggregator maintains floor difficulty and updates aggregate hashrate" << std::endl;
 }
 
-void test_hashrate_uses_actual_share_difficulty() {
-    std::cout << "[TEST] Running test_hashrate_uses_actual_share_difficulty..." << std::endl;
-    stratum_local::VardiffEngine engine;
-    auto net_target = stratum_local::target_from_difficulty(1000000.0);
-
-    // Aggregated gateway session: target stays at the 1.0 floor because the
-    // forwarded shares always exceed it, so the estimate must come from the
-    // credited share difficulty rather than the target.
-    auto session = engine.initSession(1, 0, net_target);
-    auto t0 = std::chrono::steady_clock::now();
-
-    for (int i = 1; i <= 600; ++i) {
-        engine.recordShare(session, net_target, t0 + std::chrono::seconds(i), 1000.0);
-    }
-    assert(session.total_difficulty_accepted == 600000.0);
-
-    double est_rate = engine.getEstimatedHashrate(session);
-    double expected = 1000.0 * 4294967296.0;
-    assert(est_rate > expected * 0.9 && est_rate < expected * 1.1);
-
-    std::cout << "  [✓] Hashrate reflects credited share difficulty under a stale floor target" << std::endl;
-}
-
 void test_vardiff_rapid_flood_damping_and_hashrate_stability() {
     std::cout << "[TEST] Running test_vardiff_rapid_flood_damping_and_hashrate_stability..." << std::endl;
     stratum_local::VardiffEngine engine;
@@ -660,7 +637,6 @@ int main() {
     test_high_hashrate_pool_vardiff();
     test_vardiff_drought_decay_lifeline();
     test_proxy_aggregator_vardiff();
-    test_hashrate_uses_actual_share_difficulty();
     test_vardiff_rapid_flood_damping_and_hashrate_stability();
     test_mining_telemetry_ticker();
 

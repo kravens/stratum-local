@@ -231,7 +231,7 @@ int main(int argc, char* argv[]) {
         std::optional<std::array<uint8_t, 32>> new_target_opt;
         if (shared_vardiff) {
             double old_diff = session->vardiff_state.current_difficulty;
-            new_target_opt = shared_vardiff->recordShare(session->vardiff_state, val.net_target, std::chrono::steady_clock::now(), val.share_diff);
+            new_target_opt = shared_vardiff->recordShare(session->vardiff_state, val.net_target, std::chrono::steady_clock::now(), val.target_diff);
             if (new_target_opt.has_value()) {
                 session->target = *new_target_opt;
                 SL_LOG_INFO("[VARDIFF] conn=" << session->session_id

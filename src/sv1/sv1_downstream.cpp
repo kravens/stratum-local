@@ -1193,16 +1193,20 @@ void Sv1DownstreamGateway::processClientLine(const std::shared_ptr<Sv1Session>& 
 
         auto now = std::chrono::steady_clock::now();
         bool meets_worker = false;
+        double effective_target_diff = 1.0;
         {
             std::lock_guard<std::mutex> lock(m_sessions_mutex);
             const auto& vs = session->vardiff_state;
             if (check_target(pow.header_hash, vs.current_target)) {
                 meets_worker = true;
+                effective_target_diff = vs.current_difficulty;
             } else if (now < vs.previous_target_expiry &&
                        check_target(pow.header_hash, vs.previous_target)) {
                 meets_worker = true;
+                effective_target_diff = difficulty_from_target(vs.previous_target);
             } else if (pow.block_found) {
                 meets_worker = true;
+                effective_target_diff = difficulty_from_target(pow.net_target);
             }
         }
 
@@ -1255,13 +1259,13 @@ void Sv1DownstreamGateway::processClientLine(const std::shared_ptr<Sv1Session>& 
             {
                 std::lock_guard<std::mutex> lock(m_sessions_mutex);
                 worker = session->worker_name;
-                m_total_difficulty_accepted += pow.share_diff;
+                m_total_difficulty_accepted += effective_target_diff;
                 old_diff = session->vardiff_state.current_difficulty;
                 auto next_target = m_vardiff.recordShare(
                     session->vardiff_state,
                     pow.net_target,
                     now,
-                    pow.share_diff);
+                    effective_target_diff);
                 if (next_target.has_value()) {
                     new_diff = session->vardiff_state.current_difficulty;
                     session->difficulty = new_diff;
@@ -1296,7 +1300,7 @@ void Sv1DownstreamGateway::processClientLine(const std::shared_ptr<Sv1Session>& 
                     m_pending_shares[share_id] = PendingShare{
                         session->session_id,
                         msg.id_str,
-                        pow.share_diff,
+                        effective_target_diff,
                         pow.net_target};
                     allocated_share_id = true;
                     break;
