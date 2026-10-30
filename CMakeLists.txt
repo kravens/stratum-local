@@ -358,66 +358,66 @@ target_link_libraries(stratum_common INTERFACE
 # 3. Executable Binaries
 # ------------------------------------------------------------------------------
 
-# Main Server Companion Daemon (stratum-locald)
-add_executable(stratum-locald
-    src/locald/main.cpp
+# Main Server (sl-server)
+add_executable(sl-server
+    src/server/server_main.cpp
 )
-target_link_libraries(stratum-locald PRIVATE
+target_link_libraries(sl-server PRIVATE
     stratum_common
     stratum_proto
 )
 
-# Hardware Miner Simulator (stratum-miner-sim)
-add_executable(stratum-miner-sim
-    tools/stratum-miner-sim.cpp
+# Hardware Miner Simulator (sl-miner-sim)
+add_executable(sl-miner-sim
+    tools/sl-miner-sim.cpp
 )
-target_link_libraries(stratum-miner-sim PRIVATE
+target_link_libraries(sl-miner-sim PRIVATE
     stratum_common
     stratum_proto
 )
 
-# Observability & Telemetry Gateway (stratum-observer)
-add_executable(stratum-observer
+# Observability & Telemetry Gateway (sl-observer)
+add_executable(sl-observer
     src/observer/observer_main.cpp
 )
-target_link_libraries(stratum-observer PRIVATE
+target_link_libraries(sl-observer PRIVATE
     stratum_common
     stratum_proto
 )
 
 
-# Stratum V1 Downstream Miner Gateway (stratum-sv1-miner-gateway)
-add_executable(stratum-sv1-miner-gateway
-    src/sv1/miner_gateway_main.cpp
+# Stratum V1 Downstream Listener (sl-sv1-listener)
+add_executable(sl-sv1-listener
+    src/sv1/sv1_listener_main.cpp
 )
-target_link_libraries(stratum-sv1-miner-gateway PRIVATE
+target_link_libraries(sl-sv1-listener PRIVATE
     stratum_common
     stratum_proto
 )
 
-# Stratum V1 Upstream Pool Proxy (stratum-sv1-pool-proxy)
-add_executable(stratum-sv1-pool-proxy
-    src/sv1/pool_proxy_main.cpp
+# Stratum V1 Upstream Client (sl-sv1-upstream)
+add_executable(sl-sv1-upstream
+    src/sv1/sv1_upstream_main.cpp
 )
-target_link_libraries(stratum-sv1-pool-proxy PRIVATE
+target_link_libraries(sl-sv1-upstream PRIVATE
     stratum_common
     stratum_proto
 )
 
-# Stratum Multi-Upstream Router (stratum-router)
-add_executable(stratum-router
+# Stratum Multi-Upstream Router (sl-router)
+add_executable(sl-router
     src/router/router_main.cpp
 )
-target_link_libraries(stratum-router PRIVATE
+target_link_libraries(sl-router PRIVATE
     stratum_common
     stratum_proto
 )
 
-# Stratum PPLNS Micro-Pool Daemon (stratum-pool)
-add_executable(stratum-pool
+# Stratum PPLNS Micro-Pool Daemon (sl-pool)
+add_executable(sl-pool
     src/pool/pool_main.cpp
 )
-target_link_libraries(stratum-pool PRIVATE
+target_link_libraries(sl-pool PRIVATE
     stratum_common
     stratum_proto
 )
@@ -435,18 +435,18 @@ add_subdirectory(tests)
 include(GNUInstallDirs)
 
 install(TARGETS
-    stratum-locald
-    stratum-observer
-    stratum-sv1-miner-gateway
-    stratum-sv1-pool-proxy
-    stratum-router
-    stratum-pool
-    stratum-miner-sim
+    sl-server
+    sl-observer
+    sl-sv1-listener
+    sl-sv1-upstream
+    sl-router
+    sl-pool
+    sl-miner-sim
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 
 install(DIRECTORY config/
-    DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/stratum-local
+    DESTINATION ${CMAKE_INSTALL_SYSCONFDIR}/sl
     FILES_MATCHING
     PATTERN "*.example"
     PATTERN "*.service"

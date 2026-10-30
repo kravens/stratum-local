@@ -1,12 +1,12 @@
 ##
-## stratum-local.conf - Bitcoin Core INI-style configuration for Stratum Local
+## sl.conf - Bitcoin Core INI-style configuration for Stratum Local
 ##
 ## Configuration Search Hierarchy:
-##   1. CLI argument: -c, -conf, --conf, or --config (e.g. stratum-locald -c /etc/stratum-local/stratum-local.conf)
-##   2. Local directory: ./stratum-local.conf
-##   3. User directory: ~/.stratum-local/stratum-local.conf
-##   4. System directory: /etc/stratum-local/stratum-local.conf
-##   5. System root: /etc/stratum-local.conf
+##   1. CLI argument: -c, -conf, --conf, or --config (e.g. sl-server -c /etc/sl/sl.conf)
+##   2. Local directory: ./sl.conf
+##   3. User directory: ~/.sl/sl.conf
+##   4. System directory: /etc/sl/sl.conf
+##   5. System root: /etc/sl.conf
 ##
 ## Command-line arguments always override options specified in this file.
 ## Syntax is identical to bitcoin.conf:
@@ -14,7 +14,7 @@
 ##   - Options are specified as key=value (whitespace around '=' is optional)
 ##   - Boolean options can be specified as 1/0, true/false, y/n, yes/no, on/off, or bare key / nokey
 ##   - Component options are grouped under their respective section header:
-##     [server], [observer], [sv1-miner-gateway], [sv1-pool-proxy], [router], or [pool]
+##     [server], [observer], [sv1-listener], [sv1-upstream], [router], or [pool]
 ##   - Shared defaults across services can be grouped under [common]
 ##   - Options placed at the top-level (before any section header) apply to [server]
 ##
@@ -43,7 +43,7 @@
 # Defaults: tcp://0.0.0.0:3332.
 # The first listen line replaces the default.
 listen=tcp://0.0.0.0:3332
-# listen=unix:///run/stratum-local/stratum.sock
+# listen=unix:///run/sl/sl.sock
 
 # Path to Bitcoin Core multiprocess UNIX domain IPC socket (bitcoin-node -ipcbind)
 ipcsocket=/run/bitcoind/mining.sock
@@ -93,10 +93,10 @@ valcachesize=1000
 # graffiti=/MySovereignFarm/
 
 # Direct Framed TCP over TLS (stratum-local+tls://, BIP Appendix A.0)
-# stratum-locald operates with zero external crypto/SSL dependencies.
+# sl-server operates with zero external crypto/SSL dependencies.
 # Public/WAN TLS deployments encapsulate port 4332 via standard reverse proxies
 # (such as HAProxy, stunnel, or Caddy) listening on :4332 and forwarding cleartext
-# traffic to stratum-locald at 127.0.0.1:3332.
+# traffic to sl-server at 127.0.0.1:3332.
 # Example HAProxy frontend:
 #   bind :4332 ssl crt /etc/ssl/stratum.pem
 #   default_backend stratum_local (server 127.0.0.1:3332)
@@ -112,8 +112,8 @@ workers=0
 
 # ==============================================================================
 # Common Shared Settings across Companion Services
-# Options placed under [common] apply to all companion services (stratum-sv1-miner-gateway,
-# stratum-sv1-pool-proxy, stratum-router, stratum-pool) unless explicitly overridden
+# Options placed under [common] apply to all companion services (sl-sv1-listener,
+# sl-sv1-upstream, sl-router, sl-pool) unless explicitly overridden
 # in their specific service section.
 # ==============================================================================
 
@@ -144,7 +144,7 @@ timeout=180
 # identity=farm-node-01
 
 # Custom server software banner string
-# server_agent=stratum-locald/0.1.0
+# server_agent=sl-server/0.1.0
 
 # Custom upstream client user-agent string
 # user_agent=my-mining-rig/1.0
@@ -157,12 +157,12 @@ timeout=180
 # ==============================================================================
 
 [observer]
-# Stratum Local Observability & Telemetry Gateway (stratum-observer)
+# Stratum Local Observability & Telemetry Gateway (sl-observer)
 # Upstream target to monitor (required). Can point to the core server
-# (127.0.0.1:3332 or unix:///run/stratum-local/stratum.sock), a pool coordinator
+# (127.0.0.1:3332 or unix:///run/sl/sl.sock), a pool coordinator
 # (e.g. 127.0.0.1:3333 or 'pool'), or an external Stratum Local node.
 upstream=127.0.0.1:3332
-# upstream=unix:///run/stratum-local/stratum.sock
+# upstream=unix:///run/sl/sl.sock
 # HTTP / WebSocket server listening IP and port (default: 0.0.0.0:8080)
 listen=0.0.0.0:8080
 # Permit mining share submissions from downstream WebSocket clients (true/false, 1/0, y/n; default: false)
@@ -171,15 +171,15 @@ acceptshares=0
 # allowedorigins=umbrel.lan,start9.local,mynode.local
 loglevel=info
 
-[sv1-miner-gateway]
-# Stratum V1 Downstream Miner Gateway (stratum-sv1-miner-gateway)
+[sv1-listener]
+# SV1 Listener (sl-sv1-listener)
 # Translates stock SV1 miners into high-efficiency Stratum Local binary streams.
-# Upstream target (required; stratum-locald TCP or UNIX domain socket, e.g. unix:///run/stratum-local/stratum.sock)
+# Upstream target (required; sl-server TCP or UNIX domain socket, e.g. unix:///run/sl/sl.sock)
 upstream=127.0.0.1:3332
-# upstream=unix:///run/stratum-local/stratum.sock
+# upstream=unix:///run/sl/sl.sock
 # Downstream listening address/port or UNIX domain socket for SV1 miners
 listen=0.0.0.0:3333
-# listen=unix:///run/stratum-local/sv1.sock
+# listen=unix:///run/sl/sv1-listener.sock
 # Extranonce2 byte size allocated to SV1 miners: 2 or 4 (default: 2)
 extranonce2size=4
 initial_diff=1.0
@@ -189,14 +189,14 @@ initial_diff=1.0
 # versionmask=0x1fffffe0
 loglevel=info
 
-[sv1-pool-proxy]
-# Stratum V1 Upstream Pool Proxy (stratum-sv1-pool-proxy)
+[sv1-upstream]
+# SV1 Upstream (sl-sv1-upstream)
 # Bridges local Stratum Local miners to legacy external Stratum V1 pools.
 # Upstream legacy SV1 pool host:port or stratum+tcp:// endpoint
-pool=stratum+tcp://pool.example.com:3333
+upstream=stratum+tcp://pool.example.com:3333
 # Downstream listening address/port or UNIX domain socket for Stratum Local miners (required)
 listen=0.0.0.0:3332
-# listen=unix:///run/stratum-local/stratum.sock
+# listen=unix:///run/sl/sl.sock
 # Upstream pool worker username and password
 user=miner01.worker1
 pass=x
@@ -205,14 +205,14 @@ pass=x
 loglevel=info
 
 [router]
-# Stratum Local Multi-Upstream Router (stratum-router)
+# Stratum Local Multi-Upstream Router (sl-router)
 # Local listener endpoint for downstream miners/proxies (required; TCP or unix:///...)
 listen=tcp://0.0.0.0:3332
 # Upstreams (required, can be specified multiple times, in priority order)
 #   upstream=<endpoint>            plain upstream, weight 1.0
 #   upstream=<endpoint> weight=<n> weighted job-stream rotation (selects weighted mode)
 upstream=tcp://127.0.0.1:3332
-# upstream=unix:///run/stratum-local/stratum.sock
+# upstream=unix:///run/sl/sl.sock
 # upstream=tcp://node-a.local:3332 weight=70
 # upstream=tcp://node-b.local:3332 weight=30
 # Weighted-mode work quantum in seconds of fleet work; the whole fleet shares
@@ -227,12 +227,12 @@ upstream=tcp://127.0.0.1:3332
 loglevel=info
 
 [pool]
-# Stratum PPLNS Micro-Pool Coordinator (stratum-pool)
+# Stratum PPLNS Micro-Pool Coordinator (sl-pool)
 # Local listener endpoint for downstream miners (required; TCP or unix:///...)
 listen=tcp://0.0.0.0:3333
 # Upstream Bitcoin node / Stratum Local template provider (required; TCP or unix:///...)
 upstream=tcp://127.0.0.1:3332
-# upstream=unix:///run/stratum-local/stratum.sock
+# upstream=unix:///run/sl/sl.sock
 # Pool fee percentage deducted from available unallocated block reward sats (default: 0.0)
 fee=0.0
 # Bitcoin address for pool fee rewards (e.g. bc1q... or bcrt1q...)
@@ -247,7 +247,7 @@ window_multiplier=720.0
 # PPLNS FIFO discrete sliding window cumulative difficulty capacity N (default: 10000.0)
 window_diff=10000.0
 # On-disk JSON state persistence file path (saved on block found and clean shutdown)
-# state_file=/var/lib/stratum-pool/state.json
+# state_file=/var/lib/sl-pool/state.json
 # Optional pool graffiti tag appended in open block templates (e.g. /MyPPLNSPool/)
 # graffiti=/MyPPLNSPool/
 loglevel=info

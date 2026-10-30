@@ -822,13 +822,13 @@ bool handle_pool_param(
     return true;
 }
 
-bool handle_sv1_miner_gateway_param(
-    Sv1MinerGatewayConfig& config,
+bool handle_sv1_listener_param(
+    Sv1DownstreamConfig& config,
     const ConfigEntry& entry,
     bool is_dedicated,
     std::string& err_msg) {
 
-    if (!section_matches(entry.section, {"sv1minergateway", "sv1-miner-gateway"}, is_dedicated)) return true;
+    if (!section_matches(entry.section, {"sv1listener", "sv1-listener"}, is_dedicated)) return true;
 
     if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.identity, nullptr, &config.graffiti)) {
         config.initial_difficulty = config.vardiff.initial_difficulty;
@@ -865,13 +865,13 @@ bool handle_sv1_miner_gateway_param(
     return true;
 }
 
-bool handle_sv1_pool_proxy_param(
-    Sv1PoolProxyConfig& config,
+bool handle_sv1_upstream_param(
+    Sv1UpstreamConfig& config,
     const ConfigEntry& entry,
     bool is_dedicated,
     std::string& err_msg) {
 
-    if (!section_matches(entry.section, {"sv1poolproxy", "sv1-pool-proxy"}, is_dedicated)) return true;
+    if (!section_matches(entry.section, {"sv1upstream", "sv1-upstream"}, is_dedicated)) return true;
 
     uint32_t dummy_inactivity = 0;
     uint64_t dummy_hashrate = 0;
@@ -885,8 +885,8 @@ bool handle_sv1_pool_proxy_param(
     const auto& val = entry.val;
 
     if (key == "pool" || key == "upstream" || key == "u") {
-        config.pool = val;
-        config.pool_endpoint = Endpoint::parse(val, 3333, "127.0.0.1");
+        config.upstream = val;
+        config.upstream_endpoint = Endpoint::parse(val, 3333, "127.0.0.1");
     } else if (key == "listen" || key == "l") {
         config.listen_endpoint = Endpoint::parse(val, 3332, "0.0.0.0");
         config.listen_set = true;
@@ -1009,16 +1009,16 @@ static bool load_component_config_impl(
 }
 
 static constexpr const char* SERVER_HELP_TEXT =
-    "Usage: stratum-locald [options]\n"
+    "Usage: sl-server [options]\n"
     "\n"
-    "Stratum Local Mining Reactor & Multiprocess Bitcoin Core Companion Daemon\n"
+    "Stratum Local Mining Server & Multiprocess Bitcoin Core Companion\n"
     "\n"
     "Configuration File (Bitcoin Core INI style):\n"
     "  -c, -conf, --config <path>   Path to configuration file\n"
-    "                               (default search: ./stratum-local.conf,\n"
-    "                                ~/.stratum-local/stratum-local.conf,\n"
-    "                                /etc/stratum-local/stratum-local.conf,\n"
-    "                                /etc/stratum-local.conf)\n"
+    "                               (default search: ./sl.conf,\n"
+    "                                ~/.sl/sl.conf,\n"
+    "                                /etc/sl/sl.conf,\n"
+    "                                /etc/sl.conf)\n"
     "\n"
     "Network Selection:\n"
     "  --magic <hex|dec>            4-byte Bitcoin P2P network magic (default: 0xD9B4BEF9 mainnet)\n"
@@ -1031,7 +1031,7 @@ static constexpr const char* SERVER_HELP_TEXT =
     "  --allow-unallocated          Allow shares leaving unallocated block rewards (default: false)\n"
     "  --allow-non-standard-payouts Allow non-standard miner payout scripts (default: false, standard scripts only)\n"
     "  --identity, --server-identity <name> Server/node logical identity for registration and logging\n"
-    "  --server-agent <string>      Server software banner string (default: stratum-locald/0.1.0)\n"
+    "  --server-agent <string>      Server software banner string (default: sl-server/0.1.0)\n"
     "  --val-cache-size <count>     Maximum number of validated payout scripts to cache (default: 1000)\n"
     "  --graffiti <text>            Server graffiti text appended to scriptSig prefix\n"
     "  --workers <count>            Number of reactor worker threads (default: 1, 0 for auto)\n"
@@ -1070,7 +1070,7 @@ static constexpr const char* SERVER_HELP_TEXT =
 
 bool load_server_config(int argc, char* argv[], ServerConfig& config, std::string& err_msg) {
     return load_component_config_impl(
-        argc, argv, "stratum-local.conf", SERVER_HELP_TEXT,
+        argc, argv, "sl.conf", SERVER_HELP_TEXT,
         config.config_file_path, err_msg,
         [&](const ConfigEntry& entry, bool, std::string& err) {
             return handle_server_param(config, entry, err);
@@ -1087,14 +1087,14 @@ const char* router_mode_name(RouterMode mode) {
 }
 
 static constexpr const char* ROUTER_HELP_TEXT =
-    "Usage: stratum-router [options]\n\n"
+    "Usage: sl-router [options]\n\n"
     "Stratum Local Multi-Upstream Router (priority, reward, and weighted modes)\n\n"
     "Configuration File (Bitcoin Core INI style):\n"
     "  -c, -conf, --config <path>   Path to configuration file\n"
-    "                               (default search: ./stratum-router.conf,\n"
-    "                                ~/.stratum-local/stratum-router.conf,\n"
-    "                                /etc/stratum-local/stratum-router.conf,\n"
-    "                                /etc/stratum-router.conf)\n\n"
+    "                               (default search: ./sl-router.conf,\n"
+    "                                ~/.sl/sl-router.conf,\n"
+    "                                /etc/sl/sl-router.conf,\n"
+    "                                /etc/sl-router.conf)\n\n"
     "Options:\n"
     "  -l, --listen <endpoint>      Downstream listener endpoint (required)\n"
     "  -u, --upstream <spec>        Upstream endpoint (required), optionally followed by weight=<n>\n"
@@ -1104,7 +1104,7 @@ static constexpr const char* ROUTER_HELP_TEXT =
     "  --rotation-interval <sec>    Weighted-mode work quantum in seconds of fleet work (default: 30s)\n"
     "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
     "  --identity, --server-identity <name> Router logical identity for registration and logging\n"
-    "  --server-agent <string>      Server software banner string (default: stratum-router/0.1.0)\n"
+    "  --server-agent <string>      Server software banner string (default: sl-router/0.1.0)\n"
     "  --user-agent <string>        Upstream client user agent\n"
     "  --timeout <sec>              Client inactivity timeout in seconds (default: 180s)\n"
     "  --allow-non-standard-payouts Allow non-standard miner payout scripts (default: false, standard scripts only)\n"
@@ -1117,7 +1117,7 @@ static constexpr const char* ROUTER_HELP_TEXT =
 bool load_router_config(int argc, char* argv[], RouterConfig& config, std::string& err_msg) {
     RouterParseState state;
     bool loaded = load_component_config_impl(
-        argc, argv, "stratum-router.conf", ROUTER_HELP_TEXT,
+        argc, argv, "sl-router.conf", ROUTER_HELP_TEXT,
         config.config_file_path, err_msg,
         [&](const ConfigEntry& entry, bool is_dedicated, std::string& err) {
             return handle_router_param(config, entry, is_dedicated, state, err);
@@ -1148,14 +1148,14 @@ bool load_router_config(int argc, char* argv[], RouterConfig& config, std::strin
 }
 
 static constexpr const char* POOL_HELP_TEXT =
-    "Usage: stratum-pool [options]\n\n"
+    "Usage: sl-pool [options]\n\n"
     "Stratum Local Micro-Pool PPLNS Reward Coordinator\n\n"
     "Configuration File (Bitcoin Core INI style):\n"
     "  -c, -conf, --config <path>   Path to configuration file\n"
-    "                               (default search: ./stratum-pool.conf,\n"
-    "                                ~/.stratum-local/stratum-pool.conf,\n"
-    "                                /etc/stratum-local/stratum-pool.conf,\n"
-    "                                /etc/stratum-pool.conf)\n\n"
+    "                               (default search: ./sl-pool.conf,\n"
+    "                                ~/.sl/sl-pool.conf,\n"
+    "                                /etc/sl/sl-pool.conf,\n"
+    "                                /etc/sl-pool.conf)\n\n"
     "Options:\n"
     "  --listen <endpoint>          Downstream miner listener endpoint (default: tcp://0.0.0.0:3333)\n"
     "  --upstream <endpoint>        Upstream template provider endpoint (required)\n"
@@ -1168,8 +1168,8 @@ static constexpr const char* POOL_HELP_TEXT =
     "  --fallback-address <addr>    Fallback address for 100% coinbase when window empty\n"
     "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
     "  --identity, --server-identity <name> Pool coordinator logical identity for registration and logging\n"
-    "  --server-agent <string>      Server software banner string (default: stratum-pool/0.1.0)\n"
-    "  --user-agent <string>        Upstream client user agent (default: stratum-pool/0.1.0)\n"
+    "  --server-agent <string>      Server software banner string (default: sl-pool/0.1.0)\n"
+    "  --user-agent <string>        Upstream client user agent (default: sl-pool/0.1.0)\n"
     "  --graffiti <text>            Coinbase graffiti tag for open block templates\n"
     "  --loglevel <level>           Log level: trace, debug, info, warn, error (default: info)\n"
     "  -v, --verbose                Verbose logging (alias for --loglevel debug)\n"
@@ -1178,7 +1178,7 @@ static constexpr const char* POOL_HELP_TEXT =
 
 bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& err_msg) {
     const bool loaded = load_component_config_impl(
-        argc, argv, "stratum-pool.conf", POOL_HELP_TEXT,
+        argc, argv, "sl-pool.conf", POOL_HELP_TEXT,
         config.config_file_path, err_msg,
         [&](const ConfigEntry& entry, bool is_dedicated, std::string& err) {
             return handle_pool_param(config, entry, is_dedicated, err);
@@ -1195,19 +1195,19 @@ bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& e
     return true;
 }
 
-static constexpr const char* SV1_MINER_GATEWAY_HELP_TEXT =
-    "Usage: stratum-sv1-miner-gateway [options]\n\n"
-    "Stratum V1 Downstream Miner Gateway (Legacy Miners -> Stratum Local)\n\n"
+static constexpr const char* SV1_LISTENER_HELP_TEXT =
+    "Usage: sl-sv1-listener [options]\n\n"
+    "SV1 Listener (Legacy Miners -> Stratum Local)\n\n"
     "Configuration File (Bitcoin Core INI style):\n"
     "  -c, -conf, --config <path>   Path to configuration file\n"
-    "                               (default search: ./stratum-sv1-miner-gateway.conf,\n"
-    "                                ~/.stratum-local/stratum-sv1-miner-gateway.conf,\n"
-    "                                /etc/stratum-local/stratum-sv1-miner-gateway.conf,\n"
-    "                                /etc/stratum-sv1-miner-gateway.conf)\n\n"
+    "                               (default search: ./sl-sv1-listener.conf,\n"
+    "                                ~/.sl/sl-sv1-listener.conf,\n"
+    "                                /etc/sl/sl-sv1-listener.conf,\n"
+    "                                /etc/sl-sv1-listener.conf)\n\n"
     "Options:\n"
-    "  --upstream <endpoint>        stratum-locald upstream endpoint (required)\n"
+    "  --upstream <endpoint>        sl-server upstream endpoint (required)\n"
     "  --listen <endpoint>          SV1 miner listener endpoint (default: tcp://0.0.0.0:3333)\n"
-    "  --identity, --server-identity <name> Miner gateway logical identity for registration and logging\n"
+    "  --identity, --server-identity <name> SV1 listener logical identity for registration and logging\n"
     "  --payout <address>           Lock all SV1 payouts to this address (closed mode; default: open/derived from worker)\n"
     "  --extranonce2-size <bytes>   Extranonce2 byte size allocated to SV1 miners: 2 or 4 (default: 2)\n"
     "  --version-mask <mask>        Fallback nVersion rolling mask before the first job (default: 0x1fffffe0)\n"
@@ -1219,34 +1219,34 @@ static constexpr const char* SV1_MINER_GATEWAY_HELP_TEXT =
     "  -q, --quiet                  Quiet logging (alias for --loglevel warn)\n"
     "  -h, --help                   Display this help message\n";
 
-bool load_sv1_miner_gateway_config(int argc, char* argv[], Sv1MinerGatewayConfig& config, std::string& err_msg) {
+bool load_sv1_listener_config(int argc, char* argv[], Sv1DownstreamConfig& config, std::string& err_msg) {
     const bool loaded = load_component_config_impl(
-        argc, argv, "stratum-sv1-miner-gateway.conf", SV1_MINER_GATEWAY_HELP_TEXT,
+        argc, argv, "sl-sv1-listener.conf", SV1_LISTENER_HELP_TEXT,
         config.config_file_path, err_msg,
         [&](const ConfigEntry& entry, bool is_dedicated, std::string& err) {
-            return handle_sv1_miner_gateway_param(config, entry, is_dedicated, err);
+            return handle_sv1_listener_param(config, entry, is_dedicated, err);
         });
     if (!loaded) return false;
     if (!config.upstream_set) {
-        err_msg = "sv1-miner-gateway requires an --upstream endpoint";
+        err_msg = "sv1-listener requires an --upstream endpoint";
         return false;
     }
     return true;
 }
 
-static constexpr const char* SV1_POOL_PROXY_HELP_TEXT =
-    "Usage: stratum-sv1-pool-proxy [options]\n\n"
-    "Stratum V1 Upstream Pool Proxy (Stratum Local Miners -> Legacy SV1 Pool)\n\n"
+static constexpr const char* SV1_UPSTREAM_HELP_TEXT =
+    "Usage: sl-sv1-upstream [options]\n\n"
+    "SV1 Upstream (Stratum Local Miners -> Legacy SV1 Pool)\n\n"
     "Configuration File (Bitcoin Core INI style):\n"
     "  -c, -conf, --config <path>   Path to configuration file\n"
-    "                               (default search: ./stratum-sv1-pool-proxy.conf,\n"
-    "                                ~/.stratum-local/stratum-sv1-pool-proxy.conf,\n"
-    "                                /etc/stratum-local/stratum-sv1-pool-proxy.conf,\n"
-    "                                /etc/stratum-sv1-pool-proxy.conf)\n\n"
+    "                               (default search: ./sl-sv1-upstream.conf,\n"
+    "                                ~/.sl/sl-sv1-upstream.conf,\n"
+    "                                /etc/sl/sl-sv1-upstream.conf,\n"
+    "                                /etc/sl-sv1-upstream.conf)\n\n"
     "Options:\n"
-    "  --pool, --upstream <endpoint> Remote legacy SV1 pool host:port (default: 127.0.0.1:3333)\n"
+    "  --upstream <endpoint>        Remote legacy SV1 pool host:port (default: 127.0.0.1:3333)\n"
     "  --listen <endpoint>           Stratum Local listener endpoint (required)\n"
-    "  --identity, --server-identity <name> Pool proxy logical identity for registration and logging\n"
+    "  --identity, --server-identity <name> SV1 upstream logical identity for registration and logging\n"
     "  --user <username>             Upstream pool worker username (default: proxy_worker)\n"
     "  --pass <password>             Upstream pool worker password (default: x)\n"
     "  --version-mask <mask>         Requested nVersion rolling mask; the pool may narrow it (default: 0x1fffffe0)\n"
@@ -1255,32 +1255,32 @@ static constexpr const char* SV1_POOL_PROXY_HELP_TEXT =
     "  -q, --quiet                   Quiet logging (alias for --loglevel warn)\n"
     "  -h, --help                    Display this help message\n";
 
-bool load_sv1_pool_proxy_config(int argc, char* argv[], Sv1PoolProxyConfig& config, std::string& err_msg) {
+bool load_sv1_upstream_config(int argc, char* argv[], Sv1UpstreamConfig& config, std::string& err_msg) {
     const bool loaded = load_component_config_impl(
-        argc, argv, "stratum-sv1-pool-proxy.conf", SV1_POOL_PROXY_HELP_TEXT,
+        argc, argv, "sl-sv1-upstream.conf", SV1_UPSTREAM_HELP_TEXT,
         config.config_file_path, err_msg,
         [&](const ConfigEntry& entry, bool is_dedicated, std::string& err) {
-            return handle_sv1_pool_proxy_param(config, entry, is_dedicated, err);
+            return handle_sv1_upstream_param(config, entry, is_dedicated, err);
         });
     if (!loaded) return false;
     if (!config.listen_set) {
-        err_msg = "sv1-pool-proxy requires a --listen endpoint";
+        err_msg = "sv1-upstream requires a --listen endpoint";
         return false;
     }
     return true;
 }
 
 static constexpr const char* OBSERVER_HELP_TEXT =
-    "Usage: stratum-observer [options]\n\n"
+    "Usage: sl-observer [options]\n\n"
     "Stratum Local Observability & Telemetry Gateway\n\n"
     "Configuration File (Bitcoin Core INI style):\n"
     "  -c, -conf, --config <path>   Path to configuration file\n"
-    "                               (default search: ./stratum-observer.conf,\n"
-    "                                ~/.stratum-local/stratum-observer.conf,\n"
-    "                                /etc/stratum-local/stratum-observer.conf,\n"
-    "                                /etc/stratum-observer.conf)\n\n"
+    "                               (default search: ./sl-observer.conf,\n"
+    "                                ~/.sl/sl-observer.conf,\n"
+    "                                /etc/sl/sl-observer.conf,\n"
+    "                                /etc/sl-observer.conf)\n\n"
     "Options:\n"
-    "  --upstream <endpoint>        stratum-locald endpoint (required)\n"
+    "  --upstream <endpoint>        sl-server endpoint (required)\n"
     "  --listen <endpoint>          HTTP/WebSocket listener endpoint (default: tcp://0.0.0.0:8080)\n"
     "  --identity, --server-identity <name> Observer gateway logical identity for logging\n"
     "  --accept-shares              Accept share submissions via WebSocket (default: false)\n"
@@ -1294,7 +1294,7 @@ static constexpr const char* OBSERVER_HELP_TEXT =
 
 bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::string& err_msg) {
     const bool loaded = load_component_config_impl(
-        argc, argv, "stratum-observer.conf", OBSERVER_HELP_TEXT,
+        argc, argv, "sl-observer.conf", OBSERVER_HELP_TEXT,
         config.config_file_path, err_msg,
         [&](const ConfigEntry& entry, bool is_dedicated, std::string& err) {
             return handle_observer_param(config, entry, is_dedicated, err);

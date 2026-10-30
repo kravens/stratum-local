@@ -28,14 +28,14 @@ struct StratumMessage {
 struct RegisterRequest {
     userIdentity       @0 :Text;     # Application-defined worker or account identifier (e.g. "axe01")
     userAgent          @1 :Text;     # Client, proxy, or server software/firmware/hardware identifier (BIP 14 format recommended,
-                                     # e.g. "ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)", "stratum-router/0.1.0")
+                                     # e.g. "ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)", "sl-router/0.1.0")
     nominalHashRate    @2 :UInt64;   # Declared physical device hashrate in Hashes/sec (0 for proxies/concentrators)
 }
 
 struct RegisterResponse {
     status             @0 :RegisterStatus;
     serverIdentity     @1 :Text;     # Logical server, pool, or proxy identifier (e.g. "ocean-primary", "farm-node-01")
-    serverAgent        @2 :Text;     # Server software/version banner (BIP 14 format recommended, e.g. "stratum-locald/0.1.0")
+    serverAgent        @2 :Text;     # Server software/version banner (BIP 14 format recommended, e.g. "sl-server/0.1.0")
     networkMagic       @3 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
     sessionExtranonce  @4 :Data;     # Unique extranonce prefix assigned per session (e.g. 1 to 4 bytes in consensus order)
     rejectReason       @5 :Text;     # Diagnostic explanation if status != accepted (empty on accept)

@@ -1,5 +1,5 @@
 [Unit]
-Description=Stratum Local Companion Daemon (stratum-locald)
+Description=Stratum Local Server (sl-server)
 Documentation=https://github.com/mutatrum/stratum-local
 After=network.target bitcoind.service
 Wants=bitcoind.service
@@ -8,10 +8,10 @@ Wants=bitcoind.service
 Type=simple
 User=bitcoin
 Group=bitcoin
-RuntimeDirectory=stratum-local
+RuntimeDirectory=sl
 RuntimeDirectoryMode=0755
 
-ExecStart=/usr/local/bin/stratum-locald --config=/etc/stratum-local/stratum-local.conf
+ExecStart=/usr/local/bin/sl-server --config=/etc/sl/sl.conf
 Restart=always
 RestartSec=5s
 
@@ -27,7 +27,7 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 RestrictRealtime=true
 
 # Allow access to Bitcoin Core IPC socket and stratum-local run directory
-ReadWritePaths=/run/bitcoind /run/stratum-local
+ReadWritePaths=/run/bitcoind /run/sl
 
 [Install]
 WantedBy=multi-user.target

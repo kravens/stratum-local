@@ -1,6 +1,6 @@
 # Stratum Local: Comprehensive Configuration Guide
 
-This document provides a complete reference for configuring **Stratum Local** (`stratum-locald`) and all companion daemons (`stratum-observer`, `stratum-sv1-miner-gateway`, `stratum-sv1-pool-proxy`, `stratum-router`, and `stratum-pool`).
+This document provides a complete reference for configuring **Stratum Local** (`sl-server`) and all companion daemons (`sl-observer`, `sl-sv1-listener`, `sl-sv1-upstream`, `sl-router`, and `sl-pool`).
 
 ---
 
@@ -11,18 +11,18 @@ This document provides a complete reference for configuring **Stratum Local** (`
    - [Unified vs. Dedicated Configuration Files](#unified-vs-dedicated-configuration-files)
 2. [Shared Companion Settings (`[common]`)](#2-shared-companion-settings-common)
 3. [Component Configuration Reference](#3-component-configuration-reference)
-   - [Core Mining Daemon (`stratum-locald`)](#31-core-mining-daemon-stratum-locald)
-   - [Observability Gateway (`stratum-observer`)](#32-observability-gateway-stratum-observer)
-   - [SV1 Miner Gateway (`stratum-sv1-miner-gateway`)](#33-sv1-miner-gateway-stratum-sv1-miner-gateway)
-   - [SV1 Pool Proxy (`stratum-sv1-pool-proxy`)](#34-sv1-pool-proxy-stratum-sv1-pool-proxy)
-   - [Multi-Upstream Router (`stratum-router`)](#35-multi-upstream-router-stratum-router)
-   - [PPLNS Micro-Pool (`stratum-pool`)](#36-pplns-micro-pool-stratum-pool)
+   - [Core Server (`sl-server`)](#31-core-server-sl-server)
+   - [Observability Gateway (`sl-observer`)](#32-observability-gateway-sl-observer)
+   - [SV1 Listener (`sl-sv1-listener`)](#33-sv1-listener-sl-sv1-listener)
+   - [SV1 Upstream (`sl-sv1-upstream`)](#34-sv1-upstream-sl-sv1-upstream)
+   - [Multi-Upstream Router (`sl-router`)](#35-multi-upstream-router-sl-router)
+   - [PPLNS Micro-Pool (`sl-pool`)](#36-pplns-micro-pool-sl-pool)
 4. [Master Configuration Matrix](#4-master-configuration-matrix)
 5. [Quickstart Configuration Snippets](#5-quickstart-configuration-snippets)
-   - [5.1 Solo Sovereign Mining (`stratum-locald` + `stratum-observer`)](#51-solo-sovereign-mining-stratum-locald--stratum-observer)
-   - [5.2 Legacy SV1 Miner Gateway (`stratum-sv1-miner-gateway`)](#52-legacy-sv1-miner-gateway-stratum-sv1-miner-gateway)
-   - [5.3 Multi-Upstream Routing (`stratum-router`)](#53-multi-upstream-routing-stratum-router)
-   - [5.4 Accountless PPLNS Micro-Pool (`stratum-pool`)](#54-accountless-pplns-micro-pool-stratum-pool)
+   - [5.1 Solo Sovereign Mining (`sl-server` + `sl-observer`)](#51-solo-sovereign-mining-sl-server--sl-observer)
+   - [5.2 SV1 Listener (`sl-sv1-listener`)](#52-sv1-listener-sl-sv1-listener)
+   - [5.3 Multi-Upstream Routing (`sl-router`)](#53-multi-upstream-routing-sl-router)
+   - [5.4 Accountless PPLNS Micro-Pool (`sl-pool`)](#54-accountless-pplns-micro-pool-sl-pool)
 6. [Deployment Topologies & Architectures Guide](topologies.md)
 
 ---
@@ -35,26 +35,26 @@ Configuration files use **Bitcoin Core INI-style syntax**:
 * Directives are expressed as `key=value` (whitespace surrounding `=` is ignored).
 * Directives placed before any section header belong to the default `[server]` section.
 * **Boolean values** accept: `1` / `0`, `true` / `false`, `yes` / `no`, `y` / `n`, `on` / `off`, or bare key (`allowunallocated`) vs. negation (`noallowunallocated`).
-* **Section headers** demarcate component configurations: `[server]`, `[common]`, `[observer]`, `[sv1-miner-gateway]`, `[sv1-pool-proxy]`, `[router]`, and `[pool]`.
+* **Section headers** demarcate component configurations: `[server]`, `[common]`, `[observer]`, `[sv1-listener]`, `[sv1-upstream]`, `[router]`, and `[pool]`.
 
 ### Search Hierarchy
 When launched without an explicit path, each daemon searches for its configuration in the following order (first match wins):
 1. **Command-Line Arguments**: Command-line flags always take the highest precedence.
 2. **Explicit Flag**: `-c, --config <path>`.
-3. **Current Directory**: `./stratum-<component>.conf` or `./stratum-local.conf`.
-4. **User Home Directory**: `~/.stratum-local/stratum-<component>.conf` or `~/.stratum-local/stratum-local.conf`.
-5. **System Directory**: `/etc/stratum-local/stratum-<component>.conf` or `/etc/stratum-local/stratum-local.conf`.
-6. **System Root**: `/etc/stratum-local.conf`.
+3. **Current Directory**: `./sl-<component>.conf` or `./sl.conf`.
+4. **User Home Directory**: `~/.sl/sl-<component>.conf` or `~/.sl/sl.conf`.
+5. **System Directory**: `/etc/sl/sl-<component>.conf` or `/etc/sl/sl.conf`.
+6. **System Root**: `/etc/sl.conf`.
 
 ### Unified vs. Dedicated Configuration Files
-* **Unified Mode**: You can manage all daemons inside a single master configuration file (see [config/stratum-local.conf.example](file:///home/mutatrum/workspace-mut/stratum-local/config/stratum-local.conf.example)). Each daemon parses options under its matching section header and inherits options defined in `[common]`.
-* **Dedicated Mode**: Alternatively, each service can use its own isolated configuration file (e.g. `stratum-observer.conf`). In dedicated files, options can be placed at the top level without a section header.
+* **Unified Mode**: You can manage all daemons inside a single master configuration file (see [config/sl.conf.example](file:///home/mutatrum/workspace-mut/stratum-local/config/sl.conf.example)). Each daemon parses options under its matching section header and inherits options defined in `[common]`.
+* **Dedicated Mode**: Alternatively, each service can use its own isolated configuration file (e.g. `sl-observer.conf`). In dedicated files, options can be placed at the top level without a section header.
 
 ---
 
 ## 2. Shared Companion Settings (`[common]`)
 
-Options specified under `[common]` apply as defaults across all companion services (`stratum-sv1-miner-gateway`, `stratum-sv1-pool-proxy`, `stratum-router`, and `stratum-pool`) unless explicitly overridden in that service's specific section:
+Options specified under `[common]` apply as defaults across all companion services (`sl-sv1-listener`, `sl-sv1-upstream`, `sl-router`, and `sl-pool`) unless explicitly overridden in that service's specific section:
 
 | INI Key | CLI Flag | Type | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
@@ -68,8 +68,8 @@ Options specified under `[common]` apply as defaults across all companion servic
 | `dampening` | *(INI only)* | Float | `0.15` | Vardiff adjustment dampening factor (limits sharp difficulty oscillations). |
 | `timeout` | `--timeout <sec>` | Uint32 | `180` | Downstream client/miner inactivity timeout in seconds. |
 | `hashrate` | `--hashrate <rate>` | String/Uint64 | `0` (auto) | Nominal hashrate in H/s (e.g. `5TH`, `500GH`, `1000000000000`). |
-| `identity` | `--identity <str>` | String | *(service default)* | Logical node, pool, or proxy name (populates downstream `serverIdentity` and upstream `userIdentity`; e.g. `stratum-locald`, `farm-node-01`). Aliases: `server_identity`, `--server-identity`. |
-| `server_agent` | `--server-agent <str>` | String | *(service banner)* | Custom server software banner string (e.g. `stratum-locald/0.1.0`). |
+| `identity` | `--identity <str>` | String | *(service default)* | Logical node, pool, or proxy name (populates downstream `serverIdentity` and upstream `userIdentity`; e.g. `sl-server`, `farm-node-01`). Aliases: `server_identity`, `--server-identity`. |
+| `server_agent` | `--server-agent <str>` | String | *(service banner)* | Custom server software banner string (e.g. `sl-server/0.1.0`). |
 | `user_agent` | `--user-agent <str>` | String | *(service banner)* | Custom upstream client User-Agent string. |
 | `loglevel` | `--loglevel <level>` | String | `info` | Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`, `off`). |
 | `verbose` | `-v, --verbose` | Boolean | `false` | Verbose logging (alias for `--loglevel debug`). |
@@ -85,7 +85,7 @@ Every component writes one timestamped line with a bracketed event tag:
 
 Structured events use space-separated `key=value` fields, for example
 `[CLIENT REGISTER] conn=4 slot=2 en=02 user=farm-node ...`. Prose messages such as
-`[SHUTDOWN] Stopping stratum-locald...` remain plain text, and a few human-readable
+`[SHUTDOWN] Stopping sl-server...` remain plain text, and a few human-readable
 values (hashrate, difficulty, reject reasons) contain spaces. Peer-supplied fields
 (`user`, `agent`, `worker`) are escaped (`\n`, `\r`, `\xNN`) and truncated before logging.
 
@@ -116,24 +116,24 @@ Downstream registration shares one core field vocabulary across daemons:
 [CLIENT REGISTER] conn=4 slot=2 en=02 user=farm-node agent=ESP-Miner/2.15.0 initial_diff=1.00
 ```
 
-`stratum-locald`, `stratum-router`, and `stratum-pool` also report `nominal=<hashrate>`
-or `nominal=dynamic`. The SV1 miner gateway reports the same core fields from
+`sl-server`, `sl-router`, and `sl-pool` also report `nominal=<hashrate>`
+or `nominal=dynamic`. The SV1 listener reports the same core fields from
 `mining.subscribe`/`mining.authorize`.
 
 Upstream registration reports both the configured peer and the identity returned by it:
 
 ```text
-[UPSTREAM] Registered: peer=tcp://127.0.0.1:3332 identity=stratum-locald agent=stratum-locald/0.1.0 magic=0xd9b4bef9 extranonce=01
+[UPSTREAM] Registered: peer=tcp://127.0.0.1:3332 identity=sl-server agent=sl-server/0.1.0 magic=0xd9b4bef9 extranonce=01
 ```
 
 ---
 
 ## 3. Component Configuration Reference
 
-### 3.1 Core Mining Daemon (`stratum-locald`)
+### 3.1 Core Server (`sl-server`)
 Section header: `[server]` (or top-level directives).
 
-`stratum-locald` is the primary companion daemon interfacing directly with Bitcoin Core's `interfaces::Mining` multiprocess IPC socket.
+`sl-server` is the primary companion daemon interfacing directly with Bitcoin Core's `interfaces::Mining` multiprocess IPC socket.
 
 #### Network & Listeners
 * `magic=<hex|dec>` (CLI: `--magic`): Bitcoin network magic. Downstream miners dynamically inherit this value at registration.
@@ -165,18 +165,18 @@ Section header: `[server]` (or top-level directives).
 * `mcastttl=<ttl>` (CLI: `--mcast-ttl`): Multicast time-to-live datagram hop count (default: `1`).
 
 > [!NOTE]
-> HTTP, REST polling (`/job.json`, `/status`), Prometheus metrics (`/metrics`), and WebSocket streaming (`/ws/capnp`, `/ws/json`) are handled exclusively by the companion gateway daemon [stratum-observer](#32-observability-gateway-stratum-observer), keeping `stratum-locald` free of web server dependencies.
+> HTTP, REST polling (`/job.json`, `/status`), Prometheus metrics (`/metrics`), and WebSocket streaming (`/ws/capnp`, `/ws/json`) are handled exclusively by the companion gateway daemon [sl-observer](#32-observability-gateway-sl-observer), keeping `sl-server` free of web server dependencies.
 
 ---
 
-### 3.2 Observability Gateway (`stratum-observer`)
+### 3.2 Observability Gateway (`sl-observer`)
 Section header: `[observer]`.
 
-`stratum-observer` exposes JSON, binary WebSocket (`/ws/capnp`), REST (`/job.json`), status (`/status`), and Prometheus metrics (`/metrics`).
+`sl-observer` exposes JSON, binary WebSocket (`/ws/capnp`), REST (`/job.json`), status (`/status`), and Prometheus metrics (`/metrics`).
 
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `upstream` | `-u, --upstream <endpoint>` | *(required)* | Upstream `stratum-locald` endpoint (TCP host:port or `unix:///...`). |
+| `upstream` | `-u, --upstream <endpoint>` | *(required)* | Upstream `sl-server` endpoint (TCP host:port or `unix:///...`). |
 | `listen` | `--listen <endpoint>` | `tcp://0.0.0.0:8080` | HTTP / WebSocket listener endpoint (`tcp://` or `unix://`). |
 | `acceptshares` | `--accept-shares` | `false` | Accept shares over WebSocket (default: broadcast-only). |
 | `allowedorigins` | `--allowed-origins <list>` | *(empty)* | Comma-separated allowed HTTP origins for CSWSH protection. |
@@ -184,46 +184,46 @@ Section header: `[observer]`.
 
 ---
 
-### 3.3 SV1 Miner Gateway (`stratum-sv1-miner-gateway`)
-Section header: `[sv1-miner-gateway]`.
+### 3.3 SV1 Listener (`sl-sv1-listener`)
+Section header: `[sv1-listener]`.
 
-`stratum-sv1-miner-gateway` connects legacy Stratum V1 miners (ASICs, Bitaxe, ESP32) to an upstream Stratum Local node.
+`sl-sv1-listener` connects legacy Stratum V1 miners (ASICs, Bitaxe, ESP32) to an upstream `sl-server`.
 
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `upstream` | `--upstream <endpoint>` | *(required)* | Upstream `stratum-locald` endpoint (TCP or `unix:///...`). |
+| `upstream` | `--upstream <endpoint>` | *(required)* | Upstream `sl-server` endpoint (TCP or `unix:///...`). |
 | `listen` | `--listen <endpoint>` | `tcp://0.0.0.0:3333` | Downstream listener for legacy SV1 ASIC hardware. |
 | `extranonce2size` | `--extranonce2-size <bytes>` | `2` | Extranonce2 length in bytes allocated to SV1 miners (`2` or `4`). |
-| `versionmask` | `--version-mask <mask>` | `0x1fffffe0` | Fallback rolling mask advertised in `mining.configure` before the first upstream job arrives. Once a job is known, its `versionRollingMask` takes precedence. If a later job changes the mask, the gateway pushes `mining.set_version_mask`, intersected with the client's requested mask. |
+| `versionmask` | `--version-mask <mask>` | `0x1fffffe0` | Fallback rolling mask advertised in `mining.configure` before the first upstream job arrives. Once a job is known, its `versionRollingMask` takes precedence. If a later job changes the mask, the listener pushes `mining.set_version_mask`, intersected with the client's requested mask. |
 | `initial_diff` | `--initial-diff <diff>` | `1.0` | Initial share difficulty assigned to SV1 workers. |
 | `graffiti` | `--graffiti <text>` | *(none)* | Custom farm/miner tag injected into candidate coinbase scriptSig on open templates (`scriptSigLen == 0`). It occupies the miner graffiti slot, after any template graffiti. |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
 ---
 
-### 3.4 SV1 Pool Proxy (`stratum-sv1-pool-proxy`)
-Section header: `[sv1-pool-proxy]`.
+### 3.4 SV1 Upstream (`sl-sv1-upstream`)
+Section header: `[sv1-upstream]`.
 
-`stratum-sv1-pool-proxy` connects native Stratum Local miners to legacy external Stratum V1 mining pools.
+`sl-sv1-upstream` connects native Stratum Local miners to legacy external Stratum V1 mining pools.
 
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `pool` | `--pool <uri>` | `127.0.0.1:3333` | Upstream legacy SV1 pool endpoint (e.g. `stratum+tcp://pool:3333`). |
+| `upstream` | `--upstream <uri>` | `127.0.0.1:3333` | Upstream legacy SV1 pool endpoint (e.g. `stratum+tcp://pool:3333`). |
 | `listen` | `--listen <endpoint>` | *(required)* | Downstream listener for Stratum Local miners. |
 | `user` | `--user <username>` | `proxy_worker` | Upstream pool username / worker identifier. |
 | `pass` | `--pass <password>` | `x` | Upstream pool worker password. |
-| `versionmask` | `--version-mask <mask>` | `0x1fffffe0` | Rolling mask requested during the proxy's `mining.configure` handshake. The pool's response is intersected with this value; if the pool does not negotiate, this value is used as-is. The result is set on downstream `MiningJob.versionRollingMask`. |
+| `versionmask` | `--version-mask <mask>` | `0x1fffffe0` | Rolling mask requested during the upstream's `mining.configure` handshake. The pool's response is intersected with this value; if the pool does not negotiate, this value is used as-is. The result is set on downstream `MiningJob.versionRollingMask`. |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
 > [!NOTE]
-> `stratum-sv1-pool-proxy` connects upstream to legacy SV1 mining pools that dictate rigid Closed Mode (`scriptSigLen > 0`) coinbase chunks (`coinb1`/`coinb2`). The legacy Stratum V1 protocol provides no mechanism for miner-supplied graffiti, and altering coinbase bytes would invalidate the upstream pool's Merkle root. Therefore, `stratum-sv1-pool-proxy` does not support custom `graffiti`.
+> `sl-sv1-upstream` connects upstream to legacy SV1 mining pools that dictate rigid Closed Mode (`scriptSigLen > 0`) coinbase chunks (`coinb1`/`coinb2`). The legacy Stratum V1 protocol provides no mechanism for miner-supplied graffiti, and altering coinbase bytes would invalidate the upstream pool's Merkle root. Therefore, `sl-sv1-upstream` does not support custom `graffiti`.
 
 ---
 
-### 3.5 Multi-Upstream Router (`stratum-router`)
+### 3.5 Multi-Upstream Router (`sl-router`)
 Section header: `[router]`.
 
-`stratum-router` maintains connections to multiple upstream nodes and picks one active upstream for the whole fleet according to a selectable mode. It replaces the former `stratum-failover` and `stratum-splitter` daemons.
+`sl-router` maintains connections to multiple upstream nodes and picks one active upstream for the whole fleet according to a selectable mode. It replaces the former `stratum-failover` and `stratum-splitter` daemons.
 
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -244,16 +244,16 @@ Section header: `[router]`.
 
 **Upstream Syntax:**
 * `upstream=tcp://node-a.local:3332 weight=70`: Relative weight for weighted rotation.
-* `upstream=unix:///run/stratum-local/stratum.sock`: Plain upstream with weight 1.0.
+* `upstream=unix:///run/sl/sl.sock`: Plain upstream with weight 1.0.
 
 When the active upstream disconnects, the whole fleet moves to a healthy upstream and receives its current job without reconnecting. The router's downstream vardiff owns each miner's target; targets are not forwarded when the fleet moves.
 
 ---
 
-### 3.6 PPLNS Micro-Pool (`stratum-pool`)
+### 3.6 PPLNS Micro-Pool (`sl-pool`)
 Section header: `[pool]`.
 
-`stratum-pool` is an accountless, non-custodial PPLNS micro-pool coordinator settling payouts directly on-chain within candidate block coinbase outputs.
+`sl-pool` is an accountless, non-custodial PPLNS micro-pool coordinator settling payouts directly on-chain within candidate block coinbase outputs.
 
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -286,43 +286,43 @@ Section header: `[pool]`.
 | **All Services** | `[common]` | `user_agent` | `--user-agent` | *(banner)* | Client User-Agent |
 | **All Services** | `[common]` | `graffiti` | `--graffiti` | *(none)* | Coinbase template/miner graffiti tag |
 | **All Services** | `[common]` | `loglevel` | `--loglevel` | `info` | Log verbosity |
-| **`stratum-locald`** | `[server]` | `listen` | `-l, --listen <endpoint>` | `tcp://0.0.0.0:3332` | Listener endpoints (repeatable, `none` disables) |
-| **`stratum-locald`** | `[server]` | `ipcsocket` | `--ipcsocket` | `/run/.../mining.sock` | Bitcoin Core IPC socket |
-| **`stratum-locald`** | `[server]` | `payout` | `--payout` | *(none)* | Payout rules (repeatable) |
-| **`stratum-locald`** | `[server]` | `allowunallocated`| `--allow-unallocated`| `0` (false) | Unallocated sats policy |
-| **`stratum-locald`** | `[server]` | `valcachesize` | `--val-cache-size` | `1000` | Pre-validation cache size |
-| **`stratum-locald`** | `[server]` | `graffiti` | `--graffiti` | *(none)* | Coinbase template graffiti tag |
-| **`stratum-locald`** | `[server]` | `workers` | `--workers` | `1` | Concurrency worker threads |
-| **`stratum-locald`** | `[server]` | `blockreservedweight`| `--block-reserved-weight`| `8000` | Coinbase WU reservation |
-| **`stratum-locald`** | `[server]` | `templateinterval`| `--template-interval` | `25.0` | Template refresh (sec) |
-| **`stratum-locald`** | `[server]` | `feethreshold` | `--fee-threshold` | `50000` | Mempool trigger (sats) |
-| **`stratum-locald`** | `[server]` | `mcast` | `--mcast` | `0` (false) | Multicast broadcast toggle |
-| **`stratum-locald`** | `[server]` | `mcastgroup` | `--mcast-group` | `239.255.33.32:3332` | Multicast group & port |
-| **`stratum-locald`** | `[server]` | `mcastttl` | `--mcast-ttl` | `1` | Multicast TTL |
-| **`stratum-observer`**| `[observer]` | `upstream` | `-u, --upstream` | *(required)* | Upstream target |
-| **`stratum-observer`**| `[observer]` | `listen` | `--listen <endpoint>` | `tcp://0.0.0.0:8080` | Web & telemetry listener |
-| **`stratum-observer`**| `[observer]` | `acceptshares` | `--accept-shares` | `false` | Accept WS share submissions |
-| **`stratum-observer`**| `[observer]` | `allowedorigins`| `--allowed-origins` | *(empty)* | CSWSH allowed origins |
-| **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `upstream` | `--upstream` | *(required)* | Upstream target |
-| **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `listen` | `--listen` | `tcp://0.0.0.0:3333` | Downstream SV1 listener |
-| **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `extranonce2size`| `--extranonce2-size` | `2` | Extranonce2 byte size |
-| **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `graffiti` | `--graffiti` | *(none)* | Coinbase miner graffiti tag (open templates) |
-| **`stratum-sv1-pool-proxy`** | `[sv1-pool-proxy]` | `pool` | `--pool` | `127.0.0.1:3333` | Upstream SV1 pool URI |
-| **`stratum-sv1-pool-proxy`** | `[sv1-pool-proxy]` | `listen` | `--listen` | *(required)* | Downstream listener |
-| **`stratum-sv1-pool-proxy`** | `[sv1-pool-proxy]` | `user` / `pass` | `--user` / `--pass` | `proxy_worker` / `x` | SV1 pool credentials |
-| **`stratum-router`** | `[router]` | `listen` | `-l, --listen` | *(required)* | Downstream listener |
-| **`stratum-router`** | `[router]` | `upstream` | `-u, --upstream` | *(required, repeatable)* | Priority upstreams with optional weights |
-| **`stratum-router`** | `[router]` | `weight` | `--weight` | `1.0` | Weight for the preceding upstream |
-| **`stratum-router`** | `[router]` | `select` | `-s, --select` | `priority` | `priority` or `reward` |
-| **`stratum-router`** | `[router]` | `rotationinterval` | `--rotation-interval` | `30` | Weighted work quantum in seconds of fleet work |
-| **`stratum-router`** | `[router]` | `graffiti` | `--graffiti` | *(none)* | Coinbase template graffiti tag (open templates) |
-| **`stratum-pool`** | `[pool]` | `upstream` | `-u, --upstream` | *(required)* | Upstream target |
-| **`stratum-pool`** | `[pool]` | `listen` | `-l, --listen` | *(required)* | Downstream listener |
-| **`stratum-pool`** | `[pool]` | `fee` | `--fee` | `0.0` | PPLNS pool fee percent |
-| **`stratum-pool`** | `[pool]` | `fee_address` | `--fee-address` | *(none)* | Bitcoin address for fee |
-| **`stratum-pool`** | `[pool]` | `fallback_address`| `--fallback-address`| *(none)* | Cold-start 100% address |
-| **`stratum-pool`** | `[pool]` | `window_diff` | `--window-diff` | `10000.0` | PPLNS window difficulty |
-| **`stratum-pool`** | `[pool]` | `graffiti` | `--graffiti` | *(none)* | Coinbase template graffiti tag (open templates) |
+| **`sl-server`** | `[server]` | `listen` | `-l, --listen <endpoint>` | `tcp://0.0.0.0:3332` | Listener endpoints (repeatable; an empty value yields none) |
+| **`sl-server`** | `[server]` | `ipcsocket` | `--ipcsocket` | `/run/.../mining.sock` | Bitcoin Core IPC socket |
+| **`sl-server`** | `[server]` | `payout` | `--payout` | *(none)* | Payout rules (repeatable) |
+| **`sl-server`** | `[server]` | `allowunallocated`| `--allow-unallocated`| `0` (false) | Unallocated sats policy |
+| **`sl-server`** | `[server]` | `valcachesize` | `--val-cache-size` | `1000` | Pre-validation cache size |
+| **`sl-server`** | `[server]` | `graffiti` | `--graffiti` | *(none)* | Coinbase template graffiti tag |
+| **`sl-server`** | `[server]` | `workers` | `--workers` | `1` | Concurrency worker threads |
+| **`sl-server`** | `[server]` | `blockreservedweight`| `--block-reserved-weight`| `8000` | Coinbase WU reservation |
+| **`sl-server`** | `[server]` | `templateinterval`| `--template-interval` | `25.0` | Template refresh (sec) |
+| **`sl-server`** | `[server]` | `feethreshold` | `--fee-threshold` | `50000` | Mempool trigger (sats) |
+| **`sl-server`** | `[server]` | `mcast` | `--mcast` | `0` (false) | Multicast broadcast toggle |
+| **`sl-server`** | `[server]` | `mcastgroup` | `--mcast-group` | `239.255.33.32:3332` | Multicast group & port |
+| **`sl-server`** | `[server]` | `mcastttl` | `--mcast-ttl` | `1` | Multicast TTL |
+| **`sl-observer`**| `[observer]` | `upstream` | `-u, --upstream` | *(required)* | Upstream target |
+| **`sl-observer`**| `[observer]` | `listen` | `--listen <endpoint>` | `tcp://0.0.0.0:8080` | Web & telemetry listener |
+| **`sl-observer`**| `[observer]` | `acceptshares` | `--accept-shares` | `false` | Accept WS share submissions |
+| **`sl-observer`**| `[observer]` | `allowedorigins`| `--allowed-origins` | *(empty)* | CSWSH allowed origins |
+| **`sl-sv1-listener`**| `[sv1-listener]` | `upstream` | `--upstream` | *(required)* | Upstream target |
+| **`sl-sv1-listener`**| `[sv1-listener]` | `listen` | `--listen` | `tcp://0.0.0.0:3333` | Downstream SV1 listener |
+| **`sl-sv1-listener`**| `[sv1-listener]` | `extranonce2size`| `--extranonce2-size` | `2` | Extranonce2 byte size |
+| **`sl-sv1-listener`**| `[sv1-listener]` | `graffiti` | `--graffiti` | *(none)* | Coinbase miner graffiti tag (open templates) |
+| **`sl-sv1-upstream`** | `[sv1-upstream]` | `upstream` | `--upstream` | `127.0.0.1:3333` | Upstream SV1 pool URI |
+| **`sl-sv1-upstream`** | `[sv1-upstream]` | `listen` | `--listen` | *(required)* | Downstream listener |
+| **`sl-sv1-upstream`** | `[sv1-upstream]` | `user` / `pass` | `--user` / `--pass` | `proxy_worker` / `x` | SV1 pool credentials |
+| **`sl-router`** | `[router]` | `listen` | `-l, --listen` | *(required)* | Downstream listener |
+| **`sl-router`** | `[router]` | `upstream` | `-u, --upstream` | *(required, repeatable)* | Priority upstreams with optional weights |
+| **`sl-router`** | `[router]` | `weight` | `--weight` | `1.0` | Weight for the preceding upstream |
+| **`sl-router`** | `[router]` | `select` | `-s, --select` | `priority` | `priority` or `reward` |
+| **`sl-router`** | `[router]` | `rotationinterval` | `--rotation-interval` | `30` | Weighted work quantum in seconds of fleet work |
+| **`sl-router`** | `[router]` | `graffiti` | `--graffiti` | *(none)* | Coinbase template graffiti tag (open templates) |
+| **`sl-pool`** | `[pool]` | `upstream` | `-u, --upstream` | *(required)* | Upstream target |
+| **`sl-pool`** | `[pool]` | `listen` | `-l, --listen` | *(required)* | Downstream listener |
+| **`sl-pool`** | `[pool]` | `fee` | `--fee` | `0.0` | PPLNS pool fee percent |
+| **`sl-pool`** | `[pool]` | `fee_address` | `--fee-address` | *(none)* | Bitcoin address for fee |
+| **`sl-pool`** | `[pool]` | `fallback_address`| `--fallback-address`| *(none)* | Cold-start 100% address |
+| **`sl-pool`** | `[pool]` | `window_diff` | `--window-diff` | `10000.0` | PPLNS window difficulty |
+| **`sl-pool`** | `[pool]` | `graffiti` | `--graffiti` | *(none)* | Coinbase template graffiti tag (open templates) |
 
 ---
 
@@ -331,14 +331,14 @@ Section header: `[pool]`.
 > [!TIP]
 > For comprehensive network diagrams, routing patterns, and multi-daemon farm architectures (including multi-node failover, hybrid SV1 pool bridges, and proportional job-stream rotation), consult the dedicated guide: **[Deployment Topologies & Network Architectures](topologies.md)**.
 
-### 5.1 Solo Sovereign Mining (`stratum-locald` + `stratum-observer`)
+### 5.1 Solo Sovereign Mining (`sl-server` + `sl-observer`)
 Direct solo mining from a local Bitcoin Core multiprocess node with browser telemetry:
 
 ```ini
-# /etc/stratum-local/stratum-local.conf
+# /etc/sl/sl.conf
 [server]
 listen=tcp://0.0.0.0:3332
-listen=unix:///run/stratum-local/stratum.sock
+listen=unix:///run/sl/sl.sock
 ipcsocket=/run/bitcoind/mining.sock
 payout=bc1qxxxxxxmycoldstorageaddress...:100%
 allowunallocated=0
@@ -347,28 +347,28 @@ templateinterval=25.0
 feethreshold=50000
 
 [observer]
-upstream=unix:///run/stratum-local/stratum.sock
+upstream=unix:///run/sl/sl.sock
 listen=tcp://0.0.0.0:8080
 ```
 
-### 5.2 Legacy SV1 Miner Gateway (`stratum-sv1-miner-gateway`)
-Bridge stock SV1 miners (ASICs, Bitaxe, ESP32) into a local Stratum Local daemon over a UNIX socket:
+### 5.2 SV1 Listener (`sl-sv1-listener`)
+Bridge stock SV1 miners (ASICs, Bitaxe, ESP32) into a local `sl-server` over a UNIX socket:
 
 ```ini
-[sv1-miner-gateway]
-upstream=unix:///run/stratum-local/stratum.sock
+[sv1-listener]
+upstream=unix:///run/sl/sl.sock
 listen=tcp://0.0.0.0:3333
 extranonce2size=4
 initial_diff=2048.0
 ```
 
-### 5.3 Multi-Upstream Routing (`stratum-router`)
+### 5.3 Multi-Upstream Routing (`sl-router`)
 Zero-downtime failover between a local node, a secondary LAN node, and an off-site TLS backup:
 
 ```ini
 [router]
 listen=tcp://0.0.0.0:3332
-upstream=unix:///run/stratum-local/stratum.sock
+upstream=unix:///run/sl/sl.sock
 upstream=tcp://backup-node.lan:3332
 upstream=stratum-local+tls://remote.mining.example.com:4332
 ```
@@ -381,17 +381,17 @@ Divide a fleet's hashrate 70% to solo mining and 30% to a pool by rotating the a
 ```ini
 [router]
 listen=tcp://0.0.0.0:3332
-upstream=unix:///run/stratum-local/stratum.sock weight=70
+upstream=unix:///run/sl/sl.sock weight=70
 upstream=tcp://pool.example.com:3332 weight=30
 rotationinterval=30
 ```
 
-### 5.4 Accountless PPLNS Micro-Pool (`stratum-pool`)
+### 5.4 Accountless PPLNS Micro-Pool (`sl-pool`)
 Non-custodial micro-pool with automatic on-chain coinbase settlement:
 
 ```ini
 [pool]
-upstream=unix:///run/stratum-local/stratum.sock
+upstream=unix:///run/sl/sl.sock
 listen=tcp://0.0.0.0:3333
 fee=1.0
 fee_address=bc1qfeerewardaddressxxxx...

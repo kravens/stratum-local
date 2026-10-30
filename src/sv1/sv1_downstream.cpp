@@ -172,7 +172,7 @@ void Sv1DownstreamGateway::stop() {
 
 kj::Promise<void> Sv1DownstreamGateway::start() {
     // 1. Start periodic telemetry ticker
-    // 2. Connect upstream to stratum-locald
+    // 2. Connect upstream to sl-server
     // 3. Concurrently listen downstream for SV1 ASICs
     m_tasks.add(startPeriodicMiningTicker());
     m_upstream->start();
@@ -283,7 +283,7 @@ void Sv1DownstreamGateway::onUpstreamDisconnect(bool) {
 
 kj::Promise<void> Sv1DownstreamGateway::onUpstreamConnect(kj::AsyncIoStream& stream) {
     UpstreamRegistrationConfig reg_cfg;
-    reg_cfg.user_identity = !m_config.identity.empty() ? m_config.identity : "stratum-sv1-miner-gateway";
+    reg_cfg.user_identity = !m_config.identity.empty() ? m_config.identity : "sl-sv1-listener";
     reg_cfg.nominal_hashrate = m_config.nominal_hashrate;
     reg_cfg.user_agent = m_config.user_agent;
     reg_cfg.expected_magic = m_config.magic;

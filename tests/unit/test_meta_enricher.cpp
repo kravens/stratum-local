@@ -121,7 +121,7 @@ void test_enrich_register_response() {
     auto root = builder.initRoot<stratum::capnp::StratumMessage>();
     auto resp = root.initRegisterResponse();
     resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
-    resp.setServerAgent("stratum-locald/0.1.0");
+    resp.setServerAgent("sl-server/0.1.0");
     resp.setNetworkMagic(0xD9B4BEF9); // Mainnet
 
     kj::String base_json = transcoder.encodeMessage(root.asReader());

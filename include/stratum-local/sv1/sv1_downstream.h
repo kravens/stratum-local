@@ -44,8 +44,8 @@ struct Sv1DownstreamConfig {
     uint32_t inactivity_timeout_seconds{180};
     uint64_t nominal_hashrate{0};
     uint32_t magic{0}; // 0 = unconstrained; if non-zero, expected upstream magic
-    std::string identity{"stratum-sv1-miner-gateway"};
-    std::string user_agent{"stratum-sv1-miner-gateway/0.1.0"};
+    std::string identity{"sl-sv1-listener"};
+    std::string user_agent{"sl-sv1-listener/0.1.0"};
     std::string payout;
     std::string graffiti;
     std::string config_file_path;
@@ -65,8 +65,6 @@ struct Sv1DownstreamConfig {
         return upstream_endpoint;
     }
 };
-
-using Sv1MinerGatewayConfig = Sv1DownstreamConfig;
 
 class Sv1DownstreamGateway : public kj::AsyncObject {
 public:

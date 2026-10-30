@@ -5,4 +5,4 @@ dist/
 .vscode/
 *.o
 *.a
-stratum-local.conf
+sl.conf

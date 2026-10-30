@@ -199,7 +199,7 @@ private:
     std::array<uint8_t, 32> m_network_target{target_from_difficulty(1.0)};
     uint32_t m_network_magic{0xD9B4BEF9};
     std::string m_server_identity;
-    std::string m_server_agent{"stratum-locald/0.1.0"};
+    std::string m_server_agent{"sl-server/0.1.0"};
     uint64_t m_max_hashrate{0};
     kj::Timer* m_timer{nullptr};
     uint32_t m_inactivity_timeout_seconds{180};

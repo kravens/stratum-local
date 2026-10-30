@@ -133,7 +133,7 @@ kj::Promise<void> StratumRouter::onUpstreamConnect(size_t idx, kj::AsyncIoStream
     upstream.resetBeforeConnect();
 
     UpstreamRegistrationConfig reg_cfg;
-    reg_cfg.user_identity = !m_config.identity.empty() ? m_config.identity : "stratum-router";
+    reg_cfg.user_identity = !m_config.identity.empty() ? m_config.identity : "sl-router";
     reg_cfg.nominal_hashrate = m_config.nominal_hashrate;
     reg_cfg.user_agent = m_config.user_agent;
     reg_cfg.expected_magic = m_config.magic;

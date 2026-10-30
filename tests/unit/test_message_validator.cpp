@@ -53,7 +53,7 @@ void test_validate_register_response() {
         auto resp = msg.initRoot<stratum::capnp::RegisterResponse>();
         resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
         resp.setServerIdentity("ocean-primary");
-        resp.setServerAgent("stratum-locald/0.1.0");
+        resp.setServerAgent("sl-server/0.1.0");
         resp.setNetworkMagic(0xD9B4BEF9);
         uint8_t session_en_bytes[4] = {0x01, 0x02, 0x03, 0x04};
         resp.setSessionExtranonce(::capnp::Data::Reader(session_en_bytes, 4));
@@ -63,7 +63,7 @@ void test_validate_register_response() {
         assert(MessageValidator::validateRegisterResponse(resp, out, err));
         assert(out.status == stratum::capnp::RegisterStatus::ACCEPTED);
         assert(out.server_identity == "ocean-primary");
-        assert(out.server_agent == "stratum-locald/0.1.0");
+        assert(out.server_agent == "sl-server/0.1.0");
         assert(out.network_magic == 0xD9B4BEF9);
         assert(out.session_extranonce.size() == 4);
     }
@@ -85,7 +85,7 @@ void test_validate_register_response() {
         ::capnp::MallocMessageBuilder msg;
         auto resp = msg.initRoot<stratum::capnp::RegisterResponse>();
         resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
-        const char* bad_session_en = "stratum-locald/0.1.0\0";
+        const char* bad_session_en = "sl-server/0.1.0\0";
         resp.setSessionExtranonce(::capnp::Data::Reader(reinterpret_cast<const uint8_t*>(bad_session_en), 21));
 
         ValidatedRegisterResponse out;

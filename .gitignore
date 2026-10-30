@@ -33,6 +33,6 @@ __pycache__/
 Testing/
 *.log
 tests/regtest/data/
-stratum-local.conf
+sl.conf
 
 

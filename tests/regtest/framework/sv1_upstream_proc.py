@@ -6,7 +6,7 @@ from framework.constants import (
     log_info, log_pass, log_fail
 )
 
-class ProxyDaemon:
+class Sv1UpstreamDaemon:
     def __init__(self, upstream_url: str = None,
                  upstream_submit: str = None,
                  upstream_job: str = None,

@@ -4,7 +4,7 @@ Test 05: Companion HTTP REST & JSON Observability Stream Regtest
 ================================================================
 1. Starts Bitcoin Core in regtest mode with native IPC socket bound.
 2. Initializes chain with 101 mature blocks.
-3. Starts stratum-locald with:
+3. Starts sl-server with:
    - Direct Framed TCP on port 13332
    - Companion HTTP & WebSockets on port 18080
    - JSON mining enabled (--enable-json-mining)
@@ -21,7 +21,7 @@ Test 05: Companion HTTP REST & JSON Observability Stream Regtest
    - Client sends registerRequest JSON -> receives registerResponse JSON
    - Client receives candidate block template JSON stream with _meta
 7. Tests Real-time Tip Update Push:
-   - Generates new block on Bitcoin Core -> verifies stratum-locald pushes new template JSON
+   - Generates new block on Bitcoin Core -> verifies sl-server pushes new template JSON
 """
 
 import sys
@@ -38,7 +38,7 @@ from framework.constants import (
     GREEN, BOLD, RESET
 )
 from framework.btc_node import RegtestNode
-from framework.stratum_locald_proc import StratumLocaldProcess as StratumLocaldDaemon
+from framework.sl_server_proc import SlServerProcess as SlServerDaemon
 from framework.observer_proc import StratumObserverProcess
 from framework.ws_client import SimpleWebSocketClient
 
@@ -57,12 +57,12 @@ def run_test():
         assert initial_height == 101, f"Expected height 101, got {initial_height}"
         log_pass(f"Bitcoin Core initialized at height {initial_height}")
 
-        # Step 2: Start stratum-locald (core TCP) and stratum-observer (HTTP/WS)
-        log_step(2, "Launching stratum-locald and decoupled stratum-observer")
-        daemon = StratumLocaldDaemon(ipc_sock=ipc_sock, tcp_port=TCP_PORT)
+        # Step 2: Start sl-server (core TCP) and sl-observer (HTTP/WS)
+        log_step(2, "Launching sl-server and decoupled sl-observer")
+        daemon = SlServerDaemon(ipc_sock=ipc_sock, tcp_port=TCP_PORT)
         daemon.start()
         time.sleep(0.5)
-        log_pass(f"stratum-locald daemon is live on Direct Framed TCP port {TCP_PORT}!")
+        log_pass(f"sl-server daemon is live on Direct Framed TCP port {TCP_PORT}!")
 
         observer_args = [
             "--accept-shares",
@@ -71,7 +71,7 @@ def run_test():
         observer = StratumObserverProcess(upstream_port=TCP_PORT, http_port=HTTP_PORT, extra_args=observer_args)
         observer.start()
         time.sleep(0.5)
-        log_pass(f"stratum-observer gateway is live on HTTP/WS port {HTTP_PORT}!")
+        log_pass(f"sl-observer gateway is live on HTTP/WS port {HTTP_PORT}!")
 
         # Step 3: Test HTTP REST Endpoints
         log_step(3, "Testing HTTP REST Endpoints (GET /, /metrics, /job.json)")
@@ -82,7 +82,7 @@ def run_test():
             assert resp.status == 200, f"Expected 200 OK, got {resp.status}"
             assert "application/json" in resp.headers.get("Content-Type", "")
             status_data = json.loads(resp.read().decode('utf-8'))
-            assert status_data.get("service") == "stratum-locald"
+            assert status_data.get("service") == "sl-server"
             assert status_data.get("accept_shares") is True
             log_pass(f"GET / verified: service={status_data['service']}, version={status_data['version']}")
 

@@ -99,7 +99,7 @@ void test_config_cli_parsing() {
         // Default log level
         ServerConfig cfg;
         std::string err;
-        char prog[] = "stratum-locald";
+        char prog[] = "sl-server";
         char* argv[] = {prog};
         assert(load_server_config(1, argv, cfg, err));
         assert(cfg.log_level == LogLevel::INFO);
@@ -109,7 +109,7 @@ void test_config_cli_parsing() {
         // --log-level=debug
         ServerConfig cfg;
         std::string err;
-        char prog[] = "stratum-locald";
+        char prog[] = "sl-server";
         char opt[] = "--log-level=debug";
         char* argv[] = {prog, opt};
         assert(load_server_config(2, argv, cfg, err));
@@ -120,7 +120,7 @@ void test_config_cli_parsing() {
         // -v (verbose)
         ServerConfig cfg;
         std::string err;
-        char prog[] = "stratum-locald";
+        char prog[] = "sl-server";
         char opt[] = "-v";
         char* argv[] = {prog, opt};
         assert(load_server_config(2, argv, cfg, err));
@@ -131,7 +131,7 @@ void test_config_cli_parsing() {
         // --verbose
         ServerConfig cfg;
         std::string err;
-        char prog[] = "stratum-locald";
+        char prog[] = "sl-server";
         char opt[] = "--verbose";
         char* argv[] = {prog, opt};
         assert(load_server_config(2, argv, cfg, err));
@@ -142,7 +142,7 @@ void test_config_cli_parsing() {
         // -q (quiet)
         ServerConfig cfg;
         std::string err;
-        char prog[] = "stratum-locald";
+        char prog[] = "sl-server";
         char opt[] = "-q";
         char* argv[] = {prog, opt};
         assert(load_server_config(2, argv, cfg, err));
@@ -153,7 +153,7 @@ void test_config_cli_parsing() {
         // --log-level=warn
         ServerConfig cfg;
         std::string err;
-        char prog[] = "stratum-locald";
+        char prog[] = "sl-server";
         char opt[] = "--log-level=warn";
         char* argv[] = {prog, opt};
         assert(load_server_config(2, argv, cfg, err));
@@ -164,7 +164,7 @@ void test_config_cli_parsing() {
         // --log-level=off
         ServerConfig cfg;
         std::string err;
-        char prog[] = "stratum-locald";
+        char prog[] = "sl-server";
         char opt[] = "--log-level=off";
         char* argv[] = {prog, opt};
         assert(load_server_config(2, argv, cfg, err));

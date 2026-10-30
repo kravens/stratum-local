@@ -139,9 +139,9 @@ void test_endpoint_parsing() {
         assert(!ep_unix.is_tls);
 
         // stratum-local+unix:// abstract namespace socket
-        auto ep_abs = Endpoint::parse("stratum-local+unix://@stratum-locald");
+        auto ep_abs = Endpoint::parse("stratum-local+unix://@sl-server");
         assert(ep_abs.type == EndpointType::UNIX_SOCKET);
-        assert(ep_abs.host_or_path == "@stratum-locald");
+        assert(ep_abs.host_or_path == "@sl-server");
         assert(ep_abs.port == 0);
         assert(!ep_abs.is_tls);
 

@@ -120,9 +120,9 @@ add_test(NAME test_framing COMMAND test_framing)
 # ==============================================================================
 
 # 20. SV1 Proxy End-to-End Integration Tests (Mode A & Mode B)
-add_executable(test_sv1_proxy_e2e integration/test_sv1_proxy_e2e.cpp)
-target_link_libraries(test_sv1_proxy_e2e PRIVATE stratum_common stratum_proto)
-add_test(NAME test_sv1_proxy_e2e COMMAND test_sv1_proxy_e2e)
+add_executable(test_sv1_upstream_e2e integration/test_sv1_upstream_e2e.cpp)
+target_link_libraries(test_sv1_upstream_e2e PRIVATE stratum_common stratum_proto)
+add_test(NAME test_sv1_upstream_e2e COMMAND test_sv1_upstream_e2e)
 
 # 22. Multi-Upstream Router End-to-End Integration Tests
 add_executable(test_router_e2e integration/test_router_e2e.cpp)

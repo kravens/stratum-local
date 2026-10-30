@@ -44,7 +44,7 @@ bool parse_bool_val(const std::string& val, bool& out) {
 }
 
 bool is_shared_file(const std::string& path) {
-    return path.find("stratum-local.conf") != std::string::npos;
+    return path.find("sl.conf") != std::string::npos;
 }
 
 bool section_matches(const std::string& current_sec, const std::vector<std::string>& allowed, bool is_dedicated) {
@@ -69,18 +69,18 @@ std::string find_config_path(const std::string& preferred_name, const std::strin
     std::vector<std::string> candidates = { preferred_name };
     const char* home = std::getenv("HOME");
     if (home) {
-        candidates.push_back(std::string(home) + "/.stratum-local/" + preferred_name);
+        candidates.push_back(std::string(home) + "/.sl/" + preferred_name);
     }
-    candidates.push_back("/etc/stratum-local/" + preferred_name);
+    candidates.push_back("/etc/sl/" + preferred_name);
     candidates.push_back("/etc/" + preferred_name);
 
-    if (preferred_name != "stratum-local.conf") {
-        candidates.push_back("stratum-local.conf");
+    if (preferred_name != "sl.conf") {
+        candidates.push_back("sl.conf");
         if (home) {
-            candidates.push_back(std::string(home) + "/.stratum-local/stratum-local.conf");
+            candidates.push_back(std::string(home) + "/.sl/sl.conf");
         }
-        candidates.push_back("/etc/stratum-local/stratum-local.conf");
-        candidates.push_back("/etc/stratum-local.conf");
+        candidates.push_back("/etc/sl/sl.conf");
+        candidates.push_back("/etc/sl.conf");
     }
 
     for (const auto& c : candidates) {

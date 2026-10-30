@@ -129,7 +129,7 @@ void test_pool_pplns_onchain_payouts_e2e() {
     auto& waitScope = io_context.waitScope;
 
     const uint16_t node_port = 29820;
-    const uint16_t pool_port = 29821;
+    const uint16_t upstream_port = 29821;
 
     // 1. Mock Bitcoin Core Node upstream
     stratum_local::StratumTcpServer node_server(node_port);
@@ -167,7 +167,7 @@ void test_pool_pplns_onchain_payouts_e2e() {
     // 2. Start StratumPool with PPLNS configuration
     stratum_local::PoolConfig pool_cfg;
     pool_cfg.upstream_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(node_port));
-    pool_cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(pool_port));
+    pool_cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(upstream_port));
     pool_cfg.pplns.pool_fee_percent = 1.0; // 1% pool fee
     pool_cfg.pplns.pool_fee_address = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"; // Pool treasury
     pool_cfg.pplns.window_total_difficulty = 1000000.0;
@@ -180,7 +180,7 @@ void test_pool_pplns_onchain_payouts_e2e() {
     io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(waitScope);
     assert(pool->isUpstreamConnected());
 
-    auto client_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", pool_port).wait(waitScope);
+    auto client_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", upstream_port).wait(waitScope);
 
     // 3. Connect Miner Alice (plain worker identity "alice_rig1" — NO address in userIdentity!)
     std::string alice_clean;
@@ -360,7 +360,7 @@ void test_pool_vardiff_e2e() {
     auto& waitScope = io_context.waitScope;
 
     const uint16_t node_port = 29822;
-    const uint16_t pool_port = 29823;
+    const uint16_t upstream_port = 29823;
 
     stratum_local::StratumTcpServer node_server(node_port);
     node_server.setCurrentJob(make_node_template_bytes(1, 312500000ULL));
@@ -378,7 +378,7 @@ void test_pool_vardiff_e2e() {
 
     stratum_local::PoolConfig pool_cfg;
     pool_cfg.upstream_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(node_port));
-    pool_cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(pool_port));
+    pool_cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(upstream_port));
     pool_cfg.vardiff_min_diff = 1e-8;
     pool_cfg.vardiff.min_difficulty = 1e-8;
 
@@ -388,7 +388,7 @@ void test_pool_vardiff_e2e() {
     io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(waitScope);
     assert(pool->isUpstreamConnected());
 
-    auto client_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", pool_port).wait(waitScope);
+    auto client_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", upstream_port).wait(waitScope);
 
     std::string miner_clean;
     std::vector<uint8_t> miner_script;
@@ -576,7 +576,7 @@ void test_pool_job_history_and_upstream_response_e2e() {
     auto& waitScope = io_context.waitScope;
 
     const uint16_t node_port = 29824;
-    const uint16_t pool_port = 29825;
+    const uint16_t upstream_port = 29825;
 
     stratum_local::StratumTcpServer node_server(node_port);
     std::array<uint8_t, 32> easy_target;
@@ -607,7 +607,7 @@ void test_pool_job_history_and_upstream_response_e2e() {
 
     stratum_local::PoolConfig pool_cfg;
     pool_cfg.upstream_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(node_port));
-    pool_cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(pool_port));
+    pool_cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(upstream_port));
     pool_cfg.vardiff.target_share_interval_s = 0.0;
     pool_cfg.vardiff.min_shares_for_retarget = 100;
 
@@ -621,7 +621,7 @@ void test_pool_job_history_and_upstream_response_e2e() {
     std::vector<uint8_t> miner_script;
     assert(stratum_local::PplnsLedger::parseAddress("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", miner_clean, miner_script));
 
-    auto client_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", pool_port).wait(waitScope);
+    auto client_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", upstream_port).wait(waitScope);
     auto miner = client_addr->connect().wait(waitScope);
     {
         ::capnp::MallocMessageBuilder reg_msg;

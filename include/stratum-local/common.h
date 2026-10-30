@@ -539,8 +539,8 @@ std::string format_mining_ticker(
 
 /**
  * State tracker for periodic mining telemetry logging.
- * Any component receiving mining shares (stratum-locald, stratum-pool, stratum-router,
- * stratum-sv1-miner-gateway, stratum-sv1-pool-proxy) uses this to emit
+ * Any component receiving mining shares (sl-server, sl-pool, sl-router,
+ * sl-sv1-listener, sl-sv1-upstream) uses this to emit
  * uniform mining status updates.
  */
 class MiningTickerTracker {

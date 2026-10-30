@@ -7,18 +7,18 @@
 using namespace stratum_local;
 
 int main(int argc, char* argv[]) {
-    return run_daemon<Sv1UpstreamBridge, Sv1PoolProxyConfig>(
-        argc, argv, "stratum-sv1-pool-proxy",
-        load_sv1_pool_proxy_config,
-        [](Sv1PoolProxyConfig& config) {
+    return run_daemon<Sv1UpstreamBridge, Sv1UpstreamConfig>(
+        argc, argv, "sl-sv1-upstream",
+        load_sv1_upstream_config,
+        [](Sv1UpstreamConfig& config) {
             set_log_level(config.log_level);
             init_crypto();
 
-            auto pool_ep = config.effective_pool_endpoint();
+            auto upstream_ep = config.effective_upstream_endpoint();
             auto listen_ep = config.listen_endpoint;
 
-            SL_LOG_STARTUP("stratum-sv1-pool-proxy: Upstream Pool Proxy");
-            SL_LOG_STARTUP("  pool  : " << pool_ep.to_string());
+            SL_LOG_STARTUP("SV1 Upstream");
+            SL_LOG_STARTUP("  upstream: " << upstream_ep.to_string());
             SL_LOG_STARTUP("  listen: " << listen_ep.to_string());
         });
 }

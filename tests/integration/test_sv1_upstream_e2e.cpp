@@ -303,17 +303,17 @@ void test_sv1_upstream_bridge_e2e() {
     auto io_context = kj::setupAsyncIo();
     auto& waitScope = io_context.waitScope;
 
-    const uint16_t pool_port = 29552;
+    const uint16_t upstream_port = 29552;
     const uint16_t local_listen_port = 29553;
 
     // 1. Setup mock upstream SV1 pool listener
-    auto pool_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", pool_port).wait(waitScope);
+    auto pool_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", upstream_port).wait(waitScope);
     auto pool_receiver = pool_addr->listen();
 
     // 2. Start proxy bridge
     stratum_local::Sv1UpstreamConfig config;
-    config.pool_host = "127.0.0.1";
-    config.pool_port = pool_port;
+    config.upstream_host = "127.0.0.1";
+    config.upstream_port = upstream_port;
     config.user = "pool_worker";
     config.pass = "x";
     config.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(local_listen_port));
@@ -492,18 +492,18 @@ void test_sv1_chained_bridge_and_gateway_e2e() {
     auto io_context = kj::setupAsyncIo();
     auto& waitScope = io_context.waitScope;
 
-    const uint16_t pool_port = 29554;
+    const uint16_t upstream_port = 29554;
     const uint16_t local_bridge_port = 29555;
     const uint16_t sv1_gateway_port = 29556;
 
     // 1. Setup mock upstream SV1 pool listener
-    auto pool_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", pool_port).wait(waitScope);
+    auto pool_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", upstream_port).wait(waitScope);
     auto pool_receiver = pool_addr->listen();
 
-    // 2. Start Mode B Upstream Bridge (connects to pool_port, listens on local_bridge_port)
+    // 2. Start Mode B Upstream Bridge (connects to upstream_port, listens on local_bridge_port)
     stratum_local::Sv1UpstreamConfig bridge_cfg;
-    bridge_cfg.pool_host = "127.0.0.1";
-    bridge_cfg.pool_port = pool_port;
+    bridge_cfg.upstream_host = "127.0.0.1";
+    bridge_cfg.upstream_port = upstream_port;
     bridge_cfg.user = "pool_acct";
     bridge_cfg.pass = "x";
     bridge_cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(local_bridge_port));
@@ -602,16 +602,16 @@ void test_sv1_chained_8byte_mode_a_e2e() {
     auto io_context = kj::setupAsyncIo();
     auto& waitScope = io_context.waitScope;
 
-    const uint16_t pool_port = 29557;
+    const uint16_t upstream_port = 29557;
     const uint16_t local_bridge_port = 29558;
     const uint16_t sv1_gateway_port = 29559;
 
-    auto pool_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", pool_port).wait(waitScope);
+    auto pool_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", upstream_port).wait(waitScope);
     auto pool_receiver = pool_addr->listen();
 
     stratum_local::Sv1UpstreamConfig bridge_cfg;
-    bridge_cfg.pool_host = "127.0.0.1";
-    bridge_cfg.pool_port = pool_port;
+    bridge_cfg.upstream_host = "127.0.0.1";
+    bridge_cfg.upstream_port = upstream_port;
     bridge_cfg.user = "pool_acct_8b";
     bridge_cfg.pass = "x";
     bridge_cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(local_bridge_port));
@@ -863,8 +863,8 @@ void test_sv1_upstream_reconnect_regression() {
         auto root = resp_msg.initRoot<stratum::capnp::StratumMessage>();
         auto resp = root.initRegisterResponse();
         resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
-        resp.setServerIdentity("mock-locald");
-        resp.setServerAgent("mock-locald/0.1.0");
+        resp.setServerIdentity("mock-server");
+        resp.setServerAgent("mock-server/0.1.0");
         resp.setNetworkMagic(0xd9b4bef9);
         resp.setSessionExtranonce(capnp::Data::Reader(&session_en_byte, 1));
         writeFrame(*up_conn, resp_msg).wait(waitScope);
@@ -986,8 +986,8 @@ void test_sv1_suggest_difficulty_and_per_client_vardiff_e2e() {
         auto root = resp_msg.initRoot<stratum::capnp::StratumMessage>();
         auto resp = root.initRegisterResponse();
         resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
-        resp.setServerIdentity("mock-locald-vardiff");
-        resp.setServerAgent("mock-locald/0.1.0");
+        resp.setServerIdentity("mock-server-vardiff");
+        resp.setServerAgent("mock-server/0.1.0");
         resp.setNetworkMagic(0xd9b4bef9);
         uint8_t en_byte = 0x00;
         resp.setSessionExtranonce(capnp::Data::Reader(&en_byte, 1));
@@ -1288,10 +1288,10 @@ void test_sv1_suggest_difficulty_and_per_client_vardiff_e2e() {
 }
 
 // =============================================================================
-// Test 8: SV1 Miner Gateway Graffiti Injection (Open Template Mode vs Closed)
+// Test 8: SV1 Listener Graffiti Injection (Open Template Mode vs Closed)
 // =============================================================================
-void test_sv1_miner_gateway_graffiti_e2e() {
-    std::cout << "[RUN] test_sv1_miner_gateway_graffiti_e2e..." << std::endl;
+void test_sv1_listener_graffiti_e2e() {
+    std::cout << "[RUN] test_sv1_listener_graffiti_e2e..." << std::endl;
 
     auto io_context = kj::setupAsyncIo();
     auto& waitScope = io_context.waitScope;
@@ -1441,7 +1441,7 @@ int main() {
     test_sv1_bitaxe_pipelining_disconnect_and_slicer_regression();
     test_sv1_upstream_reconnect_regression();
     test_sv1_suggest_difficulty_and_per_client_vardiff_e2e();
-    test_sv1_miner_gateway_graffiti_e2e();
+    test_sv1_listener_graffiti_e2e();
     std::cout << "\n>>> ALL SV1 PROXY END-TO-END TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }

@@ -4,11 +4,11 @@ Test 01: Solo Mining Regtest Verification for Stratum Local
 ===========================================================
 1. Starts Bitcoin Core in regtest mode with native IPC socket bound (-ipcbind=unix:.../mining.sock).
 2. Initializes chain with 101 mature blocks.
-3. Starts stratum-locald daemon connected to Bitcoin Core over IPC.
+3. Starts sl-server daemon connected to Bitcoin Core over IPC.
 4. Simulated miner connects over Direct Framed TCP (127.0.0.1:13332).
 5. Miner receives initial candidate MiningJob block template.
 6. Miner submits a proof-of-work share.
-7. stratum-locald ingests share, verifies, and routes solution to Bitcoin Core via submitSolution().
+7. sl-server ingests share, verifies, and routes solution to Bitcoin Core via submitSolution().
 8. Verifies end-to-end integration and telemetry.
 """
 
@@ -23,7 +23,7 @@ from framework.constants import (
     GREEN, BOLD, RESET
 )
 from framework.btc_node import RegtestNode
-from framework.stratum_locald_proc import StratumLocaldProcess as StratumLocaldDaemon
+from framework.sl_server_proc import SlServerProcess as SlServerDaemon
 from framework.miner_sim import SimulatedWsMiner
 
 def run_test():
@@ -44,12 +44,12 @@ def run_test():
         assert os.path.exists(ipc_sock), f"IPC socket {ipc_sock} was not created by bitcoind!"
         log_pass(f"Verified bitcoind created IPC socket: {ipc_sock}")
 
-        # Step 2: Launch stratum-locald daemon
-        log_step(2, "Launching stratum-locald Daemon Connected over IPC")
-        daemon = StratumLocaldDaemon(ipc_sock=ipc_sock, tcp_port=TCP_PORT)
+        # Step 2: Launch sl-server daemon
+        log_step(2, "Launching sl-server Daemon Connected over IPC")
+        daemon = SlServerDaemon(ipc_sock=ipc_sock, tcp_port=TCP_PORT)
         daemon.start()
         time.sleep(1.0)
-        log_pass("stratum-locald daemon is live and connected to Bitcoin Core IPC!")
+        log_pass("sl-server daemon is live and connected to Bitcoin Core IPC!")
 
         # Step 3: Run Simulated Miner over Direct Framed TCP
         log_step(3, "Connecting Simulated Miner over Direct Framed TCP")

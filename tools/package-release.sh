@@ -69,11 +69,11 @@ build_tarball() {
     fi
 
     local ARCHIVE_DIR="${STAGE_DIR}/${PACKAGE_NAME}"
-    mkdir -p "${ARCHIVE_DIR}/bin" "${ARCHIVE_DIR}/etc/stratum-local"
+    mkdir -p "${ARCHIVE_DIR}/bin" "${ARCHIVE_DIR}/etc/sl"
 
     # Move extracted components into the package root
     cp -a "${STAGE_DIR}/bin/." "${ARCHIVE_DIR}/bin/"
-    cp -a "${STAGE_DIR}/etc/stratum-local/." "${ARCHIVE_DIR}/etc/stratum-local/"
+    cp -a "${STAGE_DIR}/etc/sl/." "${ARCHIVE_DIR}/etc/sl/"
     [ -f "${REPO_ROOT}/README.md" ] && cp "${REPO_ROOT}/README.md" "${ARCHIVE_DIR}/"
 
     mkdir -p "${DIST_DIR}"

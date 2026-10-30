@@ -164,7 +164,7 @@ void test_config_file_loader() {
 
     stratum_local::ServerConfig config;
     std::string err;
-    const char* argv[] = {"stratum-locald", "--conf", test_conf.c_str()};
+    const char* argv[] = {"sl-server", "--conf", test_conf.c_str()};
     assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
 
     assert(config.listen_endpoints.size() == 1);
@@ -179,7 +179,7 @@ void test_config_file_loader() {
 
     // Test CLI overrides precedence
     const char* argv_override[] = {
-        "stratum-locald",
+        "sl-server",
         "--conf", test_conf.c_str(),
         "--listen=tcp://127.0.0.1:9999",
         "--graffiti=/OverrideFarm/",
@@ -223,7 +223,7 @@ void test_sectioned_config_file_loader() {
 
     stratum_local::ServerConfig config;
     std::string err;
-    const char* argv[] = {"stratum-locald", "-c", test_conf.c_str()};
+    const char* argv[] = {"sl-server", "-c", test_conf.c_str()};
     assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
 
     assert(config.listen_endpoints.size() == 1);
@@ -243,7 +243,7 @@ void test_sectioned_config_file_loader() {
     // Test --config= and --listen= CLI overrides
     std::string config_arg = "--config=" + test_conf;
     const char* argv_override[] = {
-        "stratum-locald",
+        "sl-server",
         config_arg.c_str(),
         "--listen=tcp://127.0.0.1:4444",
         "--http-port=28338"
@@ -279,7 +279,7 @@ void test_bitcoin_core_style_config() {
     {
         stratum_local::ServerConfig config;
         std::string err;
-        const char* argv[] = {"stratum-locald", "-conf", test_conf.c_str()};
+        const char* argv[] = {"sl-server", "-conf", test_conf.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
         assert(config.magic == 0xDAB5BFFA);
         assert(config.listen_endpoints.size() == 1);
@@ -296,7 +296,7 @@ void test_bitcoin_core_style_config() {
     {
         stratum_local::ServerConfig config;
         std::string err;
-        const char* argv[] = {"stratum-locald", "-conf", test_conf.c_str(), "--magic=0x283F161C"};
+        const char* argv[] = {"sl-server", "-conf", test_conf.c_str(), "--magic=0x283F161C"};
         assert(stratum_local::load_server_config(4, const_cast<char**>(argv), config, err));
         assert(config.magic == 0x283F161C);
     }
@@ -311,7 +311,7 @@ void test_bitcoin_core_style_config() {
     {
         stratum_local::ServerConfig config;
         std::string err;
-        const char* argv[] = {"stratum-locald", "-conf", test_flags_conf.c_str()};
+        const char* argv[] = {"sl-server", "-conf", test_flags_conf.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
         assert(config.enable_multicast == false);
         assert(config.allow_unallocated == false);
@@ -335,7 +335,7 @@ void test_workers_config() {
     {
         stratum_local::ServerConfig config;
         std::string err;
-        const char* argv[] = {"stratum-locald", "-conf", test_conf.c_str()};
+        const char* argv[] = {"sl-server", "-conf", test_conf.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
         assert(config.workers == 4);
     }
@@ -344,7 +344,7 @@ void test_workers_config() {
     {
         stratum_local::ServerConfig config;
         std::string err;
-        const char* argv[] = {"stratum-locald", "-conf", test_conf.c_str(), "--workers=8"};
+        const char* argv[] = {"sl-server", "-conf", test_conf.c_str(), "--workers=8"};
         assert(stratum_local::load_server_config(4, const_cast<char**>(argv), config, err));
         assert(config.workers == 8);
     }
@@ -353,7 +353,7 @@ void test_workers_config() {
     {
         stratum_local::ServerConfig config;
         std::string err;
-        const char* argv[] = {"stratum-locald", "-workers", "2"};
+        const char* argv[] = {"sl-server", "-workers", "2"};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
         assert(config.workers == 2);
     }
@@ -362,7 +362,7 @@ void test_workers_config() {
     {
         stratum_local::ServerConfig config;
         std::string err;
-        const char* argv[] = {"stratum-locald", "--workers=auto"};
+        const char* argv[] = {"sl-server", "--workers=auto"};
         assert(stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
         unsigned int expected = std::thread::hardware_concurrency();
         if (expected == 0) expected = 1;
@@ -418,7 +418,7 @@ void test_hashrate_and_difficulty_config() {
 
     {
         stratum_local::ServerConfig config;
-        const char* argv[] = {"stratum-locald", "-conf", test_conf.c_str()};
+        const char* argv[] = {"sl-server", "-conf", test_conf.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
         assert(std::abs(config.vardiff.min_difficulty - 0.001) < 1e-6);
         assert(std::abs(config.vardiff.initial_difficulty - 0.01) < 1e-6);
@@ -431,7 +431,7 @@ void test_hashrate_and_difficulty_config() {
     {
         stratum_local::ServerConfig config;
         const char* argv[] = {
-            "stratum-locald",
+            "sl-server",
             "--min-diff=5000",
             "--max-hashrate=100TH",
             "--timeout=300"
@@ -454,7 +454,7 @@ void test_block_reserved_weight_config() {
     // 1. Default value
     {
         stratum_local::ServerConfig config;
-        const char* argv[] = {"stratum-locald"};
+        const char* argv[] = {"sl-server"};
         assert(stratum_local::load_server_config(1, const_cast<char**>(argv), config, err));
         assert(config.block_reserved_weight == 8000);
     }
@@ -462,7 +462,7 @@ void test_block_reserved_weight_config() {
     // 2. CLI --block-reserved-weight=24000
     {
         stratum_local::ServerConfig config;
-        const char* argv[] = {"stratum-locald", "--block-reserved-weight=24000"};
+        const char* argv[] = {"sl-server", "--block-reserved-weight=24000"};
         assert(stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
         assert(config.block_reserved_weight == 24000);
     }
@@ -470,7 +470,7 @@ void test_block_reserved_weight_config() {
     // 3. CLI -blockreservedweight=32000 (bitcoind muscle memory)
     {
         stratum_local::ServerConfig config;
-        const char* argv[] = {"stratum-locald", "-blockreservedweight=32000"};
+        const char* argv[] = {"sl-server", "-blockreservedweight=32000"};
         assert(stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
         assert(config.block_reserved_weight == 32000);
     }
@@ -483,7 +483,7 @@ void test_block_reserved_weight_config() {
     }
     {
         stratum_local::ServerConfig config;
-        const char* argv[] = {"stratum-locald", "-conf=./test_block_weight.conf"};
+        const char* argv[] = {"sl-server", "-conf=./test_block_weight.conf"};
         assert(stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
         assert(config.block_reserved_weight == 16000);
     }
@@ -493,7 +493,7 @@ void test_block_reserved_weight_config() {
     }
     {
         stratum_local::ServerConfig config;
-        const char* argv[] = {"stratum-locald", "-conf=./test_block_weight.conf"};
+        const char* argv[] = {"sl-server", "-conf=./test_block_weight.conf"};
         assert(stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
         assert(config.block_reserved_weight == 20000);
     }
@@ -502,7 +502,7 @@ void test_block_reserved_weight_config() {
     // 5. Validation bounds: < 2000 rejected
     {
         stratum_local::ServerConfig config;
-        const char* argv[] = {"stratum-locald", "--block-reserved-weight=1999"};
+        const char* argv[] = {"sl-server", "--block-reserved-weight=1999"};
         assert(!stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
         assert(err.find("between 2000 and 4000000") != std::string::npos);
     }
@@ -510,7 +510,7 @@ void test_block_reserved_weight_config() {
     // 6. Validation bounds: > 4000000 rejected
     {
         stratum_local::ServerConfig config;
-        const char* argv[] = {"stratum-locald", "--block-reserved-weight=4000001"};
+        const char* argv[] = {"sl-server", "--block-reserved-weight=4000001"};
         assert(!stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
         assert(err.find("between 2000 and 4000000") != std::string::npos);
     }
@@ -525,7 +525,7 @@ void test_default_ports_config() {
     {
         stratum_local::ServerConfig config;
         std::string err;
-        const char* argv[] = {"stratum-locald"};
+        const char* argv[] = {"sl-server"};
         assert(stratum_local::load_server_config(1, const_cast<char**>(argv), config, err));
         assert(config.listen_endpoints.size() == 1);
         assert(config.listen_endpoints[0].to_string() == "tcp://0.0.0.0:3332");
@@ -538,7 +538,7 @@ void test_default_ports_config() {
     {
         stratum_local::ServerConfig config;
         std::string err;
-        const char* argv[] = {"stratum-locald", "--listen=tcp://127.0.0.1:5555"};
+        const char* argv[] = {"sl-server", "--listen=tcp://127.0.0.1:5555"};
         assert(stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
         assert(config.listen_endpoints.size() == 1);
         assert(config.listen_endpoints[0].to_string() == "tcp://127.0.0.1:5555");
@@ -564,7 +564,7 @@ void test_service_config_loaders() {
               << "loglevel = debug\n";
         }
         stratum_local::ObserverConfig config;
-        const char* argv[] = {"stratum-observer", "-c", conf_file.c_str(), "--listen=tcp://127.0.0.1:9999"};
+        const char* argv[] = {"sl-observer", "-c", conf_file.c_str(), "--listen=tcp://127.0.0.1:9999"};
         assert(stratum_local::load_observer_config(4, const_cast<char**>(argv), config, err));
         assert(config.upstream_host == "192.168.1.100");
         assert(config.upstream_port == 3332);
@@ -577,9 +577,9 @@ void test_service_config_loaders() {
         std::filesystem::remove(conf_file);
     }
 
-    // 2. Sv1MinerGatewayConfig & Sv1PoolProxyConfig: Dedicated file & CLI overrides
+    // 2. Sv1DownstreamConfig & Sv1UpstreamConfig: Dedicated file & CLI overrides
     {
-        std::string conf_file = "test_sv1_miner_gateway.conf";
+        std::string conf_file = "test_sv1_listener.conf";
         {
             std::ofstream f(conf_file);
             f << "upstream = 127.0.0.1:3332\n"
@@ -590,9 +590,9 @@ void test_service_config_loaders() {
               << "versionmask = 0x1fffe000\n"
               << "loglevel = warn\n";
         }
-        stratum_local::Sv1MinerGatewayConfig config;
-        const char* argv[] = {"stratum-sv1-miner-gateway", "-c", conf_file.c_str(), "--initial-diff=5.0"};
-        assert(stratum_local::load_sv1_miner_gateway_config(4, const_cast<char**>(argv), config, err));
+        stratum_local::Sv1DownstreamConfig config;
+        const char* argv[] = {"sl-sv1-listener", "-c", conf_file.c_str(), "--initial-diff=5.0"};
+        assert(stratum_local::load_sv1_listener_config(4, const_cast<char**>(argv), config, err));
         assert(config.upstream == "127.0.0.1:3332");
         assert(config.listen_endpoint.to_string() == "tcp://0.0.0.0:3333");
         assert(config.extranonce2_size == 4);
@@ -601,18 +601,18 @@ void test_service_config_loaders() {
         assert(config.version_rolling_mask == 0x1fffe000);
         assert(config.log_level == stratum_local::LogLevel::WARN);
 
-        const char* argv2[] = {"stratum-sv1-miner-gateway", "-c", conf_file.c_str(), "--graffiti=/CliGateway/"};
-        assert(stratum_local::load_sv1_miner_gateway_config(4, const_cast<char**>(argv2), config, err));
+        const char* argv2[] = {"sl-sv1-listener", "-c", conf_file.c_str(), "--graffiti=/CliGateway/"};
+        assert(stratum_local::load_sv1_listener_config(4, const_cast<char**>(argv2), config, err));
         assert(config.graffiti == "/CliGateway/");
         std::filesystem::remove(conf_file);
 
-        // Verify default initial_difficulty for Sv1MinerGatewayConfig is 1024.0
-        stratum_local::Sv1MinerGatewayConfig def_gw_cfg;
+        // Verify default initial_difficulty for Sv1DownstreamConfig is 1024.0
+        stratum_local::Sv1DownstreamConfig def_gw_cfg;
         assert(def_gw_cfg.initial_difficulty == 1024.0);
         assert(def_gw_cfg.vardiff.initial_difficulty == 1024.0);
     }
     {
-        std::string conf_file = "test_sv1_pool_proxy.conf";
+        std::string conf_file = "test_sv1_upstream.conf";
         {
             std::ofstream f(conf_file);
             f << "pool = stratum+tcp://pool.example.com:3333\n"
@@ -622,10 +622,10 @@ void test_service_config_loaders() {
               << "versionmask = 0x1fffe000\n"
               << "loglevel = warn\n";
         }
-        stratum_local::Sv1PoolProxyConfig config;
-        const char* argv[] = {"stratum-sv1-pool-proxy", "-c", conf_file.c_str()};
-        assert(stratum_local::load_sv1_pool_proxy_config(3, const_cast<char**>(argv), config, err));
-        assert(config.pool == "stratum+tcp://pool.example.com:3333");
+        stratum_local::Sv1UpstreamConfig config;
+        const char* argv[] = {"sl-sv1-upstream", "-c", conf_file.c_str()};
+        assert(stratum_local::load_sv1_upstream_config(3, const_cast<char**>(argv), config, err));
+        assert(config.upstream == "stratum+tcp://pool.example.com:3333");
         assert(config.listen_endpoint.to_string() == "tcp://0.0.0.0:3332");
         assert(config.user == "miner01");
         assert(config.pass == "secret");
@@ -645,7 +645,7 @@ void test_service_config_loaders() {
               << "loglevel = error\n";
         }
         stratum_local::RouterConfig config;
-        const char* argv[] = {"stratum-router", "-c", conf_file.c_str()};
+        const char* argv[] = {"sl-router", "-c", conf_file.c_str()};
         assert(stratum_local::load_router_config(3, const_cast<char**>(argv), config, err));
         assert(config.upstreams.size() == 2);
         assert(config.upstreams[0].endpoint.host_or_path == "10.0.0.1");
@@ -667,7 +667,7 @@ void test_service_config_loaders() {
               << "select = reward\n";
         }
         stratum_local::RouterConfig config;
-        const char* argv[] = {"stratum-router", "-c", conf_file.c_str()};
+        const char* argv[] = {"sl-router", "-c", conf_file.c_str()};
         assert(stratum_local::load_router_config(3, const_cast<char**>(argv), config, err));
         assert(config.upstreams.size() == 2);
         assert(config.mode == stratum_local::RouterMode::HIGHEST_REWARD);
@@ -686,7 +686,7 @@ void test_service_config_loaders() {
               << "loglevel = info\n";
         }
         stratum_local::RouterConfig config;
-        const char* argv[] = {"stratum-router", "-c", conf_file.c_str()};
+        const char* argv[] = {"sl-router", "-c", conf_file.c_str()};
         assert(stratum_local::load_router_config(3, const_cast<char**>(argv), config, err));
         assert(config.upstreams.size() == 2);
         assert(config.upstreams[0].endpoint.host_or_path == "127.0.0.1");
@@ -709,7 +709,7 @@ void test_service_config_loaders() {
         }
         {
             stratum_local::RouterConfig config;
-            const char* argv[] = {"stratum-router", "-c", conf_file.c_str(), "-u", "tcp://backup.pool:3332"};
+            const char* argv[] = {"sl-router", "-c", conf_file.c_str(), "-u", "tcp://backup.pool:3332"};
             assert(stratum_local::load_router_config(5, const_cast<char**>(argv), config, err));
             assert(config.upstreams.size() == 1);
             assert(config.upstreams[0].endpoint.host_or_path == "backup.pool");
@@ -718,7 +718,7 @@ void test_service_config_loaders() {
         {
             stratum_local::RouterConfig config;
             const char* argv[] = {
-                "stratum-router", "-c", conf_file.c_str(),
+                "sl-router", "-c", conf_file.c_str(),
                 "-u", "tcp://backup.pool:3332", "--weight", "25"
             };
             assert(stratum_local::load_router_config(7, const_cast<char**>(argv), config, err));
@@ -738,7 +738,7 @@ void test_service_config_loaders() {
               << "listen = tcp://0.0.0.0:3332\n";
         }
         stratum_local::RouterConfig config;
-        const char* argv[] = {"stratum-router", "-c", conf_file.c_str()};
+        const char* argv[] = {"sl-router", "-c", conf_file.c_str()};
         assert(stratum_local::load_router_config(3, const_cast<char**>(argv), config, err));
         assert(config.upstreams.size() == 1);
         assert(config.upstreams[0].endpoint.port == 3332);
@@ -755,7 +755,7 @@ void test_service_config_loaders() {
               << "listen = tcp://0.0.0.0:3332\n";
         }
         stratum_local::RouterConfig config;
-        const char* argv[] = {"stratum-router", "-c", conf_file.c_str()};
+        const char* argv[] = {"sl-router", "-c", conf_file.c_str()};
         assert(!stratum_local::load_router_config(3, const_cast<char**>(argv), config, err));
 
         {
@@ -785,7 +785,7 @@ void test_service_config_loaders() {
         std::filesystem::remove(conf_file);
     }
 
-    // 9. Unified stratum-local.conf with sections ([observer], [sv1-miner-gateway], [sv1-pool-proxy], [router])
+    // 9. Unified sl.conf with sections ([observer], [sv1-listener], [sv1-upstream], [router])
     {
         std::string unified_conf = "test_unified_proxies.conf";
         {
@@ -797,10 +797,10 @@ void test_service_config_loaders() {
               << "listen = tcp://0.0.0.0:8088\n"
               << "upstream = 127.0.0.1:3332\n"
               << "acceptshares = 1\n"
-              << "[sv1-miner-gateway]\n"
+              << "[sv1-listener]\n"
               << "upstream = 127.0.0.1:3332\n"
               << "initial_diff = 4.0\n"
-              << "[sv1-pool-proxy]\n"
+              << "[sv1-upstream]\n"
               << "listen = tcp://0.0.0.0:3332\n"
               << "pool = stratum+tcp://pool.example.com:3333\n"
               << "user = pooluser\n"
@@ -812,25 +812,25 @@ void test_service_config_loaders() {
         }
 
         stratum_local::ObserverConfig obs_cfg;
-        const char* obs_argv[] = {"stratum-observer", "-c", unified_conf.c_str()};
+        const char* obs_argv[] = {"sl-observer", "-c", unified_conf.c_str()};
         assert(stratum_local::load_observer_config(3, const_cast<char**>(obs_argv), obs_cfg, err));
         assert(obs_cfg.listen_endpoint.to_string() == "tcp://0.0.0.0:8088");
         assert(obs_cfg.accept_shares == true);
 
-        stratum_local::Sv1MinerGatewayConfig gw_cfg;
-        const char* gw_argv[] = {"stratum-sv1-miner-gateway", "-c", unified_conf.c_str()};
-        assert(stratum_local::load_sv1_miner_gateway_config(3, const_cast<char**>(gw_argv), gw_cfg, err));
+        stratum_local::Sv1DownstreamConfig gw_cfg;
+        const char* gw_argv[] = {"sl-sv1-listener", "-c", unified_conf.c_str()};
+        assert(stratum_local::load_sv1_listener_config(3, const_cast<char**>(gw_argv), gw_cfg, err));
         assert(gw_cfg.upstream == "127.0.0.1:3332");
         assert(gw_cfg.initial_difficulty == 4.0);
 
-        stratum_local::Sv1PoolProxyConfig br_cfg;
-        const char* br_argv[] = {"stratum-sv1-pool-proxy", "-c", unified_conf.c_str()};
-        assert(stratum_local::load_sv1_pool_proxy_config(3, const_cast<char**>(br_argv), br_cfg, err));
-        assert(br_cfg.pool == "stratum+tcp://pool.example.com:3333");
+        stratum_local::Sv1UpstreamConfig br_cfg;
+        const char* br_argv[] = {"sl-sv1-upstream", "-c", unified_conf.c_str()};
+        assert(stratum_local::load_sv1_upstream_config(3, const_cast<char**>(br_argv), br_cfg, err));
+        assert(br_cfg.upstream == "stratum+tcp://pool.example.com:3333");
         assert(br_cfg.user == "pooluser");
 
         stratum_local::RouterConfig router_cfg;
-        const char* router_argv[] = {"stratum-router", "-c", unified_conf.c_str()};
+        const char* router_argv[] = {"sl-router", "-c", unified_conf.c_str()};
         assert(stratum_local::load_router_config(3, const_cast<char**>(router_argv), router_cfg, err));
         assert(router_cfg.upstreams.size() == 2);
         assert(router_cfg.upstreams[0].endpoint.host_or_path == "primary.pool");
@@ -866,7 +866,7 @@ void test_common_service_config() {
           << "listen = tcp://0.0.0.0:3332\n"
           << "upstream = tcp://127.0.0.1:3332\n"
           << "upstream = tcp://backup.pool:3332 weight=2\n"
-          << "[sv1-miner-gateway]\n"
+          << "[sv1-listener]\n"
           << "upstream = tcp://127.0.0.1:3332\n"
           << "[pool]\n"
           << "listen = tcp://0.0.0.0:3333\n"
@@ -876,7 +876,7 @@ void test_common_service_config() {
     // 1. RouterConfig inherits [common]
     {
         stratum_local::RouterConfig cfg;
-        const char* argv[] = {"stratum-router", "-c", common_conf.c_str()};
+        const char* argv[] = {"sl-router", "-c", common_conf.c_str()};
         assert(stratum_local::load_router_config(3, const_cast<char**>(argv), cfg, err));
         assert(cfg.vardiff.target_share_interval_s == 8.5);
         assert(cfg.vardiff.retarget_interval_s == 25.0);
@@ -894,7 +894,7 @@ void test_common_service_config() {
 
         // CLI overrides
         const char* cli_argv[] = {
-            "stratum-router", "-c", common_conf.c_str(),
+            "sl-router", "-c", common_conf.c_str(),
             "--target-interval", "15.0",
             "--retarget-interval", "40.0",
             "--vardiff-trigger", "90.0",
@@ -921,7 +921,7 @@ void test_common_service_config() {
     {
         stratum_local::RouterConfig cfg;
         const char* argv[] = {
-            "stratum-router", "-c", common_conf.c_str(),
+            "sl-router", "-c", common_conf.c_str(),
             "--target-interval", "20.0",
             "--initial-diff", "16.0",
             "-u", "tcp://backup.pool:3332"
@@ -934,11 +934,11 @@ void test_common_service_config() {
         assert(cfg.mode == stratum_local::RouterMode::PRIORITY);
     }
 
-    // 3. Sv1MinerGatewayConfig inherits [common]
+    // 3. Sv1DownstreamConfig inherits [common]
     {
-        stratum_local::Sv1MinerGatewayConfig cfg;
-        const char* argv[] = {"stratum-sv1-miner-gateway", "-c", common_conf.c_str()};
-        assert(stratum_local::load_sv1_miner_gateway_config(3, const_cast<char**>(argv), cfg, err));
+        stratum_local::Sv1DownstreamConfig cfg;
+        const char* argv[] = {"sl-sv1-listener", "-c", common_conf.c_str()};
+        assert(stratum_local::load_sv1_listener_config(3, const_cast<char**>(argv), cfg, err));
         assert(cfg.vardiff.target_share_interval_s == 8.5);
         assert(cfg.vardiff.min_difficulty == 0.5);
         assert(cfg.vardiff.max_difficulty == 500000.0);
@@ -951,11 +951,11 @@ void test_common_service_config() {
 
         // CLI overrides with --initial-diff
         const char* cli_argv[] = {
-            "stratum-sv1-miner-gateway", "-c", common_conf.c_str(),
+            "sl-sv1-listener", "-c", common_conf.c_str(),
             "--target-interval", "12.0",
             "--initial-diff", "32.0"
         };
-        assert(stratum_local::load_sv1_miner_gateway_config(7, const_cast<char**>(cli_argv), cfg, err));
+        assert(stratum_local::load_sv1_listener_config(7, const_cast<char**>(cli_argv), cfg, err));
         assert(cfg.vardiff.target_share_interval_s == 12.0);
         assert(cfg.vardiff.initial_difficulty == 32.0);
         assert(cfg.initial_difficulty == 32.0);
@@ -964,7 +964,7 @@ void test_common_service_config() {
     // 4. PoolConfig inherits [common]
     {
         stratum_local::PoolConfig cfg;
-        const char* argv[] = {"stratum-pool", "-c", common_conf.c_str()};
+        const char* argv[] = {"sl-pool", "-c", common_conf.c_str()};
         assert(stratum_local::load_pool_config(3, const_cast<char**>(argv), cfg, err));
         assert(cfg.vardiff.target_share_interval_s == 8.5);
         assert(cfg.vardiff.min_difficulty == 0.5);
@@ -978,7 +978,7 @@ void test_common_service_config() {
 
         // CLI overrides
         const char* cli_argv[] = {
-            "stratum-pool", "-c", common_conf.c_str(),
+            "sl-pool", "-c", common_conf.c_str(),
             "--min-diff", "2.5",
             "--initial-diff", "10.0"
         };
@@ -991,7 +991,7 @@ void test_common_service_config() {
     // 5. ServerConfig inherits [common]
     {
         stratum_local::ServerConfig cfg;
-        const char* argv[] = {"stratum-locald", "-c", common_conf.c_str()};
+        const char* argv[] = {"sl-server", "-c", common_conf.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), cfg, err));
         assert(cfg.vardiff.target_share_interval_s == 8.5);
         assert(cfg.vardiff.retarget_interval_s == 25.0);
@@ -1004,7 +1004,7 @@ void test_common_service_config() {
 
         // CLI override with -initial-diff, -target-interval, -retarget-interval, and -vardiff-trigger
         const char* cli_argv[] = {
-            "stratum-locald", "-c", common_conf.c_str(),
+            "sl-server", "-c", common_conf.c_str(),
             "-initial-diff", "4.0",
             "-target-interval", "12.5",
             "-retarget-interval", "35.0",
@@ -1187,7 +1187,7 @@ void test_network_magic_config() {
     {
         stratum_local::ServerConfig config;
         std::string err;
-        const char* argv[] = {"stratum-locald", "-conf", test_magic_conf.c_str()};
+        const char* argv[] = {"sl-server", "-conf", test_magic_conf.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
         assert(config.magic == 0xDAB5BFFA);
     }
@@ -1196,7 +1196,7 @@ void test_network_magic_config() {
     {
         stratum_local::ServerConfig config;
         std::string err;
-        const char* argv[] = {"stratum-locald", "-conf", test_magic_conf.c_str(), "--magic=0x11223344"};
+        const char* argv[] = {"sl-server", "-conf", test_magic_conf.c_str(), "--magic=0x11223344"};
         assert(stratum_local::load_server_config(4, const_cast<char**>(argv), config, err));
         assert(config.magic == 0x11223344);
     }
@@ -1212,7 +1212,7 @@ void test_network_magic_config() {
           << "[pool]\n"
           << "listen = tcp://127.0.0.1:3333\n"
           << "upstream = tcp://127.0.0.1:3332\n"
-          << "[sv1-miner-gateway]\n"
+          << "[sv1-listener]\n"
           << "upstream = tcp://127.0.0.1:3332\n"
           << "[observer]\n"
           << "listen = tcp://127.0.0.1:8080\n"
@@ -1221,26 +1221,26 @@ void test_network_magic_config() {
     {
         stratum_local::RouterConfig rt;
         std::string err;
-        const char* argv[] = {"stratum-router", "-conf", test_magic_conf.c_str()};
+        const char* argv[] = {"sl-router", "-conf", test_magic_conf.c_str()};
         assert(stratum_local::load_router_config(3, const_cast<char**>(argv), rt, err));
         assert(rt.magic == 0x283F161C);
 
-        const char* argv_cli[] = {"stratum-router", "-conf", test_magic_conf.c_str(), "--magic=0xDAB5BFFA"};
+        const char* argv_cli[] = {"sl-router", "-conf", test_magic_conf.c_str(), "--magic=0xDAB5BFFA"};
         assert(stratum_local::load_router_config(4, const_cast<char**>(argv_cli), rt, err));
         assert(rt.magic == 0xDAB5BFFA);
 
         stratum_local::PoolConfig pl;
-        const char* argv_pl[] = {"stratum-pool", "-conf", test_magic_conf.c_str()};
+        const char* argv_pl[] = {"sl-pool", "-conf", test_magic_conf.c_str()};
         assert(stratum_local::load_pool_config(3, const_cast<char**>(argv_pl), pl, err));
         assert(pl.magic == 0x283F161C);
 
-        stratum_local::Sv1MinerGatewayConfig sv;
-        const char* argv_sv[] = {"stratum-sv1-miner-gateway", "-conf", test_magic_conf.c_str(), "--magic=0x11223344"};
-        assert(stratum_local::load_sv1_miner_gateway_config(4, const_cast<char**>(argv_sv), sv, err));
+        stratum_local::Sv1DownstreamConfig sv;
+        const char* argv_sv[] = {"sl-sv1-listener", "-conf", test_magic_conf.c_str(), "--magic=0x11223344"};
+        assert(stratum_local::load_sv1_listener_config(4, const_cast<char**>(argv_sv), sv, err));
         assert(sv.magic == 0x11223344);
 
         stratum_local::ObserverConfig ob;
-        const char* argv_ob[] = {"stratum-observer", "-conf", test_magic_conf.c_str(), "--magic=0x99887766"};
+        const char* argv_ob[] = {"sl-observer", "-conf", test_magic_conf.c_str(), "--magic=0x99887766"};
         assert(stratum_local::load_observer_config(4, const_cast<char**>(argv_ob), ob, err));
         assert(ob.magic == 0x99887766);
     }
@@ -1290,7 +1290,7 @@ void test_boolean_parsing() {
     {
         stratum_local::ServerConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-locald", "-c", test_bool_conf.c_str()};
+        const char* argv[] = {"sl-server", "-c", test_bool_conf.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), cfg, err));
         assert(cfg.allow_unallocated == true);
         assert(cfg.enable_multicast == true);
@@ -1306,7 +1306,7 @@ void test_boolean_parsing() {
     {
         stratum_local::ServerConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-locald", "-c", test_bool_conf.c_str()};
+        const char* argv[] = {"sl-server", "-c", test_bool_conf.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), cfg, err));
         assert(cfg.allow_unallocated == false);
         assert(cfg.enable_multicast == false);
@@ -1318,7 +1318,7 @@ void test_boolean_parsing() {
     {
         stratum_local::ServerConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-locald", "--allow-unallocated=true", "--accept-shares=yes"};
+        const char* argv[] = {"sl-server", "--allow-unallocated=true", "--accept-shares=yes"};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), cfg, err));
         assert(cfg.allow_unallocated == true);
         assert(cfg.accept_shares == true);
@@ -1326,7 +1326,7 @@ void test_boolean_parsing() {
     {
         stratum_local::ServerConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-locald", "--allow-unallocated=false", "--accept-shares=no"};
+        const char* argv[] = {"sl-server", "--allow-unallocated=false", "--accept-shares=no"};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), cfg, err));
         assert(cfg.allow_unallocated == false);
         assert(cfg.accept_shares == false);
@@ -1334,7 +1334,7 @@ void test_boolean_parsing() {
     {
         stratum_local::ServerConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-locald", "-allow-unallocated", "y", "-accept-shares", "n"};
+        const char* argv[] = {"sl-server", "-allow-unallocated", "y", "-accept-shares", "n"};
         assert(stratum_local::load_server_config(5, const_cast<char**>(argv), cfg, err));
         assert(cfg.allow_unallocated == true);
         assert(cfg.accept_shares == false);
@@ -1348,45 +1348,45 @@ void test_required_endpoints_config() {
     {
         stratum_local::RouterConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-router", "--listen", "tcp://127.0.0.1:3332"};
+        const char* argv[] = {"sl-router", "--listen", "tcp://127.0.0.1:3332"};
         assert(!stratum_local::load_router_config(3, const_cast<char**>(argv), cfg, err));
         assert(err.find("upstream") != std::string::npos);
 
         cfg = stratum_local::RouterConfig{};
-        const char* argv2[] = {"stratum-router", "--upstream", "tcp://127.0.0.1:3332"};
+        const char* argv2[] = {"sl-router", "--upstream", "tcp://127.0.0.1:3332"};
         assert(!stratum_local::load_router_config(3, const_cast<char**>(argv2), cfg, err));
         assert(err.find("listen") != std::string::npos);
     }
     {
         stratum_local::PoolConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-pool", "--listen", "tcp://127.0.0.1:3333"};
+        const char* argv[] = {"sl-pool", "--listen", "tcp://127.0.0.1:3333"};
         assert(!stratum_local::load_pool_config(3, const_cast<char**>(argv), cfg, err));
         assert(err.find("upstream") != std::string::npos);
 
         cfg = stratum_local::PoolConfig{};
-        const char* argv2[] = {"stratum-pool", "--upstream", "tcp://127.0.0.1:3332"};
+        const char* argv2[] = {"sl-pool", "--upstream", "tcp://127.0.0.1:3332"};
         assert(!stratum_local::load_pool_config(3, const_cast<char**>(argv2), cfg, err));
         assert(err.find("listen") != std::string::npos);
     }
     {
         stratum_local::ObserverConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-observer", "--listen", "tcp://127.0.0.1:8080"};
+        const char* argv[] = {"sl-observer", "--listen", "tcp://127.0.0.1:8080"};
         assert(!stratum_local::load_observer_config(3, const_cast<char**>(argv), cfg, err));
         assert(err.find("upstream") != std::string::npos);
     }
     {
-        stratum_local::Sv1MinerGatewayConfig cfg;
+        stratum_local::Sv1DownstreamConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-sv1-miner-gateway"};
-        assert(!stratum_local::load_sv1_miner_gateway_config(1, const_cast<char**>(argv), cfg, err));
+        const char* argv[] = {"sl-sv1-listener"};
+        assert(!stratum_local::load_sv1_listener_config(1, const_cast<char**>(argv), cfg, err));
     }
     {
-        stratum_local::Sv1PoolProxyConfig cfg;
+        stratum_local::Sv1UpstreamConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-sv1-pool-proxy"};
-        assert(!stratum_local::load_sv1_pool_proxy_config(1, const_cast<char**>(argv), cfg, err));
+        const char* argv[] = {"sl-sv1-upstream"};
+        assert(!stratum_local::load_sv1_upstream_config(1, const_cast<char**>(argv), cfg, err));
     }
     std::cout << "  [✓] test_required_endpoints_config verified" << std::endl;
 }
@@ -1398,7 +1398,7 @@ void test_unix_socket_config() {
     {
         stratum_local::ServerConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-locald"};
+        const char* argv[] = {"sl-server"};
         assert(stratum_local::load_server_config(1, const_cast<char**>(argv), cfg, err));
         assert(cfg.listen_endpoints.size() == 1);
         assert(cfg.listen_endpoints[0].to_string() == "tcp://0.0.0.0:3332");
@@ -1406,7 +1406,7 @@ void test_unix_socket_config() {
     {
         stratum_local::ServerConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-locald", "--listen", "unix:///tmp/custom.sock"};
+        const char* argv[] = {"sl-server", "--listen", "unix:///tmp/custom.sock"};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), cfg, err));
         assert(cfg.listen_endpoints.size() == 1);
         assert(cfg.listen_endpoints[0].to_string() == "unix:///tmp/custom.sock");
@@ -1414,7 +1414,7 @@ void test_unix_socket_config() {
     {
         stratum_local::ObserverConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-observer", "--upstream", "127.0.0.1:3332"};
+        const char* argv[] = {"sl-observer", "--upstream", "127.0.0.1:3332"};
         assert(stratum_local::load_observer_config(3, const_cast<char**>(argv), cfg, err));
         assert(cfg.listen_endpoint.to_string() == "tcp://0.0.0.0:8080");
     }
@@ -1423,44 +1423,44 @@ void test_unix_socket_config() {
     {
         stratum_local::ObserverConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-observer", "--upstream", "unix:///run/stratum-local/stratum.sock",
+        const char* argv[] = {"sl-observer", "--upstream", "unix:///run/sl/sl.sock",
                               "--listen", "tcp://127.0.0.1:8080"};
         assert(stratum_local::load_observer_config(5, const_cast<char**>(argv), cfg, err));
         assert(cfg.upstream_endpoint.type == stratum_local::EndpointType::UNIX_SOCKET);
-        assert(cfg.upstream_endpoint.host_or_path == "/run/stratum-local/stratum.sock");
+        assert(cfg.upstream_endpoint.host_or_path == "/run/sl/sl.sock");
     }
     {
         stratum_local::ObserverConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-observer", "--upstream", "/run/stratum-local/stratum.sock",
+        const char* argv[] = {"sl-observer", "--upstream", "/run/sl/sl.sock",
                               "--listen", "tcp://127.0.0.1:8080"};
         assert(stratum_local::load_observer_config(5, const_cast<char**>(argv), cfg, err));
         assert(cfg.upstream_endpoint.type == stratum_local::EndpointType::UNIX_SOCKET);
-        assert(cfg.upstream_endpoint.host_or_path == "/run/stratum-local/stratum.sock");
+        assert(cfg.upstream_endpoint.host_or_path == "/run/sl/sl.sock");
     }
 
-    // 3. Sv1MinerGatewayConfig and Sv1PoolProxyConfig upstream and listen UNIX sockets
+    // 3. Sv1DownstreamConfig and Sv1UpstreamConfig upstream and listen UNIX sockets
     {
-        stratum_local::Sv1MinerGatewayConfig cfg;
+        stratum_local::Sv1DownstreamConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-sv1-miner-gateway", "--upstream", "unix:///run/stratum-local/stratum.sock",
-                              "--listen", "unix:///run/stratum-local/sv1.sock"};
-        assert(stratum_local::load_sv1_miner_gateway_config(5, const_cast<char**>(argv), cfg, err));
+        const char* argv[] = {"sl-sv1-listener", "--upstream", "unix:///run/sl/sl.sock",
+                              "--listen", "unix:///run/sl/sv1-listener.sock"};
+        assert(stratum_local::load_sv1_listener_config(5, const_cast<char**>(argv), cfg, err));
         assert(cfg.upstream_endpoint.type == stratum_local::EndpointType::UNIX_SOCKET);
-        assert(cfg.upstream_endpoint.host_or_path == "/run/stratum-local/stratum.sock");
+        assert(cfg.upstream_endpoint.host_or_path == "/run/sl/sl.sock");
         assert(cfg.listen_endpoint.type == stratum_local::EndpointType::UNIX_SOCKET);
-        assert(cfg.listen_endpoint.host_or_path == "/run/stratum-local/sv1.sock");
+        assert(cfg.listen_endpoint.host_or_path == "/run/sl/sv1-listener.sock");
     }
     {
-        stratum_local::Sv1PoolProxyConfig cfg;
+        stratum_local::Sv1UpstreamConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-sv1-pool-proxy", "--pool", "unix:///run/stratum-local/pool.sock",
-                              "--listen", "unix:///run/stratum-local/bridge.sock"};
-        assert(stratum_local::load_sv1_pool_proxy_config(5, const_cast<char**>(argv), cfg, err));
-        assert(cfg.pool_endpoint.type == stratum_local::EndpointType::UNIX_SOCKET);
-        assert(cfg.pool_endpoint.host_or_path == "/run/stratum-local/pool.sock");
+        const char* argv[] = {"sl-sv1-upstream", "--pool", "unix:///run/sl/pool.sock",
+                              "--listen", "unix:///run/sl/bridge.sock"};
+        assert(stratum_local::load_sv1_upstream_config(5, const_cast<char**>(argv), cfg, err));
+        assert(cfg.upstream_endpoint.type == stratum_local::EndpointType::UNIX_SOCKET);
+        assert(cfg.upstream_endpoint.host_or_path == "/run/sl/pool.sock");
         assert(cfg.listen_endpoint.type == stratum_local::EndpointType::UNIX_SOCKET);
-        assert(cfg.listen_endpoint.host_or_path == "/run/stratum-local/bridge.sock");
+        assert(cfg.listen_endpoint.host_or_path == "/run/sl/bridge.sock");
     }
 
     // 4. INI configuration file parsing for UNIX sockets
@@ -1472,10 +1472,10 @@ void test_unix_socket_config() {
             << "[observer]\n"
             << "listen = unix:///tmp/observer.sock\n"
             << "upstream = unix:///tmp/server.sock\n"
-            << "[sv1-miner-gateway]\n"
+            << "[sv1-listener]\n"
             << "upstream = unix:///tmp/server.sock\n"
             << "listen = unix:///tmp/sv1.sock\n"
-            << "[sv1-pool-proxy]\n"
+            << "[sv1-upstream]\n"
             << "pool = unix:///tmp/pool.sock\n"
             << "listen = unix:///tmp/bridge.sock\n"
             << "[pool]\n"
@@ -1485,7 +1485,7 @@ void test_unix_socket_config() {
     {
         stratum_local::ServerConfig s_cfg;
         std::string err;
-        const char* argv[] = {"stratum-locald", "-c", test_sock_conf.c_str()};
+        const char* argv[] = {"sl-server", "-c", test_sock_conf.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), s_cfg, err));
         assert(s_cfg.listen_endpoints.size() == 1);
         assert(s_cfg.listen_endpoints[0].to_string() == "unix:///tmp/server.sock");
@@ -1493,35 +1493,35 @@ void test_unix_socket_config() {
     {
         stratum_local::ObserverConfig o_cfg;
         std::string err;
-        const char* argv[] = {"stratum-observer", "-c", test_sock_conf.c_str()};
+        const char* argv[] = {"sl-observer", "-c", test_sock_conf.c_str()};
         assert(stratum_local::load_observer_config(3, const_cast<char**>(argv), o_cfg, err));
         assert(o_cfg.upstream_endpoint.type == stratum_local::EndpointType::UNIX_SOCKET);
         assert(o_cfg.upstream_endpoint.host_or_path == "/tmp/server.sock");
     }
     {
-        stratum_local::Sv1MinerGatewayConfig gw_cfg;
+        stratum_local::Sv1DownstreamConfig gw_cfg;
         std::string err;
-        const char* argv[] = {"stratum-sv1-miner-gateway", "-c", test_sock_conf.c_str()};
-        assert(stratum_local::load_sv1_miner_gateway_config(3, const_cast<char**>(argv), gw_cfg, err));
+        const char* argv[] = {"sl-sv1-listener", "-c", test_sock_conf.c_str()};
+        assert(stratum_local::load_sv1_listener_config(3, const_cast<char**>(argv), gw_cfg, err));
         assert(gw_cfg.upstream_endpoint.type == stratum_local::EndpointType::UNIX_SOCKET);
         assert(gw_cfg.upstream_endpoint.host_or_path == "/tmp/server.sock");
         assert(gw_cfg.listen_endpoint.type == stratum_local::EndpointType::UNIX_SOCKET);
         assert(gw_cfg.listen_endpoint.host_or_path == "/tmp/sv1.sock");
     }
     {
-        stratum_local::Sv1PoolProxyConfig br_cfg;
+        stratum_local::Sv1UpstreamConfig br_cfg;
         std::string err;
-        const char* argv[] = {"stratum-sv1-pool-proxy", "-c", test_sock_conf.c_str()};
-        assert(stratum_local::load_sv1_pool_proxy_config(3, const_cast<char**>(argv), br_cfg, err));
-        assert(br_cfg.pool_endpoint.type == stratum_local::EndpointType::UNIX_SOCKET);
-        assert(br_cfg.pool_endpoint.host_or_path == "/tmp/pool.sock");
+        const char* argv[] = {"sl-sv1-upstream", "-c", test_sock_conf.c_str()};
+        assert(stratum_local::load_sv1_upstream_config(3, const_cast<char**>(argv), br_cfg, err));
+        assert(br_cfg.upstream_endpoint.type == stratum_local::EndpointType::UNIX_SOCKET);
+        assert(br_cfg.upstream_endpoint.host_or_path == "/tmp/pool.sock");
         assert(br_cfg.listen_endpoint.type == stratum_local::EndpointType::UNIX_SOCKET);
         assert(br_cfg.listen_endpoint.host_or_path == "/tmp/bridge.sock");
     }
     {
         stratum_local::PoolConfig pool_cfg;
         std::string err;
-        const char* argv[] = {"stratum-pool", "-c", test_sock_conf.c_str()};
+        const char* argv[] = {"sl-pool", "-c", test_sock_conf.c_str()};
         assert(stratum_local::load_pool_config(3, const_cast<char**>(argv), pool_cfg, err));
         assert(pool_cfg.upstream_endpoint.type == stratum_local::EndpointType::UNIX_SOCKET);
         assert(pool_cfg.upstream_endpoint.host_or_path == "/tmp/server.sock");
@@ -1538,7 +1538,7 @@ void test_template_interval_config() {
     {
         stratum_local::ServerConfig config;
         std::string err;
-        const char* argv[] = {"stratum-locald"};
+        const char* argv[] = {"sl-server"};
         assert(stratum_local::load_server_config(1, const_cast<char**>(argv), config, err));
         assert(config.template_interval_s == 25.0);
         assert(config.template_expiry_seconds() == 75);
@@ -1548,7 +1548,7 @@ void test_template_interval_config() {
     {
         stratum_local::ServerConfig config;
         std::string err;
-        const char* argv[] = {"stratum-locald", "--template-interval", "20.0"};
+        const char* argv[] = {"sl-server", "--template-interval", "20.0"};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
         assert(config.template_interval_s == 20.0);
         assert(config.template_expiry_seconds() == 60);
@@ -1564,7 +1564,7 @@ void test_template_interval_config() {
 
         stratum_local::ServerConfig config;
         std::string err;
-        const char* argv[] = {"stratum-locald", "-c", test_conf.c_str()};
+        const char* argv[] = {"sl-server", "-c", test_conf.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
         assert(config.template_interval_s == 30.0);
         assert(config.template_expiry_seconds() == 90);
@@ -1583,28 +1583,28 @@ void test_server_identity_and_agent_config() {
     // 0. Default values verification across all services
     {
         stratum_local::ServerConfig def_srv;
-        assert(def_srv.identity == "stratum-locald");
-        assert(def_srv.server_agent == "stratum-locald/0.1.0");
+        assert(def_srv.identity == "sl-server");
+        assert(def_srv.server_agent == "sl-server/0.1.0");
 
         stratum_local::RouterConfig def_rt;
-        assert(def_rt.identity == "stratum-router");
-        assert(def_rt.server_agent == "stratum-router/0.1.0");
-        assert(def_rt.user_agent == "stratum-router/0.1.0");
+        assert(def_rt.identity == "sl-router");
+        assert(def_rt.server_agent == "sl-router/0.1.0");
+        assert(def_rt.user_agent == "sl-router/0.1.0");
 
         stratum_local::PoolConfig def_pl;
-        assert(def_pl.identity == "stratum-pool");
-        assert(def_pl.server_agent == "stratum-pool/0.1.0");
+        assert(def_pl.identity == "sl-pool");
+        assert(def_pl.server_agent == "sl-pool/0.1.0");
 
-        stratum_local::Sv1MinerGatewayConfig def_gw;
-        assert(def_gw.identity == "stratum-sv1-miner-gateway");
-        assert(def_gw.user_agent == "stratum-sv1-miner-gateway/0.1.0");
+        stratum_local::Sv1DownstreamConfig def_gw;
+        assert(def_gw.identity == "sl-sv1-listener");
+        assert(def_gw.user_agent == "sl-sv1-listener/0.1.0");
 
-        stratum_local::Sv1PoolProxyConfig def_pp;
-        assert(def_pp.identity == "stratum-sv1-pool-proxy");
-        assert(def_pp.server_agent == "stratum-sv1-pool-proxy/0.1.0");
+        stratum_local::Sv1UpstreamConfig def_pp;
+        assert(def_pp.identity == "sl-sv1-upstream");
+        assert(def_pp.server_agent == "sl-sv1-upstream/0.1.0");
 
         stratum_local::ObserverConfig def_obs;
-        assert(def_obs.identity == "stratum-observer");
+        assert(def_obs.identity == "sl-observer");
     }
 
     // 1. ServerConfig INI parsing and CLI overrides
@@ -1614,27 +1614,27 @@ void test_server_identity_and_agent_config() {
             std::ofstream f(test_conf);
             f << "[server]\n"
               << "identity = farm-node-01\n"
-              << "server_agent = stratum-locald/0.1.0\n";
+              << "server_agent = sl-server/0.1.0\n";
         }
         stratum_local::ServerConfig cfg;
-        const char* argv[] = {"stratum-locald", "-c", test_conf.c_str()};
+        const char* argv[] = {"sl-server", "-c", test_conf.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), cfg, err));
         assert(cfg.identity == "farm-node-01");
-        assert(cfg.server_agent == "stratum-locald/0.1.0");
+        assert(cfg.server_agent == "sl-server/0.1.0");
 
         // CLI overrides (--identity and --server-identity backward compatibility)
         const char* argv_cli[] = {
-            "stratum-locald", "-c", test_conf.c_str(),
+            "sl-server", "-c", test_conf.c_str(),
             "--identity=ocean-primary",
-            "--server-agent=custom-locald/1.2.3"
+            "--server-agent=custom-server/1.2.3"
         };
         stratum_local::ServerConfig cfg2;
         assert(stratum_local::load_server_config(5, const_cast<char**>(argv_cli), cfg2, err));
         assert(cfg2.identity == "ocean-primary");
-        assert(cfg2.server_agent == "custom-locald/1.2.3");
+        assert(cfg2.server_agent == "custom-server/1.2.3");
 
         const char* argv_cli_compat[] = {
-            "stratum-locald", "-c", test_conf.c_str(),
+            "sl-server", "-c", test_conf.c_str(),
             "--server-identity=ocean-compat"
         };
         stratum_local::ServerConfig cfg3;
@@ -1659,9 +1659,9 @@ void test_server_identity_and_agent_config() {
               << "[pool]\n"
               << "listen = tcp://0.0.0.0:3333\n"
               << "upstream = tcp://127.0.0.1:3332\n"
-              << "[sv1-miner-gateway]\n"
+              << "[sv1-listener]\n"
               << "upstream = tcp://127.0.0.1:3332\n"
-              << "[sv1-pool-proxy]\n"
+              << "[sv1-upstream]\n"
               << "listen = tcp://0.0.0.0:3332\n"
               << "pool = tcp://127.0.0.1:3333\n"
               << "[observer]\n"
@@ -1671,39 +1671,39 @@ void test_server_identity_and_agent_config() {
 
         // Router
         stratum_local::RouterConfig rt_cfg;
-        const char* rt_argv[] = {"stratum-router", "-c", common_conf.c_str()};
+        const char* rt_argv[] = {"sl-router", "-c", common_conf.c_str()};
         assert(stratum_local::load_router_config(3, const_cast<char**>(rt_argv), rt_cfg, err));
         assert(rt_cfg.identity == "cluster-alpha");
         assert(rt_cfg.server_agent == "stratum-cluster/2.0");
 
-        const char* rt_cli[] = {"stratum-router", "-c", common_conf.c_str(), "--identity", "router-override"};
+        const char* rt_cli[] = {"sl-router", "-c", common_conf.c_str(), "--identity", "router-override"};
         assert(stratum_local::load_router_config(5, const_cast<char**>(rt_cli), rt_cfg, err));
         assert(rt_cfg.identity == "router-override");
         assert(rt_cfg.server_agent == "stratum-cluster/2.0");
 
         // Pool
         stratum_local::PoolConfig pl_cfg;
-        const char* pl_argv[] = {"stratum-pool", "-c", common_conf.c_str()};
+        const char* pl_argv[] = {"sl-pool", "-c", common_conf.c_str()};
         assert(stratum_local::load_pool_config(3, const_cast<char**>(pl_argv), pl_cfg, err));
         assert(pl_cfg.identity == "cluster-alpha");
         assert(pl_cfg.server_agent == "stratum-cluster/2.0");
 
         // Sv1-Miner-Gateway (downstream config)
-        stratum_local::Sv1MinerGatewayConfig gw_cfg;
-        const char* gw_argv[] = {"stratum-sv1-miner-gateway", "-c", common_conf.c_str()};
-        assert(stratum_local::load_sv1_miner_gateway_config(3, const_cast<char**>(gw_argv), gw_cfg, err));
+        stratum_local::Sv1DownstreamConfig gw_cfg;
+        const char* gw_argv[] = {"sl-sv1-listener", "-c", common_conf.c_str()};
+        assert(stratum_local::load_sv1_listener_config(3, const_cast<char**>(gw_argv), gw_cfg, err));
         assert(gw_cfg.identity == "cluster-alpha");
 
         // Sv1-Pool-Proxy (upstream config)
-        stratum_local::Sv1PoolProxyConfig pp_cfg;
-        const char* pp_argv[] = {"stratum-sv1-pool-proxy", "-c", common_conf.c_str()};
-        assert(stratum_local::load_sv1_pool_proxy_config(3, const_cast<char**>(pp_argv), pp_cfg, err));
+        stratum_local::Sv1UpstreamConfig pp_cfg;
+        const char* pp_argv[] = {"sl-sv1-upstream", "-c", common_conf.c_str()};
+        assert(stratum_local::load_sv1_upstream_config(3, const_cast<char**>(pp_argv), pp_cfg, err));
         assert(pp_cfg.identity == "cluster-alpha");
         assert(pp_cfg.server_agent == "stratum-cluster/2.0");
 
         // Observer
         stratum_local::ObserverConfig obs_cfg;
-        const char* obs_argv[] = {"stratum-observer", "-c", common_conf.c_str()};
+        const char* obs_argv[] = {"sl-observer", "-c", common_conf.c_str()};
         assert(stratum_local::load_observer_config(3, const_cast<char**>(obs_argv), obs_cfg, err));
         assert(obs_cfg.identity == "cluster-alpha");
 
@@ -1732,7 +1732,7 @@ void test_version_mask_config() {
     {
         stratum_local::ServerConfig config;
         assert(config.version_rolling_mask == 0x1fffffe0);
-        const char* argv[] = {"stratum-locald"};
+        const char* argv[] = {"sl-server"};
         assert(stratum_local::load_server_config(1, const_cast<char**>(argv), config, err));
         assert(config.version_rolling_mask == 0x1fffffe0);
     }
@@ -1740,7 +1740,7 @@ void test_version_mask_config() {
     // Explicit hex override (BIP 320 range remains a valid policy choice).
     {
         stratum_local::ServerConfig config;
-        const char* argv[] = {"stratum-locald", "--version-mask=0x1fffe000"};
+        const char* argv[] = {"sl-server", "--version-mask=0x1fffe000"};
         assert(stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
         assert(config.version_rolling_mask == 0x1fffe000);
     }
@@ -1748,13 +1748,13 @@ void test_version_mask_config() {
     // Decimal and normalized key aliases.
     {
         stratum_local::ServerConfig config;
-        const char* argv[] = {"stratum-locald", "--versionmask=536870880"};
+        const char* argv[] = {"sl-server", "--versionmask=536870880"};
         assert(stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
         assert(config.version_rolling_mask == 0x1fffffe0);
     }
     {
         stratum_local::ServerConfig config;
-        const char* argv[] = {"stratum-locald", "--version-rolling-mask=0x1fffffe0"};
+        const char* argv[] = {"sl-server", "--version-rolling-mask=0x1fffffe0"};
         assert(stratum_local::load_server_config(2, const_cast<char**>(argv), config, err));
         assert(config.version_rolling_mask == 0x1fffffe0);
     }
@@ -1763,7 +1763,7 @@ void test_version_mask_config() {
     for (const char* bad : {"0", "0xE0000000", "0x20000000", "bogus", "0x100000000"}) {
         std::string arg = std::string("--version-mask=") + bad;
         stratum_local::ServerConfig config;
-        const char* argv[] = {"stratum-locald", arg.c_str()};
+        const char* argv[] = {"sl-server", arg.c_str()};
         std::string load_err;
         assert(!stratum_local::load_server_config(2, const_cast<char**>(argv), config, load_err));
     }
@@ -1777,7 +1777,7 @@ void test_version_mask_config() {
               << "versionmask = 0x1fffe000\n";
         }
         stratum_local::ServerConfig config;
-        const char* argv[] = {"stratum-locald", "-c", conf_file.c_str()};
+        const char* argv[] = {"sl-server", "-c", conf_file.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
         assert(config.version_rolling_mask == 0x1fffe000);
         std::filesystem::remove(conf_file);
@@ -1787,7 +1787,7 @@ void test_version_mask_config() {
 }
 
 int main() {
-    // Isolate unit tests from host user's ~/.stratum-local configuration files
+    // Isolate unit tests from host user's ~/.sl configuration files
     ::setenv("HOME", "/tmp/stratum_local_test_nonexistent_home", 1);
 
     std::cout << "========================================" << std::endl;

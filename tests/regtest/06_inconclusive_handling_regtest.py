@@ -23,7 +23,7 @@ from framework.constants import (
     GREEN, BOLD, RESET
 )
 from framework.btc_node import RegtestNode
-from framework.stratum_locald_proc import StratumLocaldProcess
+from framework.sl_server_proc import SlServerProcess
 from framework.tcp_client import (
     StratumLocalTcpClient, build_p2wpkh_payout
 )
@@ -46,12 +46,12 @@ def run_test():
         assert initial_height == 101, f"Expected height 101, got {initial_height}"
         log_pass(f"Bitcoin Core initialized at height {initial_height}")
 
-        # Step 2: Launch stratum-locald
-        log_step(2, "Launching stratum-locald Companion Daemon")
-        daemon = StratumLocaldProcess(ipc_sock=ipc_sock, tcp_port=TCP_PORT)
+        # Step 2: Launch sl-server
+        log_step(2, "Launching sl-server Server")
+        daemon = SlServerProcess(ipc_sock=ipc_sock, tcp_port=TCP_PORT)
         daemon.start()
         time.sleep(1.0)
-        log_pass("stratum-locald daemon is live and connected to Bitcoin Core IPC!")
+        log_pass("sl-server daemon is live and connected to Bitcoin Core IPC!")
 
         # Step 3: Connect Client and obtain job
         log_step(3, "Connecting Miner and Registering Session")
@@ -178,15 +178,15 @@ def run_test():
         assert contention_ack["blockFound"] is True, f"Expected blockFound=True, got {contention_ack}"
         log_pass(f"Miner immediately received ACK (blockFound=True) in {latency_retry_ms:.2f} ms while Bitcoin Core was offline!")
 
-        # Verify stratum-locald queued the solution in memory
+        # Verify sl-server queued the solution in memory
         time.sleep(0.5)
 
         # Restart Bitcoin Core
         log_info("Restarting Bitcoin Core to restore IPC connection...")
         node.start(clean_data=False, ipc_sock=ipc_sock)
 
-        # Wait for stratum-locald to reconnect and relay the winning solution from queue
-        log_info("Waiting for stratum-locald to reconnect and flush solution queue...")
+        # Wait for sl-server to reconnect and relay the winning solution from queue
+        log_info("Waiting for sl-server to reconnect and flush solution queue...")
         relayed = False
         for _ in range(60):
             try:

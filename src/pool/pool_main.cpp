@@ -7,12 +7,12 @@ using namespace stratum_local;
 
 int main(int argc, char* argv[]) {
     return run_daemon<StratumPool, PoolConfig>(
-        argc, argv, "stratum-pool",
+        argc, argv, "sl-pool",
         load_pool_config,
         [](PoolConfig& config) {
             set_log_level(config.log_level);
 
-            SL_LOG_STARTUP("stratum-pool: PPLNS Micro-Pool");
+            SL_LOG_STARTUP("sl-pool: PPLNS Micro-Pool");
             SL_LOG_STARTUP("  upstream  : " << config.upstream_endpoint.to_string());
             SL_LOG_STARTUP("  listen    : " << config.listen_endpoint.to_string());
             SL_LOG_STARTUP("  accounting: " << accounting_mode_to_string(config.pplns.mode));

@@ -105,7 +105,7 @@ bool MiningClient::connect() {
         m_our_threadmap = mp::ThreadMap::Client(kj::heap<ThreadMapServer>());
         {
             auto mk = m_our_threadmap.makeThreadRequest();
-            mk.setName("stratum-locald-callback");
+            mk.setName("sl-server-callback");
             m_callback_thread = mk.send().wait(ws).getResult();
         }
 

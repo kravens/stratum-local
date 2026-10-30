@@ -279,7 +279,7 @@ kj::Promise<void> StratumWsServer::request(
 
             std::ostringstream json;
             json << "{\n"
-                 << "  \"service\": \"stratum-locald\",\n"
+                 << "  \"service\": \"sl-server\",\n"
                  << "  \"version\": \"0.1.0\",\n"
                  << "  \"protocol\": \"stratum-local\",\n"
                  << "  \"json_protocol\": \"stratum-local-json\",\n"

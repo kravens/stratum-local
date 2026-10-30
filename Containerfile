@@ -36,22 +36,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && (groupdel ubuntu 2>/dev/null || true) \
     && groupadd -g 1000 bitcoin \
     && useradd -r -u 1001 -g bitcoin -s /bin/false stratum \
-    && mkdir -p /app /etc/stratum-local /run/stratum-local \
-    && chown -R stratum:bitcoin /app /etc/stratum-local /run/stratum-local
+    && mkdir -p /app /etc/sl /run/sl \
+    && chown -R stratum:bitcoin /app /etc/sl /run/sl
 
 WORKDIR /app
 
 # Copy production executables and tools
-COPY --from=builder /workspace/build/stratum-locald /usr/local/bin/stratum-locald
-COPY --from=builder /workspace/build/stratum-observer /usr/local/bin/stratum-observer
-COPY --from=builder /workspace/build/stratum-sv1-miner-gateway /usr/local/bin/stratum-sv1-miner-gateway
-COPY --from=builder /workspace/build/stratum-sv1-pool-proxy /usr/local/bin/stratum-sv1-pool-proxy
-COPY --from=builder /workspace/build/stratum-router /usr/local/bin/stratum-router
-COPY --from=builder /workspace/build/stratum-pool /usr/local/bin/stratum-pool
-COPY --from=builder /workspace/build/stratum-miner-sim /usr/local/bin/stratum-miner-sim
+COPY --from=builder /workspace/build/sl-server /usr/local/bin/sl-server
+COPY --from=builder /workspace/build/sl-observer /usr/local/bin/sl-observer
+COPY --from=builder /workspace/build/sl-sv1-listener /usr/local/bin/sl-sv1-listener
+COPY --from=builder /workspace/build/sl-sv1-upstream /usr/local/bin/sl-sv1-upstream
+COPY --from=builder /workspace/build/sl-router /usr/local/bin/sl-router
+COPY --from=builder /workspace/build/sl-pool /usr/local/bin/sl-pool
+COPY --from=builder /workspace/build/sl-miner-sim /usr/local/bin/sl-miner-sim
 
 USER stratum
 EXPOSE 3332 8080
 
-ENTRYPOINT ["/usr/local/bin/stratum-locald"]
-CMD ["--config=/etc/stratum-local/stratum-local.conf"]
+ENTRYPOINT ["/usr/local/bin/sl-server"]
+CMD ["--config=/etc/sl/sl.conf"]

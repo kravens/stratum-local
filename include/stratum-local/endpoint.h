@@ -30,7 +30,7 @@ struct Endpoint {
      *   "stratum-local+ws://host[:port][/path]"    -> TCP host:80, path
      *   "stratum-local+wss://host[:port][/path]"   -> TCP host:443, path
      *   "stratum-local+unix:///path/to/socket"     -> UNIX_SOCKET /path/to/socket
-     *   "stratum-local+unix://@stratum-locald"     -> UNIX_SOCKET @stratum-locald
+     *   "stratum-local+unix://@sl-server"         -> UNIX_SOCKET @sl-server
      *   "tcp://127.0.0.1:3332"                     -> TCP 127.0.0.1:3332
      *   "127.0.0.1:3332"                           -> TCP 127.0.0.1:3332
      *   ":3332"                                    -> TCP default_host:3332

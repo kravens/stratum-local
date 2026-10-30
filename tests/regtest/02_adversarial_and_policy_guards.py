@@ -29,7 +29,7 @@ from framework.constants import (
     GREEN, BOLD, RESET
 )
 from framework.btc_node import RegtestNode
-from framework.stratum_locald_proc import StratumLocaldProcess
+from framework.sl_server_proc import SlServerProcess
 from framework.tcp_client import (
     StratumLocalTcpClient, dsha256, fold_merkle_root,
     target_from_nbits, write_compact_size, assemble_legacy_coinbase,
@@ -48,17 +48,17 @@ def run_test():
     miner_b = None
 
     try:
-        # Step 1: Start Bitcoin Core and stratum-locald
+        # Step 1: Start Bitcoin Core and sl-server
         log_step(1, "Starting Bitcoin Core with Multiprocess IPC")
         ipc_sock = os.path.join(node.data_dir, "mining.sock")
         node.start(clean_data=True, ipc_sock=ipc_sock)
         node.init_chain(num_blocks=101)
         log_pass("Bitcoin Core online at mature block height 101")
 
-        log_step(2, "Launching stratum-locald Companion Daemon")
-        daemon = StratumLocaldProcess(ipc_sock=ipc_sock, tcp_port=TCP_PORT)
+        log_step(2, "Launching sl-server Server")
+        daemon = SlServerProcess(ipc_sock=ipc_sock, tcp_port=TCP_PORT)
         daemon.start()
-        log_pass(f"stratum-locald listening on Direct Framed TCP port {TCP_PORT}")
+        log_pass(f"sl-server listening on Direct Framed TCP port {TCP_PORT}")
 
         # Step 2: Concurrent Miners & Prefix Allocation
         log_step(3, "Registering Concurrent Miners (Session Extranonce Allocation)")
@@ -361,7 +361,7 @@ def run_test():
         # Step 12: Positive Test 3 - Flag Override (--allow-unallocated) Permits Incomplete Payout
         log_step(13, "Positive Test 3: Flag Override (--allow-unallocated)")
         log_info("Launching second daemon with --allow-unallocated override flag...")
-        daemon_opt = StratumLocaldProcess(ipc_sock=ipc_sock, tcp_port=TCP_PORT + 1, extra_args=["--allow-unallocated"])
+        daemon_opt = SlServerProcess(ipc_sock=ipc_sock, tcp_port=TCP_PORT + 1, extra_args=["--allow-unallocated"])
         daemon_opt.start()
         try:
             miner_opt = StratumLocalTcpClient(port=TCP_PORT + 1)
@@ -394,7 +394,7 @@ def run_test():
         graffiti_text = "/StratumLocal:Farm42/"
         graffiti_bytes = graffiti_text.encode("utf-8")
         log_info(f"Launching daemon with --graffiti={graffiti_text} ({len(graffiti_bytes)} bytes)...")
-        daemon_graf = StratumLocaldProcess(
+        daemon_graf = SlServerProcess(
             ipc_sock=ipc_sock,
             tcp_port=TCP_PORT + 2,
             extra_args=[f"--graffiti={graffiti_text}"]

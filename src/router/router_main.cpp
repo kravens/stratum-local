@@ -7,12 +7,12 @@ using namespace stratum_local;
 
 int main(int argc, char* argv[]) {
     return run_daemon<StratumRouter, RouterConfig>(
-        argc, argv, "stratum-router",
+        argc, argv, "sl-router",
         load_router_config,
         [](RouterConfig& config) {
             set_log_level(config.log_level);
 
-            SL_LOG_STARTUP("stratum-router: Unified Multi-Upstream Router");
+            SL_LOG_STARTUP("sl-router: Unified Multi-Upstream Router");
             SL_LOG_STARTUP("  mode      : " << router_mode_name(config.mode));
             for (size_t i = 0; i < config.upstreams.size(); ++i) {
                 const auto& upstream = config.upstreams[i];

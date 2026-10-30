@@ -36,7 +36,7 @@ This document provides a translation reference for developers implementing proxy
 | :--- | :--- | :--- | :--- | :--- |
 | `userIdentity` | `Text` | `params[0]` in `mining.authorize` | `OpenStandardMiningChannel.user_identity` | Worker account name or local identifier (e.g. `"axe01"`). |
 | `nominalHashRate` | `UInt64` | *None* (server estimates via vardiff) | `OpenStandardMiningChannel.nominal_hash_rate` | Device hashrate in Hashes/sec (`UInt64`). Translators bridging to SV1 consume this locally to set an appropriate initial diff. |
-| `userAgent` | `Text` | `params[1]` in `mining.subscribe` | `SetupConnection.vendor` | Client, proxy, or server software/firmware/hardware banner formatted per BIP 14 (e.g. `"ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)"`, `"stratum-router/0.1.0"`). |
+| `userAgent` | `Text` | `params[1]` in `mining.subscribe` | `SetupConnection.vendor` | Client, proxy, or server software/firmware/hardware banner formatted per BIP 14 (e.g. `"ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)"`, `"sl-router/0.1.0"`). |
 
 #### `RegisterResponse` (Server → Miner)
 
@@ -44,7 +44,7 @@ This document provides a translation reference for developers implementing proxy
 | :--- | :--- | :--- | :--- | :--- |
 | `status` | `RegisterStatus` | JSON-RPC error response | `OpenStandardMiningChannelSuccess` / `Error` | Handshake outcome (`accepted`, `unauthorized`, `rejected`). |
 | `serverIdentity` | `Text` | *None* | *None* | Logical server, pool, or proxy identifier (e.g. `"ocean-primary"`, `"pool01"`). |
-| `serverAgent` | `Text` | Server response string | `SetupConnectionSuccess.flags` | Server banner (e.g. `"stratum-locald/0.1.0"`). |
+| `serverAgent` | `Text` | Server response string | `SetupConnectionSuccess.flags` | Server banner (e.g. `"sl-server/0.1.0"`). |
 | `networkMagic` | `UInt32` | *None* (out-of-band network config) | *None* | 4-byte Bitcoin P2P message start in consensus wire order (`0xD9B4BEF9` = mainnet). |
 | `sessionExtranonce` | `Data` | Base prefix in `extranonce1` | `extranonce_prefix` | Unique extranonce prefix assigned per session (e.g. 1 to 4 bytes in consensus order). |
 | `rejectReason` | `Text` | JSON-RPC error `message` | `error_code` string | Diagnostic string explaining rejection when `status != accepted`. |

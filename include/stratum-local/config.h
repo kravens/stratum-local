@@ -17,7 +17,7 @@
 namespace stratum_local {
 
 // ==============================================================================
-// 1. Core Daemon (stratum-locald) Configuration & Payout Models
+// 1. Core Daemon (sl-server) Configuration & Payout Models
 // ==============================================================================
 
 enum class PayoutType {
@@ -50,9 +50,9 @@ struct ServerConfig {
     bool allow_unallocated = false;
     bool allow_non_standard_payouts = false;
     std::string graffiti;
-    std::string identity{"stratum-locald"};
-    std::string server_agent{"stratum-locald/0.1.0"};
-    std::string user_agent{"stratum-locald/0.1.0"};
+    std::string identity{"sl-server"};
+    std::string server_agent{"sl-server/0.1.0"};
+    std::string user_agent{"sl-server/0.1.0"};
     std::vector<PayoutRule> payouts;
     std::string config_file_path;
     LogLevel log_level = LogLevel::INFO;
@@ -107,9 +107,9 @@ struct RouterConfig {
     Endpoint listen_endpoint;
     bool listen_set{false};
     RouterMode mode{RouterMode::PRIORITY};
-    std::string identity{"stratum-router"};
-    std::string server_agent{"stratum-router/0.1.0"};
-    std::string user_agent{"stratum-router/0.1.0"};
+    std::string identity{"sl-router"};
+    std::string server_agent{"sl-router/0.1.0"};
+    std::string user_agent{"sl-router/0.1.0"};
     VardiffConfig vardiff;
     uint32_t inactivity_timeout_seconds{180};
     uint64_t nominal_hashrate{0};
@@ -130,9 +130,9 @@ struct PoolConfig {
     VardiffConfig vardiff;
     uint32_t inactivity_timeout_seconds{180};
     uint64_t nominal_hashrate{1000000000000ULL}; // 1 TH/s default nominal pool hashrate
-    std::string identity{"stratum-pool"};
-    std::string server_agent{"stratum-pool/0.1.0"};
-    std::string user_agent{"stratum-pool/0.1.0"};
+    std::string identity{"sl-pool"};
+    std::string server_agent{"sl-pool/0.1.0"};
+    std::string user_agent{"sl-pool/0.1.0"};
     double vardiff_min_diff{1.0};
     uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet
     bool allow_non_standard_payouts{false};
@@ -152,7 +152,7 @@ struct ObserverConfig {
     bool accept_shares = false;
     std::vector<std::string> allowed_origins;
     uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet
-    std::string identity{"stratum-observer"};
+    std::string identity{"sl-observer"};
     bool allow_non_standard_payouts{false};
     std::string config_file_path;
     LogLevel log_level = LogLevel::INFO;
@@ -183,8 +183,8 @@ const char* router_mode_name(RouterMode mode);
 bool load_server_config(int argc, char* argv[], ServerConfig& config, std::string& err_msg);
 bool load_router_config(int argc, char* argv[], RouterConfig& config, std::string& err_msg);
 bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& err_msg);
-bool load_sv1_miner_gateway_config(int argc, char* argv[], Sv1MinerGatewayConfig& config, std::string& err_msg);
-bool load_sv1_pool_proxy_config(int argc, char* argv[], Sv1PoolProxyConfig& config, std::string& err_msg);
+bool load_sv1_listener_config(int argc, char* argv[], Sv1DownstreamConfig& config, std::string& err_msg);
+bool load_sv1_upstream_config(int argc, char* argv[], Sv1UpstreamConfig& config, std::string& err_msg);
 bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::string& err_msg);
 
 } // namespace stratum_local

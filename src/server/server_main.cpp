@@ -68,7 +68,7 @@ int main(int argc, char* argv[]) {
 
     std::string sha_impl = stratum_local::init_crypto();
 
-    SL_LOG_STARTUP("stratum-locald: Stratum Local Companion Daemon");
+    SL_LOG_STARTUP("sl-server: Stratum Local Server");
     char magic_hex[16];
     snprintf(magic_hex, sizeof(magic_hex), "0x%08x", config.magic);
     SL_LOG_STARTUP("  Network Magic             : " << magic_hex);
@@ -873,7 +873,7 @@ int main(int argc, char* argv[]) {
         timer.afterDelay(10 * kj::MILLISECONDS).wait(waitScope);
     }
 
-    SL_LOG_INFO("[SHUTDOWN] Stopping stratum-locald...");
+    SL_LOG_INFO("[SHUTDOWN] Stopping sl-server...");
     stratum_local::DaemonSignalWatcher::request_stop();
 
     // Stop background IPC worker threads first so no new jobs or validations are dispatched
@@ -914,6 +914,6 @@ int main(int argc, char* argv[]) {
     // Drain main thread event loop
     waitScope.poll();
 
-    SL_LOG_INFO("[SHUTDOWN] stratum-locald terminated cleanly");
+    SL_LOG_INFO("[SHUTDOWN] sl-server terminated cleanly");
     return 0;
 }

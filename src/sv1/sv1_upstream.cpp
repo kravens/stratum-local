@@ -23,9 +23,9 @@ Sv1UpstreamBridge::Sv1UpstreamBridge(
 
     m_pool_conn = std::make_unique<UpstreamConnection>(
         m_context,
-        m_config.effective_pool_endpoint(),
+        m_config.effective_upstream_endpoint(),
         UpstreamConnection::Callbacks{
-            .display_name = [this]() { return m_config.effective_pool_endpoint().to_string(); },
+            .display_name = [this]() { return m_config.effective_upstream_endpoint().to_string(); },
             .on_connect = [this](kj::AsyncIoStream&) { return onPoolConnect(); },
             .read_loop = [this](kj::AsyncIoStream& stream) { return poolReadLoop(stream); },
             .on_disconnect = [this](bool was_connected) { onPoolDisconnect(was_connected); },
@@ -110,10 +110,10 @@ kj::Promise<void> Sv1UpstreamBridge::onPoolConnect() {
     m_read_buf.clear();
     m_version_rolling_negotiated = false;
     m_version_rolling_mask = m_config.version_rolling_mask;
-    SL_LOG_INFO("[UPSTREAM] Connected: peer=" << m_config.effective_pool_endpoint().to_string());
+    SL_LOG_INFO("[UPSTREAM] Connected: peer=" << m_config.effective_upstream_endpoint().to_string());
 
     // Send mining.subscribe
-    std::string sub_req = Sv1Protocol::format_subscribe_request(1, "stratum-sv1-pool-proxy/0.1.0");
+    std::string sub_req = Sv1Protocol::format_subscribe_request(1, "sl-sv1-upstream/0.1.0");
     return m_pool_conn->writeText(sub_req);
 }
 

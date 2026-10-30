@@ -1,10 +1,10 @@
-# Stratum Pool (`stratum-pool`)
+# Stratum Pool (`sl-pool`)
 
 > **Accountless On-Chain PPLNS Micro-Pool Coordinator for Stratum Local**
 
-`stratum-pool` is a standalone, non-custodial PPLNS (Pay-Per-Last-N-Shares) micro-pool coordinator that sits between an upstream Stratum Local template provider (`stratum-locald` or another intermediary) and downstream Stratum Local miners or proxies.
+`sl-pool` is a standalone, non-custodial PPLNS (Pay-Per-Last-N-Shares) micro-pool coordinator that sits between an upstream Stratum Local template provider (`sl-server` or another intermediary) and downstream Stratum Local miners or proxies.
 
-Unlike traditional mining pools that maintain custodial balances and require miners to register Bitcoin addresses inside their username (`userIdentity`), `stratum-pool` operates **100% accountlessly** using native Stratum Local primitives (`MiningJob.unallocatedSats` and `SubmitShare.minerVouts`) and settles all contributor payouts directly in the candidate block's coinbase transaction (`MiningJob.templateVouts`).
+Unlike traditional mining pools that maintain custodial balances and require miners to register Bitcoin addresses inside their username (`userIdentity`), `sl-pool` operates **100% accountlessly** using native Stratum Local primitives (`MiningJob.unallocatedSats` and `SubmitShare.minerVouts`) and settles all contributor payouts directly in the candidate block's coinbase transaction (`MiningJob.templateVouts`).
 
 ---
 
@@ -12,10 +12,10 @@ Unlike traditional mining pools that maintain custodial balances and require min
 
 A naive on-chain pool design might set `MiningJob.unallocatedSats = 0` so the pool controls 100% of the coinbase outputs in `templateVouts`. However, under Stratum Local rules, `unallocatedSats == 0` instructs downstream miners to submit empty `SubmitShare.minerVouts`—forcing the pool to fall back to Stratum V1-style account registration (`userIdentity = "bc1q....worker"`) just to learn each miner's payout address.
 
-`stratum-pool` eliminates account registration entirely by **always leaving a non-zero finder/active-share reservation in `MiningJob.unallocatedSats` at or above the dust threshold (default `546` sats)**:
+`sl-pool` eliminates account registration entirely by **always leaving a non-zero finder/active-share reservation in `MiningJob.unallocatedSats` at or above the dust threshold (default `546` sats)**:
 
 1. **Byte-Identical `MiningJob` Broadcasts Preserved**:
-   - Every worker connected to `stratum-pool` receives the exact same serialized `MiningJob` frame (`templateVouts = V_pool || T_up`, `unallocatedSats = 546`), preserving zero-copy TCP fan-out and UDP multicast compatibility.
+   - Every worker connected to `sl-pool` receives the exact same serialized `MiningJob` frame (`templateVouts = V_pool || T_up`, `unallocatedSats = 546`), preserving zero-copy TCP fan-out and UDP multicast compatibility.
    - Disjoint extranonce search spaces are assigned per session via `RegisterResponse.sessionExtranonce` using `PrefixSlicer`.
 
 2. **PoW-Committed `scriptPubKey` Discovery from Share #1**:
@@ -25,32 +25,32 @@ A naive on-chain pool design might set `MiningJob.unallocatedSats = 0` so the po
    - If a miner splits its own `SubmitShare.minerVouts` across multiple outputs (e.g., 70% cold storage, 30% hosting), `PplnsLedger` credits 70% and 30% of that share's difficulty to the respective `scriptPubKey`s automatically.
 
 3. **Cold-Start Safety (Zero Unclaimed Funds)**:
-   - When the PPLNS sliding window is empty (cold start) and no `fallback_address` is configured, `stratum-pool` places only the configured pool fee output (if any) into `V_pool` and leaves the **entire remaining block reward** (e.g., 99% of `available_sats`) in `MiningJob.unallocatedSats`.
+   - When the PPLNS sliding window is empty (cold start) and no `fallback_address` is configured, `sl-pool` places only the configured pool fee output (if any) into `V_pool` and leaves the **entire remaining block reward** (e.g., 99% of `available_sats`) in `MiningJob.unallocatedSats`.
    - If the very first share submitted to the pool happens to solve a block on cold start, the miner who found it claims the full distributable block reward directly via its own `SubmitShare.minerVouts`.
 
 4. **Associative Coinbase Output Composition (`V_miner || V_pool || T_up`)**:
    - In Stratum Local, candidate coinbase outputs are assembled in deterministic order:
      `TxOut_total = minerVouts || templateVouts`
-   - When `stratum-pool` synthesizes a downstream job from an upstream job with outputs `T_up` (which may contain an upstream server fee output followed by the mandatory 0-value BIP 141 SegWit witness commitment `OP_RETURN 0xaa21a9ed...`), `stratum-pool` **prepends** its PPLNS contributor and pool-fee outputs `V_pool` ahead of `T_up`:
+   - When `sl-pool` synthesizes a downstream job from an upstream job with outputs `T_up` (which may contain an upstream server fee output followed by the mandatory 0-value BIP 141 SegWit witness commitment `OP_RETURN 0xaa21a9ed...`), `sl-pool` **prepends** its PPLNS contributor and pool-fee outputs `V_pool` ahead of `T_up`:
      `T_down = V_pool || T_up`
    - Downstream miners hash the candidate coinbase with outputs:
      `V_miner || T_down = V_miner || (V_pool || T_up)`
-   - When a downstream share meets the upstream target, `stratum-pool` forwards `SubmitShare` upstream with:
+   - When a downstream share meets the upstream target, `sl-pool` forwards `SubmitShare` upstream with:
      `minerVouts_up = V_miner || V_pool`
-   - By associativity of concatenation, `(V_miner || V_pool) || T_up == V_miner || (V_pool || T_up)`, allowing the upstream `stratum-locald` daemon to reconstruct the exact coinbase transaction hashed by the leaf ASIC without post-PoW mutation.
+   - By associativity of concatenation, `(V_miner || V_pool) || T_up == V_miner || (V_pool || T_up)`, allowing the upstream `sl-server` daemon to reconstruct the exact coinbase transaction hashed by the leaf ASIC without post-PoW mutation.
 
 5. **Associative Coinbase Graffiti Chaining**:
    - For open templates (`scriptSigLen == 0`), candidate coinbase scriptSig is structured deterministically as:
      `scriptSig = scriptSigHead || minerExtranonce || templateGraffiti || minerGraffiti || scriptSigTail`
-   - `stratum-pool` appends its configured `--graffiti` to upstream `templateGraffiti` in synthesized downstream jobs (`templateGraffiti_down = templateGraffiti_up || poolGraffiti`) while adjusting remaining graffiti and weight budgets.
-   - When forwarding shares upstream, `stratum-pool` prepends `poolGraffiti` ahead of `downstream_share.minerGraffiti` (`minerGraffiti_up = poolGraffiti || minerGraffiti_down`).
+   - `sl-pool` appends its configured `--graffiti` to upstream `templateGraffiti` in synthesized downstream jobs (`templateGraffiti_down = templateGraffiti_up || poolGraffiti`) while adjusting remaining graffiti and weight budgets.
+   - When forwarding shares upstream, `sl-pool` prepends `poolGraffiti` ahead of `downstream_share.minerGraffiti` (`minerGraffiti_up = poolGraffiti || minerGraffiti_down`).
    - By associativity of string concatenation, upstream `templateGraffiti_up || (poolGraffiti || minerGraffiti_down) == (templateGraffiti_up || poolGraffiti) || minerGraffiti_down`, ensuring that the candidate block template hashed by downstream miners is 100% hash-identical to the block solution validated by upstream Bitcoin Core.
 
 ---
 
 ## Reward Accounting Methods
 
-`stratum-pool` supports three distinct reward accounting engines selectable via `--accounting=<mode>`:
+`sl-pool` supports three distinct reward accounting engines selectable via `--accounting=<mode>`:
 
 ### 1. `WORK_DECAY_EMA` (Continuous PPLNS - Default: `--accounting=ema`)
 
@@ -90,7 +90,7 @@ Round-based proportional accounting per block hunt:
 
 ## On-Disk State Backup & Restoration
 
-To ensure zero loss of accumulated contributor shares across service restarts, upgrades, or node reboots, `stratum-pool` provides persistent on-disk state synchronization via `--state-file <path>`:
+To ensure zero loss of accumulated contributor shares across service restarts, upgrades, or node reboots, `sl-pool` provides persistent on-disk state synchronization via `--state-file <path>`:
 
 1. **Atomic Write Guarantee**:
    State is serialized to `<path>.tmp` with explicit flush and sync before being atomically renamed to `<path>` via POSIX `rename()`, preventing file corruption during power outages or system crashes.
@@ -111,8 +111,8 @@ To ensure zero loss of accumulated contributor shares across service restarts, u
 Given an upstream `MiningJob` with `available_sats = base_job.unallocatedSats`:
 
 1. **Upstream Fee Preservation & Sanity Check**:
-   - Upstream value outputs in `T_up` (such as an upstream node operator fee) are preserved intact; `stratum-pool` only divides `base_job.unallocatedSats`.
-   - If the upstream server allocated 100% of the block reward (`unallocatedSats == 0` or `< dust_threshold_sats`), `stratum-pool` rejects the upstream template and logs an error rather than broadcasting an unpayable job.
+   - Upstream value outputs in `T_up` (such as an upstream node operator fee) are preserved intact; `sl-pool` only divides `base_job.unallocatedSats`.
+   - If the upstream server allocated 100% of the block reward (`unallocatedSats == 0` or `< dust_threshold_sats`), `sl-pool` rejects the upstream template and logs an error rather than broadcasting an unpayable job.
 2. **Finder Reservation**:
    - Reserves `finder_reward_sats` (default `546` sats) in downstream `MiningJob.unallocatedSats`, leaving `pool_budget_sats = available_sats - finder_reward_sats` for the PPLNS ledger (`V_pool`).
 3. **Pool Fee & Proportional Split**:
@@ -130,20 +130,20 @@ Given an upstream `MiningJob` with `available_sats = base_job.unallocatedSats`:
 ## CLI Usage
 
 ```bash
-stratum-pool \
+sl-pool \
   --upstream tcp://127.0.0.1:3332 \
   --listen tcp://0.0.0.0:3333 \
   --accounting ema \
   --window-multiplier 720.0 \
-  --state-file /var/lib/stratum-pool/state.json \
+  --state-file /var/lib/sl-pool/state.json \
   --fee 1.0 \
   --fee-address bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4
 ```
 
 | Option | Default | Description |
 | :--- | :--- | :--- |
-| `-c, --config <path>` | *(search path)* | Path to configuration file (`stratum-pool.conf` or `[pool]` in `stratum-local.conf`). |
-| `-u, --upstream <uri>` | *(required)* | Upstream `stratum-locald` or proxy endpoint (`tcp://` or `unix://`). |
+| `-c, --config <path>` | *(search path)* | Path to configuration file (`sl-pool.conf` or `[pool]` in `sl.conf`). |
+| `-u, --upstream <uri>` | *(required)* | Upstream `sl-server` or proxy endpoint (`tcp://` or `unix://`). |
 | `-l, --listen <uri>` | *(required)* | Downstream listen endpoint for miners and proxies. |
 | `--accounting <mode>` | `ema` | Reward accounting engine: `ema` (continuous), `fifo` (discrete window), `prop` (round-based). |
 | `--window-multiplier <m>` | `720.0` | Auto-scaling EMA window depth in share intervals ($N = M \times \sum D_{\text{clients}}$). |

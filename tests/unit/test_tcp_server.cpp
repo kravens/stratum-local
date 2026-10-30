@@ -77,7 +77,7 @@ void test_tcp_server_lifecycle() {
         assert(reg_msg_read.isRegisterResponse());
         auto reg_resp = reg_msg_read.getRegisterResponse();
         assert(reg_resp.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
-        assert(reg_resp.getServerAgent() == "stratum-locald/0.1.0");
+        assert(reg_resp.getServerAgent() == "sl-server/0.1.0");
         assert(reg_resp.hasSessionExtranonce());
         assert(reg_resp.getSessionExtranonce().size() >= 1);
         std::cout << "  [PASS] Received framed RegisterResponse: agent=" << reg_resp.getServerAgent().cStr() << std::endl;

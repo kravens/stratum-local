@@ -23,10 +23,10 @@
 namespace stratum_local {
 
 struct Sv1UpstreamConfig {
-    std::string pool_host{"127.0.0.1"};
-    uint16_t pool_port{3333};
-    Endpoint pool_endpoint{Endpoint::parse("tcp://127.0.0.1:3333")};
-    std::string pool{"127.0.0.1:3333"};
+    std::string upstream_host{"127.0.0.1"};
+    uint16_t upstream_port{3333};
+    Endpoint upstream_endpoint{Endpoint::parse("tcp://127.0.0.1:3333")};
+    std::string upstream{"127.0.0.1:3333"};
     std::string user{"proxy_worker"};
     std::string pass{"x"};
     Endpoint listen_endpoint;
@@ -34,25 +34,23 @@ struct Sv1UpstreamConfig {
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};
     uint32_t version_rolling_mask{0x1fffffe0}; // Requested nVersion rolling mask; pool may narrow it
-    std::string identity{"stratum-sv1-pool-proxy"};
-    std::string server_agent{"stratum-sv1-pool-proxy/0.1.0"};
+    std::string identity{"sl-sv1-upstream"};
+    std::string server_agent{"sl-sv1-upstream/0.1.0"};
 
-    Endpoint effective_pool_endpoint() const {
-        if (pool_endpoint.type == EndpointType::UNIX_SOCKET) return pool_endpoint;
-        if (pool_port == 0 || pool_host.rfind("unix:", 0) == 0 || (!pool_host.empty() && (pool_host.front() == '/' || pool_host.front() == '@'))) {
-            return Endpoint::parse(pool_host, pool_port);
+    Endpoint effective_upstream_endpoint() const {
+        if (upstream_endpoint.type == EndpointType::UNIX_SOCKET) return upstream_endpoint;
+        if (upstream_port == 0 || upstream_host.rfind("unix:", 0) == 0 || (!upstream_host.empty() && (upstream_host.front() == '/' || upstream_host.front() == '@'))) {
+            return Endpoint::parse(upstream_host, upstream_port);
         }
-        if (pool_port != 3333 || pool_host != "127.0.0.1") {
-            return Endpoint::parse(pool_host + ":" + std::to_string(pool_port), pool_port);
+        if (upstream_port != 3333 || upstream_host != "127.0.0.1") {
+            return Endpoint::parse(upstream_host + ":" + std::to_string(upstream_port), upstream_port);
         }
-        if (!pool.empty() && pool != "127.0.0.1:3333") {
-            return Endpoint::parse(pool, 3333, "127.0.0.1");
+        if (!upstream.empty() && upstream != "127.0.0.1:3333") {
+            return Endpoint::parse(upstream, 3333, "127.0.0.1");
         }
-        return pool_endpoint;
+        return upstream_endpoint;
     }
 };
-
-using Sv1PoolProxyConfig = Sv1UpstreamConfig;
 
 class Sv1UpstreamBridge : public kj::AsyncObject {
 public:

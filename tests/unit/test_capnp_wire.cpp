@@ -123,7 +123,7 @@ void test_register_and_share_cycle() {
         auto resp = root.initRegisterResponse();
         resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
         resp.setServerIdentity("local-pool-01");
-        resp.setServerAgent("stratum-locald/0.1.0");
+        resp.setServerAgent("sl-server/0.1.0");
         resp.setNetworkMagic(0xD9B4BEF9);
         uint8_t session_en[2] = {0x12, 0x34};
         resp.setSessionExtranonce(::capnp::Data::Reader(session_en, 2));
@@ -136,7 +136,7 @@ void test_register_and_share_cycle() {
         auto r = read_root.getRegisterResponse();
         assert(r.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
         assert(r.getServerIdentity() == "local-pool-01");
-        assert(r.getServerAgent() == "stratum-locald/0.1.0");
+        assert(r.getServerAgent() == "sl-server/0.1.0");
         assert(r.getSessionExtranonce().size() == 2);
         assert(r.getNetworkMagic() == 0xD9B4BEF9);
     }
@@ -199,13 +199,13 @@ void test_register_and_share_cycle() {
 void test_register_response_defensive_bounds() {
     std::cout << "[TEST] Running test_register_response_defensive_bounds..." << std::endl;
 
-    // 1. Oversized sessionExtranonce (e.g. 21 bytes from schema shift "stratum-locald/0.1.0\0")
+    // 1. Oversized sessionExtranonce (e.g. 21 bytes from schema shift "sl-server/0.1.0\0")
     {
         ::capnp::MallocMessageBuilder msg;
         auto root = msg.initRoot<stratum::capnp::StratumMessage>();
         auto resp = root.initRegisterResponse();
         resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
-        const char* bad_session_en = "stratum-locald/0.1.0\0";
+        const char* bad_session_en = "sl-server/0.1.0\0";
         resp.setSessionExtranonce(::capnp::Data::Reader(reinterpret_cast<const uint8_t*>(bad_session_en), 21));
 
         auto words = capnp::messageToFlatArray(msg);

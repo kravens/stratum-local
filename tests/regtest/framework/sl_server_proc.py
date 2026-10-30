@@ -3,16 +3,16 @@ import time
 import socket
 import signal
 import os
-from framework.constants import STRATUM_LOCALD_BIN, TCP_PORT, DATA_DIR, log_info, log_pass, log_fail
+from framework.constants import SL_SERVER_BIN, TCP_PORT, DATA_DIR, log_info, log_pass, log_fail
 
-class StratumLocaldProcess:
-    def __init__(self, ipc_sock: str, tcp_port: int = TCP_PORT, bin_path: str = STRATUM_LOCALD_BIN, extra_args: list = None):
+class SlServerProcess:
+    def __init__(self, ipc_sock: str, tcp_port: int = TCP_PORT, bin_path: str = SL_SERVER_BIN, extra_args: list = None):
         self.ipc_sock = ipc_sock
         self.tcp_port = tcp_port
         self.bin_path = bin_path
         self.extra_args = extra_args or []
         self.proc = None
-        self.log_path = os.path.join(DATA_DIR, f"stratum-locald-{self.tcp_port}.log")
+        self.log_path = os.path.join(DATA_DIR, f"sl-server-{self.tcp_port}.log")
         self.log_file = None
         self.last_stdout = ""
 
@@ -27,27 +27,27 @@ class StratumLocaldProcess:
             args_to_add.append("--http-port=0")
         if args_to_add:
             cmd.extend(args_to_add)
-        log_info(f"Launching stratum-locald: {' '.join(cmd)}")
+        log_info(f"Launching sl-server: {' '.join(cmd)}")
 
         os.makedirs(DATA_DIR, exist_ok=True)
         self.log_file = open(self.log_path, "w+", encoding="utf-8")
         self.proc = subprocess.Popen(cmd, stdout=self.log_file, stderr=subprocess.STDOUT, text=True)
 
-        log_info(f"Waiting for stratum-locald Direct Framed TCP endpoint on port {self.tcp_port}...")
+        log_info(f"Waiting for sl-server Direct Framed TCP endpoint on port {self.tcp_port}...")
         for _ in range(40):
             if self.proc.poll() is not None:
                 self.log_file.flush()
                 self.log_file.seek(0)
                 output = self.log_file.read()
-                raise RuntimeError(f"stratum-locald exited prematurely (code {self.proc.returncode}):\n{output}")
+                raise RuntimeError(f"sl-server exited prematurely (code {self.proc.returncode}):\n{output}")
             try:
                 with socket.create_connection(("127.0.0.1", self.tcp_port), timeout=0.5):
-                    log_pass(f"stratum-locald is listening on Direct Framed TCP port {self.tcp_port}!")
+                    log_pass(f"sl-server is listening on Direct Framed TCP port {self.tcp_port}!")
                     return
             except (ConnectionRefusedError, OSError):
                 time.sleep(0.2)
 
-        raise RuntimeError(f"stratum-locald failed to listen on port {self.tcp_port} within 8 seconds")
+        raise RuntimeError(f"sl-server failed to listen on port {self.tcp_port} within 8 seconds")
 
     def get_log(self) -> str:
         if self.log_file:
@@ -64,7 +64,7 @@ class StratumLocaldProcess:
 
     def stop(self):
         if self.proc:
-            log_info("Stopping stratum-locald...")
+            log_info("Stopping sl-server...")
             self.proc.send_signal(signal.SIGINT)
             try:
                 self.proc.wait(timeout=5)
@@ -78,9 +78,9 @@ class StratumLocaldProcess:
                 self.log_file.close()
                 self.log_file = None
             if self.last_stdout:
-                log_info(f"stratum-locald stdout:\n{self.last_stdout}")
+                log_info(f"sl-server stdout:\n{self.last_stdout}")
             self.proc = None
-            log_pass("stratum-locald stopped.")
+            log_pass("sl-server stopped.")
 
     def print_log_tail(self):
         log = self.get_log()
@@ -88,4 +88,4 @@ class StratumLocaldProcess:
             tail = log[-2000:]
             print(f"Log tail:\n{tail}")
 
-StratumLocaldDaemon = StratumLocaldProcess
+SlServerDaemon = SlServerProcess

@@ -109,7 +109,7 @@ kj::Promise<void> StratumPool::onUpstreamConnect(kj::AsyncIoStream& stream) {
     m_upstream.resetBeforeConnect();
 
     UpstreamRegistrationConfig reg_cfg;
-    reg_cfg.user_identity = !m_config.identity.empty() ? m_config.identity : "stratum-pool";
+    reg_cfg.user_identity = !m_config.identity.empty() ? m_config.identity : "sl-pool";
     reg_cfg.nominal_hashrate = m_config.nominal_hashrate;
     reg_cfg.user_agent = m_config.user_agent;
     reg_cfg.expected_magic = m_config.magic;

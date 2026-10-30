@@ -40,43 +40,43 @@ def get_bitcoind_bin() -> str:
 
     return "/usr/local/bin/bitcoin-node"
 
-def get_stratum_locald_bin() -> str:
-    """Resolves stratum-locald binary path via CLI arg, env var, or build directory."""
+def get_sl_server_bin() -> str:
+    """Resolves sl-server binary path via CLI arg, env var, or build directory."""
     for i, arg in enumerate(sys.argv):
-        if arg == "--stratum-locald" and i + 1 < len(sys.argv):
+        if arg == "--sl-server" and i + 1 < len(sys.argv):
             return os.path.abspath(sys.argv[i + 1])
-        elif arg.startswith("--stratum-locald="):
+        elif arg.startswith("--sl-server="):
             return os.path.abspath(arg.split("=", 1)[1])
 
-    if os.environ.get("STRATUM_LOCALD_PATH"):
-        return os.path.abspath(os.environ["STRATUM_LOCALD_PATH"])
+    if os.environ.get("SL_SERVER_PATH"):
+        return os.path.abspath(os.environ["SL_SERVER_PATH"])
 
-    build_bin = os.path.join(PROJECT_DIR, "build", "stratum-locald")
+    build_bin = os.path.join(PROJECT_DIR, "build", "sl-server")
     if os.path.isfile(build_bin) and os.access(build_bin, os.X_OK):
         return build_bin
 
     return build_bin
 
-def get_stratum_observer_bin() -> str:
-    """Resolves stratum-observer binary path via CLI arg, env var, or build directory."""
+def get_sl_observer_bin() -> str:
+    """Resolves sl-observer binary path via CLI arg, env var, or build directory."""
     for i, arg in enumerate(sys.argv):
-        if arg == "--stratum-observer" and i + 1 < len(sys.argv):
+        if arg == "--sl-observer" and i + 1 < len(sys.argv):
             return os.path.abspath(sys.argv[i + 1])
-        elif arg.startswith("--stratum-observer="):
+        elif arg.startswith("--sl-observer="):
             return os.path.abspath(arg.split("=", 1)[1])
 
-    if os.environ.get("STRATUM_OBSERVER_PATH"):
-        return os.path.abspath(os.environ["STRATUM_OBSERVER_PATH"])
+    if os.environ.get("SL_OBSERVER_PATH"):
+        return os.path.abspath(os.environ["SL_OBSERVER_PATH"])
 
-    obs_bin = os.path.join(PROJECT_DIR, "build", "stratum-observer")
+    obs_bin = os.path.join(PROJECT_DIR, "build", "sl-observer")
     if os.path.isfile(obs_bin) and os.access(obs_bin, os.X_OK):
         return obs_bin
 
     return obs_bin
 
 BITCOIND_BIN = get_bitcoind_bin()
-STRATUM_LOCALD_BIN = get_stratum_locald_bin()
-STRATUM_OBSERVER_BIN = get_stratum_observer_bin()
+SL_SERVER_BIN = get_sl_server_bin()
+SL_OBSERVER_BIN = get_sl_observer_bin()
 
 # Regtest Network Ports
 RPC_USER = "regtest"

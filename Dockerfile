@@ -38,24 +38,24 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -r -u 1000 -s /bin/false -d /app stratum \
-    && mkdir -p /app /etc/stratum-local \
-    && chown -R stratum:stratum /app /etc/stratum-local
+    && mkdir -p /app /etc/sl \
+    && chown -R stratum:stratum /app /etc/sl
 
 WORKDIR /app
 
 # Copy installed binaries and configuration templates
 COPY --from=builder /install/bin/ /usr/local/bin/
-COPY --from=builder /install/etc/stratum-local/ /etc/stratum-local/
+COPY --from=builder /install/etc/sl/ /etc/sl/
 
 USER stratum
 
-# 3332: Direct Framed TCP (stratum-locald)
+# 3332: Direct Framed TCP (sl-server)
 # 4332: Native Framed TLS
-# 8080: Web/REST/WS/Prometheus (stratum-observer)
-# 3333: Stratum V1 Gateway (stratum-sv1-miner-gateway)
+# 8080: Web/REST/WS/Prometheus (sl-observer)
+# 3333: SV1 Listener (sl-sv1-listener)
 EXPOSE 3332 4332 8080 3333
 
-ENTRYPOINT ["/usr/local/bin/stratum-locald"]
+ENTRYPOINT ["/usr/local/bin/sl-server"]
 CMD ["--help"]
 
 # ------------------------------------------------------------------------------

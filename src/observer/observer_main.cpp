@@ -34,7 +34,7 @@ public:
         stratum_local::StratumWsServer& wsServer,
         stratum_local::Endpoint endpoint,
         uint32_t expectedMagic = 0,
-        std::string identity = "stratum-observer")
+        std::string identity = "sl-observer")
         : m_network(network),
           m_timer(timer),
           m_ws_server(wsServer),
@@ -80,9 +80,9 @@ private:
                 m_stream_holder = kj::mv(stream);
 
                 stratum_local::UpstreamRegistrationConfig reg_cfg;
-                reg_cfg.user_identity = !m_identity.empty() ? m_identity : "stratum-observer";
+                reg_cfg.user_identity = !m_identity.empty() ? m_identity : "sl-observer";
                 reg_cfg.nominal_hashrate = 0;
-                reg_cfg.user_agent = "stratum-observer/0.1.0";
+                reg_cfg.user_agent = "sl-observer/0.1.0";
                 reg_cfg.expected_magic = m_expected_magic;
 
                 return stratum_local::performUpstreamRegistration(*m_stream, m_endpoint.to_string(), reg_cfg)
@@ -164,7 +164,7 @@ int main(int argc, char* argv[]) {
 
     stratum_local::DaemonSignalWatcher::install();
 
-    SL_LOG_STARTUP("stratum-observer: Observability & Telemetry Gateway");
+    SL_LOG_STARTUP("sl-observer: Observability & Telemetry Gateway");
     SL_LOG_STARTUP("  upstream      : " << config.upstream_endpoint.to_string());
     SL_LOG_STARTUP("  http / ws     : " << config.listen_endpoint.to_string());
     SL_LOG_STARTUP("  binary ws     : /ws/capnp (stratum-local)");
@@ -218,7 +218,7 @@ int main(int argc, char* argv[]) {
         SL_LOG_INFO("[NET] Listening: peer=" << config.listen_endpoint.to_string()
                     << " role=http/ws");
 
-        // 2. Connect to Upstream stratum-locald
+        // 2. Connect to Upstream sl-server
         UpstreamBridge bridge(network, timer, wsServer, config.upstream_endpoint, config.magic, config.identity);
         auto bridgePromise = bridge.start().eagerlyEvaluate([](kj::Exception&& e) {
             // Teardown cancels the pending bridge; that is not a failure.
@@ -233,11 +233,11 @@ int main(int argc, char* argv[]) {
             wsServer.processPendingBroadcasts();
         }
 
-        SL_LOG_INFO("[SHUTDOWN] Stopping stratum-observer...");
+        SL_LOG_INFO("[SHUTDOWN] Stopping sl-observer...");
         bridgePromise = kj::Promise<void>(kj::READY_NOW);
         httpListenPromise = kj::Promise<void>(kj::READY_NOW);
     }
 
-    SL_LOG_INFO("[SHUTDOWN] stratum-observer terminated cleanly");
+    SL_LOG_INFO("[SHUTDOWN] sl-observer terminated cleanly");
     return 0;
 }

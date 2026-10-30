@@ -1,6 +1,6 @@
-# Multi-Upstream Stratum Router (`stratum-router`)
+# Multi-Upstream Stratum Router (`sl-router`)
 
-A unified upstream router for Bitcoin mining fleets implementing the **BIP Stratum Local** protocol. `stratum-router` replaces the former `stratum-failover` and `stratum-splitter` daemons: both handled multiple upstreams, and only their routing policies differed.
+A unified upstream router for Bitcoin mining fleets implementing the **BIP Stratum Local** protocol. `sl-router` replaces the former `stratum-failover` and `stratum-splitter` daemons: both handled multiple upstreams, and only their routing policies differed.
 
 ---
 
@@ -8,7 +8,7 @@ A unified upstream router for Bitcoin mining fleets implementing the **BIP Strat
 
 ```
  ┌──────────────────────┐             ┌────────────────────┐             ┌─────────────────────┐
- │  Downstream Miners   │   Cap'n     │   stratum-router   │   Cap'n     │  Primary Node       │
+ │  Downstream Miners   │   Cap'n     │   sl-router        │   Cap'n     │  Primary Node       │
  │  (Bitaxe, ASICs,     │ ──────────> │  (Routing Engine)  │ ──────────> ├─────────────────────┤
  │   Micro-miners)      │ <────────── │                    │ <────────── │  Backup Node        │
  └──────────────────────┘             └────────────────────┘             ├─────────────────────┤
@@ -54,9 +54,9 @@ All routed shares go through one pipeline:
 
 ## Endpoint Specifications
 
-`stratum-router` supports both TCP network endpoints and local Unix domain stream sockets:
+`sl-router` supports both TCP network endpoints and local Unix domain stream sockets:
 - `tcp://<host>:<port>` (e.g. `tcp://127.0.0.1:3332`)
-- `unix://<path>` (e.g. `unix:///run/bitcoin/stratum-locald.sock`)
+- `unix://<path>` (e.g. `unix:///run/bitcoin/sl-server.sock`)
 - `stratum-local+tls://<host>:<port>` for encrypted upstreams, with optional `?ca=/path/to/ca.crt`
 
 ---
@@ -64,11 +64,11 @@ All routed shares go through one pipeline:
 ## Command-Line Usage
 
 ```bash
-stratum-router [options]
+sl-router [options]
 ```
 
 ### Options:
-- `-c, --config <path>`: Path to configuration file (default search: `./stratum-router.conf`, `~/.stratum-local/stratum-router.conf`, `/etc/stratum-local/stratum-router.conf`, or `[router]` in `stratum-local.conf`).
+- `-c, --config <path>`: Path to configuration file (default search: `./sl-router.conf`, `~/.sl/sl-router.conf`, `/etc/sl/sl-router.conf`, or `[router]` in `sl.conf`).
 - `-u, --upstream <uri> [weight=<n>]`: Upstream endpoint in priority order (required, repeatable). Adding a weight selects weighted mode; `--weight <n>` sets the weight for the preceding `-u`.
 - `-l, --listen <uri>`: Downstream miner listening endpoint (required).
 - `-s, --select <priority|reward>`: Fleet selection mode (default: `priority`).
@@ -86,7 +86,7 @@ stratum-router [options]
 
 #### 1. Local Node with Public Backup (Priority):
 ```bash
-./build/stratum-router \
+./build/sl-router \
   -u tcp://127.0.0.1:3332 \
   -u tcp://backup.stratum.example.com:3332 \
   -l tcp://0.0.0.0:3332
@@ -94,7 +94,7 @@ stratum-router [options]
 
 #### 2. Highest Reward Across Geographically Distributed Nodes:
 ```bash
-./build/stratum-router \
+./build/sl-router \
   -u tcp://us-node.internal:3332 \
   -u tcp://eu-node.internal:3332 \
   --select reward
@@ -102,7 +102,7 @@ stratum-router [options]
 
 #### 3. 70/30 Weighted Job Rotation Between Solo Node and Shared Pool:
 ```bash
-./build/stratum-router \
+./build/sl-router \
   -u tcp://127.0.0.1:3332 --weight 70 \
   -u tcp://pool.example.com:3332 --weight 30 \
   --rotation-interval 30
@@ -110,7 +110,7 @@ stratum-router [options]
 
 #### 4. Centralized Egress Through One Upstream:
 ```bash
-./build/stratum-router \
-  -u unix:///run/stratum-local/stratum.sock \
+./build/sl-router \
+  -u unix:///run/sl/sl.sock \
   -l tcp://0.0.0.0:3332
 ```

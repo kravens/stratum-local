@@ -159,8 +159,8 @@ void test_upstream_state_identity_naming() {
         u.index = 0;
         assert(u.name() == "Upstream[0]");
 
-        u.server_identity = "stratum-locald";
-        assert(u.name() == "stratum-locald");
+        u.server_identity = "sl-server";
+        assert(u.name() == "sl-server");
 
         u.index = 1;
         u.server_identity = "ocean-pool";

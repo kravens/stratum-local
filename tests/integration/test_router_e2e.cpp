@@ -163,7 +163,7 @@ void test_router_priority_e2e() {
 
     stratum_local::StratumTcpServer primary_server(primary_port);
     const std::vector<uint8_t> upstream_graffiti = {
-        '/', 'l', 'o', 'c', 'a', 'l', 'd', '/'
+        '/', 's', 'e', 'r', 'v', 'e', 'r', '/'
     };
     primary_server.setCurrentJob(
         make_job_bytes(101, 312500000ULL, 0x11, 840001, upstream_graffiti, 32));
@@ -233,7 +233,7 @@ void test_router_priority_e2e() {
     auto client = client_addr->connect().wait(wait_scope);
     InitialJob initial = register_miner(*client, "miner_01", 500000000000ULL, wait_scope);
     assert(std::string(initial.template_graffiti.begin(), initial.template_graffiti.end())
-           == "/locald//router/");
+           == "/server//router/");
     std::cout << "  [PASS] Router graffiti appended after upstream template graffiti" << std::endl;
 
     submit_share(*client, 10, initial.job_id, wait_scope,

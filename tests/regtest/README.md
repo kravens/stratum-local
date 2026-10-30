@@ -1,6 +1,6 @@
 # Stratum Local Regtest Ecosystem Integration Test Suite
 
-This environment provides an automated, modular end-to-end regression testing framework for **Stratum Local**, proving complete interoperability between Bitcoin Core consensus (via native Cap'n Proto IPC `interfaces::Mining`), companion daemons (`stratum-locald`), intermediate proxies, and mining clients.
+This environment provides an automated, modular end-to-end regression testing framework for **Stratum Local**, proving complete interoperability between Bitcoin Core consensus (via native Cap'n Proto IPC `interfaces::Mining`), companion daemons (`sl-server`), intermediate proxies, and mining clients.
 
 ---
 
@@ -12,13 +12,13 @@ tests/regtest/
 │   ├── btc_node.py                             # bitcoind regtest node lifecycle & JSON-RPC client
 │   ├── constants.py                            # Isolated ports, ACK status codes, loggers
 │   ├── miner_sim.py                            # Simulated ASIC worker with nonce search
-│   ├── proxy_proc.py                           # stratum-local proxy daemon manager
-│   ├── stratum_locald_proc.py                  # stratum-locald daemon manager
+│   ├── sv1_upstream_proc.py                    # sv1-upstream daemon manager
+│   ├── sl_server_proc.py                       # sl-server daemon manager
 │   ├── tcp_client.py                           # Direct framed TCP test client
 │   ├── ws_client.py                            # WebSocket test client
-│   └── observer_proc.py                        # stratum-observer daemon manager
+│   └── observer_proc.py                        # sl-observer daemon manager
 │
-├── 01_solo_mining_regtest.py                   # Test 1: Solo Mining Regtest Verification (Bitcoin Core IPC + stratum-locald)
+├── 01_solo_mining_regtest.py                   # Test 1: Solo Mining Regtest Verification (Bitcoin Core IPC + sl-server)
 ├── 02_adversarial_and_policy_guards.py         # Test 2: Adversarial defenses, consensus pre-validation & policy boundaries
 ├── 03_vardiff_retargeting.py                   # Test 3: Dynamic vardiff retargeting & BIP Section 8 compliance
 ├── 05_json_observability_regtest.py            # Test 5: Companion HTTP REST & JSON observability stream
@@ -35,7 +35,7 @@ tests/regtest/
 * **Focus:** Zero consensus patches required on the full node.
 * **Flow:**
   - Spawns isolated `bitcoind -regtest` and matures 101 blocks.
-  - Launches `stratum-locald` connecting to Bitcoin Core over native Cap'n Proto domain socket IPC.
+  - Launches `sl-server` connecting to Bitcoin Core over native Cap'n Proto domain socket IPC.
   - Simulated miner connects over Direct Framed TCP (`13332`).
   - Worker registers (`RegisterRequest` → `RegisterResponse`) and receives candidate template (`MiningJob`).
   - Worker searches nonce space, solves regtest block, and submits solution (`SubmitShare`).
@@ -69,7 +69,7 @@ tests/regtest/
 ### 4. Topology 5: Companion HTTP REST & JSON Observability Stream ([`05_json_observability_regtest.py`](05_json_observability_regtest.py))
 * **Focus:** Web observability, telemetry endpoints, and CSWSH origin security.
 * **Flow:**
-  - Starts `stratum-locald` and `stratum-observer` with companion HTTP & WebSockets enabled.
+  - Starts `sl-server` and `sl-observer` with companion HTTP & WebSockets enabled.
   - Verifies HTTP REST endpoints: `GET /` (status JSON), `GET /metrics` (Prometheus), `GET /job.json` (annotated template with `_meta`).
   - Validates CSWSH allowed origin policy and rejection of untrusted third-party origins.
 
@@ -91,8 +91,8 @@ Isolated port ranges ensure zero conflicts with live mainnet, testnet, or backgr
 | **Bitcoin Core RPC** | `19443` | HTTP JSON-RPC | Node management & block verification |
 | **Bitcoin Core P2P** | `19444` | TCP Bitcoin P2P | Regtest peer network |
 | **Bitcoin Core IPC** | `mining.sock` | UNIX Domain Socket | Native `interfaces::Mining` Cap'n Proto IPC |
-| **stratum-locald TCP** | `13332` | Framed TCP | Primary Stratum Local client port (regtest) |
-| **stratum-observer HTTP/WS** | `18080` | HTTP / WebSocket | Companion observability & JSON mining stream |
+| **sl-server TCP** | `13332` | Framed TCP | Primary Stratum Local client port (regtest) |
+| **sl-observer HTTP/WS** | `18080` | HTTP / WebSocket | Companion observability & JSON mining stream |
 | **Proxy ROUTER / Control** | `17555` | TCP / Socket | Downstream client registration & submit endpoint |
 | **Proxy Multicast / PUB** | `17556` | UDP / Stream | Downstream candidate template streaming endpoint |
 | **Legacy SV1 Gateway** | `17333` | TCP JSON-RPC | Downstream legacy ASIC client gateway |
@@ -108,7 +108,7 @@ python3 tests/regtest/run_all_regtest.py
 
 ### Individual Suites
 ```bash
-# Test 1: Stock Bitcoin Core + stratum-locald Solo Mining
+# Test 1: Stock Bitcoin Core + sl-server Solo Mining
 python3 tests/regtest/01_solo_mining_regtest.py
 
 # Scenario 2: Adversarial Security & Policy Guards
