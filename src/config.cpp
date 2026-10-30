@@ -735,6 +735,7 @@ bool handle_router_param(
         }
     } else if (key == "listen" || key == "l") {
         config.listen_endpoint = Endpoint::parse(val, 3332, "0.0.0.0");
+        config.listen_set = true;
     } else if (key == "rotationinterval") {
         try {
             config.rotation_interval_s = std::stod(val);
@@ -783,8 +784,10 @@ bool handle_pool_param(
 
     if (key == "upstream" || key == "u") {
         config.upstream_endpoint = Endpoint::parse(val);
+        config.upstream_set = true;
     } else if (key == "listen" || key == "l") {
         config.listen_endpoint = Endpoint::parse(val, 3333, "0.0.0.0");
+        config.listen_set = true;
     } else if (key == "accounting" || key == "mode" || key == "pplnsmode") {
         auto parsed = parse_accounting_mode(normalize_key(val));
         if (!parsed) {
@@ -838,6 +841,7 @@ bool handle_sv1_miner_gateway_param(
     if (key == "upstream" || key == "u") {
         config.upstream = val;
         config.upstream_endpoint = Endpoint::parse(val, 3332, "127.0.0.1");
+        config.upstream_set = true;
     } else if (key == "listen" || key == "l") {
         config.listen_endpoint = Endpoint::parse(val, 3333, "0.0.0.0");
     } else if (key == "extranonce2size" || key == "extranonce2-size") {
@@ -885,6 +889,7 @@ bool handle_sv1_pool_proxy_param(
         config.pool_endpoint = Endpoint::parse(val, 3333, "127.0.0.1");
     } else if (key == "listen" || key == "l") {
         config.listen_endpoint = Endpoint::parse(val, 3332, "0.0.0.0");
+        config.listen_set = true;
     } else if (key == "user") {
         config.user = val;
     } else if (key == "pass") {
@@ -927,8 +932,10 @@ bool handle_observer_param(
         config.upstream_endpoint = Endpoint::parse(val, 3332, "127.0.0.1");
         config.upstream_host = config.upstream_endpoint.host_or_path;
         config.upstream_port = config.upstream_endpoint.port;
+        config.upstream_set = true;
     } else if (key == "listen" || key == "l") {
         config.listen_endpoint = Endpoint::parse(val, 8080, "0.0.0.0");
+        config.listen_set = true;
     } else if (key == "acceptshares") {
         parse_bool_val(val, config.accept_shares);
     } else if (key == "allowedorigins") {
@@ -1018,8 +1025,8 @@ static constexpr const char* SERVER_HELP_TEXT =
     "  --magic <hex|dec>            4-byte Bitcoin P2P network magic (default: 0xD9B4BEF9 mainnet)\n"
     "\n"
     "Server Options:\n"
-    "  -l, --listen <endpoint>       Listener endpoint, repeatable (default: tcp://0.0.0.0:3332\n"
-    "                               and unix:///run/stratum-local/stratum.sock; use tcp:// or unix://)\n"
+    "  -l, --listen <endpoint>      Listener endpoint, repeatable (default: tcp://0.0.0.0:3332;\n"
+    "                               use tcp:// or unix://)\n"
     "  --ipcsocket <path>           Path to bitcoind mining:ipc socket (default: /run/bitcoind/mining.sock)\n"
     "  --payout <address[:spec]>    Server payout rule (repeatable, e.g. bc1q...:100bps, bc1q...:50000sat)\n"
     "  --allow-unallocated          Allow shares leaving unallocated block rewards (default: false)\n"
@@ -1090,8 +1097,8 @@ static constexpr const char* ROUTER_HELP_TEXT =
     "                                /etc/stratum-local/stratum-router.conf,\n"
     "                                /etc/stratum-router.conf)\n\n"
     "Options:\n"
-    "  -l, --listen <endpoint>      Downstream listener endpoint (default: tcp://0.0.0.0:3332)\n"
-    "  -u, --upstream <spec>        Upstream endpoint, optionally followed by weight=<n>\n"
+    "  -l, --listen <endpoint>      Downstream listener endpoint (required)\n"
+    "  -u, --upstream <spec>        Upstream endpoint (required), optionally followed by weight=<n>\n"
     "                               (repeatable; priority order; weights select weighted mode)\n"
     "  --weight <n>                 Weight for the preceding CLI --upstream (must be > 0)\n"
     "  --select <mode>              Selection: priority (default) or reward (highest reward)\n"
@@ -1119,6 +1126,14 @@ bool load_router_config(int argc, char* argv[], RouterConfig& config, std::strin
     if (!loaded) {
         return false;
     }
+    if (!config.listen_set) {
+        err_msg = "router requires a --listen endpoint";
+        return false;
+    }
+    if (config.upstreams.empty()) {
+        err_msg = "router requires at least one --upstream endpoint";
+        return false;
+    }
     if (state.has_weight && state.select_reward) {
         err_msg = "select=reward cannot be combined with upstream weights";
         return false;
@@ -1144,7 +1159,7 @@ static constexpr const char* POOL_HELP_TEXT =
     "                                /etc/stratum-pool.conf)\n\n"
     "Options:\n"
     "  --listen <endpoint>          Downstream miner listener endpoint (default: tcp://0.0.0.0:3333)\n"
-    "  --upstream <endpoint>        Upstream template provider endpoint (default: tcp://127.0.0.1:3332)\n"
+    "  --upstream <endpoint>        Upstream template provider endpoint (required)\n"
     "  --accounting <mode>          Reward accounting mode: ema, fifo, prop (default: ema)\n"
     "  --window-multiplier <m>      Auto-scaling EMA window depth in share intervals (default: 720.0)\n"
     "  --window-diff <d>            PPLNS FIFO cumulative difficulty capacity (default: 10000.0)\n"
@@ -1163,12 +1178,22 @@ static constexpr const char* POOL_HELP_TEXT =
     "  -h, --help                   Display this help message\n";
 
 bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& err_msg) {
-    return load_component_config_impl(
+    const bool loaded = load_component_config_impl(
         argc, argv, "stratum-pool.conf", POOL_HELP_TEXT,
         config.config_file_path, err_msg,
         [&](const ConfigEntry& entry, bool is_dedicated, std::string& err) {
             return handle_pool_param(config, entry, is_dedicated, err);
         });
+    if (!loaded) return false;
+    if (!config.listen_set) {
+        err_msg = "pool requires a --listen endpoint";
+        return false;
+    }
+    if (!config.upstream_set) {
+        err_msg = "pool requires an --upstream endpoint";
+        return false;
+    }
+    return true;
 }
 
 static constexpr const char* SV1_MINER_GATEWAY_HELP_TEXT =
@@ -1181,7 +1206,7 @@ static constexpr const char* SV1_MINER_GATEWAY_HELP_TEXT =
     "                                /etc/stratum-local/stratum-sv1-miner-gateway.conf,\n"
     "                                /etc/stratum-sv1-miner-gateway.conf)\n\n"
     "Options:\n"
-    "  --upstream <endpoint>        stratum-locald upstream address or UNIX socket (default: 127.0.0.1:3332)\n"
+    "  --upstream <endpoint>        stratum-locald upstream endpoint (required)\n"
     "  --listen <endpoint>          SV1 miner listener endpoint (default: tcp://0.0.0.0:3333)\n"
     "  --identity, --server-identity <name> Miner gateway logical identity for registration and logging\n"
     "  --payout <address>           Lock all SV1 payouts to this address (closed mode; default: open/derived from worker)\n"
@@ -1196,12 +1221,18 @@ static constexpr const char* SV1_MINER_GATEWAY_HELP_TEXT =
     "  -h, --help                   Display this help message\n";
 
 bool load_sv1_miner_gateway_config(int argc, char* argv[], Sv1MinerGatewayConfig& config, std::string& err_msg) {
-    return load_component_config_impl(
+    const bool loaded = load_component_config_impl(
         argc, argv, "stratum-sv1-miner-gateway.conf", SV1_MINER_GATEWAY_HELP_TEXT,
         config.config_file_path, err_msg,
         [&](const ConfigEntry& entry, bool is_dedicated, std::string& err) {
             return handle_sv1_miner_gateway_param(config, entry, is_dedicated, err);
         });
+    if (!loaded) return false;
+    if (!config.upstream_set) {
+        err_msg = "sv1-miner-gateway requires an --upstream endpoint";
+        return false;
+    }
+    return true;
 }
 
 static constexpr const char* SV1_POOL_PROXY_HELP_TEXT =
@@ -1215,7 +1246,7 @@ static constexpr const char* SV1_POOL_PROXY_HELP_TEXT =
     "                                /etc/stratum-sv1-pool-proxy.conf)\n\n"
     "Options:\n"
     "  --pool, --upstream <endpoint> Remote legacy SV1 pool host:port (default: 127.0.0.1:3333)\n"
-    "  --listen <endpoint>           Stratum Local listener endpoint (default: tcp://0.0.0.0:3332)\n"
+    "  --listen <endpoint>           Stratum Local listener endpoint (required)\n"
     "  --identity, --server-identity <name> Pool proxy logical identity for registration and logging\n"
     "  --user <username>             Upstream pool worker username (default: proxy_worker)\n"
     "  --pass <password>             Upstream pool worker password (default: x)\n"
@@ -1226,12 +1257,18 @@ static constexpr const char* SV1_POOL_PROXY_HELP_TEXT =
     "  -h, --help                    Display this help message\n";
 
 bool load_sv1_pool_proxy_config(int argc, char* argv[], Sv1PoolProxyConfig& config, std::string& err_msg) {
-    return load_component_config_impl(
+    const bool loaded = load_component_config_impl(
         argc, argv, "stratum-sv1-pool-proxy.conf", SV1_POOL_PROXY_HELP_TEXT,
         config.config_file_path, err_msg,
         [&](const ConfigEntry& entry, bool is_dedicated, std::string& err) {
             return handle_sv1_pool_proxy_param(config, entry, is_dedicated, err);
         });
+    if (!loaded) return false;
+    if (!config.listen_set) {
+        err_msg = "sv1-pool-proxy requires a --listen endpoint";
+        return false;
+    }
+    return true;
 }
 
 static constexpr const char* OBSERVER_HELP_TEXT =
@@ -1244,8 +1281,8 @@ static constexpr const char* OBSERVER_HELP_TEXT =
     "                                /etc/stratum-local/stratum-observer.conf,\n"
     "                                /etc/stratum-observer.conf)\n\n"
     "Options:\n"
-    "  --upstream <endpoint>        stratum-locald host[:port] or UNIX socket (default: 127.0.0.1:3332)\n"
-    "  --listen <endpoint>          HTTP/WebSocket listener endpoint (default: tcp://0.0.0.0:8080)\n"
+    "  --upstream <endpoint>        stratum-locald endpoint (required)\n"
+    "  --listen <endpoint>          HTTP/WebSocket listener endpoint (required)\n"
     "  --identity, --server-identity <name> Observer gateway logical identity for logging\n"
     "  --accept-shares              Accept share submissions via WebSocket (default: false)\n"
     "  --no-accept-shares           Disable share submissions via WebSocket\n"
@@ -1257,12 +1294,22 @@ static constexpr const char* OBSERVER_HELP_TEXT =
     "  -h, --help                   Display this help message\n";
 
 bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::string& err_msg) {
-    return load_component_config_impl(
+    const bool loaded = load_component_config_impl(
         argc, argv, "stratum-observer.conf", OBSERVER_HELP_TEXT,
         config.config_file_path, err_msg,
         [&](const ConfigEntry& entry, bool is_dedicated, std::string& err) {
             return handle_observer_param(config, entry, is_dedicated, err);
         });
+    if (!loaded) return false;
+    if (!config.listen_set) {
+        err_msg = "observer requires a --listen endpoint";
+        return false;
+    }
+    if (!config.upstream_set) {
+        err_msg = "observer requires an --upstream endpoint";
+        return false;
+    }
+    return true;
 }
 
 } // namespace stratum_local

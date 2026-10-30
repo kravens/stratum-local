@@ -527,9 +527,8 @@ void test_default_ports_config() {
         std::string err;
         const char* argv[] = {"stratum-locald"};
         assert(stratum_local::load_server_config(1, const_cast<char**>(argv), config, err));
-        assert(config.listen_endpoints.size() == 2);
+        assert(config.listen_endpoints.size() == 1);
         assert(config.listen_endpoints[0].to_string() == "tcp://0.0.0.0:3332");
-        assert(config.listen_endpoints[1].to_string() == "unix:///run/stratum-local/stratum.sock");
         assert(config.http_port == 8080);
         assert(config.mcast_port == 3332);
         assert(config.mcast_group == "239.255.33.32");
@@ -664,6 +663,7 @@ void test_service_config_loaders() {
             std::ofstream f(conf_file);
             f << "upstream = tcp://10.0.0.1:3332\n"
               << "upstream = tcp://10.0.0.2:3332\n"
+              << "listen = tcp://0.0.0.0:3332\n"
               << "select = reward\n";
         }
         stratum_local::RouterConfig config;
@@ -704,7 +704,8 @@ void test_service_config_loaders() {
         std::string conf_file = "test_router_cli_override.conf";
         {
             std::ofstream f(conf_file);
-            f << "upstream = tcp://node-a:3332 weight=70\n";
+            f << "upstream = tcp://node-a:3332 weight=70\n"
+              << "listen = tcp://0.0.0.0:3332\n";
         }
         {
             stratum_local::RouterConfig config;
@@ -733,7 +734,8 @@ void test_service_config_loaders() {
         std::string conf_file = "test_router_query.conf";
         {
             std::ofstream f(conf_file);
-            f << "upstream = stratum-local+tls://127.0.0.1:3332/?ca=/etc/stratum/ca.crt\n";
+            f << "upstream = stratum-local+tls://127.0.0.1:3332/?ca=/etc/stratum/ca.crt\n"
+              << "listen = tcp://0.0.0.0:3332\n";
         }
         stratum_local::RouterConfig config;
         const char* argv[] = {"stratum-router", "-c", conf_file.c_str()};
@@ -749,7 +751,8 @@ void test_service_config_loaders() {
         std::string conf_file = "test_router_invalid.conf";
         {
             std::ofstream f(conf_file);
-            f << "upstream = tcp://127.0.0.1:3332 weight=0\n";
+            f << "upstream = tcp://127.0.0.1:3332 weight=0\n"
+              << "listen = tcp://0.0.0.0:3332\n";
         }
         stratum_local::RouterConfig config;
         const char* argv[] = {"stratum-router", "-c", conf_file.c_str()};
@@ -758,6 +761,7 @@ void test_service_config_loaders() {
         {
             std::ofstream f(conf_file);
             f << "upstream = tcp://127.0.0.1:3332 weight=10\n"
+              << "listen = tcp://0.0.0.0:3332\n"
               << "select = reward\n";
         }
         config = stratum_local::RouterConfig{};
@@ -765,14 +769,16 @@ void test_service_config_loaders() {
 
         {
             std::ofstream f(conf_file);
-            f << "route = tag:solo=tcp://127.0.0.1:3332\n";
+            f << "route = tag:solo=tcp://127.0.0.1:3332\n"
+              << "listen = tcp://0.0.0.0:3332\n";
         }
         config = stratum_local::RouterConfig{};
         assert(!stratum_local::load_router_config(3, const_cast<char**>(argv), config, err));
 
         {
             std::ofstream f(conf_file);
-            f << "rotationinterval = 0\n";
+            f << "rotationinterval = 0\n"
+              << "listen = tcp://0.0.0.0:3332\n";
         }
         config = stratum_local::RouterConfig{};
         assert(!stratum_local::load_router_config(3, const_cast<char**>(argv), config, err));
@@ -789,14 +795,17 @@ void test_service_config_loaders() {
               << "listen = tcp://0.0.0.0:3332\n"
               << "[observer]\n"
               << "listen = tcp://0.0.0.0:8088\n"
+              << "upstream = 127.0.0.1:3332\n"
               << "acceptshares = 1\n"
               << "[sv1-miner-gateway]\n"
               << "upstream = 127.0.0.1:3332\n"
               << "initial_diff = 4.0\n"
               << "[sv1-pool-proxy]\n"
+              << "listen = tcp://0.0.0.0:3332\n"
               << "pool = stratum+tcp://pool.example.com:3333\n"
               << "user = pooluser\n"
               << "[router]\n"
+              << "listen = tcp://0.0.0.0:3333\n"
               << "upstream = tcp://primary.pool:3332\n"
               << "select = reward\n"
               << "upstream = tcp://ocean.pool:3332\n";
@@ -854,11 +863,13 @@ void test_common_service_config() {
           << "useragent = custom-agent/1.0\n"
           << "graffiti = /CommonFarm/\n"
           << "[router]\n"
+          << "listen = tcp://0.0.0.0:3332\n"
           << "upstream = tcp://127.0.0.1:3332\n"
           << "upstream = tcp://backup.pool:3332 weight=2\n"
           << "[sv1-miner-gateway]\n"
           << "upstream = tcp://127.0.0.1:3332\n"
           << "[pool]\n"
+          << "listen = tcp://0.0.0.0:3333\n"
           << "upstream = tcp://127.0.0.1:3332\n";
     }
 
@@ -1194,7 +1205,18 @@ void test_network_magic_config() {
     {
         std::ofstream f(test_magic_conf);
         f << "[common]\n"
-          << "magic = 0x283F161C\n";
+          << "magic = 0x283F161C\n"
+          << "[router]\n"
+          << "listen = tcp://127.0.0.1:3332\n"
+          << "upstream = tcp://127.0.0.1:3332\n"
+          << "[pool]\n"
+          << "listen = tcp://127.0.0.1:3333\n"
+          << "upstream = tcp://127.0.0.1:3332\n"
+          << "[sv1-miner-gateway]\n"
+          << "upstream = tcp://127.0.0.1:3332\n"
+          << "[observer]\n"
+          << "listen = tcp://127.0.0.1:8080\n"
+          << "upstream = tcp://127.0.0.1:3332\n";
     }
     {
         stratum_local::RouterConfig rt;
@@ -1321,6 +1343,59 @@ void test_boolean_parsing() {
     std::cout << "  [✓] test_boolean_parsing verified" << std::endl;
 }
 
+void test_required_endpoints_config() {
+    std::cout << "[TEST] Running test_required_endpoints_config..." << std::endl;
+    {
+        stratum_local::RouterConfig cfg;
+        std::string err;
+        const char* argv[] = {"stratum-router", "--listen", "tcp://127.0.0.1:3332"};
+        assert(!stratum_local::load_router_config(3, const_cast<char**>(argv), cfg, err));
+        assert(err.find("upstream") != std::string::npos);
+
+        cfg = stratum_local::RouterConfig{};
+        const char* argv2[] = {"stratum-router", "--upstream", "tcp://127.0.0.1:3332"};
+        assert(!stratum_local::load_router_config(3, const_cast<char**>(argv2), cfg, err));
+        assert(err.find("listen") != std::string::npos);
+    }
+    {
+        stratum_local::PoolConfig cfg;
+        std::string err;
+        const char* argv[] = {"stratum-pool", "--listen", "tcp://127.0.0.1:3333"};
+        assert(!stratum_local::load_pool_config(3, const_cast<char**>(argv), cfg, err));
+        assert(err.find("upstream") != std::string::npos);
+
+        cfg = stratum_local::PoolConfig{};
+        const char* argv2[] = {"stratum-pool", "--upstream", "tcp://127.0.0.1:3332"};
+        assert(!stratum_local::load_pool_config(3, const_cast<char**>(argv2), cfg, err));
+        assert(err.find("listen") != std::string::npos);
+    }
+    {
+        stratum_local::ObserverConfig cfg;
+        std::string err;
+        const char* argv[] = {"stratum-observer", "--listen", "tcp://127.0.0.1:8080"};
+        assert(!stratum_local::load_observer_config(3, const_cast<char**>(argv), cfg, err));
+        assert(err.find("upstream") != std::string::npos);
+
+        cfg = stratum_local::ObserverConfig{};
+        const char* argv2[] = {"stratum-observer", "--upstream", "127.0.0.1:3332"};
+        assert(!stratum_local::load_observer_config(3, const_cast<char**>(argv2), cfg, err));
+        assert(err.find("listen") != std::string::npos);
+    }
+    {
+        stratum_local::Sv1MinerGatewayConfig cfg;
+        std::string err;
+        const char* argv[] = {"stratum-sv1-miner-gateway"};
+        assert(!stratum_local::load_sv1_miner_gateway_config(1, const_cast<char**>(argv), cfg, err));
+    }
+    {
+        stratum_local::Sv1PoolProxyConfig cfg;
+        std::string err;
+        const char* argv[] = {"stratum-sv1-pool-proxy"};
+        assert(!stratum_local::load_sv1_pool_proxy_config(1, const_cast<char**>(argv), cfg, err));
+    }
+    std::cout << "  [✓] test_required_endpoints_config verified" << std::endl;
+}
+
 void test_unix_socket_config() {
     std::cout << "[TEST] Running test_unix_socket_config..." << std::endl;
 
@@ -1330,9 +1405,8 @@ void test_unix_socket_config() {
         std::string err;
         const char* argv[] = {"stratum-locald"};
         assert(stratum_local::load_server_config(1, const_cast<char**>(argv), cfg, err));
-        assert(cfg.listen_endpoints.size() == 2);
+        assert(cfg.listen_endpoints.size() == 1);
         assert(cfg.listen_endpoints[0].to_string() == "tcp://0.0.0.0:3332");
-        assert(cfg.listen_endpoints[1].to_string() == "unix:///run/stratum-local/stratum.sock");
     }
     {
         stratum_local::ServerConfig cfg;
@@ -1354,16 +1428,18 @@ void test_unix_socket_config() {
     {
         stratum_local::ObserverConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-observer", "--upstream", "unix:///run/stratum-local/stratum.sock"};
-        assert(stratum_local::load_observer_config(3, const_cast<char**>(argv), cfg, err));
+        const char* argv[] = {"stratum-observer", "--upstream", "unix:///run/stratum-local/stratum.sock",
+                              "--listen", "tcp://127.0.0.1:8080"};
+        assert(stratum_local::load_observer_config(5, const_cast<char**>(argv), cfg, err));
         assert(cfg.upstream_endpoint.type == stratum_local::EndpointType::UNIX_SOCKET);
         assert(cfg.upstream_endpoint.host_or_path == "/run/stratum-local/stratum.sock");
     }
     {
         stratum_local::ObserverConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-observer", "--upstream", "/run/stratum-local/stratum.sock"};
-        assert(stratum_local::load_observer_config(3, const_cast<char**>(argv), cfg, err));
+        const char* argv[] = {"stratum-observer", "--upstream", "/run/stratum-local/stratum.sock",
+                              "--listen", "tcp://127.0.0.1:8080"};
+        assert(stratum_local::load_observer_config(5, const_cast<char**>(argv), cfg, err));
         assert(cfg.upstream_endpoint.type == stratum_local::EndpointType::UNIX_SOCKET);
         assert(cfg.upstream_endpoint.host_or_path == "/run/stratum-local/stratum.sock");
     }
@@ -1399,6 +1475,7 @@ void test_unix_socket_config() {
         ofs << "[server]\n"
             << "listen = unix:///tmp/server.sock\n"
             << "[observer]\n"
+            << "listen = unix:///tmp/observer.sock\n"
             << "upstream = unix:///tmp/server.sock\n"
             << "[sv1-miner-gateway]\n"
             << "upstream = unix:///tmp/server.sock\n"
@@ -1407,6 +1484,7 @@ void test_unix_socket_config() {
             << "pool = unix:///tmp/pool.sock\n"
             << "listen = unix:///tmp/bridge.sock\n"
             << "[pool]\n"
+            << "listen = unix:///tmp/pool-local.sock\n"
             << "upstream = unix:///tmp/server.sock\n";
     }
     {
@@ -1580,15 +1658,19 @@ void test_server_identity_and_agent_config() {
               << "identity = cluster-alpha\n"
               << "server_agent = stratum-cluster/2.0\n"
               << "[router]\n"
+              << "listen = tcp://0.0.0.0:3332\n"
               << "upstream = tcp://127.0.0.1:3332\n"
               << "upstream = tcp://backup.pool:3332 weight=2\n"
               << "[pool]\n"
+              << "listen = tcp://0.0.0.0:3333\n"
               << "upstream = tcp://127.0.0.1:3332\n"
               << "[sv1-miner-gateway]\n"
               << "upstream = tcp://127.0.0.1:3332\n"
               << "[sv1-pool-proxy]\n"
+              << "listen = tcp://0.0.0.0:3332\n"
               << "pool = tcp://127.0.0.1:3333\n"
               << "[observer]\n"
+              << "listen = tcp://0.0.0.0:8080\n"
               << "upstream = tcp://127.0.0.1:3332\n";
         }
 
@@ -1734,6 +1816,7 @@ int main() {
     test_apply_server_policy_on_job();
     test_append_open_mode_graffiti();
     test_boolean_parsing();
+    test_required_endpoints_config();
     test_unix_socket_config();
     test_template_interval_config();
     test_server_identity_and_agent_config();

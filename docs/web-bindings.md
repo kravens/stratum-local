@@ -15,7 +15,7 @@ For web browsers, monitoring dashboards, proxy gateways, and environments where 
 | `stratum-local+ws://[user@]host[:port][/path]` | Binary WebSocket | `8080` | Cleartext WebSocket transport for local web browsers and proxies. |
 | `stratum-local+wss://[user@]host[:port][/path]` | Binary WebSocket (TLS) | `8443` | Secure WebSocket transport for remote web dashboards and WAN proxies. |
 
-* **Cleartext Transport (`stratum-local+ws://`):** Default TCP port `8080` (or `3332` if multiplexed directly onto Direct Framed TCP). Standalone gateway daemons (`stratum-observer`) listen on port `8080` by default.
+* **Cleartext Transport (`stratum-local+ws://`):** Default TCP port `8080` (or `3332` if multiplexed directly onto Direct Framed TCP). Standalone gateway daemons (`stratum-observer`) require an explicit `--listen` endpoint, conventionally port `8080`.
 * **TLS Transport (`stratum-local+wss://`):** Default TCP port `8443` (or `4332` if encapsulated alongside Direct Framed TCP over TLS). Secure WebSocket connections are typically terminated via a reverse proxy on port `8443`.
 * **Subprotocol Negotiation:** Clients MUST initiate an HTTP/1.1 Upgrade handshake requesting subprotocol `stratum-local` ([BIP Appendix A.4](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md#appendix-a4-optional-web--gateway-distribution-websocket-transport-stratum-localws-stratum-localwss)). Servers MUST verify and echo this subprotocol token:
   ```http

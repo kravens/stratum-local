@@ -12,12 +12,6 @@ int main(int argc, char* argv[]) {
         [](RouterConfig& config) {
             set_log_level(config.log_level);
 
-            if (config.upstreams.empty()) {
-                config.upstreams.push_back(RouterUpstreamConfig{
-                    Endpoint::parse("tcp://127.0.0.1:3332"), 1.0
-                });
-            }
-
             SL_LOG_STARTUP("stratum-router: Unified Multi-Upstream Router");
             SL_LOG_STARTUP("  mode      : " << router_mode_name(config.mode));
             for (size_t i = 0; i < config.upstreams.size(); ++i) {

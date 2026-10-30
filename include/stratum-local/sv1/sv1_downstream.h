@@ -31,8 +31,9 @@ namespace stratum_local {
 struct Sv1DownstreamConfig {
     std::string upstream_host{"127.0.0.1"};
     uint16_t upstream_port{3332};
-    Endpoint upstream_endpoint{Endpoint::parse("tcp://127.0.0.1:3332")};
+    Endpoint upstream_endpoint;
     Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3333")};
+    bool upstream_set{false};
     std::string upstream{"127.0.0.1:3332"};
     uint8_t extranonce2_size{2}; // 2 bytes (default for downstream SV1) or 4 bytes
     double initial_difficulty{1024.0};

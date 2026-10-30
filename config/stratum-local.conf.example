@@ -40,10 +40,10 @@
 # Listener endpoints for incoming miner connections. Repeatable.
 # Use tcp://<ip>:<port> for TCP (0.0.0.0 for all interfaces, 127.0.0.1 for localhost only)
 # or unix://<path> for a local UNIX domain socket (BIP Appendix A.3).
-# Defaults: tcp://0.0.0.0:3332 and unix:///run/stratum-local/stratum.sock.
-# The first listen line replaces the defaults; set listen=none to disable all listeners.
+# Defaults: tcp://0.0.0.0:3332.
+# The first listen line replaces the default; set listen=none to disable all listeners.
 listen=tcp://0.0.0.0:3332
-listen=unix:///run/stratum-local/stratum.sock
+# listen=unix:///run/stratum-local/stratum.sock
 
 # Path to Bitcoin Core multiprocess UNIX domain IPC socket (bitcoin-node -ipcbind)
 ipcsocket=/run/bitcoind/mining.sock
@@ -158,12 +158,12 @@ timeout=180
 
 [observer]
 # Stratum Local Observability & Telemetry Gateway (stratum-observer)
-# Upstream target to monitor (default: 127.0.0.1:3332 or unix:///run/stratum-local/stratum.sock).
-# Can point to the core server (127.0.0.1:3332 or unix:///run/stratum-local/stratum.sock),
-# a pool coordinator (e.g. 127.0.0.1:3333 or 'pool'), or an external Stratum Local node.
+# Upstream target to monitor (required). Can point to the core server
+# (127.0.0.1:3332 or unix:///run/stratum-local/stratum.sock), a pool coordinator
+# (e.g. 127.0.0.1:3333 or 'pool'), or an external Stratum Local node.
 upstream=127.0.0.1:3332
 # upstream=unix:///run/stratum-local/stratum.sock
-# HTTP / WebSocket server listening IP and port (default: 0.0.0.0:8080)
+# HTTP / WebSocket server listening IP and port (required)
 listen=0.0.0.0:8080
 # Permit mining share submissions from downstream WebSocket clients (true/false, 1/0, y/n; default: false)
 acceptshares=0
@@ -174,7 +174,7 @@ loglevel=info
 [sv1-miner-gateway]
 # Stratum V1 Downstream Miner Gateway (stratum-sv1-miner-gateway)
 # Translates stock SV1 miners into high-efficiency Stratum Local binary streams.
-# Upstream target (stratum-locald TCP or UNIX domain socket, e.g. unix:///run/stratum-local/stratum.sock)
+# Upstream target (required; stratum-locald TCP or UNIX domain socket, e.g. unix:///run/stratum-local/stratum.sock)
 upstream=127.0.0.1:3332
 # upstream=unix:///run/stratum-local/stratum.sock
 # Downstream listening address/port or UNIX domain socket for SV1 miners
@@ -194,7 +194,7 @@ loglevel=info
 # Bridges local Stratum Local miners to legacy external Stratum V1 pools.
 # Upstream legacy SV1 pool host:port or stratum+tcp:// endpoint
 pool=stratum+tcp://pool.example.com:3333
-# Downstream listening address/port or UNIX domain socket for Stratum Local miners
+# Downstream listening address/port or UNIX domain socket for Stratum Local miners (required)
 listen=0.0.0.0:3332
 # listen=unix:///run/stratum-local/stratum.sock
 # Upstream pool worker username and password
@@ -206,9 +206,9 @@ loglevel=info
 
 [router]
 # Stratum Local Multi-Upstream Router (stratum-router)
-# Local listener endpoint for downstream miners/proxies (TCP or unix:///...)
+# Local listener endpoint for downstream miners/proxies (required; TCP or unix:///...)
 listen=tcp://0.0.0.0:3332
-# Upstreams (can be specified multiple times, in priority order)
+# Upstreams (required, can be specified multiple times, in priority order)
 #   upstream=<endpoint>            plain upstream, weight 1.0
 #   upstream=<endpoint> weight=<n> weighted job-stream rotation (selects weighted mode)
 upstream=tcp://127.0.0.1:3332
@@ -228,9 +228,9 @@ loglevel=info
 
 [pool]
 # Stratum PPLNS Micro-Pool Coordinator (stratum-pool)
-# Local listener endpoint for downstream miners (TCP or unix:///...)
+# Local listener endpoint for downstream miners (required; TCP or unix:///...)
 listen=tcp://0.0.0.0:3333
-# Upstream Bitcoin node / Stratum Local template provider (TCP or unix:///...)
+# Upstream Bitcoin node / Stratum Local template provider (required; TCP or unix:///...)
 upstream=tcp://127.0.0.1:3332
 # upstream=unix:///run/stratum-local/stratum.sock
 # Pool fee percentage deducted from available unallocated block reward sats (default: 0.0)

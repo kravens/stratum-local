@@ -46,8 +46,8 @@ stratum-observer [options]
 
 ### Options:
 - `-c, --config <path>`: Path to configuration file (default search: `./stratum-observer.conf`, `~/.stratum-local/stratum-observer.conf`, `/etc/stratum-local/stratum-observer.conf`, or `[observer]` in `stratum-local.conf`).
-- `-u, --upstream <endpoint>`: Upstream `stratum-locald` endpoint as `host[:port]` or `unix:///path` (default: `127.0.0.1:3332`).
-- `--listen <endpoint>`: HTTP / WebSocket listener endpoint as `tcp://<ip>:<port>` or `unix://<path>` (default: `tcp://0.0.0.0:8080`).
+- `-u, --upstream <endpoint>`: Upstream `stratum-locald` endpoint as `host[:port]` or `unix:///path` (required).
+- `--listen <endpoint>`: HTTP / WebSocket listener endpoint as `tcp://<ip>:<port>` or `unix://<path>` (required).
 - `--accept-shares`: Accept mining share submissions over WebSocket (default: false, broadcast-only).
 - `--allowed-origins <origins>`: Comma-separated list of allowed HTTP origins for WebSocket connections.
 - `--loglevel <level>`: Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`, default: `info`).
@@ -76,7 +76,7 @@ Serves browser clients on port 80, restricting WebSockets to trusted domains:
 ```
 
 #### 4. Production Deployment with TLS (HTTPS / WSS):
-`stratum-observer` serves cleartext HTTP/WebSockets on its configured endpoint (default `tcp://0.0.0.0:8080`), avoiding runtime SSL library dependencies. In production environments exposed across public networks, TLS is terminated by an external reverse proxy (e.g., Caddy, nginx, or Cloudflare):
+`stratum-observer` serves cleartext HTTP/WebSockets on its configured endpoint, avoiding runtime SSL library dependencies. In production environments exposed across public networks, TLS is terminated by an external reverse proxy (e.g., Caddy, nginx, or Cloudflare):
 
 ```nginx
 # Example nginx configuration terminating HTTPS / WSS on port 443

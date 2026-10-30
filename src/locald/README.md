@@ -64,7 +64,7 @@ stratum-locald [options]
 | :--- | :--- | :--- | :--- |
 | `-c, --config` | `<path>` | *(search path)* | Path to configuration file (`stratum-local.conf`). |
 | `--magic` | `<hex\|dec>` | `0xD9B4BEF9` | 4-byte Bitcoin P2P network magic (mainnet: `0xD9B4BEF9`, regtest: `0xDAB5BFFA`). |
-| `-l, --listen` | `<endpoint>` | `tcp://0.0.0.0:3332`, `unix:///run/stratum-local/stratum.sock` | Listener endpoint, repeatable (`tcp://` or `unix://`; `none` disables all). |
+| `-l, --listen` | `<endpoint>` | `tcp://0.0.0.0:3332` | Listener endpoint, repeatable (`tcp://` or `unix://`; `none` disables all). |
 | `--ipcsocket` | `<path>` | `/run/bitcoind/mining.sock` | Path to `bitcoin-node` multiprocess mining IPC socket. |
 | `--payout` | `<addr[:spec]>` | *(none)* | Server payout rule (repeatable). E.g. `bc1q...:100%` or `bc1q...:100bps`. |
 | `--allow-unallocated` | *(none)* | `false` | Allow shares that leave unallocated block rewards. |

@@ -143,8 +143,8 @@ stratum-pool \
 | Option | Default | Description |
 | :--- | :--- | :--- |
 | `-c, --config <path>` | *(search path)* | Path to configuration file (`stratum-pool.conf` or `[pool]` in `stratum-local.conf`). |
-| `-u, --upstream <uri>` | `tcp://127.0.0.1:3332` | Upstream `stratum-locald` or proxy endpoint (`tcp://` or `unix://`). |
-| `-l, --listen <uri>` | `tcp://0.0.0.0:3333` | Downstream listen endpoint for miners and proxies. |
+| `-u, --upstream <uri>` | *(required)* | Upstream `stratum-locald` or proxy endpoint (`tcp://` or `unix://`). |
+| `-l, --listen <uri>` | *(required)* | Downstream listen endpoint for miners and proxies. |
 | `--accounting <mode>` | `ema` | Reward accounting engine: `ema` (continuous), `fifo` (discrete window), `prop` (round-based). |
 | `--window-multiplier <m>` | `720.0` | Auto-scaling EMA window depth in share intervals ($N = M \times \sum D_{\text{clients}}$). |
 | `--window-diff <diff>` | `10000.0` | Discrete FIFO sliding window cumulative difficulty capacity. |

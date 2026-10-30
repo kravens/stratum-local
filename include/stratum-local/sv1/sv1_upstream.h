@@ -29,7 +29,8 @@ struct Sv1UpstreamConfig {
     std::string pool{"127.0.0.1:3333"};
     std::string user{"proxy_worker"};
     std::string pass{"x"};
-    Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3332")};
+    Endpoint listen_endpoint;
+    bool listen_set{false};
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};
     uint32_t version_rolling_mask{0x1fffffe0}; // Requested nVersion rolling mask; pool may narrow it

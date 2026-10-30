@@ -33,7 +33,7 @@ The Stratum V1 integration is divided into two specialized standalone daemons:
 ### 1. Downstream Miner Gateway (`stratum-sv1-miner-gateway`)
 Bridges upstream `stratum-local` (Cap'n Proto framed TCP or UNIX socket) to downstream legacy SV1 miner hardware (Antminer, Whatsminer, Avalon, Bitaxe, ESP32) using line-delimited JSON-RPC.
 
-- **Upstream Connection:** Connects as a client to `stratum-locald` (default port `3332` or UNIX socket `unix:///run/stratum-local/stratum.sock`) using framed Cap'n Proto messages (`RegisterRequest`, `SetTarget`, `MiningJob`, `SubmitShare`, `ShareResponse`).
+- **Upstream Connection:** Connects as a client to `stratum-locald` (TCP port `3332` or any explicit UNIX socket path) using framed Cap'n Proto messages (`RegisterRequest`, `SetTarget`, `MiningJob`, `SubmitShare`, `ShareResponse`).
 - **Search-Space Partitioning (`PrefixSlicer`):**
   - Allocates each connected downstream SV1 miner an extranonce prefix via `PrefixSlicer` and sets `extranonce1 = sessionExtranonce`.
   - Configures downstream `extranonce2_size` (default: 2 or 4) within the available budget.
@@ -77,7 +77,7 @@ stratum-sv1-miner-gateway [options]
 
 #### Options:
 - `-c, --config <path>`: Path to configuration file (default search: `./stratum-sv1-miner-gateway.conf`, `~/.stratum-local/stratum-sv1-miner-gateway.conf`, `/etc/stratum-local/stratum-sv1-miner-gateway.conf`, or `[sv1-miner-gateway]` in `stratum-local.conf`).
-- `--upstream <endpoint>`: Upstream `stratum-locald` endpoint (TCP host:port or `unix:///...`; default: `127.0.0.1:3332`).
+- `--upstream <endpoint>`: Upstream `stratum-locald` endpoint (TCP host:port or `unix:///...`; required).
 - `--listen <endpoint>`: Downstream listener endpoint for SV1 miners (`tcp://host:port` or `unix:///...`; default: `tcp://0.0.0.0:3333`).
 - `--extranonce2-size <bytes>`: Extranonce2 length in bytes (`2` or `4`, default: `2`).
 - `--initial-diff <val>`: Initial difficulty (default: `1.0`).
@@ -103,7 +103,7 @@ stratum-sv1-pool-proxy [options]
 #### Options:
 - `-c, --config <path>`: Path to configuration file (default search: `./stratum-sv1-pool-proxy.conf`, `~/.stratum-local/stratum-sv1-pool-proxy.conf`, `/etc/stratum-local/stratum-sv1-pool-proxy.conf`, or `[sv1-pool-proxy]` in `stratum-local.conf`).
 - `--pool <endpoint>`: Upstream legacy SV1 pool endpoint (default: `127.0.0.1:3333`).
-- `--listen <endpoint>`: Downstream listener endpoint for Stratum Local miners (`tcp://host:port` or `unix:///...`; default: `tcp://0.0.0.0:3332`).
+- `--listen <endpoint>`: Downstream listener endpoint for Stratum Local miners (`tcp://host:port` or `unix:///...`; required).
 - `--user <username>`: SV1 pool username/worker (default: `proxy_worker`).
 - `--pass <password>`: SV1 pool worker password (default: `x`).
 - `--loglevel <level>`: Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`).

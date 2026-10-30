@@ -137,7 +137,7 @@ Section header: `[server]` (or top-level directives).
 
 #### Network & Listeners
 * `magic=<hex|dec>` (CLI: `--magic`): Bitcoin network magic. Downstream miners dynamically inherit this value at registration.
-* `listen=<endpoint>` (CLI: `-l, --listen <endpoint>`): Listener endpoint, repeatable. Use `tcp://<ip>:<port>` or `unix://<path>`. Defaults: `tcp://0.0.0.0:3332` and `unix:///run/stratum-local/stratum.sock`. A `tcp://` endpoint without a port uses `3332`; a bare `<ip>:<port>` is accepted as TCP. The first `listen` entry replaces the defaults; `listen=none` disables all listeners.
+* `listen=<endpoint>` (CLI: `-l, --listen <endpoint>`): Listener endpoint, repeatable. Use `tcp://<ip>:<port>` or `unix://<path>`. Default: `tcp://0.0.0.0:3332`. A `tcp://` endpoint without a port uses `3332`; a bare `<ip>:<port>` is accepted as TCP. The first `listen` entry replaces the default; `listen=none` disables all listeners.
 * `ipcsocket=<path>` (CLI: `--ipcsocket`): Path to Bitcoin Core multiprocess IPC UNIX socket (default: `/run/bitcoind/mining.sock`).
 
 #### Payout Destination Rules & Autonomy
@@ -176,8 +176,8 @@ Section header: `[observer]`.
 
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `upstream` | `-u, --upstream <endpoint>` | `127.0.0.1:3332` | Upstream `stratum-locald` endpoint (TCP host:port or `unix:///...`). |
-| `listen` | `--listen <endpoint>` | `tcp://0.0.0.0:8080` | HTTP / WebSocket listener endpoint (`tcp://` or `unix://`). |
+| `upstream` | `-u, --upstream <endpoint>` | *(required)* | Upstream `stratum-locald` endpoint (TCP host:port or `unix:///...`). |
+| `listen` | `--listen <endpoint>` | *(required)* | HTTP / WebSocket listener endpoint (`tcp://` or `unix://`). |
 | `acceptshares` | `--accept-shares` | `false` | Accept shares over WebSocket (default: broadcast-only). |
 | `allowedorigins` | `--allowed-origins <list>` | *(empty)* | Comma-separated allowed HTTP origins for CSWSH protection. |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity (`debug`, `info`, `warn`, `error`). |
@@ -191,7 +191,7 @@ Section header: `[sv1-miner-gateway]`.
 
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `upstream` | `--upstream <endpoint>` | `127.0.0.1:3332` | Upstream `stratum-locald` endpoint (TCP or `unix:///...`). |
+| `upstream` | `--upstream <endpoint>` | *(required)* | Upstream `stratum-locald` endpoint (TCP or `unix:///...`). |
 | `listen` | `--listen <endpoint>` | `tcp://0.0.0.0:3333` | Downstream listener for legacy SV1 ASIC hardware. |
 | `extranonce2size` | `--extranonce2-size <bytes>` | `2` | Extranonce2 length in bytes allocated to SV1 miners (`2` or `4`). |
 | `versionmask` | `--version-mask <mask>` | `0x1fffffe0` | Fallback rolling mask advertised in `mining.configure` before the first upstream job arrives. Once a job is known, its `versionRollingMask` takes precedence. If a later job changes the mask, the gateway pushes `mining.set_version_mask`, intersected with the client's requested mask. |
@@ -209,7 +209,7 @@ Section header: `[sv1-pool-proxy]`.
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `pool` | `--pool <uri>` | `127.0.0.1:3333` | Upstream legacy SV1 pool endpoint (e.g. `stratum+tcp://pool:3333`). |
-| `listen` | `--listen <endpoint>` | `tcp://0.0.0.0:3332` | Downstream listener for Stratum Local miners. |
+| `listen` | `--listen <endpoint>` | *(required)* | Downstream listener for Stratum Local miners. |
 | `user` | `--user <username>` | `proxy_worker` | Upstream pool username / worker identifier. |
 | `pass` | `--pass <password>` | `x` | Upstream pool worker password. |
 | `versionmask` | `--version-mask <mask>` | `0x1fffffe0` | Rolling mask requested during the proxy's `mining.configure` handshake. The pool's response is intersected with this value; if the pool does not negotiate, this value is used as-is. The result is set on downstream `MiningJob.versionRollingMask`. |
@@ -227,8 +227,8 @@ Section header: `[router]`.
 
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `listen` | `-l, --listen <uri>` | `tcp://0.0.0.0:3332` | Downstream listener endpoint (`tcp://` or `unix://`). |
-| `upstream` | `-u, --upstream <spec>` | *(repeatable)* | Upstream endpoint in priority order, optionally followed by `weight=<n>` (`tcp://` or `unix://`). |
+| `listen` | `-l, --listen <uri>` | *(required)* | Downstream listener endpoint (`tcp://` or `unix://`). |
+| `upstream` | `-u, --upstream <spec>` | *(required, repeatable)* | Upstream endpoint in priority order, optionally followed by `weight=<n>` (`tcp://` or `unix://`). |
 | `weight` | `--weight <n>` | `1.0` | Weight for the preceding upstream (must be `> 0`). |
 | `select` | `-s, --select <mode>` | `priority` | Selection mode: `priority` or `reward`. |
 | `rotationinterval` | `--rotation-interval <sec>` | `30` | Weighted-mode work quantum, expressed as seconds of fleet work. |
@@ -257,8 +257,8 @@ Section header: `[pool]`.
 
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `upstream` | `-u, --upstream <uri>` | `tcp://127.0.0.1:3332` | Upstream template provider endpoint (`tcp://` or `unix://`). |
-| `listen` | `-l, --listen <uri>` | `tcp://0.0.0.0:3333` | Downstream listener endpoint for miners and proxies. |
+| `upstream` | `-u, --upstream <uri>` | *(required)* | Upstream template provider endpoint (`tcp://` or `unix://`). |
+| `listen` | `-l, --listen <uri>` | *(required)* | Downstream listener endpoint for miners and proxies. |
 | `fee` | `--fee <percent>` | `0.0` | Pool fee percentage deducted from available unallocated satoshis. |
 | `fee_address` | `--fee-address <addr>` | *(none)* | Bitcoin address for pool fee output (Bech32/Bech32m/Base58). |
 | `fallback_address` | `--fallback-address <addr>`| *(none)* | Optional payout address for 100% coinbase reward on cold start. |
@@ -286,7 +286,7 @@ Section header: `[pool]`.
 | **All Services** | `[common]` | `user_agent` | `--user-agent` | *(banner)* | Client User-Agent |
 | **All Services** | `[common]` | `graffiti` | `--graffiti` | *(none)* | Coinbase template/miner graffiti tag |
 | **All Services** | `[common]` | `loglevel` | `--loglevel` | `info` | Log verbosity |
-| **`stratum-locald`** | `[server]` | `listen` | `-l, --listen <endpoint>` | `tcp://0.0.0.0:3332`, `unix:///run/.../stratum.sock` | Listener endpoints (repeatable, `none` disables) |
+| **`stratum-locald`** | `[server]` | `listen` | `-l, --listen <endpoint>` | `tcp://0.0.0.0:3332` | Listener endpoints (repeatable, `none` disables) |
 | **`stratum-locald`** | `[server]` | `ipcsocket` | `--ipcsocket` | `/run/.../mining.sock` | Bitcoin Core IPC socket |
 | **`stratum-locald`** | `[server]` | `payout` | `--payout` | *(none)* | Payout rules (repeatable) |
 | **`stratum-locald`** | `[server]` | `allowunallocated`| `--allow-unallocated`| `0` (false) | Unallocated sats policy |
@@ -299,25 +299,25 @@ Section header: `[pool]`.
 | **`stratum-locald`** | `[server]` | `mcast` | `--mcast` | `0` (false) | Multicast broadcast toggle |
 | **`stratum-locald`** | `[server]` | `mcastgroup` | `--mcast-group` | `239.255.33.32:3332` | Multicast group & port |
 | **`stratum-locald`** | `[server]` | `mcastttl` | `--mcast-ttl` | `1` | Multicast TTL |
-| **`stratum-observer`**| `[observer]` | `upstream` | `-u, --upstream` | `127.0.0.1:3332` | Upstream target |
-| **`stratum-observer`**| `[observer]` | `listen` | `--listen <endpoint>` | `tcp://0.0.0.0:8080` | Web & telemetry listener |
+| **`stratum-observer`**| `[observer]` | `upstream` | `-u, --upstream` | *(required)* | Upstream target |
+| **`stratum-observer`**| `[observer]` | `listen` | `--listen <endpoint>` | *(required)* | Web & telemetry listener |
 | **`stratum-observer`**| `[observer]` | `acceptshares` | `--accept-shares` | `false` | Accept WS share submissions |
 | **`stratum-observer`**| `[observer]` | `allowedorigins`| `--allowed-origins` | *(empty)* | CSWSH allowed origins |
-| **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `upstream` | `--upstream` | `127.0.0.1:3332` | Upstream target |
+| **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `upstream` | `--upstream` | *(required)* | Upstream target |
 | **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `listen` | `--listen` | `tcp://0.0.0.0:3333` | Downstream SV1 listener |
 | **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `extranonce2size`| `--extranonce2-size` | `2` | Extranonce2 byte size |
 | **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `graffiti` | `--graffiti` | *(none)* | Coinbase miner graffiti tag (open templates) |
 | **`stratum-sv1-pool-proxy`** | `[sv1-pool-proxy]` | `pool` | `--pool` | `127.0.0.1:3333` | Upstream SV1 pool URI |
-| **`stratum-sv1-pool-proxy`** | `[sv1-pool-proxy]` | `listen` | `--listen` | `tcp://0.0.0.0:3332` | Downstream listener |
+| **`stratum-sv1-pool-proxy`** | `[sv1-pool-proxy]` | `listen` | `--listen` | *(required)* | Downstream listener |
 | **`stratum-sv1-pool-proxy`** | `[sv1-pool-proxy]` | `user` / `pass` | `--user` / `--pass` | `proxy_worker` / `x` | SV1 pool credentials |
-| **`stratum-router`** | `[router]` | `listen` | `-l, --listen` | `tcp://0.0.0.0:3332` | Downstream listener |
-| **`stratum-router`** | `[router]` | `upstream` | `-u, --upstream` | *(repeatable)* | Priority upstreams with optional weights |
+| **`stratum-router`** | `[router]` | `listen` | `-l, --listen` | *(required)* | Downstream listener |
+| **`stratum-router`** | `[router]` | `upstream` | `-u, --upstream` | *(required, repeatable)* | Priority upstreams with optional weights |
 | **`stratum-router`** | `[router]` | `weight` | `--weight` | `1.0` | Weight for the preceding upstream |
 | **`stratum-router`** | `[router]` | `select` | `-s, --select` | `priority` | `priority` or `reward` |
 | **`stratum-router`** | `[router]` | `rotationinterval` | `--rotation-interval` | `30` | Weighted work quantum in seconds of fleet work |
 | **`stratum-router`** | `[router]` | `graffiti` | `--graffiti` | *(none)* | Coinbase template graffiti tag (open templates) |
-| **`stratum-pool`** | `[pool]` | `upstream` | `-u, --upstream` | `tcp://127.0.0.1:3332` | Upstream target |
-| **`stratum-pool`** | `[pool]` | `listen` | `-l, --listen` | `tcp://0.0.0.0:3333` | Downstream listener |
+| **`stratum-pool`** | `[pool]` | `upstream` | `-u, --upstream` | *(required)* | Upstream target |
+| **`stratum-pool`** | `[pool]` | `listen` | `-l, --listen` | *(required)* | Downstream listener |
 | **`stratum-pool`** | `[pool]` | `fee` | `--fee` | `0.0` | PPLNS pool fee percent |
 | **`stratum-pool`** | `[pool]` | `fee_address` | `--fee-address` | *(none)* | Bitcoin address for fee |
 | **`stratum-pool`** | `[pool]` | `fallback_address`| `--fallback-address`| *(none)* | Cold-start 100% address |
