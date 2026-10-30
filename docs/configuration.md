@@ -137,7 +137,7 @@ Section header: `[server]` (or top-level directives).
 
 #### Network & Listeners
 * `magic=<hex|dec>` (CLI: `--magic`): Bitcoin network magic. Downstream miners dynamically inherit this value at registration.
-* `listen=<endpoint>` (CLI: `-l, --listen <endpoint>`): Listener endpoint, repeatable. Use `tcp://<ip>:<port>` or `unix://<path>`. Default: `tcp://0.0.0.0:3332`. A `tcp://` endpoint without a port uses `3332`; a bare `<ip>:<port>` is accepted as TCP. The first `listen` entry replaces the default; `listen=none` disables all listeners.
+* `listen=<endpoint>` (CLI: `-l, --listen <endpoint>`): Listener endpoint, repeatable. Use `tcp://<ip>:<port>` or `unix://<path>`. Default: `tcp://0.0.0.0:3332`. A `tcp://` endpoint without a port uses `3332`; a bare `<ip>:<port>` is accepted as TCP. The first `listen` entry replaces the default.
 * `ipcsocket=<path>` (CLI: `--ipcsocket`): Path to Bitcoin Core multiprocess IPC UNIX socket (default: `/run/bitcoind/mining.sock`).
 
 #### Payout Destination Rules & Autonomy
@@ -177,7 +177,7 @@ Section header: `[observer]`.
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `upstream` | `-u, --upstream <endpoint>` | *(required)* | Upstream `stratum-locald` endpoint (TCP host:port or `unix:///...`). |
-| `listen` | `--listen <endpoint>` | *(required)* | HTTP / WebSocket listener endpoint (`tcp://` or `unix://`). |
+| `listen` | `--listen <endpoint>` | `tcp://0.0.0.0:8080` | HTTP / WebSocket listener endpoint (`tcp://` or `unix://`). |
 | `acceptshares` | `--accept-shares` | `false` | Accept shares over WebSocket (default: broadcast-only). |
 | `allowedorigins` | `--allowed-origins <list>` | *(empty)* | Comma-separated allowed HTTP origins for CSWSH protection. |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity (`debug`, `info`, `warn`, `error`). |
@@ -300,7 +300,7 @@ Section header: `[pool]`.
 | **`stratum-locald`** | `[server]` | `mcastgroup` | `--mcast-group` | `239.255.33.32:3332` | Multicast group & port |
 | **`stratum-locald`** | `[server]` | `mcastttl` | `--mcast-ttl` | `1` | Multicast TTL |
 | **`stratum-observer`**| `[observer]` | `upstream` | `-u, --upstream` | *(required)* | Upstream target |
-| **`stratum-observer`**| `[observer]` | `listen` | `--listen <endpoint>` | *(required)* | Web & telemetry listener |
+| **`stratum-observer`**| `[observer]` | `listen` | `--listen <endpoint>` | `tcp://0.0.0.0:8080` | Web & telemetry listener |
 | **`stratum-observer`**| `[observer]` | `acceptshares` | `--accept-shares` | `false` | Accept WS share submissions |
 | **`stratum-observer`**| `[observer]` | `allowedorigins`| `--allowed-origins` | *(empty)* | CSWSH allowed origins |
 | **`stratum-sv1-miner-gateway`**| `[sv1-miner-gateway]` | `upstream` | `--upstream` | *(required)* | Upstream target |

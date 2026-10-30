@@ -147,8 +147,7 @@ struct ObserverConfig {
     std::string upstream_host = "127.0.0.1";
     uint16_t upstream_port = 3332;
     Endpoint upstream_endpoint;
-    Endpoint listen_endpoint;
-    bool listen_set{false};
+    Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:8080")};
     bool upstream_set{false};
     bool accept_shares = false;
     std::vector<std::string> allowed_origins;

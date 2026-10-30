@@ -41,7 +41,7 @@
 # Use tcp://<ip>:<port> for TCP (0.0.0.0 for all interfaces, 127.0.0.1 for localhost only)
 # or unix://<path> for a local UNIX domain socket (BIP Appendix A.3).
 # Defaults: tcp://0.0.0.0:3332.
-# The first listen line replaces the default; set listen=none to disable all listeners.
+# The first listen line replaces the default.
 listen=tcp://0.0.0.0:3332
 # listen=unix:///run/stratum-local/stratum.sock
 
@@ -163,7 +163,7 @@ timeout=180
 # (e.g. 127.0.0.1:3333 or 'pool'), or an external Stratum Local node.
 upstream=127.0.0.1:3332
 # upstream=unix:///run/stratum-local/stratum.sock
-# HTTP / WebSocket server listening IP and port (required)
+# HTTP / WebSocket server listening IP and port (default: 0.0.0.0:8080)
 listen=0.0.0.0:8080
 # Permit mining share submissions from downstream WebSocket clients (true/false, 1/0, y/n; default: false)
 acceptshares=0

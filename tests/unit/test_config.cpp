@@ -1375,11 +1375,6 @@ void test_required_endpoints_config() {
         const char* argv[] = {"stratum-observer", "--listen", "tcp://127.0.0.1:8080"};
         assert(!stratum_local::load_observer_config(3, const_cast<char**>(argv), cfg, err));
         assert(err.find("upstream") != std::string::npos);
-
-        cfg = stratum_local::ObserverConfig{};
-        const char* argv2[] = {"stratum-observer", "--upstream", "127.0.0.1:3332"};
-        assert(!stratum_local::load_observer_config(3, const_cast<char**>(argv2), cfg, err));
-        assert(err.find("listen") != std::string::npos);
     }
     {
         stratum_local::Sv1MinerGatewayConfig cfg;
@@ -1417,11 +1412,11 @@ void test_unix_socket_config() {
         assert(cfg.listen_endpoints[0].to_string() == "unix:///tmp/custom.sock");
     }
     {
-        stratum_local::ServerConfig cfg;
+        stratum_local::ObserverConfig cfg;
         std::string err;
-        const char* argv[] = {"stratum-locald", "--listen", "none"};
-        assert(stratum_local::load_server_config(3, const_cast<char**>(argv), cfg, err));
-        assert(cfg.listen_endpoints.empty());
+        const char* argv[] = {"stratum-observer", "--upstream", "127.0.0.1:3332"};
+        assert(stratum_local::load_observer_config(3, const_cast<char**>(argv), cfg, err));
+        assert(cfg.listen_endpoint.to_string() == "tcp://0.0.0.0:8080");
     }
 
     // 2. ObserverConfig upstream UNIX socket

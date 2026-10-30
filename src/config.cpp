@@ -546,7 +546,7 @@ bool handle_server_param(
             config.listen_configured = true;
             config.listen_cli_configured = from_cli;
         }
-        if (val != "none" && val != "off" && val != "disabled") {
+        if (!val.empty()) {
             config.listen_endpoints.push_back(Endpoint::parse(val, 3332, "0.0.0.0"));
         }
     } else if (key == "port") {
@@ -935,7 +935,6 @@ bool handle_observer_param(
         config.upstream_set = true;
     } else if (key == "listen" || key == "l") {
         config.listen_endpoint = Endpoint::parse(val, 8080, "0.0.0.0");
-        config.listen_set = true;
     } else if (key == "acceptshares") {
         parse_bool_val(val, config.accept_shares);
     } else if (key == "allowedorigins") {
@@ -1282,7 +1281,7 @@ static constexpr const char* OBSERVER_HELP_TEXT =
     "                                /etc/stratum-observer.conf)\n\n"
     "Options:\n"
     "  --upstream <endpoint>        stratum-locald endpoint (required)\n"
-    "  --listen <endpoint>          HTTP/WebSocket listener endpoint (required)\n"
+    "  --listen <endpoint>          HTTP/WebSocket listener endpoint (default: tcp://0.0.0.0:8080)\n"
     "  --identity, --server-identity <name> Observer gateway logical identity for logging\n"
     "  --accept-shares              Accept share submissions via WebSocket (default: false)\n"
     "  --no-accept-shares           Disable share submissions via WebSocket\n"
@@ -1301,10 +1300,6 @@ bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::s
             return handle_observer_param(config, entry, is_dedicated, err);
         });
     if (!loaded) return false;
-    if (!config.listen_set) {
-        err_msg = "observer requires a --listen endpoint";
-        return false;
-    }
     if (!config.upstream_set) {
         err_msg = "observer requires an --upstream endpoint";
         return false;
