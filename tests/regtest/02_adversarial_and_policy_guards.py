@@ -218,6 +218,7 @@ def run_test():
             b"",
             [build_p2wpkh_payout(job1["unallocatedSats"])],
             job1["templateVouts"],
+            template_vout_count=job1["templateVoutCount"],
             coinbase_version=job1.get("coinbaseVersion", 2),
             coinbase_sequence=job1.get("coinbaseSequence", 0xffffffff),
             coinbase_lock_time=job1.get("coinbaseLockTime", 0)
