@@ -1,6 +1,6 @@
 # Multi-Upstream Stratum Router (`sl-router`)
 
-A unified upstream router for Bitcoin mining fleets implementing the **BIP Stratum Local** protocol. `sl-router` replaces the former `stratum-failover` and `stratum-splitter` daemons: both handled multiple upstreams, and only their routing policies differed.
+An upstream router for Bitcoin mining fleets implementing the **BIP Stratum Local** protocol.
 
 ---
 
@@ -70,7 +70,7 @@ sl-router [options]
 ### Options:
 - `-c, --config <path>`: Path to configuration file (default search: `./sl-router.conf`, `~/.sl/sl-router.conf`, `/etc/sl/sl-router.conf`, or `[router]` in `sl.conf`).
 - `-u, --upstream <uri> [weight=<n>]`: Upstream endpoint in priority order (required, repeatable). Adding a weight selects weighted mode; `--weight <n>` sets the weight for the preceding `-u`.
-- `-l, --listen <uri>`: Downstream miner listening endpoint (required).
+- `-l, --listen <uri>`: Downstream listening endpoint (required, repeatable; `tcp://` for miners, `unix://` for local companions).
 - `-s, --select <priority|reward>`: Fleet selection mode (default: `priority`).
 - `--rotation-interval <sec>`: Weighted-mode work quantum, expressed as seconds of fleet work at the measured hashrate (default: `30`).
 - `--graffiti <text>`: Router graffiti text appended to template graffiti on open templates.

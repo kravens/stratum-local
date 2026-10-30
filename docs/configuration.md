@@ -223,11 +223,11 @@ Section header: `[sv1-upstream]`.
 ### 3.5 Multi-Upstream Router (`sl-router`)
 Section header: `[router]`.
 
-`sl-router` maintains connections to multiple upstream nodes and picks one active upstream for the whole fleet according to a selectable mode. It replaces the former `stratum-failover` and `stratum-splitter` daemons.
+`sl-router` maintains connections to multiple upstream nodes and picks one active upstream for the whole fleet according to a selectable mode.
 
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `listen` | `-l, --listen <uri>` | *(required)* | Downstream listener endpoint (`tcp://` or `unix://`). |
+| `listen` | `-l, --listen <uri>` | *(required)* | Downstream listener endpoint (`tcp://` or `unix://`), repeatable. Give a `tcp://` endpoint for miners and a `unix://` endpoint for local companions such as `sl-observer`. |
 | `upstream` | `-u, --upstream <spec>` | *(required, repeatable)* | Upstream endpoint in priority order, optionally followed by `weight=<n>` (`tcp://` or `unix://`). |
 | `weight` | `--weight <n>` | `1.0` | Weight for the preceding upstream (must be `> 0`). |
 | `select` | `-s, --select <mode>` | `priority` | Selection mode: `priority` or `reward`. |
@@ -310,7 +310,7 @@ Section header: `[pool]`.
 | **`sl-sv1-upstream`** | `[sv1-upstream]` | `upstream` | `--upstream` | `127.0.0.1:3333` | Upstream SV1 pool URI |
 | **`sl-sv1-upstream`** | `[sv1-upstream]` | `listen` | `--listen` | *(required)* | Downstream listener |
 | **`sl-sv1-upstream`** | `[sv1-upstream]` | `user` / `pass` | `--user` / `--pass` | `proxy_worker` / `x` | SV1 pool credentials |
-| **`sl-router`** | `[router]` | `listen` | `-l, --listen` | *(required)* | Downstream listener |
+| **`sl-router`** | `[router]` | `listen` | `-l, --listen` | *(required)* | Downstream listener endpoints (repeatable) |
 | **`sl-router`** | `[router]` | `upstream` | `-u, --upstream` | *(required, repeatable)* | Priority upstreams with optional weights |
 | **`sl-router`** | `[router]` | `weight` | `--weight` | `1.0` | Weight for the preceding upstream |
 | **`sl-router`** | `[router]` | `select` | `-s, --select` | `priority` | `priority` or `reward` |
@@ -368,6 +368,7 @@ Zero-downtime failover between a local node, a secondary LAN node, and an off-si
 ```ini
 [router]
 listen=tcp://0.0.0.0:3332
+listen=unix:///run/sl/router.sock
 upstream=unix:///run/sl/sl.sock
 upstream=tcp://backup-node.lan:3332
 upstream=stratum-local+tls://remote.mining.example.com:4332
@@ -381,6 +382,7 @@ Divide a fleet's hashrate 70% to solo mining and 30% to a pool by rotating the a
 ```ini
 [router]
 listen=tcp://0.0.0.0:3332
+listen=unix:///run/sl/router.sock
 upstream=unix:///run/sl/sl.sock weight=70
 upstream=tcp://pool.example.com:3332 weight=30
 rotationinterval=30

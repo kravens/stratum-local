@@ -124,7 +124,9 @@ ipcsocket=/run/bitcoind/mining.sock
 payout=bc1qxxxxxx...:100%
 
 [router]
+# Miners on TCP, local companions (sl-observer) on the UNIX socket
 listen=tcp://0.0.0.0:3332
+listen=unix:///run/sl/router.sock
 
 # Priority order
 upstream=unix:///run/sl/sl.sock
@@ -179,6 +181,7 @@ pass=x
 # 3. High-Availability Failover Arbiter
 [router]
 listen=tcp://0.0.0.0:3332
+listen=unix:///run/sl/router.sock
 
 # Priority 1: Local Bitcoin Core solo daemon (0% fee, full sovereignty)
 upstream=unix:///run/sl/sl.sock
@@ -202,6 +205,7 @@ Divide a single local mining farm across multiple targets without changing hardw
 ```ini
 [router]
 listen=tcp://0.0.0.0:3332
+listen=unix:///run/sl/router.sock
 upstream=unix:///run/sl/sl.sock weight=70
 upstream=unix:///run/sl/bridge-braiins.sock weight=30
 # Work quantum for the shared job stream, as seconds of fleet work (default: 30)
@@ -347,6 +351,7 @@ listen=tcp://0.0.0.0:8080
 ```ini
 [router]
 listen=tcp://0.0.0.0:3332
+listen=unix:///run/sl/router.sock
 upstream=tcp://127.0.0.1:3334 weight=70
 upstream=unix:///run/sl/bridge-braiins.sock weight=30
 rotationinterval=30
