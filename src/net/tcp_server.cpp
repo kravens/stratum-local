@@ -782,9 +782,12 @@ void StratumServer::applyTargetToAll(
         if (!keep_previous) {
             state.previous_target = state.current_target;
         }
+        // Cover at least a rotation interval so the previous target does not
+        // expire while the router still sends shares mined under it.
+        double retarget_s = m_vardiff ? m_vardiff->getConfig().retarget_interval_s : 30.0;
         state.previous_target_expiry = now +
             std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                std::chrono::duration<double>(m_vardiff ? m_vardiff->getConfig().retarget_interval_s : 30.0));
+                std::chrono::duration<double>(std::max(retarget_s, 60.0)));
         session->vardiff_state.current_difficulty = new_diff;
         session->vardiff_state.current_target = new_target;
         session->vardiff_state.window_shares = 0;
