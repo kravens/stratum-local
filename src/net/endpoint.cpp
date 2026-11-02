@@ -179,6 +179,16 @@ Endpoint Endpoint::parse(
     } else if (s.rfind("tcp://", 0) == 0) {
         ep.is_tls = false;
         s = s.substr(6);
+    } else if (s.rfind("stratum+tcp://", 0) == 0) {
+        // Legacy SV1 pool schemes used by sl-sv1-upstream and sl-sv1-listener.
+        ep.is_tls = false;
+        s = s.substr(14);
+    } else if (s.rfind("stratum+tls://", 0) == 0) {
+        ep.is_tls = true;
+        s = s.substr(14);
+    } else if (s.rfind("stratum+ssl://", 0) == 0) {
+        ep.is_tls = true;
+        s = s.substr(14);
     }
 
     ep.type = EndpointType::TCP;

@@ -100,6 +100,17 @@ void test_endpoint_parsing() {
         assert(ep_mcast.port == 3332);
         assert(!ep_mcast.is_tls);
 
+        // Legacy SV1 pool schemes
+        auto ep_sv1 = Endpoint::parse("stratum+tcp://pool.example.com:3333");
+        assert(ep_sv1.host_or_path == "pool.example.com");
+        assert(ep_sv1.port == 3333);
+        assert(!ep_sv1.is_tls);
+
+        auto ep_sv1_tls = Endpoint::parse("stratum+tls://pool.example.com:3333");
+        assert(ep_sv1_tls.host_or_path == "pool.example.com");
+        assert(ep_sv1_tls.port == 3333);
+        assert(ep_sv1_tls.is_tls);
+
         // stratum-local+ws:// default port 80 and path
         auto ep_ws = Endpoint::parse("stratum-local+ws://127.0.0.1:8080/ws");
         assert(ep_ws.type == EndpointType::TCP);
