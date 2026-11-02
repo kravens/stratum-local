@@ -1,6 +1,5 @@
 #include "stratum-local/router/stratum_router.h"
 #include "stratum-local/common.h"
-#include "stratum-local/message_validator.h"
 
 #include <algorithm>
 #include <iterator>
@@ -461,7 +460,6 @@ void StratumRouter::setActiveUpstream(size_t idx) {
     m_active_height = upstream.last_height;
     m_active_prev_hash = upstream.last_prev_hash;
     m_active_reward_sats = upstream.last_reward_sats;
-    applyVardiffForFleet();
 
     if (previous == idx) {
         return;
@@ -479,7 +477,6 @@ void StratumRouter::setActiveUpstream(size_t idx) {
             }
         }
     }
-
 }
 
 VardiffConfig StratumRouter::vardiffConfig() const {
