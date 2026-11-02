@@ -751,6 +751,8 @@ kj::Promise<StratumTcpServer::ShareResult> StratumRouter::handleDownstreamShare(
 
     auto mapping = m_virtual_jobs.find(share.getJobId());
     if (!mapping.has_value()) {
+        SL_LOG_DEBUG("[SHARE] stale job=" << share.getJobId()
+                     << " conn=" << session->session_id);
         StratumTcpServer::ShareResult result;
         result.status = stratum::capnp::ShareStatus::STALE;
         result.reason = "stale-job";
@@ -761,6 +763,8 @@ kj::Promise<StratumTcpServer::ShareResult> StratumRouter::handleDownstreamShare(
     if (upstream_idx >= m_upstreams.size() ||
         !m_upstreams[upstream_idx]->isConnected() ||
         !mapping->downstream_job) {
+        SL_LOG_DEBUG("[SHARE] stale upstream-disconnected job=" << share.getJobId()
+                     << " conn=" << session->session_id);
         StratumTcpServer::ShareResult result;
         result.status = stratum::capnp::ShareStatus::STALE;
         result.reason = "upstream-disconnected";
@@ -780,6 +784,9 @@ kj::Promise<StratumTcpServer::ShareResult> StratumRouter::handleDownstreamShare(
         });
 
     if (eval.decision == IntermediaryShareDecision::REJECT) {
+        SL_LOG_DEBUG("[SHARE] reject job=" << share.getJobId()
+                     << " conn=" << session->session_id
+                     << " reason=" << eval.immediate_result.reason);
         return kj::Promise<StratumTcpServer::ShareResult>(std::move(eval.immediate_result));
     }
     if (eval.decision == IntermediaryShareDecision::ABSORB_LOCALLY) {
