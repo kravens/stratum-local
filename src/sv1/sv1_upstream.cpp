@@ -285,6 +285,7 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                 m_pool_difficulty = diff;
                 // Push the new floor now instead of waiting for the next vardiff
                 // retarget, so nothing easier than the pool difficulty is sent.
+                m_tcp_server->setInitialTargetForZeroNominal(true);
                 m_tcp_server->raiseFloorTarget(diff, target);
                 m_tcp_server->processPendingBroadcasts();
                 SL_LOG_INFO("[UPSTREAM] Pool set difficulty: diff=" << diff);

@@ -241,7 +241,20 @@ void test_sv1_downstream_gateway_e2e() {
                    (static_cast<uint32_t>(assembled_cb[seq_offset + 3]) << 24);
     assert(seq == 0xFFFFFFFE);
 
-    // D. Submit a share from downstream SV1 client (5 params, no version_bits -> must reconstruct base 0x20000000)
+    // D. Set the upstream target at the downstream target so the share is
+    // forwarded, then submit it (5 params, no version_bits -> reconstruct base 0x20000000).
+    {
+        auto up_target = stratum_local::target_from_difficulty(1e-30);
+        ::capnp::MallocMessageBuilder st_msg;
+        auto root = st_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto st = root.initSetTarget();
+        st.setTarget(capnp::Data::Reader(up_target.data(), up_target.size()));
+        auto words = capnp::messageToFlatArray(st_msg);
+        auto bytes = words.asBytes();
+        upstream_server.queueBroadcast(std::vector<uint8_t>(bytes.begin(), bytes.end()));
+        upstream_server.processPendingBroadcasts();
+        io_context.provider->getTimer().afterDelay(30 * kj::MILLISECONDS).wait(waitScope);
+    }
     std::string submit_req = R"({"id": 4, "method": "mining.submit", "params": ["antminer_1", ")" + job_id_hex + R"(", "0001", ")" + ntime_hex + R"(", "00000002"]})";
     writeLine(*client_stream, submit_req).wait(waitScope);
 

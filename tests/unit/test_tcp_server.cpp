@@ -583,7 +583,8 @@ void test_zero_hashrate_registration_skips_set_target() {
         assert(msg.getRegisterResponse().getSessionExtranonce().size() >= 1);
     }
 
-    // Next message MUST be MiningJob directly (SetTarget is skipped for nominalHashRate = 0)
+    // Next message MUST be MiningJob directly (SetTarget is skipped for nominalHashRate = 0
+    // until a real floor is known).
     {
         uint8_t len_buf[4];
         readExact(client, len_buf, 4).wait(waitScope);

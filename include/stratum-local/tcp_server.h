@@ -99,6 +99,13 @@ public:
     void setInactivityTimeout(uint32_t seconds) { m_inactivity_timeout_seconds = seconds; }
     uint32_t getInactivityTimeout() const { return m_inactivity_timeout_seconds; }
 
+    // Whether a registering session with nominalHashRate == 0 is sent the
+    // current target. Off by default, because such a target is only meaningful
+    // once a real floor (for example a pool difficulty) is known.
+    void setInitialTargetForZeroNominal(bool enabled) {
+        m_initial_target_for_zero_nominal.store(enabled);
+    }
+
     // Periodic mining telemetry ticker
     void enablePeriodicMiningTicker(std::chrono::seconds interval = std::chrono::seconds(60), std::string prefix = "MINING");
     void disablePeriodicMiningTicker();
@@ -157,6 +164,10 @@ public:
     // nothing easier than the pool floor is submitted in the meantime.
     void raiseFloorTarget(double new_diff, const std::array<uint8_t, 32>& new_target);
 
+    // Set every session to new_diff and push a SetTarget to all of them,
+    // regardless of direction. Used when the active upstream changes.
+    void setTargetForAll(double new_diff, const std::array<uint8_t, 32>& new_target);
+
     size_t activeClientCount() const;
     double totalActiveDifficulty() const;
     struct MiningStats {
@@ -185,6 +196,8 @@ public:
     void disconnectAllSessions();
 
 private:
+    void applyTargetToAll(double new_diff, const std::array<uint8_t, 32>& new_target, bool raise_only);
+
     uint16_t m_port;
     inline static std::atomic<uint64_t> s_next_client_id{1};
 
@@ -209,6 +222,7 @@ private:
     uint64_t m_max_hashrate{0};
     kj::Timer* m_timer{nullptr};
     uint32_t m_inactivity_timeout_seconds{180};
+    std::atomic<bool> m_initial_target_for_zero_nominal{false};
 
     std::atomic<uint64_t> m_total_shares_accepted{0};
     std::atomic<uint64_t> m_total_shares_rejected{0};

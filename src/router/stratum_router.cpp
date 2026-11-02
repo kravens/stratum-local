@@ -200,6 +200,11 @@ void StratumRouter::handleUpstreamMessage(size_t idx, const stratum::capnp::Stra
         upstream.applySetTarget(msg.getSetTarget(), upstream.name());
         if (idx == m_active_upstream_idx.load()) {
             applyVardiffForActiveUpstream();
+            if (upstream.has_upstream_target) {
+                m_downstream_server->raiseFloorTarget(
+                    difficulty_from_target(upstream.upstream_target),
+                    upstream.upstream_target);
+            }
         }
     } else if (msg.isShareResponse()) {
         m_share_tracker.handleShareResponse(idx, msg.getShareResponse());
@@ -448,12 +453,21 @@ void StratumRouter::setActiveUpstream(size_t idx) {
     SL_LOG_INFO("[ROUTE] Active upstream is now " << upstream.name()
                 << " (" << upstream.config.endpoint.to_string() << ")");
 
-    std::lock_guard<std::mutex> lock(m_routes_mutex);
-    for (auto& [session_id, route] : m_session_routes) {
-        (void)session_id;
-        if (route.upstream_idx != idx) {
-            moveRouteLocked(route, idx);
+    {
+        std::lock_guard<std::mutex> lock(m_routes_mutex);
+        for (auto& [session_id, route] : m_session_routes) {
+            (void)session_id;
+            if (route.upstream_idx != idx) {
+                moveRouteLocked(route, idx);
+            }
         }
+    }
+
+    // Sessions must never target above the newly active pool's difficulty. If
+    // that pool has not announced one yet, the next SetTarget follows shortly.
+    if (upstream.has_upstream_target) {
+        m_downstream_server->setTargetForAll(
+            difficulty_from_target(upstream.upstream_target), upstream.upstream_target);
     }
 }
 

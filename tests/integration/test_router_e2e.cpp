@@ -117,13 +117,20 @@ InitialJob register_miner(kj::AsyncIoStream& stream, const std::string& identity
                       std::vector<uint8_t>(tg.begin(), tg.end())};
 }
 
+// Reads frames until a MiningJob arrives, skipping SetTarget frames the router
+// may interleave (upstream vardiff retargets).
 std::pair<uint32_t, uint64_t> read_job(kj::AsyncIoStream& stream, kj::WaitScope& wait_scope) {
-    auto words = readFrame(stream).wait(wait_scope);
-    capnp::FlatArrayMessageReader reader(words);
-    auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
-    assert(msg.isMiningJob());
-    auto job = msg.getMiningJob();
-    return {job.getJobId(), job.getTotalSats()};
+    for (;;) {
+        auto words = readFrame(stream).wait(wait_scope);
+        capnp::FlatArrayMessageReader reader(words);
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        if (msg.isSetTarget()) {
+            continue;
+        }
+        assert(msg.isMiningJob());
+        auto job = msg.getMiningJob();
+        return {job.getJobId(), job.getTotalSats()};
+    }
 }
 
 void submit_share(kj::AsyncIoStream& stream, uint32_t share_id, uint32_t job_id,
@@ -142,11 +149,17 @@ void submit_share(kj::AsyncIoStream& stream, uint32_t share_id, uint32_t job_id,
     sub.setVersion(0x20000000);
     writeFrame(stream, sub_msg).wait(wait_scope);
 
-    auto words = readFrame(stream).wait(wait_scope);
-    capnp::FlatArrayMessageReader reader(words);
-    auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
-    assert(msg.isShareResponse());
-    assert(msg.getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
+    for (;;) {
+        auto words = readFrame(stream).wait(wait_scope);
+        capnp::FlatArrayMessageReader reader(words);
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        if (msg.isSetTarget()) {
+            continue;
+        }
+        assert(msg.isShareResponse());
+        assert(msg.getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
+        return;
+    }
 }
 
 } // anonymous namespace
