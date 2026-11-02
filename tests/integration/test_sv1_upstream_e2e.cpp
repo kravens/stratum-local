@@ -427,6 +427,22 @@ void test_sv1_upstream_bridge_e2e() {
         std::cout << "  [PASS] Bridge suggested pool difficulty: " << suggest_line << std::endl;
     }
 
+    // D3. A raised pool difficulty is pushed downstream immediately, without
+    // waiting for the next vardiff retarget.
+    {
+        writeLine(*pool_stream, R"({"id": null, "method": "mining.set_difficulty", "params": [4.0]})").wait(waitScope);
+        auto words = readFrame(*local_client).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(words);
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(msg.isSetTarget());
+        auto target = msg.getSetTarget().getTarget();
+        assert(target.size() == 32);
+        std::array<uint8_t, 32> target_arr{};
+        std::memcpy(target_arr.data(), target.begin(), 32);
+        assert(stratum_local::difficulty_from_target(target_arr) >= 4.0);
+        std::cout << "  [PASS] Raised pool difficulty pushed downstream immediately" << std::endl;
+    }
+
     // E. Downstream client submits share
     {
         ::capnp::MallocMessageBuilder sub_msg;

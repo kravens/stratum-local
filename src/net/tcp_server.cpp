@@ -739,14 +739,59 @@ void StratumServer::queueBroadcast(std::vector<uint8_t> job_bytes) {
     m_pending_broadcasts.push_back(std::move(job_bytes));
 }
 
+void StratumServer::raiseFloorTarget(double new_diff, const std::array<uint8_t, 32>& new_target) {
+    if (new_diff <= 0.0) {
+        return;
+    }
+
+    ::capnp::MallocMessageBuilder msg;
+    auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+    auto set_target = root.initSetTarget();
+    set_target.setTarget(capnp::Data::Reader(new_target.data(), new_target.size()));
+    auto words = capnp::messageToFlatArray(msg);
+    auto bytes = words.asBytes();
+
+    uint32_t len_be = htonl(static_cast<uint32_t>(bytes.size()));
+    std::vector<uint8_t> frame(4 + bytes.size());
+    std::memcpy(frame.data(), &len_be, 4);
+    std::memcpy(frame.data() + 4, bytes.begin(), bytes.size());
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    bool any = false;
+    auto now = std::chrono::steady_clock::now();
+    for (auto& [sid, session] : m_sessions) {
+        (void)sid;
+        if (!session->registered ||
+            session->vardiff_state.current_difficulty >= new_diff) {
+            continue;
+        }
+        session->vardiff_state.current_difficulty = new_diff;
+        session->vardiff_state.current_target = new_target;
+        session->vardiff_state.previous_target = new_target;
+        session->vardiff_state.previous_target_expiry = now +
+            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::duration<double>(m_vardiff ? m_vardiff->getConfig().retarget_interval_s : 30.0));
+        session->vardiff_state.window_shares = 0;
+        session->vardiff_state.window_start = now;
+        session->target = new_target;
+        any = true;
+    }
+    if (any) {
+        m_pending_frames.push_back(std::move(frame));
+    }
+}
+
 void StratumServer::processPendingBroadcasts() {
     std::vector<std::vector<uint8_t>> pending;
+    std::vector<std::vector<uint8_t>> pending_frames;
     std::vector<std::shared_ptr<ClientSession>> sessions_snapshot;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_pending_broadcasts.empty()) return;
+        if (m_pending_broadcasts.empty() && m_pending_frames.empty()) return;
         pending = std::move(m_pending_broadcasts);
         m_pending_broadcasts.clear();
+        pending_frames = std::move(m_pending_frames);
+        m_pending_frames.clear();
 
         sessions_snapshot.reserve(m_sessions.size());
         for (const auto& [sid, session] : m_sessions) {
@@ -767,6 +812,18 @@ void StratumServer::processPendingBroadcasts() {
 
         // 2. Dispatch unicast writes outside m_mutex.
         // Each write promise attaches a copy of the shared_ptr, keeping the single buffer alive.
+        for (const auto& session : sessions_snapshot) {
+            if (session->stream != nullptr) {
+                auto frame_ref = frame;
+                session->stream->write(frame->data(), frame->size())
+                    .attach(kj::mv(frame_ref))
+                    .detach([](kj::Exception&&) {});
+            }
+        }
+    }
+
+    for (const auto& raw : pending_frames) {
+        auto frame = std::make_shared<const std::vector<uint8_t>>(raw);
         for (const auto& session : sessions_snapshot) {
             if (session->stream != nullptr) {
                 auto frame_ref = frame;

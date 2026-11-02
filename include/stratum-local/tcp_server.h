@@ -152,6 +152,11 @@ public:
 
     void broadcastToFilter(const std::vector<uint8_t>& job_bytes, std::function<bool(const ClientSession&)> filter);
 
+    // Raise every session that sits below new_diff to it and push a SetTarget to
+    // all of them. Used when an upstream pool raises its own difficulty so that
+    // nothing easier than the pool floor is submitted in the meantime.
+    void raiseFloorTarget(double new_diff, const std::array<uint8_t, 32>& new_target);
+
     size_t activeClientCount() const;
     double totalActiveDifficulty() const;
     struct MiningStats {
@@ -188,6 +193,7 @@ private:
     std::unordered_map<uint32_t, std::shared_ptr<ClientSession>> m_sessions;
     std::vector<uint8_t> m_current_job;
     std::vector<std::vector<uint8_t>> m_pending_broadcasts;
+    std::vector<std::vector<uint8_t>> m_pending_frames; // raw length-prefixed frames
     ShareCallback m_share_callback;
     ValidatedShareCallback m_validated_share_callback;
     AsyncShareCallback m_async_share_callback;
