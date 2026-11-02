@@ -181,12 +181,12 @@ void test_router_priority_e2e() {
     primary_server.setCurrentJob(
         make_job_bytes(101, 312500000ULL, 0x11, 840001, upstream_graffiti, 32));
     primary_server.setVardiffEngine(make_easy_vardiff());
-    bool primary_share_received = false;
+    int primary_share_count = 0;
     std::vector<uint8_t> primary_received_extranonce;
-    primary_server.setAsyncShareCallback([&primary_share_received, &primary_received_extranonce](
+    primary_server.setAsyncShareCallback([&primary_share_count, &primary_received_extranonce](
         const stratum::capnp::SubmitShare::Reader& share,
         std::shared_ptr<stratum_local::ClientSession>) -> kj::Promise<stratum_local::StratumTcpServer::ShareResult> {
-        primary_share_received = true;
+        ++primary_share_count;
         assert(share.getJobId() == 101);
         if (share.hasMinerExtranonce()) {
             auto extranonce = share.getMinerExtranonce();
@@ -251,7 +251,7 @@ void test_router_priority_e2e() {
 
     submit_share(*client, 10, initial.job_id, wait_scope,
                  reinterpret_cast<const uint8_t*>("\x11\x22\x33"), 3, 0x02);
-    assert(primary_share_received);
+    assert(primary_share_count == 1);
     assert(primary_received_extranonce.size() == 5);
     assert(primary_received_extranonce[0] == 0x00);
     assert(primary_received_extranonce[1] == 0x00);
@@ -259,6 +259,16 @@ void test_router_priority_e2e() {
     assert(primary_received_extranonce[3] == 0x22);
     assert(primary_received_extranonce[4] == 0x33);
     std::cout << "  [PASS] Primary upstream verified share with associative extranonce chaining" << std::endl;
+
+    // The same share under the same job is acknowledged again but forwarded once.
+    submit_share(*client, 13, initial.job_id, wait_scope,
+                 reinterpret_cast<const uint8_t*>("\x11\x22\x33"), 3, 0x02);
+    assert(primary_share_count == 1);
+    // A different nonce is a different share and is forwarded.
+    submit_share(*client, 14, initial.job_id, wait_scope,
+                 reinterpret_cast<const uint8_t*>("\x11\x22\x33"), 3, 0x03);
+    assert(primary_share_count == 2);
+    std::cout << "  [PASS] Retransmitted share deduplicated before the upstream" << std::endl;
 
     primary_receiver = nullptr;
     primary_server.disconnectAllSessions();

@@ -3,7 +3,9 @@
 #include "stratum-local/message_validator.h"
 
 #include <algorithm>
+#include <iterator>
 #include <limits>
+#include <span>
 #include <unordered_set>
 
 namespace stratum_local {
@@ -11,6 +13,28 @@ namespace stratum_local {
 namespace {
 constexpr size_t kMaxVirtualJobsPerUpstream = 64;
 constexpr size_t kNoUpstream = std::numeric_limits<size_t>::max();
+constexpr size_t kMaxForwardedShares = 8192;
+constexpr auto kForwardedShareTtl = std::chrono::seconds(120);
+
+uint64_t forwarded_share_key(size_t upstream_idx, uint32_t real_job_id,
+                             std::span<const uint8_t> extranonce,
+                             uint32_t nonce, uint32_t ntime, uint32_t version) {
+    uint64_t hash = 1469598103934665603ULL;
+    auto mix = [&hash](const void* data, size_t size) {
+        auto bytes = static_cast<const uint8_t*>(data);
+        for (size_t i = 0; i < size; ++i) {
+            hash ^= bytes[i];
+            hash *= 1099511628211ULL;
+        }
+    };
+    mix(&upstream_idx, sizeof(upstream_idx));
+    mix(&real_job_id, sizeof(real_job_id));
+    mix(extranonce.data(), extranonce.size());
+    mix(&nonce, sizeof(nonce));
+    mix(&ntime, sizeof(ntime));
+    mix(&version, sizeof(version));
+    return hash;
+}
 } // namespace
 
 StratumRouter::StratumRouter(kj::AsyncIoContext& context, RouterConfig config)
@@ -84,6 +108,7 @@ void StratumRouter::stop() {
         m_downstream_server->disablePeriodicMiningTicker();
     }
     m_share_tracker.clear();
+    m_forwarded_shares.clear();
     for (auto& upstream : m_upstreams) {
         if (upstream->connection) {
             upstream->connection->stop();
@@ -794,6 +819,31 @@ kj::Promise<StratumTcpServer::ShareResult> StratumRouter::handleDownstreamShare(
         recordWeightedWork(eval.effective_target_diff);
         return kj::Promise<StratumTcpServer::ShareResult>(std::move(eval.immediate_result));
     }
+
+    // A rotation rebroadcasts the same pool job under a new virtual job ID, and
+    // clients retransmit shares they already sent. The pool flags those as
+    // duplicates, so keep the first submission and ACK the retransmission.
+    auto now = std::chrono::steady_clock::now();
+    if (m_forwarded_shares.size() > kMaxForwardedShares ||
+        now - m_last_forwarded_prune > std::chrono::seconds(30)) {
+        for (auto it = m_forwarded_shares.begin(); it != m_forwarded_shares.end();) {
+            it = (now - it->second > kForwardedShareTtl) ? m_forwarded_shares.erase(it) : std::next(it);
+        }
+        m_last_forwarded_prune = now;
+    }
+    uint64_t share_key = forwarded_share_key(
+        upstream_idx, mapping->real_job_id, eval.full_miner_extranonce,
+        share.getNonce(), eval.resolved_ntime, eval.resolved_version);
+    auto seen = m_forwarded_shares.find(share_key);
+    if (seen != m_forwarded_shares.end() && now - seen->second < kForwardedShareTtl) {
+        SL_LOG_DEBUG("[SHARE] duplicate job=" << share.getJobId()
+                     << " conn=" << session->session_id);
+        StratumTcpServer::ShareResult duplicate;
+        duplicate.status = stratum::capnp::ShareStatus::ACCEPTED;
+        duplicate.validated_diff = eval.effective_target_diff;
+        return kj::Promise<StratumTcpServer::ShareResult>(duplicate);
+    }
+    m_forwarded_shares[share_key] = now;
 
     recordWeightedWork(eval.effective_target_diff);
     return forward_intermediary_share_upstream(
