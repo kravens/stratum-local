@@ -461,7 +461,6 @@ void test_router_weighted_rotation_e2e() {
     config.listen_endpoints = {stratum_local::Endpoint::parse(
         "tcp://127.0.0.1:" + std::to_string(router_port))};
     config.mode = stratum_local::RouterMode::WEIGHTED;
-    config.rotation_interval_s = 3600.0; // drive rotations manually
 
     auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
     router->start().detach([](kj::Exception&&) {});
@@ -494,7 +493,8 @@ void test_router_weighted_rotation_e2e() {
     // 10 s base * min_weight / total_weight, independent of the active one.
     assert(router->vardiffConfig().target_share_interval_s == 2.5);
 
-    // 3:1 weights produce the deterministic sequence 0,0,1,0 per four ticks.
+    // Without delivered work every deficit is zero, so the forced rotations
+    // alternate on the lowest-index tie-break.
     int selected_0 = 0;
     int selected_1 = 0;
     for (int tick = 0; tick < 8; ++tick) {
@@ -502,6 +502,7 @@ void test_router_weighted_rotation_e2e() {
         router->rotateWeighted();
         size_t active = router->activeUpstreamIndex();
         assert(active == 0 || active == 1);
+        assert(active != before);
 
         if (active == 0) {
             ++selected_0;
@@ -528,15 +529,15 @@ void test_router_weighted_rotation_e2e() {
         }
     }
 
-    assert(selected_0 == 6);
-    assert(selected_1 == 2);
-    std::cout << "  [PASS] Weighted rotation multicast the same job 6:2 for 3:1 weights" << std::endl;
+    assert(selected_0 == 4);
+    assert(selected_1 == 4);
+    std::cout << "  [PASS] Weighted rotation multicast the same job and moved the whole fleet" << std::endl;
 
     router->stop();
 }
 
-void test_router_work_credit_rotation_e2e() {
-    std::cout << "[RUN] test_router_work_credit_rotation_e2e..." << std::endl;
+void test_router_deficit_rotation_e2e() {
+    std::cout << "[RUN] test_router_deficit_rotation_e2e..." << std::endl;
 
     auto io_context = kj::setupAsyncIo();
     auto& wait_scope = io_context.waitScope;
@@ -559,49 +560,55 @@ void test_router_work_credit_rotation_e2e() {
 
     stratum_local::RouterConfig config;
     config.upstreams = {
-        upstream("tcp://127.0.0.1:" + std::to_string(p1_port), 1.0),
+        upstream("tcp://127.0.0.1:" + std::to_string(p1_port), 3.0),
         upstream("tcp://127.0.0.1:" + std::to_string(p2_port), 1.0),
     };
     config.listen_endpoints = {stratum_local::Endpoint::parse(
         "tcp://127.0.0.1:" + std::to_string(router_port))};
     config.mode = stratum_local::RouterMode::WEIGHTED;
-    // A 2^32 H/s miner with a 1s interval makes one quantum exactly 1.0
-    // difficulty.
-    config.rotation_interval_s = 1.0;
 
     auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
     router->start().detach([](kj::Exception&&) {});
     io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
 
-    // Force the initial selection to upstream 0 from a zero-credit state.
-    router->rotateWeighted();
-    assert(router->activeUpstreamIndex() == 0);
-
     auto client_addr = io_context.provider->getNetwork()
         .parseAddress("127.0.0.1", router_port).wait(wait_scope);
     auto miner = client_addr->connect().wait(wait_scope);
-    // The measured fleet hashrate sizes the quantum; there is no fallback.
     InitialJob initial = register_miner(*miner, "worker", 4294967296ULL, wait_scope);
     assert(initial.total_sats == 111000000ULL);
+    assert(router->activeUpstreamIndex() == 0);
+    assert(router->upstreamDeficit(0) == 0.0);
+    assert(router->upstreamDeficit(1) == 0.0);
 
-    // One quantum of work advances one Bresenham tick and switches to upstream 1.
-    router->recordWeightedWork(1.0);
+    // A fresh job on an upstream with no deficit does not move the fleet.
+    p2_server.queueBroadcast(make_job_bytes(3, 222000000ULL));
+    p2_server.processPendingBroadcasts();
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(wait_scope);
+    assert(router->activeUpstreamIndex() == 0);
+
+    // Work delivered to upstream 0 creates a deficit on upstream 1. Its cached
+    // job is still fresh, so the next share moves the fleet.
+    router->recordWeightedWork(1.0, 0);
     assert(router->activeUpstreamIndex() == 1);
     auto [switched_id, switched_total] = read_job(*miner, wait_scope);
     assert(switched_total == 222000000ULL);
 
-    // Partial work accumulates without switching.
-    router->recordWeightedWork(0.5);
+    // Publishing cleared freshness, so work alone cannot switch straight back.
+    router->recordWeightedWork(1.0, 1);
     assert(router->activeUpstreamIndex() == 1);
+    assert(router->upstreamDeficit(0) == 0.5);
+    assert(router->upstreamDeficit(1) == -0.5);
 
-    // The next half quantum completes the work unit and switches back.
-    router->recordWeightedWork(0.5);
+    // A new job on the owed upstream switches the fleet without a share.
+    p1_server.queueBroadcast(make_job_bytes(4, 111000000ULL));
+    p1_server.processPendingBroadcasts();
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(wait_scope);
     assert(router->activeUpstreamIndex() == 0);
     auto [back_id, back_total] = read_job(*miner, wait_scope);
     assert(back_total == 111000000ULL);
     assert(back_id != switched_id);
 
-    std::cout << "  [PASS] Weighted rotation advanced on delivered work" << std::endl;
+    std::cout << "  [PASS] Owed upstreams receive the fleet on fresh jobs and shares" << std::endl;
 
     router->stop();
 }
@@ -646,15 +653,10 @@ void test_router_weighted_mid_session_failover_e2e() {
     config.listen_endpoints = {stratum_local::Endpoint::parse(
         "tcp://127.0.0.1:" + std::to_string(router_port))};
     config.mode = stratum_local::RouterMode::WEIGHTED;
-    config.rotation_interval_s = 3600.0; // drive rotations manually
 
     auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
     router->start().detach([](kj::Exception&&) {});
     io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
-
-    // Equal weights select upstream 0 from a zero credit state.
-    router->rotateWeighted();
-    assert(router->activeUpstreamIndex() == 0);
 
     auto client_addr = io_context.provider->getNetwork()
         .parseAddress("127.0.0.1", router_port).wait(wait_scope);
@@ -701,7 +703,7 @@ int main() {
     test_router_highest_reward_policy();
     test_router_network_magic_mismatch_rejection();
     test_router_weighted_rotation_e2e();
-    test_router_work_credit_rotation_e2e();
+    test_router_deficit_rotation_e2e();
     test_router_weighted_mid_session_failover_e2e();
     std::cout << "\n>>> ALL ROUTER TESTS PASSED! <<<\n" << std::endl;
     return 0;

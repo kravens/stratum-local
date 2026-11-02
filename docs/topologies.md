@@ -200,7 +200,7 @@ upstream=unix:///run/sl/bridge-ckpool.sock
 Divide a single local mining farm across multiple targets without changing hardware configurations on individual mining devices.
 
 ### Proportional Weighted Rotation (e.g. 70% Solo, 30% Pool)
-`sl-router` connects to every upstream but makes only one active at a time. Each accepted share contributes its difficulty to a pending work counter; when a quantum completes, Bresenham credits pick the next upstream and the whole fleet switches. The long-run share of delivered work matches the configured weights exactly. Every client receives the same job at any instant, keeping job delivery multicast-identical:
+`sl-router` connects to every upstream but makes only one active at a time. A deficit ledger tracks how far each upstream is behind its weighted share of delivered work. The router switches right after an owed upstream delivers a new job, or when a share lands while an owed upstream holds a fresh job; there is no rotation timer. The long-run share of delivered work matches the configured weights exactly, and every client receives the same job at any instant, keeping job delivery multicast-identical:
 
 ```ini
 [router]
@@ -208,8 +208,6 @@ listen=tcp://0.0.0.0:3332
 listen=unix:///run/sl/router.sock
 upstream=unix:///run/sl/sl.sock weight=70
 upstream=unix:///run/sl/bridge-braiins.sock weight=30
-# Work quantum for the shared job stream, as seconds of fleet work (default: 10)
-rotationinterval=10
 ```
 
 Shares submitted against a job from the previous upstream still resolve correctly through the virtual job ID, so rotation does not discard work in flight.
@@ -354,7 +352,6 @@ listen=tcp://0.0.0.0:3332
 listen=unix:///run/sl/router.sock
 upstream=tcp://127.0.0.1:3334 weight=70
 upstream=unix:///run/sl/bridge-braiins.sock weight=30
-rotationinterval=10
 ```
 
 **Back-end priority router (`/etc/sl/sl-router-back.conf`):**

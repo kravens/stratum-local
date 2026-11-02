@@ -706,7 +706,6 @@ void test_service_config_loaders() {
             f << "upstream = tcp://127.0.0.1:3332 weight=70\n"
               << "upstream = tcp://backup.pool:3332 weight=30\n"
               << "listen = tcp://0.0.0.0:3332\n"
-              << "rotationinterval = 15\n"
               << "loglevel = info\n";
         }
         stratum_local::RouterConfig config;
@@ -719,7 +718,6 @@ void test_service_config_loaders() {
         assert(config.upstreams[1].weight == 30.0);
         assert(config.listen_endpoints.size() == 1);
         assert(config.listen_endpoints[0].port == 3332);
-        assert(config.rotation_interval_s == 15.0);
         assert(config.mode == stratum_local::RouterMode::WEIGHTED);
         std::filesystem::remove(conf_file);
     }
@@ -800,13 +798,6 @@ void test_service_config_loaders() {
         config = stratum_local::RouterConfig{};
         assert(!stratum_local::load_router_config(3, const_cast<char**>(argv), config, err));
 
-        {
-            std::ofstream f(conf_file);
-            f << "rotationinterval = 0\n"
-              << "listen = tcp://0.0.0.0:3332\n";
-        }
-        config = stratum_local::RouterConfig{};
-        assert(!stratum_local::load_router_config(3, const_cast<char**>(argv), config, err));
         std::filesystem::remove(conf_file);
     }
 

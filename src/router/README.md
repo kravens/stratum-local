@@ -30,7 +30,7 @@ Miners keep a single persistent downstream connection while the router maintains
 
 `--select reward` and weights cannot be combined.
 
-Weighted mode uses Bresenham credits over work quanta. Each accepted share contributes its difficulty to a pending work counter. When the counter reaches one quantum, the upstream with the largest credit receives the active job stream and one full round of credit is deducted from it. The long-run ratio of delivered work matches the configured weights exactly. `--rotation-interval <sec>` sets the target duration of one quantum at the fleet's measured hashrate (default: 10s); the schedule itself is driven by delivered work, so a quiet fleet does not rotate.
+Weighted mode keeps a deficit ledger per upstream. An accepted share adds its difficulty to the upstream that issued the job, and each upstream is owed work in proportion to its weight. The router switches to an owed upstream right after that upstream delivers a new job, or when a share lands while an owed upstream holds a fresh job that has not been published yet. There is no rotation timer, and a quiet fleet does not rotate. Skipping already-published jobs means a switch never rebroadcasts work the fleet has seen.
 
 ### Mid-Session Failover
 
@@ -72,7 +72,6 @@ sl-router [options]
 - `-u, --upstream <uri> [weight=<n>]`: Upstream endpoint in priority order (required, repeatable). Adding a weight selects weighted mode; `--weight <n>` sets the weight for the preceding `-u`.
 - `-l, --listen <uri>`: Downstream listening endpoint (required, repeatable; `tcp://` for miners, `unix://` for local companions).
 - `-s, --select <priority|reward>`: Fleet selection mode (default: `priority`).
-- `--rotation-interval <sec>`: Weighted-mode work quantum, expressed as seconds of fleet work at the measured hashrate (default: `10`).
 - `--graffiti <text>`: Router graffiti text appended to template graffiti on open templates.
 - `--magic <hex|dec>`: 4-byte Bitcoin network magic (default: `0xD9B4BEF9`).
 - `--user-agent <string>`: Upstream client user agent string.
@@ -104,8 +103,7 @@ sl-router [options]
 ```bash
 ./build/sl-router \
   -u tcp://127.0.0.1:3332 --weight 70 \
-  -u tcp://pool.example.com:3332 --weight 30 \
-  --rotation-interval 10
+  -u tcp://pool.example.com:3332 --weight 30
 ```
 
 #### 4. Centralized Egress Through One Upstream:

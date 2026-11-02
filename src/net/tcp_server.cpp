@@ -777,7 +777,7 @@ void StratumServer::applyTargetToAll(
         if (!keep_previous) {
             state.previous_target = state.current_target;
         }
-        // Cover at least a rotation interval so the previous target does not
+        // Cover several target lifetimes so the previous target does not
         // expire while the router still sends shares mined under it.
         double retarget_s = m_vardiff ? m_vardiff->getConfig().retarget_interval_s : 30.0;
         state.previous_target_expiry = now +

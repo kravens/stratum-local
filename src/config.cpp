@@ -743,17 +743,6 @@ bool handle_router_param(
         if (!val.empty()) {
             config.listen_endpoints.push_back(Endpoint::parse(val, 3332, "0.0.0.0"));
         }
-    } else if (key == "rotationinterval") {
-        try {
-            config.rotation_interval_s = std::stod(val);
-        } catch (...) {
-            err_msg = "invalid rotation interval: " + val;
-            return false;
-        }
-        if (!std::isfinite(config.rotation_interval_s) || config.rotation_interval_s <= 0.0) {
-            err_msg = "rotation interval must be > 0: " + val;
-            return false;
-        }
     } else if (key == "policy" || key == "p") {
         err_msg = "policy was removed; use select=priority|reward and weight= on upstreams";
         return false;
@@ -1108,7 +1097,6 @@ static constexpr const char* ROUTER_HELP_TEXT =
     "                               (repeatable; priority order; weights select weighted mode)\n"
     "  --weight <n>                 Weight for the preceding CLI --upstream (must be > 0)\n"
     "  --select <mode>              Selection: priority (default) or reward (highest reward)\n"
-    "  --rotation-interval <sec>    Weighted-mode work quantum in seconds of fleet work (default: 10s)\n"
     "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
     "  --identity, --server-identity <name> Router logical identity for registration and logging\n"
     "  --server-agent <string>      Server software banner string (default: sl-router/0.1.0)\n"

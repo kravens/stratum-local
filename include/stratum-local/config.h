@@ -114,7 +114,6 @@ struct RouterConfig {
     VardiffConfig vardiff;
     uint32_t inactivity_timeout_seconds{180};
     uint64_t nominal_hashrate{0};
-    double rotation_interval_s{10.0}; // Weighted-mode work quantum in seconds of fleet work (default: 10s)
     uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet
     bool allow_non_standard_payouts{false};
     std::string graffiti;

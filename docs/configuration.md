@@ -231,14 +231,13 @@ Section header: `[router]`.
 | `upstream` | `-u, --upstream <spec>` | *(required, repeatable)* | Upstream endpoint in priority order, optionally followed by `weight=<n>` (`tcp://` or `unix://`). |
 | `weight` | `--weight <n>` | `1.0` | Weight for the preceding upstream (must be `> 0`). |
 | `select` | `-s, --select <mode>` | `priority` | Selection mode: `priority` or `reward`. |
-| `rotationinterval` | `--rotation-interval <sec>` | `10` | Weighted-mode work quantum, expressed as seconds of fleet work. |
 | `graffiti` | `--graffiti <text>` | *(none)* | Router-level tag appended to template graffiti on open templates (`scriptSigLen == 0`). |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
 **Modes:**
 * `priority`: Maintains active connections with all upstreams. Routes to the highest-priority connected upstream and switches instantly on disconnect or higher-priority reconnect.
 * `reward`: Concurrently watches all upstreams, follows whichever node announces a new block height first, and selects the highest fee reward (`totalSats`) among templates matching the active tip (`prevHash`).
-* `weighted`: Selected automatically when any upstream carries a weight. Keeps all sessions on one active upstream and rotates the active job stream between connected upstreams as share work is delivered. Bresenham credits make the long-run work ratio match the weights exactly, and every client always receives the same job, so job delivery stays multicast-identical. The router sizes each work quantum from the fleet's measured hashrate and `rotationinterval`, and a quiet fleet does not rotate.
+* `weighted`: Selected automatically when any upstream carries a weight. Keeps all sessions on one active upstream and rotates the active job stream between connected upstreams as share work is delivered. A deficit ledger tracks how far each upstream is behind its weighted share of delivered work. The router switches right after an owed upstream delivers a new job, or when a share lands while an owed upstream holds a fresh job; there is no rotation timer. The long-run work ratio matches the weights, and every client always receives the same job, so job delivery stays multicast-identical.
 
 `select=reward` cannot be combined with weights.
 
@@ -314,7 +313,6 @@ Section header: `[pool]`.
 | **`sl-router`** | `[router]` | `upstream` | `-u, --upstream` | *(required, repeatable)* | Priority upstreams with optional weights |
 | **`sl-router`** | `[router]` | `weight` | `--weight` | `1.0` | Weight for the preceding upstream |
 | **`sl-router`** | `[router]` | `select` | `-s, --select` | `priority` | `priority` or `reward` |
-| **`sl-router`** | `[router]` | `rotationinterval` | `--rotation-interval` | `10` | Weighted work quantum in seconds of fleet work |
 | **`sl-router`** | `[router]` | `graffiti` | `--graffiti` | *(none)* | Coinbase template graffiti tag (open templates) |
 | **`sl-pool`** | `[pool]` | `upstream` | `-u, --upstream` | *(required)* | Upstream target |
 | **`sl-pool`** | `[pool]` | `listen` | `-l, --listen` | *(required)* | Downstream listener |
@@ -385,7 +383,6 @@ listen=tcp://0.0.0.0:3332
 listen=unix:///run/sl/router.sock
 upstream=unix:///run/sl/sl.sock weight=70
 upstream=tcp://pool.example.com:3332 weight=30
-rotationinterval=10
 ```
 
 ### 5.4 Accountless PPLNS Micro-Pool (`sl-pool`)

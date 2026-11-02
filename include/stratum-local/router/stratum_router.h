@@ -33,9 +33,13 @@ namespace stratum_local {
  * Priority and highest-reward selection each keep every upstream connected and
  * choose one active upstream for all sessions. Weighted mode also keeps every
  * session on one active upstream, but rotates that upstream as share work is
- * delivered, using Bresenham credits over work quanta. Every connected client
- * therefore receives the same job at any instant, which keeps job delivery
- * multicast-identical.
+ * delivered. A per-upstream deficit ledger records how far each upstream is
+ * behind its configured share of delivered work; the router switches to an
+ * upstream when its deficit exceeds the active upstream's, either right after
+ * that upstream delivers a new job or when a share lands and the owed upstream
+ * holds a fresh (not yet published) job. There is no rotation timer. Every
+ * connected client therefore receives the same job at any instant, which keeps
+ * job delivery multicast-identical.
  *
  * All downstream jobs carry a router-local virtual job ID. The mapping keeps a
  * snapshot of the issuing template so delayed shares are reconstructed against
@@ -58,14 +62,19 @@ public:
     // Effective vardiff configuration used for downstream sessions.
     VardiffConfig vardiffConfig() const;
 
-    // Advance the weighted rotation by one Bresenham tick. Public so tests can
-    // drive the sequence deterministically.
+    // Force one weighted rotation to the upstream with the largest deficit,
+    // ignoring job freshness. Public so tests can drive the sequence
+    // deterministically.
     void rotateWeighted();
 
-    // Account for accepted share work (in difficulty units). Once a full work
-    // quantum has been delivered, advance the weighted rotation. Public so
+    // Account for accepted share work (in difficulty units) delivered to an
+    // upstream, then rotate if an owed upstream holds a fresh job. Public so
     // tests can drive work-based rotation without mining real shares.
-    void recordWeightedWork(double work);
+    void recordWeightedWork(double work, size_t upstream_idx);
+
+    // How far an upstream is behind its configured share of delivered work.
+    // Positive means it is owed work.
+    double upstreamDeficit(size_t idx) const;
 
     struct UpstreamState : IntermediaryUpstreamPeer {
         size_t index{0};
@@ -80,6 +89,10 @@ public:
         uint64_t last_reward_sats{0};
 
         bool has_job{false};
+        // True until the cached job has been published downstream. Only fresh
+        // jobs may trigger a rotation, so a switch never rebroadcasts work the
+        // fleet has already seen.
+        bool job_fresh{false};
         MiningJobData cached_job;
         std::vector<uint8_t> downstream_job;
 
@@ -125,12 +138,11 @@ private:
     // another virtual job does not reach the pool twice.
     std::unordered_map<uint64_t, std::chrono::steady_clock::time_point> m_forwarded_shares;
     std::chrono::steady_clock::time_point m_last_forwarded_prune{};
-    std::vector<double> m_weight_credits;
-
-    // Work-driven weighted rotation. Work is measured in difficulty units.
-    double m_work_since_rotation{0.0};
-    double m_work_quantum{0.0};
-    std::chrono::steady_clock::time_point m_quantum_updated{};
+    // Delivered work per upstream and in total, both in difficulty units. The
+    // deficit of an upstream is its weighted share of the total minus what it
+    // actually received.
+    std::vector<double> m_work_delivered;
+    double m_work_total{0.0};
 
     UpstreamShareTracker m_share_tracker;
 
@@ -142,12 +154,15 @@ private:
     kj::Promise<void> upstreamReadLoop(size_t idx, kj::AsyncIoStream& stream);
     void handleUpstreamMessage(size_t idx, const stratum::capnp::StratumMessage::Reader& msg);
     void onUpstreamDisconnect(size_t idx, bool was_connected);
-    void advanceWeightedRotation(int64_t ticks);
 
     // Routing and arbitration
     // Caller must hold m_routes_mutex.
     size_t selectUpstreamLocked();
-    size_t pickWeightedUpstreamLocked();
+    double totalBudgetWeightLocked() const;
+    double deficitLocked(size_t idx, double total_weight) const;
+    // Switch to an owed upstream with a fresh job. With require_fresh false,
+    // cached jobs qualify too, which the manual test hook uses.
+    void maybeRotateForDeficit(bool require_fresh);
     size_t selectFleetFailover();
     void setActiveUpstream(size_t idx);
     // Scale the share interval to the smallest upstream's share of the split so

@@ -56,7 +56,7 @@ StratumRouter::StratumRouter(kj::AsyncIoContext& context, RouterConfig config)
             });
         m_upstreams.push_back(std::move(upstream));
     }
-    m_weight_credits.assign(m_upstreams.size(), 0.0);
+    m_work_delivered.assign(m_upstreams.size(), 0.0);
 
     if (!m_config.graffiti.empty()) {
         SL_LOG_STARTUP("  graffiti: \"" << m_config.graffiti << "\" (active on open block templates)");
@@ -179,6 +179,7 @@ kj::Promise<void> StratumRouter::onUpstreamConnect(size_t idx, kj::AsyncIoStream
             auto& upstream = *m_upstreams[idx];
             upstream.applyRegistration(std::move(info));
             upstream.has_job = false;
+            upstream.job_fresh = false;
             upstream.downstream_job.clear();
         });
 }
@@ -200,14 +201,16 @@ void StratumRouter::handleUpstreamMessage(size_t idx, const stratum::capnp::Stra
         cacheJob(idx, msg.getMiningJob());
         applyVardiffForFleet();
         if (m_config.mode == RouterMode::WEIGHTED) {
-            // All sessions share one job. Publish the active upstream's jobs
-            // immediately and cache the rest until the rotation selects them.
+            // All sessions share one job. The active upstream's jobs publish
+            // immediately; another upstream's job switches only if that
+            // upstream is owed work, otherwise it stays cached and fresh.
             size_t active = m_active_upstream_idx.load();
             if (idx != active) {
                 bool active_ready = active < m_upstreams.size() &&
                                     m_upstreams[active]->isConnected() &&
                                     m_upstreams[active]->has_job;
                 if (active_ready) {
+                    maybeRotateForDeficit(true);
                     return;
                 }
                 setActiveUpstream(idx);
@@ -234,6 +237,7 @@ void StratumRouter::onUpstreamDisconnect(size_t idx, bool was_connected) {
 
     auto& upstream = *m_upstreams[idx];
     upstream.has_job = false;
+    upstream.job_fresh = false;
     upstream.downstream_job.clear();
     upstream.resetOnDisconnect();
 
@@ -258,114 +262,130 @@ void StratumRouter::onUpstreamDisconnect(size_t idx, bool was_connected) {
     }
 }
 
-size_t StratumRouter::pickWeightedUpstreamLocked() {
-    if (m_weight_credits.size() != m_upstreams.size()) {
-        m_weight_credits.assign(m_upstreams.size(), 0.0);
-    }
-
-    double total_weight = 0.0;
-    size_t selected = kNoUpstream;
-    double best_credit = -std::numeric_limits<double>::infinity();
-
-    for (size_t i = 0; i < m_upstreams.size(); ++i) {
-        const auto& upstream = *m_upstreams[i];
-        if (!upstream.isConnected() || !upstream.has_job || upstream.config.weight <= 0.0) {
-            continue;
-        }
-        m_weight_credits[i] += upstream.config.weight;
-        total_weight += upstream.config.weight;
-        if (m_weight_credits[i] > best_credit) {
-            best_credit = m_weight_credits[i];
-            selected = i;
+double StratumRouter::totalBudgetWeightLocked() const {
+    double total = 0.0;
+    for (const auto& upstream : m_upstreams) {
+        if (upstream->config.weight > 0.0) {
+            total += upstream->config.weight;
         }
     }
+    return total;
+}
 
-    if (selected == kNoUpstream || total_weight <= 0.0) {
-        return kNoUpstream;
+double StratumRouter::deficitLocked(size_t idx, double total_weight) const {
+    if (idx >= m_work_delivered.size() || total_weight <= 0.0) {
+        return 0.0;
     }
-
-    // Consume one full round of credit from the winner. The long-run selection
-    // ratio then matches the configured weights exactly.
-    m_weight_credits[selected] -= total_weight;
-    return selected;
+    return m_work_total * m_upstreams[idx]->config.weight / total_weight -
+           m_work_delivered[idx];
 }
 
-void StratumRouter::rotateWeighted() {
-    advanceWeightedRotation(1);
+double StratumRouter::upstreamDeficit(size_t idx) const {
+    std::lock_guard<std::mutex> lock(m_routes_mutex);
+    return deficitLocked(idx, totalBudgetWeightLocked());
 }
 
-void StratumRouter::advanceWeightedRotation(int64_t ticks) {
-    if (!m_running.load() || m_config.mode != RouterMode::WEIGHTED ||
-        m_upstreams.empty() || ticks <= 0) {
+void StratumRouter::maybeRotateForDeficit(bool require_fresh) {
+    if (!m_running.load() || m_config.mode != RouterMode::WEIGHTED) {
         return;
     }
 
     size_t selected = kNoUpstream;
+    double selected_deficit = 0.0;
     {
         std::lock_guard<std::mutex> lock(m_routes_mutex);
-        for (int64_t i = 0; i < ticks; ++i) {
-            selected = pickWeightedUpstreamLocked();
-            if (selected == kNoUpstream) {
-                break;
+        double total_weight = totalBudgetWeightLocked();
+        if (total_weight <= 0.0) {
+            return;
+        }
+        size_t active = m_active_upstream_idx.load();
+        double best_deficit = deficitLocked(active, total_weight);
+        for (size_t i = 0; i < m_upstreams.size(); ++i) {
+            if (i == active) {
+                continue;
+            }
+            const auto& upstream = *m_upstreams[i];
+            if (!upstream.isConnected() || !upstream.has_job ||
+                upstream.config.weight <= 0.0) {
+                continue;
+            }
+            if (require_fresh && !upstream.job_fresh) {
+                continue;
+            }
+            double deficit = deficitLocked(i, total_weight);
+            if (deficit > best_deficit) {
+                best_deficit = deficit;
+                selected = i;
+                selected_deficit = deficit;
             }
         }
     }
 
-    if (selected == kNoUpstream || selected == m_active_upstream_idx.load()) {
+    if (selected == kNoUpstream) {
+        return;
+    }
+
+    SL_LOG_INFO("[ROUTE] " << m_upstreams[selected]->name()
+                << " is owed work (deficit " << selected_deficit << "), switching");
+    setActiveUpstream(selected);
+    publishJob(selected);
+}
+
+void StratumRouter::rotateWeighted() {
+    if (!m_running.load() || m_config.mode != RouterMode::WEIGHTED) {
+        return;
+    }
+
+    // Forced rotation for tests: pick the largest deficit regardless of
+    // freshness, so a cached job can be republished.
+    size_t selected = kNoUpstream;
+    {
+        std::lock_guard<std::mutex> lock(m_routes_mutex);
+        double total_weight = totalBudgetWeightLocked();
+        if (total_weight <= 0.0) {
+            return;
+        }
+        size_t active = m_active_upstream_idx.load();
+        double best_deficit = -std::numeric_limits<double>::infinity();
+        for (size_t i = 0; i < m_upstreams.size(); ++i) {
+            if (i == active) {
+                continue;
+            }
+            const auto& upstream = *m_upstreams[i];
+            if (!upstream.isConnected() || !upstream.has_job ||
+                upstream.config.weight <= 0.0) {
+                continue;
+            }
+            double deficit = deficitLocked(i, total_weight);
+            if (deficit > best_deficit) {
+                best_deficit = deficit;
+                selected = i;
+            }
+        }
+    }
+
+    if (selected == kNoUpstream) {
         return;
     }
 
     setActiveUpstream(selected);
-    if (m_upstreams[selected]->has_job) {
-        publishJob(selected);
-    }
+    publishJob(selected);
 }
 
-void StratumRouter::recordWeightedWork(double work) {
+void StratumRouter::recordWeightedWork(double work, size_t upstream_idx) {
     if (!m_running.load() || m_config.mode != RouterMode::WEIGHTED || work <= 0.0) {
         return;
     }
-
-    // Size one quantum from the fleet's measured hashrate so a quantum is
-    // roughly rotation_interval_s of delivered work. The schedule advances on
-    // share work rather than a wall clock, so a quiet fleet does not rotate and
-    // an upstream's share of delivered work stays exactly proportional.
-    const auto now = std::chrono::steady_clock::now();
-    bool refresh_quantum = false;
     {
         std::lock_guard<std::mutex> lock(m_routes_mutex);
-        refresh_quantum = m_work_quantum <= 0.0 ||
-                          now - m_quantum_updated >= std::chrono::seconds(1);
-    }
-
-    double hashrate = 0.0;
-    if (refresh_quantum && m_downstream_server) {
-        hashrate = m_downstream_server->getMiningStats().estimated_hashrate_h_s;
-    }
-
-    int64_t ticks = 0;
-    {
-        std::lock_guard<std::mutex> lock(m_routes_mutex);
-        if (refresh_quantum) {
-            m_work_quantum = hashrate * m_config.rotation_interval_s / 4294967296.0;
-            m_quantum_updated = now;
+        if (upstream_idx < m_work_delivered.size()) {
+            m_work_delivered[upstream_idx] += work;
+            m_work_total += work;
         }
-        if (m_work_quantum <= 0.0) {
-            return;
-        }
-        // A single oversized share must not stall rotation in an unbounded tick
-        // loop; cap the work it can contribute.
-        constexpr int64_t kMaxTicksPerShare = 1024;
-        const double max_work = m_work_quantum * static_cast<double>(kMaxTicksPerShare);
-        m_work_since_rotation += (work < max_work) ? work : max_work;
-        ticks = static_cast<int64_t>(m_work_since_rotation / m_work_quantum);
-        if (ticks <= 0) {
-            return;
-        }
-        m_work_since_rotation -= static_cast<double>(ticks) * m_work_quantum;
     }
-
-    advanceWeightedRotation(ticks);
+    // A share is the moment to hand work to an owed upstream, but only if it
+    // holds a job the fleet has not seen yet.
+    maybeRotateForDeficit(true);
 }
 
 size_t StratumRouter::selectUpstreamLocked() {
@@ -404,16 +424,27 @@ size_t StratumRouter::selectFleetFailover() {
     }
 
     if (m_config.mode == RouterMode::WEIGHTED) {
-        double best_credit = -std::numeric_limits<double>::infinity();
-        for (size_t i = 0; i < m_upstreams.size(); ++i) {
-            const auto& upstream = *m_upstreams[i];
-            if (!upstream.isConnected() || !upstream.has_job) {
-                continue;
-            }
-            double credit = i < m_weight_credits.size() ? m_weight_credits[i] : 0.0;
-            if (best == kNoUpstream || credit > best_credit) {
-                best = i;
-                best_credit = credit;
+        double total_weight = totalBudgetWeightLocked();
+        // Prefer a fresh job: republishing a cached job is still correct, but a
+        // fresh one has never been broadcast and cannot collide with work the
+        // fleet already sent.
+        for (int pass = 0; pass < 2 && best == kNoUpstream; ++pass) {
+            bool require_fresh = pass == 0;
+            double best_deficit = -std::numeric_limits<double>::infinity();
+            for (size_t i = 0; i < m_upstreams.size(); ++i) {
+                const auto& upstream = *m_upstreams[i];
+                if (!upstream.isConnected() || !upstream.has_job ||
+                    upstream.config.weight <= 0.0) {
+                    continue;
+                }
+                if (require_fresh && !upstream.job_fresh) {
+                    continue;
+                }
+                double deficit = deficitLocked(i, total_weight);
+                if (best == kNoUpstream || deficit > best_deficit) {
+                    best = i;
+                    best_deficit = deficit;
+                }
             }
         }
         if (best != kNoUpstream) {
@@ -562,6 +593,7 @@ void StratumRouter::cacheJob(size_t idx, const stratum::capnp::MiningJob::Reader
     auto& upstream = *m_upstreams[idx];
     unpack_mining_job(job, upstream.cached_job);
     upstream.has_job = true;
+    upstream.job_fresh = true;
     upstream.last_prev_hash = upstream.cached_job.prev_hash;
     upstream.last_height = upstream.cached_job.height;
     upstream.last_reward_sats = upstream.cached_job.total_sats;
@@ -632,6 +664,7 @@ void StratumRouter::publishJob(size_t idx) {
     }
 
     reassignOrphans(idx);
+    upstream.job_fresh = false;
 
     uint32_t virtual_job_id = m_virtual_jobs.allocateJobId();
     const auto& cached = upstream.cached_job;
@@ -812,8 +845,8 @@ kj::Promise<StratumTcpServer::ShareResult> StratumRouter::handleDownstreamShare(
         return kj::Promise<StratumTcpServer::ShareResult>(std::move(eval.immediate_result));
     }
     if (eval.decision == IntermediaryShareDecision::ABSORB_LOCALLY) {
-        // Absorbed locally, but the work still counts toward the weighted rotation.
-        recordWeightedWork(eval.effective_target_diff);
+        // Absorbed locally, but the work still counts toward the weighted split.
+        recordWeightedWork(eval.effective_target_diff, upstream_idx);
         return kj::Promise<StratumTcpServer::ShareResult>(std::move(eval.immediate_result));
     }
 
@@ -842,7 +875,7 @@ kj::Promise<StratumTcpServer::ShareResult> StratumRouter::handleDownstreamShare(
     }
     m_forwarded_shares[share_key] = now;
 
-    recordWeightedWork(eval.effective_target_diff);
+    recordWeightedWork(eval.effective_target_diff, upstream_idx);
     return forward_intermediary_share_upstream(
         upstream, m_share_tracker, upstream_idx, mapping->real_job_id, share, session.get(), eval,
         {}, 0, mapping->router_graffiti);
