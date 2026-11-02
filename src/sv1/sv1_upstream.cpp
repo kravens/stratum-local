@@ -54,6 +54,7 @@ void Sv1UpstreamBridge::onPoolDisconnect(bool was_connected) {
     m_read_buf.clear();
     m_version_rolling_negotiated = false;
     m_version_rolling_mask = m_config.version_rolling_mask;
+    m_suggested_this_session = false;
 
     std::vector<PendingSubmit> orphaned;
     {
@@ -95,6 +96,27 @@ kj::Promise<void> Sv1UpstreamBridge::start() {
             return handleDownstreamShare(share, session);
         });
 
+    m_tcp_server->setRegisterCallback(
+        [this](std::shared_ptr<ClientSession> session, const stratum::capnp::RegisterRequest::Reader& req) {
+            if (!session) {
+                return;
+            }
+            {
+                std::lock_guard<std::mutex> lock(m_clients_mutex);
+                m_client_hashrates[session->session_id] = req.getNominalHashRate();
+            }
+            suggest_pool_difficulty();
+        });
+
+    m_tcp_server->setDisconnectCallback(
+        [this](uint32_t session_id) {
+            {
+                std::lock_guard<std::mutex> lock(m_clients_mutex);
+                m_client_hashrates.erase(session_id);
+            }
+            suggest_pool_difficulty();
+        });
+
     // Start listening downstream (managed by m_tasks) and connect to upstream pool
     return listen_ep.listen(m_context)
         .then([this, listen_ep](kj::Own<kj::ConnectionReceiver> receiver) {
@@ -110,6 +132,7 @@ kj::Promise<void> Sv1UpstreamBridge::onPoolConnect() {
     m_read_buf.clear();
     m_version_rolling_negotiated = false;
     m_version_rolling_mask = m_config.version_rolling_mask;
+    m_suggested_this_session = false;
     SL_LOG_INFO("[UPSTREAM] Connected: peer=" << m_config.effective_upstream_endpoint().to_string());
 
     // Send mining.subscribe
@@ -231,6 +254,9 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                     } else {
                         sr.status = stratum::capnp::ShareStatus::REJECTED;
                         sr.reason = "pool-rejected";
+                        SL_LOG_DEBUG("[UPSTREAM] Pool rejected share: code=" << msg.error_code
+                                     << " msg=" << sanitize_log_field(msg.error_msg)
+                                     << " pool_diff=" << m_pool_difficulty);
                     }
                     m_tcp_server->recordRejectedShare();
                 }
@@ -249,6 +275,14 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                 }
                 auto target = target_from_difficulty(diff);
                 m_tcp_server->setNetworkTarget(target);
+                // The pool rejects anything easier than its own difficulty, so it is
+                // also the floor for downstream retargets.
+                if (auto engine = m_tcp_server->getVardiffEngine()) {
+                    auto cfg = engine->getConfig();
+                    cfg.min_difficulty = diff;
+                    engine->setConfig(cfg);
+                }
+                m_pool_difficulty = diff;
                 SL_LOG_INFO("[UPSTREAM] Pool set difficulty: diff=" << diff);
             }
 
@@ -292,26 +326,64 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                 return;
             }
 
-            if (auto hex_id = parse_uint32(notify.job_id, false); hex_id && *hex_id != 0) {
-                job.job_id = *hex_id;
-            } else if (auto dec_id = parse_uint32(notify.job_id, true)) {
-                job.job_id = *dec_id;
-            } else {
-                job.job_id = 0;
+            // The pool rebuilds the coinbase itself, so downstream graffiti only fits
+            // by shrinking the miner's extranonce2; the fixed scriptSigLen is what
+            // bounds it, so no graffiti budget is advertised here.
+
+            auto ver = parse_uint32(notify.version_hex, false);            auto nbits = parse_uint32(notify.nbits_hex, false);
+            auto ntime = parse_uint32(notify.ntime_hex, false);
+            if (!ver || !nbits || !ntime) {
+                SL_LOG_WARN("[JOB] Rejecting pool mining.notify with malformed header fields");
+                return;
             }
+
+            uint32_t downstream_job_id = 0;
+            SL_LOG_DEBUG("[JOB] notify pool_id=" << notify.job_id << " coinb1=" << notify.coinb1_hex
+                                                 << " coinb2=" << notify.coinb2_hex
+                                                 << " en1=" << to_hex(m_extranonce1)
+                                                 << " ver=" << notify.version_hex
+                                                 << " ntime=" << notify.ntime_hex
+                                                 << " nbits=" << notify.nbits_hex
+                                                 << " prevhash=" << notify.prevhash_hex);
+            for (size_t bi = 0; bi < notify.merkle_branches_hex.size(); ++bi) {
+                SL_LOG_DEBUG("[JOB]   merkle[" << bi << "]=" << notify.merkle_branches_hex[bi]);
+            }
+            {
+                std::lock_guard<std::mutex> lock(m_jobs_mutex);
+                if (notify.clean_jobs) {
+                    m_job_ids.clear();
+                    m_pool_job_ids.clear();
+                    m_job_order.clear();
+                }
+                auto known = m_pool_job_ids.find(notify.job_id);
+                if (known != m_pool_job_ids.end()) {
+                    downstream_job_id = known->second;
+                } else {
+                    do {
+                        downstream_job_id = m_next_job_id++;
+                    } while (downstream_job_id == 0);
+                    m_pool_job_ids.emplace(notify.job_id, downstream_job_id);
+                    m_job_ids.emplace(downstream_job_id, DownstreamJob{notify.job_id, *ver});
+                    m_job_order.push_back(downstream_job_id);
+                    // Clean jobs clear the maps regularly; this bound covers long non-clean runs.
+                    while (m_job_order.size() > 256) {
+                        uint32_t oldest = m_job_order.front();
+                        m_job_order.pop_front();
+                        auto dropped = m_job_ids.find(oldest);
+                        if (dropped != m_job_ids.end()) {
+                            m_pool_job_ids.erase(dropped->second.pool_job_id);
+                            m_job_ids.erase(dropped);
+                        }
+                    }
+                }
+            }
+            job.job_id = downstream_job_id;
 
             auto ph_sv1 = from_hex(notify.prevhash_hex);
             if (ph_sv1.size() == 32) {
                 sv1_prevhash_to_wire(std::span<const uint8_t, 32>(ph_sv1.data(), 32), job.prev_hash);
             }
 
-            auto ver = parse_uint32(notify.version_hex, false);
-            auto nbits = parse_uint32(notify.nbits_hex, false);
-            auto ntime = parse_uint32(notify.ntime_hex, false);
-            if (!ver || !nbits || !ntime) {
-                SL_LOG_WARN("[JOB] Rejecting pool mining.notify with malformed header fields");
-                return;
-            }
             job.version = *ver;
             job.nbits = *nbits;
             job.ntime = *ntime;
@@ -377,8 +449,54 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             m_tcp_server->processPendingBroadcasts();
 
             SL_LOG_INFO("[JOB] Broadcasting: id=" << job.job_id
+                        << " pool_id=" << notify.job_id
                         << " clean=" << (notify.clean_jobs ? "true" : "false"));
+
+            // A reconnect resets the pool difficulty to its default, so repeat the
+            // hashrate-based suggestion once the new session can accept it.
+            if (!m_suggested_this_session) {
+                m_suggested_this_session = true;
+                suggest_pool_difficulty();
+            }
         }
+    }
+}
+
+void Sv1UpstreamBridge::suggest_pool_difficulty() {
+    if (!m_pool_conn || !m_pool_conn->isConnected()) {
+        return;
+    }
+    uint64_t total_hashrate = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_clients_mutex);
+        for (const auto& [session_id, rate] : m_client_hashrates) {
+            (void)session_id;
+            total_hashrate += rate;
+        }
+    }
+    if (total_hashrate == 0) {
+        return;
+    }
+
+    constexpr double kTargetShareIntervalS = 10.0;
+    constexpr double kHashSpace = 4294967296.0;
+    double difficulty = static_cast<double>(total_hashrate) * kTargetShareIntervalS / kHashSpace;
+    if (difficulty < 1e-9) {
+        difficulty = 1e-9;
+    }
+
+    uint64_t req_id = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_submits_mutex);
+        req_id = m_next_misc_req_id++;
+        if (m_next_misc_req_id >= 100) {
+            m_next_misc_req_id = 90;
+        }
+    }
+
+    if (m_pool_conn->enqueueText(Sv1Protocol::format_suggest_difficulty(req_id, difficulty))) {
+        SL_LOG_INFO("[UPSTREAM] Suggested difficulty " << difficulty
+                    << " for " << total_hashrate << " H/s downstream");
     }
 }
 
@@ -409,19 +527,41 @@ kj::Promise<StratumTcpServer::ShareResult> Sv1UpstreamBridge::handleDownstreamSh
             full_en2.insert(full_en2.end(), en_data.begin(), en_data.end());
         }
     }
+    if (share.hasMinerGraffiti()) {
+        auto graffiti = share.getMinerGraffiti();
+        full_en2.insert(full_en2.end(), graffiti.begin(), graffiti.end());
+    }
     if (full_en2.size() < m_extranonce2_size) {
         full_en2.resize(m_extranonce2_size, 0x00);
     } else if (full_en2.size() > m_extranonce2_size) {
         full_en2.resize(m_extranonce2_size);
     }
 
+    std::string pool_job_id;
+    uint32_t job_version = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_jobs_mutex);
+        auto it = m_job_ids.find(share.getJobId());
+        if (it == m_job_ids.end()) {
+            StratumTcpServer::ShareResult sr;
+            sr.status = stratum::capnp::ShareStatus::STALE;
+            sr.reason = "unknown-job";
+            if (m_tcp_server) {
+                m_tcp_server->recordRejectedShare();
+            }
+            return sr;
+        }
+        pool_job_id = it->second.pool_job_id;
+        job_version = it->second.version;
+    }
+
     std::string en2_hex = to_hex(full_en2);
-    std::string job_id_hex = to_hex_u32(share.getJobId());
     std::string ntime_hex = to_hex_u32(share.getNtime());
     std::string nonce_hex = to_hex_u32(share.getNonce());
-    // BIP 310: mining.submit version_bits carries only the rolled bits inside the negotiated mask.
+    // BIP 310: mining.submit version_bits carries only the rolled bits inside the
+    // negotiated mask, relative to the job version, which stays the base.
     std::string ver_hex = (m_version_rolling_negotiated && share.getVersion() != 0)
-        ? to_hex_u32(share.getVersion() & m_version_rolling_mask)
+        ? to_hex_u32((share.getVersion() ^ job_version) & m_version_rolling_mask)
         : "";
 
     auto paf = kj::newPromiseAndFulfiller<StratumTcpServer::ShareResult>();
@@ -435,7 +575,9 @@ kj::Promise<StratumTcpServer::ShareResult> Sv1UpstreamBridge::handleDownstreamSh
     }
 
     std::string submit_req = Sv1Protocol::format_submit_request(
-        req_id, m_config.user, job_id_hex, en2_hex, ntime_hex, nonce_hex, ver_hex);
+        req_id, m_config.user, pool_job_id, en2_hex, ntime_hex, nonce_hex, ver_hex);
+    SL_LOG_DEBUG("[SUBMIT] job=" << pool_job_id << " en2=" << en2_hex << " ntime=" << ntime_hex
+                                 << " nonce=" << nonce_hex << " ver_bits=" << ver_hex);
 
     if (!m_pool_conn->enqueueText(submit_req)) {
         PendingSubmit failed;

@@ -149,7 +149,7 @@ ValidatedShare StratumValidator::validateShare(
 
     auto graffiti_capnp = share.getMinerGraffiti();
     std::span<const uint8_t> miner_graffiti(reinterpret_cast<const uint8_t*>(graffiti_capnp.begin()), graffiti_capnp.size());
-    if (miner_graffiti.size() > job.graffiti_budget) {
+    if (job.script_sig_len == 0 && miner_graffiti.size() > job.graffiti_budget) {
         return reject(stratum::capnp::ShareStatus::REJECTED, "graffiti-budget-exceeded",
                       "len=" + std::to_string(miner_graffiti.size()) + " budget=" + std::to_string(job.graffiti_budget));
     }

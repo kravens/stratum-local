@@ -96,6 +96,10 @@ public:
     static std::string format_set_difficulty(
         double difficulty);
 
+    static std::string format_suggest_difficulty(
+        uint64_t id,
+        double difficulty);
+
     static std::string format_set_extranonce(
         std::span<const uint8_t> extranonce1,
         uint8_t extranonce2_size);

@@ -14,6 +14,7 @@
 #include <capnp/message.h>
 #include <capnp/serialize.h>
 
+#include <deque>
 #include <memory>
 #include <unordered_map>
 #include <string>
@@ -69,6 +70,13 @@ private:
         kj::Own<kj::PromiseFulfiller<StratumTcpServer::ShareResult>> fulfiller;
     };
 
+    // The pool's notify version is the base for BIP 310: mining.submit carries only
+    // the bits the miner rolled, so the job version is kept for the XOR.
+    struct DownstreamJob {
+        std::string pool_job_id;
+        uint32_t version{0};
+    };
+
     kj::AsyncIoContext& m_context;
     Sv1UpstreamConfig m_config;
     std::atomic<bool> m_running{true};
@@ -81,6 +89,21 @@ private:
     uint64_t m_next_req_id{1};
     uint32_t m_version_rolling_mask{0x1fffffe0};
     bool m_version_rolling_negotiated{false};
+
+    // Pool job ids are opaque strings and can exceed 32 bits (ckpool sends 16 hex digits),
+    // so downstream uses its own counter and the maps translate back on submit.
+    std::mutex m_jobs_mutex;
+    std::unordered_map<uint32_t, DownstreamJob> m_job_ids;
+    std::unordered_map<std::string, uint32_t> m_pool_job_ids;
+    std::deque<uint32_t> m_job_order;
+    uint32_t m_next_job_id{1};
+    double m_pool_difficulty{0.0};
+    bool m_suggested_this_session{false};
+
+    // Downstream declared hashrate, used only to suggest a pool difficulty.
+    std::mutex m_clients_mutex;
+    std::unordered_map<uint32_t, uint64_t> m_client_hashrates;
+    uint64_t m_next_misc_req_id{90};
 
     // Downstream server
     std::unique_ptr<StratumTcpServer> m_tcp_server;
@@ -98,6 +121,9 @@ private:
     kj::Promise<StratumTcpServer::ShareResult> handleDownstreamShare(
         const stratum::capnp::SubmitShare::Reader& share,
         std::shared_ptr<ClientSession> session);
+
+    // Ask the pool for a difficulty that matches the connected downstream hashrate.
+    void suggest_pool_difficulty();
 
     // TaskSet declared last so it cancels active tasks first on destruction
     LoggingTaskErrorHandler m_task_error_handler;

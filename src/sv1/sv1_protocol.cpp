@@ -207,6 +207,16 @@ std::string Sv1Protocol::format_set_difficulty(
     return ss.str();
 }
 
+std::string Sv1Protocol::format_suggest_difficulty(
+    uint64_t id,
+    double difficulty) {
+
+    std::ostringstream ss;
+    ss << "{\"id\":" << id << ",\"method\":\"mining.suggest_difficulty\",\"params\":["
+       << std::setprecision(8) << difficulty << "]}\n";
+    return ss.str();
+}
+
 std::string Sv1Protocol::format_set_extranonce(
     std::span<const uint8_t> extranonce1,
     uint8_t extranonce2_size) {

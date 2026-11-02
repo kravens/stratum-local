@@ -49,6 +49,15 @@ kj::Promise<std::string> readLine(kj::AsyncInputStream& stream, std::string& buf
     });
 }
 
+kj::Promise<std::string> readLineUntil(kj::AsyncInputStream& stream, std::string& buffer, const std::string& needle) {
+    return readLine(stream, buffer).then([&stream, &buffer, needle](std::string line) -> kj::Promise<std::string> {
+        if (line.find(needle) != std::string::npos) {
+            return kj::Promise<std::string>(kj::mv(line));
+        }
+        return readLineUntil(stream, buffer, needle);
+    });
+}
+
 kj::Promise<void> writeLine(kj::AsyncOutputStream& stream, const std::string& line) {
     std::string data = line + "\n";
     auto arr = kj::heapArray<uint8_t>(data.size());
@@ -352,7 +361,8 @@ void test_sv1_upstream_bridge_e2e() {
     // C. Send mining.set_difficulty and mining.notify from pool
     writeLine(*pool_stream, R"({"id": null, "method": "mining.set_difficulty", "params": [2.0]})").wait(waitScope);
 
-    std::string notify_msg = R"({"id": null, "method": "mining.notify", "params": ["65", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1502522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1c2ac4af", "4f4e70e6", true]})";
+    // 16 hex digits, like ckpool: the id does not fit in the u32 carried downstream.
+    std::string notify_msg = R"({"id": null, "method": "mining.notify", "params": ["6ae33c0100002dec", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1502522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1c2ac4af", "4f4e70e6", true]})";
     writeLine(*pool_stream, notify_msg).wait(waitScope);
 
     // Allow bridge to parse and setup job
@@ -401,12 +411,20 @@ void test_sv1_upstream_bridge_e2e() {
         assert(msg.isMiningJob());
         auto job = msg.getMiningJob();
         received_job_id = job.getJobId();
-        assert(received_job_id == 0x65); // "65" in hex = 101
+        assert(received_job_id == 1); // first downstream job id, mapped from the pool job id
         assert(job.getVersionRollingMask() == 0x1fffe000); // narrowed by the pool during mining.configure
         // The miner's 4-byte extranonce occupies 16 WU and must fit the budget.
         assert(job.getCoinbaseWeightBudget() >= 16);
         std::cout << "  [PASS] Bridge downstream client received MiningJob: jobId=" << received_job_id
                   << " coinbaseWeightBudget=" << job.getCoinbaseWeightBudget() << std::endl;
+    }
+
+    // D2. The bridge suggests a pool difficulty matching the declared 1 GH/s.
+    {
+        std::string suggest_line = readLineUntil(*pool_stream, pool_buf, "mining.suggest_difficulty").wait(waitScope);
+        assert(suggest_line.find("mining.suggest_difficulty") != std::string::npos);
+        assert(suggest_line.find("2.3283064") != std::string::npos);
+        std::cout << "  [PASS] Bridge suggested pool difficulty: " << suggest_line << std::endl;
     }
 
     // E. Downstream client submits share
@@ -425,7 +443,7 @@ void test_sv1_upstream_bridge_e2e() {
     }
 
     // F. Mock pool reads forwarded mining.submit
-    std::string submit_line = readLine(*pool_stream, pool_buf).wait(waitScope);
+    std::string submit_line = readLineUntil(*pool_stream, pool_buf, "mining.submit").wait(waitScope);
     assert(submit_line.find("mining.submit") != std::string::npos);
     std::cout << "  [PASS] Mock pool received translated mining.submit: " << submit_line << std::endl;
 
@@ -434,6 +452,7 @@ void test_sv1_upstream_bridge_e2e() {
     bool parsed = stratum_local::Sv1Protocol::parse_line(submit_line, pool_sub_msg);
     assert(parsed);
     assert(pool_sub_msg.params.size() == 6);
+    assert(pool_sub_msg.params[1] == "6ae33c0100002dec"); // pool job id echoed verbatim
     assert(pool_sub_msg.params[5] == "00000000");
 
     // Mock pool returns accepted response
@@ -467,7 +486,7 @@ void test_sv1_upstream_bridge_e2e() {
         writeFrame(*local_client, sub_msg).wait(waitScope);
     }
 
-    std::string rolled_submit_line = readLine(*pool_stream, pool_buf).wait(waitScope);
+    std::string rolled_submit_line = readLineUntil(*pool_stream, pool_buf, "mining.submit").wait(waitScope);
     stratum_local::Sv1Message pool_rolled_msg;
     assert(stratum_local::Sv1Protocol::parse_line(rolled_submit_line, pool_rolled_msg));
     assert(pool_rolled_msg.params.size() == 6);
@@ -482,6 +501,39 @@ void test_sv1_upstream_bridge_e2e() {
         assert(msg.getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
     }
     std::cout << "  [PASS] Bridge masked rolled nVersion 0x20012000 -> version_bits 00012000!" << std::endl;
+
+    // I. A clean_jobs notify drops the old pool job; a share against it is stale
+    //    and must not reach the pool.
+    std::string clean_notify = R"({"id": null, "method": "mining.notify", "params": ["6ae33c0100002e8d", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1502522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1c2ac4af", "4f4e70e6", true]})";
+    writeLine(*pool_stream, clean_notify).wait(waitScope);
+    {
+        auto words = readFrame(*local_client).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(words);
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(msg.isMiningJob());
+        assert(msg.getMiningJob().getJobId() == 2);
+    }
+    {
+        ::capnp::MallocMessageBuilder sub_msg;
+        auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto sub = root.initSubmitShare();
+        sub.setShareId(79);
+        sub.setJobId(received_job_id);
+        uint8_t en2[4] = {0x12, 0x34, 0x56, 0x78};
+        sub.setMinerExtranonce(capnp::Data::Reader(en2, 4));
+        sub.setNonce(0x55667788);
+        sub.setNtime(0x4f4e70e6);
+        sub.setVersion(0x20000000);
+        writeFrame(*local_client, sub_msg).wait(waitScope);
+
+        auto words = readFrame(*local_client).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(words);
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(msg.isShareResponse());
+        assert(msg.getShareResponse().getShareId() == 79);
+        assert(msg.getShareResponse().getStatus() == stratum::capnp::ShareStatus::STALE);
+    }
+    std::cout << "  [PASS] Share from a clean-jobs-replaced job is stale!" << std::endl;
 
     bridge->stop();
     std::cout << "  [PASS] Mode B Upstream Bridge test completed successfully!" << std::endl;
@@ -576,9 +628,9 @@ void test_sv1_chained_bridge_and_gateway_e2e() {
     if (stratum_local::to_hex(sub2_res.extranonce1) != "0001" || sub2_res.extranonce2_size != 2) std::abort();
 
     // Miner 2 submits a share with extranonce2="abcd" -> upstream pool must receive "0001abcd"
-    writeLine(*miner2, R"({"id": 4, "method": "mining.submit", "params": ["worker2", "00000065", "abcd", "4f4e70e6", "00000002"]})").wait(waitScope);
+    writeLine(*miner2, R"({"id": 4, "method": "mining.submit", "params": ["worker2", "00000001", "abcd", "4f4e70e6", "00000002"]})").wait(waitScope);
 
-    std::string pool_sub_line = readLine(*pool_stream, pool_buf).wait(waitScope);
+    std::string pool_sub_line = readLineUntil(*pool_stream, pool_buf, "mining.submit").wait(waitScope);
     stratum_local::Sv1Message pool_sub_msg;
     bool ok_pool = stratum_local::Sv1Protocol::parse_line(pool_sub_line, pool_sub_msg);
     assert(ok_pool); (void)ok_pool;
@@ -684,9 +736,9 @@ void test_sv1_chained_8byte_mode_a_e2e() {
 
     // Miner 2 submits a share with 4-byte extranonce2="cafebabe"
     // Upstream pool must receive 8-byte extranonce2 = "00000001cafebabe"
-    writeLine(*miner2, R"({"id": 4, "method": "mining.submit", "params": ["worker2", "00000065", "cafebabe", "4f4e70e6", "00000002"]})").wait(waitScope);
+    writeLine(*miner2, R"({"id": 4, "method": "mining.submit", "params": ["worker2", "00000001", "cafebabe", "4f4e70e6", "00000002"]})").wait(waitScope);
 
-    std::string pool_sub_line = readLine(*pool_stream, pool_buf).wait(waitScope);
+    std::string pool_sub_line = readLineUntil(*pool_stream, pool_buf, "mining.submit").wait(waitScope);
     stratum_local::Sv1Message pool_sub_msg;
     assert(stratum_local::Sv1Protocol::parse_line(pool_sub_line, pool_sub_msg));
     assert(pool_sub_msg.params.size() >= 5);
