@@ -174,6 +174,7 @@ kj::Promise<void> StratumRouter::upstreamReadLoop(size_t idx, kj::AsyncIoStream&
 void StratumRouter::handleUpstreamMessage(size_t idx, const stratum::capnp::StratumMessage::Reader& msg) {
     if (msg.isMiningJob()) {
         cacheJob(idx, msg.getMiningJob());
+        applyVardiffForActiveUpstream();
         if (m_config.mode == RouterMode::WEIGHTED) {
             // All sessions share one job. Publish the active upstream's jobs
             // immediately and cache the rest until the rotation selects them.
@@ -197,6 +198,9 @@ void StratumRouter::handleUpstreamMessage(size_t idx, const stratum::capnp::Stra
     } else if (msg.isSetTarget()) {
         auto& upstream = *m_upstreams[idx];
         upstream.applySetTarget(msg.getSetTarget(), upstream.name());
+        if (idx == m_active_upstream_idx.load()) {
+            applyVardiffForActiveUpstream();
+        }
     } else if (msg.isShareResponse()) {
         m_share_tracker.handleShareResponse(idx, msg.getShareResponse());
     }
@@ -214,6 +218,7 @@ void StratumRouter::onUpstreamDisconnect(size_t idx, bool was_connected) {
 
     m_share_tracker.cancelUpstreamShares(idx);
     m_virtual_jobs.clearGroup(idx);
+    applyVardiffForActiveUpstream();
 
     if (!m_running.load() || !was_connected) {
         return;
@@ -434,6 +439,7 @@ void StratumRouter::setActiveUpstream(size_t idx) {
     m_active_height = upstream.last_height;
     m_active_prev_hash = upstream.last_prev_hash;
     m_active_reward_sats = upstream.last_reward_sats;
+    applyVardiffForActiveUpstream();
 
     if (previous == idx) {
         return;
@@ -449,6 +455,56 @@ void StratumRouter::setActiveUpstream(size_t idx) {
             moveRouteLocked(route, idx);
         }
     }
+}
+
+VardiffConfig StratumRouter::vardiffConfig() const {
+    auto engine = m_downstream_server ? m_downstream_server->getVardiffEngine() : nullptr;
+    return engine ? engine->getConfig() : m_config.vardiff;
+}
+
+void StratumRouter::applyVardiffForActiveUpstream() {
+    if (m_config.mode != RouterMode::WEIGHTED) {
+        return;
+    }
+    auto engine = m_downstream_server ? m_downstream_server->getVardiffEngine() : nullptr;
+    if (!engine) {
+        return;
+    }
+
+    size_t active = m_active_upstream_idx.load();
+    if (active >= m_upstreams.size()) {
+        return;
+    }
+
+    // Only upstreams that can actually receive the next rotation count toward
+    // the split. A disconnected or jobless upstream redistributes its share.
+    double total_weight = 0.0;
+    for (const auto& upstream : m_upstreams) {
+        if (!upstream->isConnected() || !upstream->has_job || upstream->config.weight <= 0.0) {
+            continue;
+        }
+        total_weight += upstream->config.weight;
+    }
+
+    VardiffConfig cfg = m_config.vardiff;
+    double own_weight = m_upstreams[active]->config.weight;
+    if (total_weight > 0.0 && own_weight > 0.0) {
+        double factor = own_weight / total_weight;
+        if (factor > 1.0) {
+            factor = 1.0;
+        }
+        cfg.target_share_interval_s *= factor;
+    }
+
+    // The pool rejects shares easier than its own difficulty, so that target is
+    // the hard floor for downstream vardiff.
+    const auto& upstream = *m_upstreams[active];
+    if (upstream.has_upstream_target) {
+        cfg.min_difficulty = std::max(cfg.min_difficulty,
+                                      difficulty_from_target(upstream.upstream_target));
+    }
+
+    engine->setConfig(cfg);
 }
 
 void StratumRouter::reassignOrphans(size_t publishing_idx) {

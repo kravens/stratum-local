@@ -467,6 +467,10 @@ void test_router_weighted_rotation_e2e() {
     assert(router->activeWorkersOnUpstream(initial_active) == 4);
     assert(router->activeWorkersOnUpstream(1 - initial_active) == 0);
 
+    // The share interval scales with the active upstream's share of the split:
+    // 10 s base * own_weight / total_weight.
+    assert(router->vardiffConfig().target_share_interval_s == 7.5);
+
     // 3:1 weights produce the deterministic sequence 0,0,1,0 per four ticks.
     int selected_0 = 0;
     int selected_1 = 0;
@@ -486,6 +490,7 @@ void test_router_weighted_rotation_e2e() {
         assert(router->activeWorkersOnUpstream(1 - active) == 0);
         assert(router->allocatedHashrateOnUpstream(active) == 400000000000ULL);
         assert(router->allocatedHashrateOnUpstream(1 - active) == 0);
+        assert(router->vardiffConfig().target_share_interval_s == (active == 0 ? 7.5 : 2.5));
 
         if (active != before) {
             uint64_t expected_total = active == 0 ? 111000000ULL : 222000000ULL;

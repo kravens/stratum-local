@@ -55,6 +55,9 @@ public:
     uint64_t allocatedHashrateOnUpstream(size_t idx) const;
     RouterMode mode() const { return m_config.mode; }
 
+    // Effective vardiff configuration used for downstream sessions.
+    VardiffConfig vardiffConfig() const;
+
     // Advance the weighted rotation by one Bresenham tick. Public so tests can
     // drive the sequence deterministically.
     void rotateWeighted();
@@ -143,6 +146,9 @@ private:
     size_t pickWeightedUpstreamLocked();
     size_t selectFleetFailover();
     void setActiveUpstream(size_t idx);
+    // Scale the share interval by the active upstream's share of the split and
+    // raise the difficulty floor to the active upstream's target.
+    void applyVardiffForActiveUpstream();
     void moveRouteLocked(SessionRoute& route, size_t new_idx);
     void reassignOrphans(size_t publishing_idx);
 
