@@ -5,6 +5,8 @@
 #include "stratum-local/prefix_slicer.h"
 #include "stratum-local/framing.h"
 
+#include <poll.h>
+
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -23,6 +25,7 @@ struct JobState {
     uint32_t coinbase_version{0};
     uint32_t coinbase_sequence{0};
     uint32_t coinbase_lock_time{0};
+    uint8_t script_sig_len{0};
     uint64_t unallocated_reward{0};
     uint32_t cb_weight_budget{0};
     std::array<uint8_t, 32> prev_hash{};
@@ -38,6 +41,11 @@ struct JobState {
 
 struct SessionState {
     std::vector<uint8_t> extranonce;
+    // Number of extranonce2 bytes the closed-mode scriptSig leaves for this miner.
+    uint8_t en2_len{0};
+    // Graffiti bytes submitted with every share; they occupy scriptSig space.
+    size_t graffiti_len{0};
+    std::vector<uint8_t> miner_en2;
     std::vector<uint8_t> miner_vouts;
     uint16_t miner_vout_count{0};
     std::array<uint8_t, 32> target{};
@@ -65,6 +73,7 @@ bool load_job(SessionState& state, const stratum::capnp::MiningJob::Reader& job)
     j.coinbase_version = job.getCoinbaseVersion();
     j.coinbase_sequence = job.getCoinbaseSequence();
     j.coinbase_lock_time = job.getCoinbaseLockTime();
+    j.script_sig_len = job.getScriptSigLen();
 
     if (job.getPrevHash().size() != j.prev_hash.size()) {
         std::cerr << "[MINER ERROR] Invalid prevHash length" << std::endl;
@@ -140,8 +149,33 @@ bool load_job(SessionState& state, const stratum::capnp::MiningJob::Reader& job)
         }
     }
 
+    // Closed mode fixes the scriptSig length: whatever is left after head, tail and
+    // this miner's graffiti belongs to the miner's extranonce2. The submitted bytes
+    // must fill exactly that space, otherwise the hashed header differs from the
+    // pool's reconstruction.
+    size_t fixed_len = state.job.script_sig_head.size() + state.job.script_sig_tail.size() + state.graffiti_len;
+    if (j.script_sig_len > 0) {
+        if (j.script_sig_len <= fixed_len) {
+            std::cerr << "[MINER ERROR] scriptSigLen " << static_cast<int>(j.script_sig_len)
+                      << " leaves no extranonce2 space" << std::endl;
+            return false;
+        }
+        state.en2_len = static_cast<uint8_t>(j.script_sig_len - fixed_len);
+        if (state.en2_len < state.extranonce.size()) {
+            std::cerr << "[MINER ERROR] graffiti of " << state.graffiti_len
+                      << " bytes leaves too little extranonce2 space" << std::endl;
+            return false;
+        }
+        // Open mode keeps the bare session prefix.
+        state.miner_en2 = state.extranonce;
+        state.miner_en2.resize(state.en2_len, 0x00);
+    } else {
+        state.en2_len = 0;
+        state.miner_en2 = state.extranonce;
+    }
+
     // (len(miner_extranonce) + len(miner_graffiti) + len(minerVouts)) * 4 <= cb_weight_budget
-    size_t additions_wu = (state.extranonce.size() + state.miner_vouts.size()) * 4;
+    size_t additions_wu = (state.miner_en2.size() + state.graffiti_len + state.miner_vouts.size()) * 4;
     if (additions_wu > j.cb_weight_budget) {
         std::cerr << "[MINER ERROR] Candidate additions weight " << additions_wu
                   << " WU exceeds coinbaseWeightBudget " << j.cb_weight_budget << " WU" << std::endl;
@@ -205,6 +239,35 @@ bool read_until_response(kj::AsyncIoStream& stream,
         out.block_found = resp.getBlockFound();
         return true;
     }
+}
+
+/**
+ * Absorbs one pending broadcast without blocking. Returns true when the job or
+ * target changed, so the caller must restart its search.
+ */
+bool absorb_pending(kj::AsyncIoStream& stream, kj::WaitScope& waitScope, SessionState& state) {
+    KJ_IF_MAYBE(fd, stream.getFd()) {
+        struct pollfd p{};
+        p.fd = *fd;
+        p.events = POLLIN;
+        if (::poll(&p, 1, 0) <= 0) {
+            return false;
+        }
+        auto words = stratum_local::readFrame(stream).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(words);
+        stratum::capnp::StratumMessage::Reader msg;
+        std::string val_err;
+        if (!stratum_local::MessageValidator::validateReader(reader, msg, val_err)) {
+            return false;
+        }
+        if (msg.isSetTarget()) {
+            return set_target(state, msg.getSetTarget());
+        }
+        if (msg.isMiningJob()) {
+            return load_job(state, msg.getMiningJob());
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -300,6 +363,7 @@ int main(int argc, char* argv[]) {
     std::cout << "[MINER] Connection established!" << std::endl;
 
     SessionState state;
+    state.graffiti_len = worker_graffiti.size();
     {
         std::vector<uint8_t> ex;
         try {
@@ -349,92 +413,112 @@ int main(int argc, char* argv[]) {
     std::vector<uint8_t> miner_graffiti(worker_graffiti.begin(), worker_graffiti.end());
 
     for (uint32_t n = 0; n < shares; ++n) {
-        uint32_t chosen = nonce;
-        bool met = false;
-        uint64_t attempts = 0;
-        auto expected_hashes = 4294967296.0 * state.job.target_difficulty;
-        std::cout << "[MINER] Share #" << (n + 1) << " at target_diff="
-                  << state.job.target_difficulty << " (expected ~" << static_cast<uint64_t>(expected_hashes)
-                  << " hashes)" << std::endl;
-        if (expected_hashes > 1e10) {
-            std::cout << "[MINER] Warning: that is far above what a CPU reaches in the timeout;"
-                         " use a low-difficulty upstream for this test" << std::endl;
-        }
-        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(solve_timeout_s);
-        for (;; ++attempts) {
-            if (search_budget != 0 && attempts >= search_budget) {
-                break;
+        bool submitted = false;
+        while (!submitted) {
+            uint32_t chosen = nonce;
+            bool met = false;
+            bool restart = false;
+            double found_diff = 0.0;
+            uint64_t attempts = 0;
+            auto expected_hashes = 4294967296.0 * state.job.target_difficulty;
+            std::cout << "[MINER] Share #" << (n + 1) << " at target_diff="
+                      << state.job.target_difficulty << " (expected ~" << static_cast<uint64_t>(expected_hashes)
+                      << " hashes)" << std::endl;
+            if (expected_hashes > 1e10) {
+                std::cout << "[MINER] Warning: that is far above what a CPU reaches in the timeout;"
+                             " use a low-difficulty upstream for this test" << std::endl;
             }
-            if (solve_timeout_s != 0 && attempts % 4096 == 0 &&
-                std::chrono::steady_clock::now() >= deadline) {
-                break;
+            auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(solve_timeout_s);
+            for (;; ++attempts) {
+                if ((attempts & 0xFFF) == 0) {
+                    if (search_budget != 0 && attempts >= search_budget) {
+                        break;
+                    }
+                    if (solve_timeout_s != 0 && std::chrono::steady_clock::now() >= deadline) {
+                        break;
+                    }
+                    // A new job or target invalidates the header being hashed.
+                    if (absorb_pending(*stream, waitScope, state)) {
+                        restart = true;
+                        break;
+                    }
+                }
+                chosen = nonce++;
+                auto pow = stratum_local::evaluate_share_pow(
+                    state.job.coinbase_version,
+                    state.job.script_sig_head,
+                    state.job.script_sig_tail,
+                    state.miner_en2,
+                    state.job.template_graffiti,
+                    miner_graffiti,
+                    state.miner_vouts,
+                    state.miner_vout_count,
+                    state.job.template_vouts,
+                    state.job.template_vout_count,
+                    state.job.coinbase_sequence,
+                    state.job.coinbase_lock_time,
+                    state.job.merkle_path,
+                    state.job.version,
+                    state.job.prev_hash,
+                    state.job.ntime,
+                    state.job.nbits,
+                    chosen);
+                if (stratum_local::check_target(pow.header_hash, state.target)) {
+                    met = true;
+                    found_diff = pow.share_diff;
+                    break;
+                }
             }
-            chosen = nonce++;
-            auto pow = stratum_local::evaluate_share_pow(
-                state.job.coinbase_version,
-                state.job.script_sig_head,
-                state.job.script_sig_tail,
-                state.extranonce,
-                state.job.template_graffiti,
-                miner_graffiti,
-                state.miner_vouts,
-                state.miner_vout_count,
-                state.job.template_vouts,
-                state.job.template_vout_count,
-                state.job.coinbase_sequence,
-                state.job.coinbase_lock_time,
-                state.job.merkle_path,
-                state.job.version,
-                state.job.prev_hash,
-                state.job.ntime,
-                state.job.nbits,
-                chosen);
-            if (stratum_local::check_target(pow.header_hash, state.target)) {
-                met = true;
-                break;
+            if (restart) {
+                std::cout << "[MINER] Job or target changed; restarting search" << std::endl;
+                continue;
             }
-        }
-        if (!met) {
-            std::cout << "[MINER] Search stopped after " << attempts
-                      << " nonces at target_diff=" << state.job.target_difficulty
-                      << "; submitting anyway" << std::endl;
-        }
+            if (!met) {
+                std::cout << "[MINER] Search stopped after " << attempts
+                          << " nonces at target_diff=" << state.job.target_difficulty
+                          << "; submitting anyway" << std::endl;
+            } else {
+                std::cout << "[MINER] Found share diff=" << found_diff
+                          << " at target_diff=" << state.job.target_difficulty << std::endl;
+            }
 
-        ::capnp::MallocMessageBuilder share_msg;
-        auto root = share_msg.initRoot<stratum::capnp::StratumMessage>();
-        auto submit = root.initSubmitShare();
-        submit.setShareId(share_id);
-        submit.setJobId(state.job.job_id);
-        submit.setNonce(chosen);
-        submit.setNtime(state.job.ntime);
-        submit.setVersion(state.job.version);
-        submit.setMinerExtranonce(capnp::Data::Reader(state.extranonce.data(), state.extranonce.size()));
-        submit.setMinerGraffiti(capnp::Data::Reader(miner_graffiti.data(), miner_graffiti.size()));
-        submit.setMinerVoutCount(state.miner_vout_count);
-        if (!state.miner_vouts.empty()) {
-            submit.setMinerVouts(capnp::Data::Reader(state.miner_vouts.data(), state.miner_vouts.size()));
-        }
+            ::capnp::MallocMessageBuilder share_msg;
+            auto root = share_msg.initRoot<stratum::capnp::StratumMessage>();
+            auto submit = root.initSubmitShare();
+            submit.setShareId(share_id);
+            submit.setJobId(state.job.job_id);
+            submit.setNonce(chosen);
+            submit.setNtime(state.job.ntime);
+            submit.setVersion(state.job.version);
+            submit.setMinerExtranonce(capnp::Data::Reader(state.miner_en2.data(), state.miner_en2.size()));
+            submit.setMinerGraffiti(capnp::Data::Reader(miner_graffiti.data(), miner_graffiti.size()));
+            submit.setMinerVoutCount(state.miner_vout_count);
+            if (!state.miner_vouts.empty()) {
+                submit.setMinerVouts(capnp::Data::Reader(state.miner_vouts.data(), state.miner_vouts.size()));
+            }
 
-        stratum_local::writeFrame(*stream, share_msg).wait(waitScope);
-        std::cout << "[MINER] Submitted share #" << (n + 1) << " id=" << static_cast<int>(share_id)
-                  << " job_id=" << state.job.job_id << " nonce=0x" << std::hex << chosen << std::dec
-                  << " attempts=" << attempts << std::endl;
-        share_id = static_cast<uint8_t>(share_id + 1);
+            stratum_local::writeFrame(*stream, share_msg).wait(waitScope);
+            std::cout << "[MINER] Submitted share #" << (n + 1) << " id=" << static_cast<int>(share_id)
+                      << " job_id=" << state.job.job_id << " nonce=0x" << std::hex << chosen << std::dec
+                      << " attempts=" << attempts << std::endl;
+            share_id = static_cast<uint8_t>(share_id + 1);
 
-        ShareVerdict verdict;
-        if (!read_until_response(*stream, waitScope, state, verdict)) {
-            std::cerr << "[MINER ERROR] " << verdict.reason << std::endl;
-            return 1;
+            ShareVerdict verdict;
+            if (!read_until_response(*stream, waitScope, state, verdict)) {
+                std::cerr << "[MINER ERROR] " << verdict.reason << std::endl;
+                return 1;
+            }
+            bool ok = verdict.status == static_cast<int>(stratum::capnp::ShareStatus::ACCEPTED);
+            if (ok) {
+                ++accepted;
+            } else {
+                ++rejected;
+            }
+            std::cout << "[MINER] ShareResponse: accepted=" << (ok ? "true" : "false")
+                      << " reason=" << verdict.reason
+                      << " blockFound=" << (verdict.block_found ? "true" : "false") << std::endl;
+            submitted = true;
         }
-        bool ok = verdict.status == static_cast<int>(stratum::capnp::ShareStatus::ACCEPTED);
-        if (ok) {
-            ++accepted;
-        } else {
-            ++rejected;
-        }
-        std::cout << "[MINER] ShareResponse: accepted=" << (ok ? "true" : "false")
-                  << " reason=" << verdict.reason
-                  << " blockFound=" << (verdict.block_found ? "true" : "false") << std::endl;
     }
 
     std::cout << "[MINER] Done: accepted=" << accepted << " rejected=" << rejected << std::endl;
