@@ -159,13 +159,7 @@ public:
 
     void broadcastToFilter(const std::vector<uint8_t>& job_bytes, std::function<bool(const ClientSession&)> filter);
 
-    // Raise every session that sits below new_diff to it and push a SetTarget to
-    // all of them. Used when an upstream pool raises its own difficulty so that
-    // nothing easier than the pool floor is submitted in the meantime.
-    void raiseFloorTarget(double new_diff, const std::array<uint8_t, 32>& new_target);
-
-    // Set every session to new_diff and push a SetTarget to all of them,
-    // regardless of direction. Used when the active upstream changes.
+    // Set every session to new_diff and push a SetTarget to all of them.
     void setTargetForAll(double new_diff, const std::array<uint8_t, 32>& new_target);
 
     size_t activeClientCount() const;
@@ -196,7 +190,7 @@ public:
     void disconnectAllSessions();
 
 private:
-    void applyTargetToAll(double new_diff, const std::array<uint8_t, 32>& new_target, bool raise_only);
+    void applyTargetToAll(double new_diff, const std::array<uint8_t, 32>& new_target);
 
     uint16_t m_port;
     inline static std::atomic<uint64_t> s_next_client_id{1};

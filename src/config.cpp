@@ -1108,7 +1108,7 @@ static constexpr const char* ROUTER_HELP_TEXT =
     "                               (repeatable; priority order; weights select weighted mode)\n"
     "  --weight <n>                 Weight for the preceding CLI --upstream (must be > 0)\n"
     "  --select <mode>              Selection: priority (default) or reward (highest reward)\n"
-    "  --rotation-interval <sec>    Weighted-mode work quantum in seconds of fleet work (default: 30s)\n"
+    "  --rotation-interval <sec>    Weighted-mode work quantum in seconds of fleet work (default: 10s)\n"
     "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
     "  --identity, --server-identity <name> Router logical identity for registration and logging\n"
     "  --server-agent <string>      Server software banner string (default: sl-router/0.1.0)\n"

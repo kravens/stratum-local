@@ -738,16 +738,12 @@ void StratumServer::queueBroadcast(std::vector<uint8_t> job_bytes) {
     m_pending_broadcasts.push_back(std::move(job_bytes));
 }
 
-void StratumServer::raiseFloorTarget(double new_diff, const std::array<uint8_t, 32>& new_target) {
-    applyTargetToAll(new_diff, new_target, true);
-}
-
 void StratumServer::setTargetForAll(double new_diff, const std::array<uint8_t, 32>& new_target) {
-    applyTargetToAll(new_diff, new_target, false);
+    applyTargetToAll(new_diff, new_target);
 }
 
 void StratumServer::applyTargetToAll(
-    double new_diff, const std::array<uint8_t, 32>& new_target, bool raise_only) {
+    double new_diff, const std::array<uint8_t, 32>& new_target) {
     if (new_diff <= 0.0) {
         return;
     }
@@ -769,8 +765,7 @@ void StratumServer::applyTargetToAll(
     auto now = std::chrono::steady_clock::now();
     for (auto& [sid, session] : m_sessions) {
         (void)sid;
-        if (!session->registered ||
-            (raise_only && session->vardiff_state.current_difficulty >= new_diff)) {
+        if (!session->registered) {
             continue;
         }
         // Keep the easiest recent target valid for the retarget window so shares

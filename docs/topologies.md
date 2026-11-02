@@ -208,8 +208,8 @@ listen=tcp://0.0.0.0:3332
 listen=unix:///run/sl/router.sock
 upstream=unix:///run/sl/sl.sock weight=70
 upstream=unix:///run/sl/bridge-braiins.sock weight=30
-# Work quantum for the shared job stream, as seconds of fleet work (default: 30)
-rotationinterval=30
+# Work quantum for the shared job stream, as seconds of fleet work (default: 10)
+rotationinterval=10
 ```
 
 Shares submitted against a job from the previous upstream still resolve correctly through the virtual job ID, so rotation does not discard work in flight.
@@ -354,7 +354,7 @@ listen=tcp://0.0.0.0:3332
 listen=unix:///run/sl/router.sock
 upstream=tcp://127.0.0.1:3334 weight=70
 upstream=unix:///run/sl/bridge-braiins.sock weight=30
-rotationinterval=30
+rotationinterval=10
 ```
 
 **Back-end priority router (`/etc/sl/sl-router-back.conf`):**

@@ -30,7 +30,7 @@ Miners keep a single persistent downstream connection while the router maintains
 
 `--select reward` and weights cannot be combined.
 
-Weighted mode uses Bresenham credits over work quanta. Each accepted share contributes its difficulty to a pending work counter. When the counter reaches one quantum, the upstream with the largest credit receives the active job stream and one full round of credit is deducted from it. The long-run ratio of delivered work matches the configured weights exactly. `--rotation-interval <sec>` sets the target duration of one quantum at the fleet's measured hashrate (default: 30s); the schedule itself is driven by delivered work, so a quiet fleet does not rotate.
+Weighted mode uses Bresenham credits over work quanta. Each accepted share contributes its difficulty to a pending work counter. When the counter reaches one quantum, the upstream with the largest credit receives the active job stream and one full round of credit is deducted from it. The long-run ratio of delivered work matches the configured weights exactly. `--rotation-interval <sec>` sets the target duration of one quantum at the fleet's measured hashrate (default: 10s); the schedule itself is driven by delivered work, so a quiet fleet does not rotate.
 
 ### Mid-Session Failover
 
@@ -72,7 +72,7 @@ sl-router [options]
 - `-u, --upstream <uri> [weight=<n>]`: Upstream endpoint in priority order (required, repeatable). Adding a weight selects weighted mode; `--weight <n>` sets the weight for the preceding `-u`.
 - `-l, --listen <uri>`: Downstream listening endpoint (required, repeatable; `tcp://` for miners, `unix://` for local companions).
 - `-s, --select <priority|reward>`: Fleet selection mode (default: `priority`).
-- `--rotation-interval <sec>`: Weighted-mode work quantum, expressed as seconds of fleet work at the measured hashrate (default: `30`).
+- `--rotation-interval <sec>`: Weighted-mode work quantum, expressed as seconds of fleet work at the measured hashrate (default: `10`).
 - `--graffiti <text>`: Router graffiti text appended to template graffiti on open templates.
 - `--magic <hex|dec>`: 4-byte Bitcoin network magic (default: `0xD9B4BEF9`).
 - `--user-agent <string>`: Upstream client user agent string.
@@ -105,7 +105,7 @@ sl-router [options]
 ./build/sl-router \
   -u tcp://127.0.0.1:3332 --weight 70 \
   -u tcp://pool.example.com:3332 --weight 30 \
-  --rotation-interval 30
+  --rotation-interval 10
 ```
 
 #### 4. Centralized Egress Through One Upstream:

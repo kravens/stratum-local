@@ -146,9 +146,9 @@ private:
     size_t pickWeightedUpstreamLocked();
     size_t selectFleetFailover();
     void setActiveUpstream(size_t idx);
-    // Scale the share interval by the active upstream's share of the split and
-    // raise the difficulty floor to the active upstream's target.
-    void applyVardiffForActiveUpstream();
+    // Scale the share interval to the smallest upstream's share of the split so
+    // every upstream keeps receiving a steady supply of locally accepted shares.
+    void applyVardiffForFleet();
     void moveRouteLocked(SessionRoute& route, size_t new_idx);
     void reassignOrphans(size_t publishing_idx);
 
