@@ -260,15 +260,15 @@ void test_router_priority_e2e() {
     assert(primary_received_extranonce[4] == 0x33);
     std::cout << "  [PASS] Primary upstream verified share with associative extranonce chaining" << std::endl;
 
-    // The same share under the same job is acknowledged again but forwarded once.
+    // Retransmissions are forwarded again; the upstream is expected to flag the
+    // repeat, and the router keeps no filter for it.
     submit_share(*client, 13, initial.job_id, wait_scope,
                  reinterpret_cast<const uint8_t*>("\x11\x22\x33"), 3, 0x02);
-    assert(primary_share_count == 1);
-    // A different nonce is a different share and is forwarded.
+    assert(primary_share_count == 2);
     submit_share(*client, 14, initial.job_id, wait_scope,
                  reinterpret_cast<const uint8_t*>("\x11\x22\x33"), 3, 0x03);
-    assert(primary_share_count == 2);
-    std::cout << "  [PASS] Retransmitted share deduplicated before the upstream" << std::endl;
+    assert(primary_share_count == 3);
+    std::cout << "  [PASS] Retransmitted shares reach the upstream" << std::endl;
 
     primary_receiver = nullptr;
     primary_server.disconnectAllSessions();

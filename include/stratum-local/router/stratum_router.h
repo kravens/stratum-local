@@ -134,10 +134,6 @@ private:
     // Session routes and per-upstream allocation counters
     mutable std::mutex m_routes_mutex;
     std::unordered_map<uint32_t, SessionRoute> m_session_routes;
-    // Recently forwarded shares, so a miner retransmitting the same share under
-    // another virtual job does not reach the pool twice.
-    std::unordered_map<uint64_t, std::chrono::steady_clock::time_point> m_forwarded_shares;
-    std::chrono::steady_clock::time_point m_last_forwarded_prune{};
     // Delivered work per upstream and in total, both in difficulty units. The
     // deficit of an upstream is its weighted share of the total minus what it
     // actually received.
