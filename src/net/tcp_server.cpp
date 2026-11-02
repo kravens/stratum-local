@@ -773,10 +773,16 @@ void StratumServer::applyTargetToAll(
             (raise_only && session->vardiff_state.current_difficulty >= new_diff)) {
             continue;
         }
-        // Keep the old target valid for the retarget window so shares already
-        // in flight are ACKed locally instead of rejected.
-        session->vardiff_state.previous_target = session->vardiff_state.current_target;
-        session->vardiff_state.previous_target_expiry = now +
+        // Keep the easiest recent target valid for the retarget window so shares
+        // already in flight are ACKed locally instead of rejected, even across
+        // several consecutive step-ups.
+        auto& state = session->vardiff_state;
+        bool keep_previous = state.previous_target_expiry > now &&
+            difficulty_from_target(state.previous_target) < state.current_difficulty;
+        if (!keep_previous) {
+            state.previous_target = state.current_target;
+        }
+        state.previous_target_expiry = now +
             std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                 std::chrono::duration<double>(m_vardiff ? m_vardiff->getConfig().retarget_interval_s : 30.0));
         session->vardiff_state.current_difficulty = new_diff;
