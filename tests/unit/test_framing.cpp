@@ -160,11 +160,18 @@ void test_upstream_state_identity_naming() {
         assert(u.name() == "Upstream[0]");
 
         u.server_identity = "sl-server";
-        assert(u.name() == "sl-server");
+        assert(u.name() == "Upstream[0] (sl-server)");
 
         u.index = 1;
         u.server_identity = "ocean-pool";
-        assert(u.name() == "ocean-pool");
+        assert(u.name() == "Upstream[1] (ocean-pool)");
+
+        // The identity is not unique across upstreams; the index stays.
+        u.server_identity = "sl-server";
+        assert(u.name() == "Upstream[1] (sl-server)");
+
+        u.server_identity = "-";
+        assert(u.name() == "Upstream[1]");
     }
 
     std::cout << "  -> PASSED" << std::endl;

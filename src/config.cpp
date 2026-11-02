@@ -872,8 +872,7 @@ bool handle_sv1_upstream_param(
     uint32_t dummy_inactivity = 0;
     uint64_t dummy_hashrate = 0;
     uint32_t dummy_magic = 0;
-    VardiffConfig dummy_vardiff;
-    if (handle_common_param(dummy_vardiff, dummy_inactivity, dummy_hashrate, config.user, dummy_magic, config.log_level, entry, &config.identity, &config.server_agent)) {
+    if (handle_common_param(config.vardiff, dummy_inactivity, dummy_hashrate, config.user, dummy_magic, config.log_level, entry, &config.identity, &config.server_agent)) {
         return true;
     }
 

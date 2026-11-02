@@ -9,9 +9,11 @@
 #include <kj/async-io.h>
 
 #include <cassert>
+#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -25,12 +27,14 @@ struct InitialJob {
     uint32_t job_id{0};
     uint64_t total_sats{0};
     std::vector<uint8_t> template_graffiti;
+    std::vector<uint8_t> session_extranonce;
 };
 
 std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats,
                                     uint8_t fill_byte = 0x11, uint32_t height = 840001,
                                     const std::vector<uint8_t>& template_graffiti = {},
-                                    uint8_t graffiti_budget = 0) {
+                                    uint8_t graffiti_budget = 0,
+                                    uint16_t script_sig_len = 0) {
     ::capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
     auto job = root.initMiningJob();
@@ -67,6 +71,9 @@ std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats,
         job.setTemplateGraffiti(capnp::Data::Reader(template_graffiti.data(), template_graffiti.size()));
     }
     job.setGraffitiBudget(graffiti_budget);
+    if (script_sig_len > 0) {
+        job.setScriptSigLen(static_cast<uint8_t>(script_sig_len));
+    }
 
     auto words = capnp::messageToFlatArray(msg);
     auto bytes = words.asBytes();
@@ -89,16 +96,19 @@ stratum_local::RouterUpstreamConfig upstream(const std::string& uri, double weig
 InitialJob register_miner(kj::AsyncIoStream& stream, const std::string& identity,
                           uint64_t nominal_hashrate, kj::WaitScope& wait_scope,
                           bool expect_target = true) {
-    ::capnp::MallocMessageBuilder reg_msg;
-    auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
+    ::capnp::MallocMessageBuilder reg_builder;
+    auto root = reg_builder.initRoot<stratum::capnp::StratumMessage>();
     auto req = root.initRegisterRequest();
     req.setUserIdentity(identity);
     req.setNominalHashRate(nominal_hashrate);
-    writeFrame(stream, reg_msg).wait(wait_scope);
+    writeFrame(stream, reg_builder).wait(wait_scope);
 
     auto reg_words = readFrame(stream).wait(wait_scope);
     capnp::FlatArrayMessageReader reg_reader(reg_words);
-    assert(reg_reader.getRoot<stratum::capnp::StratumMessage>().isRegisterResponse());
+    auto reg_msg = reg_reader.getRoot<stratum::capnp::StratumMessage>();
+    assert(reg_msg.isRegisterResponse());
+    auto session_en = reg_msg.getRegisterResponse().getSessionExtranonce();
+    std::vector<uint8_t> session_extranonce(session_en.begin(), session_en.end());
 
     // The server omits SetTarget when the client reports zero hashrate.
     if (expect_target) {
@@ -114,7 +124,8 @@ InitialJob register_miner(kj::AsyncIoStream& stream, const std::string& identity
     auto job = msg.getMiningJob();
     auto tg = job.getTemplateGraffiti();
     return InitialJob{job.getJobId(), job.getTotalSats(),
-                      std::vector<uint8_t>(tg.begin(), tg.end())};
+                      std::vector<uint8_t>(tg.begin(), tg.end()),
+                      std::move(session_extranonce)};
 }
 
 // Reads frames until a MiningJob arrives, skipping SetTarget frames the router
@@ -133,9 +144,11 @@ std::pair<uint32_t, uint64_t> read_job(kj::AsyncIoStream& stream, kj::WaitScope&
     }
 }
 
-void submit_share(kj::AsyncIoStream& stream, uint32_t share_id, uint32_t job_id,
-                  kj::WaitScope& wait_scope, const uint8_t* extranonce = nullptr,
-                  size_t extranonce_size = 0, uint32_t nonce = 1) {
+stratum::capnp::ShareStatus submit_share_status(
+    kj::AsyncIoStream& stream, uint32_t share_id, uint32_t job_id,
+    kj::WaitScope& wait_scope, const uint8_t* extranonce = nullptr,
+    size_t extranonce_size = 0, uint32_t nonce = 1,
+    std::span<const uint8_t> graffiti = {}) {
     ::capnp::MallocMessageBuilder sub_msg;
     auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
     auto sub = root.initSubmitShare();
@@ -143,6 +156,9 @@ void submit_share(kj::AsyncIoStream& stream, uint32_t share_id, uint32_t job_id,
     sub.setJobId(job_id);
     if (extranonce != nullptr) {
         sub.setMinerExtranonce(capnp::Data::Reader(extranonce, extranonce_size));
+    }
+    if (!graffiti.empty()) {
+        sub.setMinerGraffiti(capnp::Data::Reader(graffiti.data(), graffiti.size()));
     }
     sub.setNonce(nonce);
     sub.setNtime(1700000000);
@@ -157,9 +173,17 @@ void submit_share(kj::AsyncIoStream& stream, uint32_t share_id, uint32_t job_id,
             continue;
         }
         assert(msg.isShareResponse());
-        assert(msg.getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
-        return;
+        return msg.getShareResponse().getStatus();
     }
+}
+
+void submit_share(kj::AsyncIoStream& stream, uint32_t share_id, uint32_t job_id,
+                  kj::WaitScope& wait_scope, const uint8_t* extranonce = nullptr,
+                  size_t extranonce_size = 0, uint32_t nonce = 1,
+                  std::span<const uint8_t> graffiti = {}) {
+    assert(submit_share_status(stream, share_id, job_id, wait_scope, extranonce,
+                               extranonce_size, nonce, graffiti) ==
+           stratum::capnp::ShareStatus::ACCEPTED);
 }
 
 } // anonymous namespace
@@ -613,6 +637,184 @@ void test_router_deficit_rotation_e2e() {
     router->stop();
 }
 
+void test_router_weighted_work_ratio_e2e() {
+    std::cout << "[RUN] test_router_weighted_work_ratio_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& wait_scope = io_context.waitScope;
+
+    const uint16_t p1_port = 29813;
+    const uint16_t p2_port = 29814;
+    const uint16_t router_port = 29815;
+
+    stratum_local::StratumTcpServer p1_server(p1_port);
+    p1_server.setCurrentJob(make_job_bytes(1, 111000000ULL));
+    auto p1_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", p1_port).wait(wait_scope);
+    auto p1_receiver = p1_addr->listen();
+    runServerAcceptLoop(*p1_receiver, p1_server).detach([](kj::Exception&&) {});
+
+    stratum_local::StratumTcpServer p2_server(p2_port);
+    p2_server.setCurrentJob(make_job_bytes(2, 222000000ULL));
+    auto p2_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", p2_port).wait(wait_scope);
+    auto p2_receiver = p2_addr->listen();
+    runServerAcceptLoop(*p2_receiver, p2_server).detach([](kj::Exception&&) {});
+
+    stratum_local::RouterConfig config;
+    config.upstreams = {
+        upstream("tcp://127.0.0.1:" + std::to_string(p1_port), 3.0),
+        upstream("tcp://127.0.0.1:" + std::to_string(p2_port), 1.0),
+    };
+    config.listen_endpoints = {stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(router_port))};
+    config.mode = stratum_local::RouterMode::WEIGHTED;
+
+    auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
+    router->start().detach([](kj::Exception&&) {});
+    io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
+
+    // Replay the live rule without jobs: after each unit of work, switch only
+    // when the idle upstream is genuinely owed. A 3:1 split must deliver three
+    // times the work to upstream 0.
+    auto start = std::chrono::steady_clock::now();
+    size_t delivered[2] = {0, 0};
+    for (int i = 0; i < 400; ++i) {
+        size_t active = router->activeUpstreamIndex();
+        ++delivered[active];
+        router->recordWeightedWork(1.0, active, start + std::chrono::seconds(i * 10));
+        size_t other = 1 - active;
+        if (router->upstreamDeficit(other) > router->upstreamDeficit(active)) {
+            router->rotateWeighted();
+        }
+    }
+
+    std::cout << "  delivered " << delivered[0] << "/" << delivered[1] << std::endl;
+    assert(delivered[0] > 285 && delivered[0] < 315);
+    assert(delivered[0] + delivered[1] == 400);
+    std::cout << "  [PASS] Delivered work follows the 3:1 weight ratio" << std::endl;
+
+    router->stop();
+}
+
+void test_router_weighted_catch_up_cap_e2e() {
+    std::cout << "[RUN] test_router_weighted_catch_up_cap_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& wait_scope = io_context.waitScope;
+
+    const uint16_t router_port = 29816;
+
+    stratum_local::RouterConfig config;
+    config.upstreams = {
+        upstream("tcp://127.0.0.1:29817"),
+        upstream("tcp://127.0.0.1:29818"),
+        upstream("tcp://127.0.0.1:29819"),
+    };
+    config.listen_endpoints = {stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(router_port))};
+    config.mode = stratum_local::RouterMode::WEIGHTED;
+
+    auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
+    router->start().detach([](kj::Exception&&) {});
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(wait_scope);
+
+    auto t0 = std::chrono::steady_clock::now();
+    router->recordWeightedWork(300.0, 1, t0);
+    router->recordWeightedWork(300.0, 2, t0);
+    // Within a second the cap is far above the owed share, so it does not clip.
+    assert(std::fabs(router->upstreamDeficit(0) - 200.0) < 0.01);
+
+    // An hour later the mean rate bounds catch-up to ten minutes of fleet work,
+    // so a long outage cannot hand one upstream an hour-long turn.
+    router->recordWeightedWork(1.0, 1, t0 + std::chrono::hours(1));
+    double owed = router->upstreamDeficit(0);
+    double idle = router->upstreamDeficit(1);
+    assert(owed > 99.0 && owed < 101.0);
+    assert(idle > -101.0 && idle < -99.0);
+    std::cout << "  [PASS] Catch-up is capped at ten minutes of mean fleet work" << std::endl;
+
+    router->stop();
+}
+
+void test_router_closed_job_scriptsig_length_e2e() {
+    std::cout << "[RUN] test_router_closed_job_scriptsig_length_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& wait_scope = io_context.waitScope;
+
+    const uint16_t upstream_port = 29820;
+    const uint16_t router_port = 29821;
+
+    stratum_local::StratumTcpServer upstream_server(upstream_port);
+    upstream_server.setCurrentJob(make_job_bytes(1, 111000000ULL));
+    upstream_server.setVardiffEngine(make_easy_vardiff());
+    int forwarded = 0;
+    upstream_server.setAsyncShareCallback([&forwarded](
+        const stratum::capnp::SubmitShare::Reader&,
+        std::shared_ptr<stratum_local::ClientSession>) -> kj::Promise<stratum_local::StratumTcpServer::ShareResult> {
+        ++forwarded;
+        stratum_local::StratumTcpServer::ShareResult result;
+        result.status = stratum::capnp::ShareStatus::ACCEPTED;
+        return kj::Promise<stratum_local::StratumTcpServer::ShareResult>(result);
+    });
+    auto upstream_addr = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", upstream_port).wait(wait_scope);
+    auto upstream_receiver = upstream_addr->listen();
+    runServerAcceptLoop(*upstream_receiver, upstream_server).detach([](kj::Exception&&) {});
+
+    stratum_local::RouterConfig config;
+    config.upstreams = {upstream("tcp://127.0.0.1:" + std::to_string(upstream_port))};
+    config.listen_endpoints = {stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(router_port))};
+    config.mode = stratum_local::RouterMode::WEIGHTED;
+
+    auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
+    router->start().detach([](kj::Exception&&) {});
+    io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
+
+    auto client_addr = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", router_port).wait(wait_scope);
+    auto miner = client_addr->connect().wait(wait_scope);
+    InitialJob initial = register_miner(*miner, "worker", 500000000000ULL, wait_scope);
+
+    // A closed job asks for the exact pool scriptSig length, which the router
+    // extends with the upstream and session extranonces. Leave room for a
+    // 4-byte miner extranonce and nothing else. The client only learns its
+    // session extranonce from the register response, so the job is sent after.
+    auto head = stratum_local::encode_bip34_height(840001);
+    head.push_back(0x42);
+    uint16_t exact_len = static_cast<uint16_t>(
+        head.size() + 1 + initial.session_extranonce.size() + 4);
+    upstream_server.queueBroadcast(
+        make_job_bytes(2, 111000000ULL, 0x11, 840001, {}, 0, exact_len));
+    upstream_server.processPendingBroadcasts();
+    auto [job_id, total] = read_job(*miner, wait_scope);
+    assert(total == 111000000ULL);
+
+    std::vector<uint8_t> full_en = initial.session_extranonce;
+    full_en.insert(full_en.end(), {0x11, 0x22, 0x33, 0x44});
+    assert(submit_share_status(*miner, 20, job_id, wait_scope, full_en.data(),
+                               full_en.size(), 0x02) ==
+           stratum::capnp::ShareStatus::ACCEPTED);
+    assert(forwarded == 1);
+
+    // One extra graffiti byte overruns the pool's fixed scriptSig.
+    const uint8_t one = '/';
+    assert(submit_share_status(*miner, 21, job_id, wait_scope, full_en.data(),
+                               full_en.size(), 0x03, std::span<const uint8_t>(&one, 1)) ==
+           stratum::capnp::ShareStatus::REJECTED);
+    assert(forwarded == 1);
+
+    // Graffiti fits when it covers an extranonce byte.
+    full_en.pop_back();
+    assert(submit_share_status(*miner, 22, job_id, wait_scope, full_en.data(),
+                               full_en.size(), 0x04, std::span<const uint8_t>(&one, 1)) ==
+           stratum::capnp::ShareStatus::ACCEPTED);
+    assert(forwarded == 2);
+    std::cout << "  [PASS] Closed-job scriptSig length is enforced across graffiti" << std::endl;
+
+    router->stop();
+}
+
 void test_router_weighted_mid_session_failover_e2e() {
     std::cout << "[RUN] test_router_weighted_mid_session_failover_e2e..." << std::endl;
 
@@ -704,6 +906,9 @@ int main() {
     test_router_network_magic_mismatch_rejection();
     test_router_weighted_rotation_e2e();
     test_router_deficit_rotation_e2e();
+    test_router_weighted_work_ratio_e2e();
+    test_router_weighted_catch_up_cap_e2e();
+    test_router_closed_job_scriptsig_length_e2e();
     test_router_weighted_mid_session_failover_e2e();
     std::cout << "\n>>> ALL ROUTER TESTS PASSED! <<<\n" << std::endl;
     return 0;

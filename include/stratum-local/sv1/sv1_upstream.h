@@ -34,6 +34,9 @@ struct Sv1UpstreamConfig {
     bool listen_set{false};
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};
+    // The pool difficulty replaces min_difficulty while connected; the restore
+    // value here is what downstream retargets fall back to after a disconnect.
+    VardiffConfig vardiff;
     uint32_t version_rolling_mask{0x1fffffe0}; // Requested nVersion rolling mask; pool may narrow it
     std::string identity{"sl-sv1-upstream"};
     std::string server_agent{"sl-sv1-upstream/0.1.0"};
@@ -97,7 +100,6 @@ private:
     std::unordered_map<std::string, uint32_t> m_pool_job_ids;
     std::deque<uint32_t> m_job_order;
     uint32_t m_next_job_id{1};
-    double m_pool_difficulty{0.0};
     bool m_suggested_this_session{false};
 
     // Downstream declared hashrate, used only to suggest a pool difficulty.

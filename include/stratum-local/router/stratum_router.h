@@ -69,8 +69,12 @@ public:
 
     // Account for accepted share work (in difficulty units) delivered to an
     // upstream, then rotate if an owed upstream holds a fresh job. Public so
-    // tests can drive work-based rotation without mining real shares.
+    // tests can drive work-based rotation without mining real shares. The
+    // overloaded form takes the delivery time so tests can drive the catch-up
+    // cap without sleeping.
     void recordWeightedWork(double work, size_t upstream_idx);
+    void recordWeightedWork(double work, size_t upstream_idx,
+                            std::chrono::steady_clock::time_point at);
 
     // How far an upstream is behind its configured share of delivered work.
     // Positive means it is owed work.
@@ -80,8 +84,16 @@ public:
         size_t index{0};
         RouterUpstreamConfig config;
 
+        // The peer's advertised identity is not unique in practice: a bridge
+        // relays its own configured identity, and deployments often share it
+        // across upstreams. The config position is always unique, so it leads
+        // and the identity only annotates it.
         std::string name() const {
-            return displayName("Upstream[" + std::to_string(index) + "]");
+            std::string label = "Upstream[" + std::to_string(index) + "]";
+            if (!server_identity.empty() && server_identity != "-") {
+                label += " (" + server_identity + ")";
+            }
+            return label;
         }
 
         std::array<uint8_t, 32> last_prev_hash{};
@@ -139,6 +151,10 @@ private:
     // actually received.
     std::vector<double> m_work_delivered;
     double m_work_total{0.0};
+    // First and most recent accounting time, used to bound catch-up after an
+    // outage to a fixed stretch of the mean fleet rate.
+    std::chrono::steady_clock::time_point m_work_epoch{};
+    std::chrono::steady_clock::time_point m_work_now{};
 
     UpstreamShareTracker m_share_tracker;
 
@@ -156,6 +172,10 @@ private:
     size_t selectUpstreamLocked();
     double totalBudgetWeightLocked() const;
     double deficitLocked(size_t idx, double total_weight) const;
+    // Largest deficit magnitude the ledger grants in one go. Time spent down
+    // is worth at most a fixed stretch of the mean fleet work rate, so an
+    // upstream that was gone for days cannot hold the fleet for days.
+    double deficitCapLocked() const;
     // Switch to an owed upstream with a fresh job. With require_fresh false,
     // cached jobs qualify too, which the manual test hook uses.
     void maybeRotateForDeficit(bool require_fresh);

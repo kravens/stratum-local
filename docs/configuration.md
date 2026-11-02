@@ -232,12 +232,13 @@ Section header: `[router]`.
 | `weight` | `--weight <n>` | `1.0` | Weight for the preceding upstream (must be `> 0`). |
 | `select` | `-s, --select <mode>` | `priority` | Selection mode: `priority` or `reward`. |
 | `graffiti` | `--graffiti <text>` | *(none)* | Router-level tag appended to template graffiti on open templates (`scriptSigLen == 0`). |
+| `hashrate` | `--hashrate <rate>` | `0` | Fleet hashrate declared to upstreams at registration (e.g. `5TH`, `500GH`). An `sl-sv1-upstream` upstream uses it to suggest a matching pool difficulty instead of leaving the pool's default in place. |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
 **Modes:**
 * `priority`: Maintains active connections with all upstreams. Routes to the highest-priority connected upstream and switches instantly on disconnect or higher-priority reconnect.
 * `reward`: Concurrently watches all upstreams, follows whichever node announces a new block height first, and selects the highest fee reward (`totalSats`) among templates matching the active tip (`prevHash`).
-* `weighted`: Selected automatically when any upstream carries a weight. Keeps all sessions on one active upstream and rotates the active job stream between connected upstreams as share work is delivered. A deficit ledger tracks how far each upstream is behind its weighted share of delivered work. The router switches right after an owed upstream delivers a new job, or when a share lands while an owed upstream holds a fresh job; there is no rotation timer. The long-run work ratio matches the weights, and every client always receives the same job, so job delivery stays multicast-identical.
+* `weighted`: Selected automatically when any upstream carries a weight. Keeps all sessions on one active upstream and rotates the active job stream between connected upstreams as share work is delivered. A deficit ledger tracks how far each upstream is behind its weighted share of delivered work. The router switches right after an owed upstream delivers a new job, or when a share lands while an owed upstream holds a fresh job; there is no rotation timer. The long-run work ratio matches the weights, and every client always receives the same job, so job delivery stays multicast-identical. Deficits are capped at ten minutes of current fleet mean work, so an upstream returning from a long outage catches up in bounded time instead of claiming hours of backlog.
 
 `select=reward` cannot be combined with weights.
 

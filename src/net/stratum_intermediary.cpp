@@ -134,6 +134,39 @@ IntermediaryShareEvaluation evaluate_intermediary_share(
         : std::span<const uint8_t>();
     out.full_miner_extranonce = reconstruct_miner_extranonce(miner_extranonce, session_extranonce);
 
+    // Closed jobs (parsed pool templates) carry the pool's exact scriptSig
+    // length, and the pool rebuilds the coinbase from its own splice region.
+    // Any byte beyond that length moves the pool's hash away from the one
+    // computed here, so the reconstructed length must match exactly. Miner
+    // graffiti only fits by covering extranonce bytes.
+    size_t script_sig_len = downstream_job.script_sig_head.size()
+                          + out.full_miner_extranonce.size()
+                          + downstream_job.template_graffiti.size()
+                          + miner_graffiti.size()
+                          + downstream_job.script_sig_tail.size();
+    if (downstream_job.script_sig_len == 0) {
+        if (miner_graffiti.size() > downstream_job.graffiti_budget) {
+            out.decision = IntermediaryShareDecision::REJECT;
+            out.immediate_result.status = stratum::capnp::ShareStatus::REJECTED;
+            out.immediate_result.reason = "graffiti-budget-exceeded";
+            out.immediate_result.block_found = false;
+            return out;
+        }
+        if (script_sig_len < 2 || script_sig_len > 100) {
+            out.decision = IntermediaryShareDecision::REJECT;
+            out.immediate_result.status = stratum::capnp::ShareStatus::REJECTED;
+            out.immediate_result.reason = "invalid-scriptsig-length";
+            out.immediate_result.block_found = false;
+            return out;
+        }
+    } else if (script_sig_len != downstream_job.script_sig_len) {
+        out.decision = IntermediaryShareDecision::REJECT;
+        out.immediate_result.status = stratum::capnp::ShareStatus::REJECTED;
+        out.immediate_result.reason = "invalid-scriptsig-length";
+        out.immediate_result.block_found = false;
+        return out;
+    }
+
     out.resolved_version = share.getVersion() != 0 ? share.getVersion() : downstream_job.version;
     out.resolved_ntime = share.getNtime() != 0 ? share.getNtime() : downstream_job.ntime;
 

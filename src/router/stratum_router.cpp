@@ -228,7 +228,8 @@ void StratumRouter::onUpstreamDisconnect(size_t idx, bool was_connected) {
     if (idx == active) {
         size_t next = selectFleetFailover();
         if (next != kNoUpstream) {
-            SL_LOG_INFO("[ROUTE] Switching active upstream to " << m_upstreams[next]->name());
+            SL_LOG_INFO("[ROUTE] Switching active upstream to " << m_upstreams[next]->name()
+                        << " (" << m_upstreams[next]->config.endpoint.to_string() << ")");
             setActiveUpstream(next);
             if (m_upstreams[next]->has_job) {
                 publishJob(next);
@@ -247,12 +248,27 @@ double StratumRouter::totalBudgetWeightLocked() const {
     return total;
 }
 
+double StratumRouter::deficitCapLocked() const {
+    if (m_work_total <= 0.0 || m_work_epoch == std::chrono::steady_clock::time_point{}) {
+        return 0.0;
+    }
+    constexpr double kMaxCatchUpSeconds = 600.0;
+    double elapsed_s = std::max(
+        std::chrono::duration<double>(m_work_now - m_work_epoch).count(), 1.0);
+    return kMaxCatchUpSeconds * (m_work_total / elapsed_s);
+}
+
 double StratumRouter::deficitLocked(size_t idx, double total_weight) const {
     if (idx >= m_work_delivered.size() || total_weight <= 0.0) {
         return 0.0;
     }
-    return m_work_total * m_upstreams[idx]->config.weight / total_weight -
-           m_work_delivered[idx];
+    double deficit = m_work_total * m_upstreams[idx]->config.weight / total_weight -
+                     m_work_delivered[idx];
+    double cap = deficitCapLocked();
+    if (cap > 0.0) {
+        deficit = std::clamp(deficit, -cap, cap);
+    }
+    return deficit;
 }
 
 double StratumRouter::upstreamDeficit(size_t idx) const {
@@ -301,7 +317,8 @@ void StratumRouter::maybeRotateForDeficit(bool require_fresh) {
     }
 
     SL_LOG_INFO("[ROUTE] " << m_upstreams[selected]->name()
-                << " is owed work (deficit " << selected_deficit << "), switching");
+                << " (" << m_upstreams[selected]->config.endpoint.to_string()
+                << ") is owed work (deficit " << selected_deficit << "), switching");
     setActiveUpstream(selected);
     publishJob(selected);
 }
@@ -348,12 +365,21 @@ void StratumRouter::rotateWeighted() {
 }
 
 void StratumRouter::recordWeightedWork(double work, size_t upstream_idx) {
+    recordWeightedWork(work, upstream_idx, std::chrono::steady_clock::now());
+}
+
+void StratumRouter::recordWeightedWork(double work, size_t upstream_idx,
+                                       std::chrono::steady_clock::time_point at) {
     if (!m_running.load() || m_config.mode != RouterMode::WEIGHTED || work <= 0.0) {
         return;
     }
     {
         std::lock_guard<std::mutex> lock(m_routes_mutex);
         if (upstream_idx < m_work_delivered.size()) {
+            if (m_work_epoch == std::chrono::steady_clock::time_point{}) {
+                m_work_epoch = at;
+            }
+            m_work_now = std::max(m_work_now, at);
             m_work_delivered[upstream_idx] += work;
             m_work_total += work;
         }

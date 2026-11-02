@@ -55,6 +55,22 @@ void Sv1UpstreamBridge::onPoolDisconnect(bool was_connected) {
     m_version_rolling_negotiated = false;
     m_version_rolling_mask = m_config.version_rolling_mask;
     m_suggested_this_session = false;
+    m_tcp_server->setInitialTargetForZeroNominal(false);
+
+    // The next pool session starts at its own default difficulty and announces
+    // it with set_difficulty. Until then the old pool's floor and job ids are
+    // stale, and keeping them forwards shares at a difficulty nobody enforces.
+    if (auto engine = m_tcp_server->getVardiffEngine()) {
+        auto cfg = engine->getConfig();
+        cfg.min_difficulty = m_config.vardiff.min_difficulty;
+        engine->setConfig(cfg);
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_jobs_mutex);
+        m_job_ids.clear();
+        m_pool_job_ids.clear();
+        m_job_order.clear();
+    }
 
     std::vector<PendingSubmit> orphaned;
     {
@@ -86,6 +102,7 @@ kj::Promise<void> Sv1UpstreamBridge::start() {
     init_stratum_server(*m_tcp_server, {
         .server_identity = m_config.identity,
         .server_agent = m_config.server_agent,
+        .vardiff = std::make_shared<VardiffEngine>(m_config.vardiff),
         .timer = &m_context.provider->getTimer(),
         .enable_mining_ticker = true,
         .init_default_slicer = false,
@@ -254,9 +271,12 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                     } else {
                         sr.status = stratum::capnp::ShareStatus::REJECTED;
                         sr.reason = "pool-rejected";
+                        // The pool difficulty is held as the vardiff floor for the session.
+                        auto engine = m_tcp_server->getVardiffEngine();
                         SL_LOG_DEBUG("[UPSTREAM] Pool rejected share: code=" << msg.error_code
                                      << " msg=" << sanitize_log_field(msg.error_msg)
-                                     << " pool_diff=" << m_pool_difficulty);
+                                     << " filter_diff="
+                                     << (engine ? engine->getConfig().min_difficulty : 0.0));
                     }
                     m_tcp_server->recordRejectedShare();
                 }
@@ -282,7 +302,7 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                     cfg.min_difficulty = diff;
                     engine->setConfig(cfg);
                 }
-                m_pool_difficulty = diff;
+
                 // Push the new floor now instead of waiting for the next vardiff
                 // retarget, so nothing easier than the pool difficulty is sent.
                 m_tcp_server->setInitialTargetForZeroNominal(true);
@@ -364,9 +384,10 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                 if (known != m_pool_job_ids.end()) {
                     downstream_job_id = known->second;
                 } else {
+                    // Skip 0 and any id still live after the counter wraps.
                     do {
                         downstream_job_id = m_next_job_id++;
-                    } while (downstream_job_id == 0);
+                    } while (downstream_job_id == 0 || m_job_ids.contains(downstream_job_id));
                     m_pool_job_ids.emplace(notify.job_id, downstream_job_id);
                     m_job_ids.emplace(downstream_job_id, DownstreamJob{notify.job_id, *ver});
                     m_job_order.push_back(downstream_job_id);

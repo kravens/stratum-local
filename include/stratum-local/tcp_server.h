@@ -190,8 +190,6 @@ public:
     void disconnectAllSessions();
 
 private:
-    void applyTargetToAll(double new_diff, const std::array<uint8_t, 32>& new_target);
-
     uint16_t m_port;
     inline static std::atomic<uint64_t> s_next_client_id{1};
 

@@ -456,8 +456,8 @@ kj::Promise<void> StratumServer::handleRegister(
 
     // 2. Construct the initial SetTarget frame. With nominalHashRate == 0 the
     // session target is still the vardiff initial target, already clamped to the
-    // network floor. Proxies may override it in the register callback (the router
-    // uses its upstream's target here), and dynamic vardiff replaces it later.
+    // network floor. Sending it is deferred until a real floor is known in that
+    // case, see setInitialTargetForZeroNominal. Dynamic vardiff replaces it later.
     std::vector<uint8_t> target_bytes_vec;
     if (session->nominal_hash_rate > 0 || m_initial_target_for_zero_nominal.load()) {
         capnp::MallocMessageBuilder target_msg;
@@ -738,11 +738,7 @@ void StratumServer::queueBroadcast(std::vector<uint8_t> job_bytes) {
     m_pending_broadcasts.push_back(std::move(job_bytes));
 }
 
-void StratumServer::setTargetForAll(double new_diff, const std::array<uint8_t, 32>& new_target) {
-    applyTargetToAll(new_diff, new_target);
-}
-
-void StratumServer::applyTargetToAll(
+void StratumServer::setTargetForAll(
     double new_diff, const std::array<uint8_t, 32>& new_target) {
     if (new_diff <= 0.0) {
         return;
