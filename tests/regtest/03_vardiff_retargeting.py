@@ -84,8 +84,9 @@ def run_test():
             vendor="Generic Miner"
         )
 
-        assert miner_default.target == b"", "Expected no initial SetTarget for nominalHashRate = 0"
-        log_pass("Verified: Default worker with nominal_hashrate=0 did not receive initial SetTarget at registration!")
+        assert len(miner_default.target) == 32, \
+            "Expected an initial SetTarget for nominalHashRate = 0"
+        log_pass("Verified: Default worker with nominal_hashrate=0 received the starting SetTarget at registration!")
 
         job_default = miner_default.recv_job()
         assert job_default["jobId"] >= 1

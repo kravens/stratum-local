@@ -202,7 +202,9 @@ class StratumLocalTcpClient:
             self.session_extranonce1 = self.extranonce1
             self.session_id = 0
 
-        if status == 0 and req.nominalHashRate > 0:
+        if status == 0:
+            # The server sends its starting target to every accepted session,
+            # including zero-nominal proxies.
             with self.recv_frame() as target_msg:
                 t_which = target_msg.which()
                 if t_which != "setTarget":
@@ -227,10 +229,17 @@ class StratumLocalTcpClient:
         }
 
     def recv_job(self) -> Dict[str, Any]:
-        with self.recv_frame() as job_msg:
-            which = job_msg.which()
-            if which != "miningJob":
-                raise ValueError(f"Expected miningJob, got {which}")
+        # A zero-nominal registration gets a starting SetTarget. Skip it and
+        # keep it as the effective target for the caller.
+        while True:
+            with self.recv_frame() as job_msg:
+                which = job_msg.which()
+                if which == "setTarget":
+                    self.target = bytes(job_msg.setTarget.target)
+                    self.target_int = int.from_bytes(self.target, "little")
+                    continue
+                if which != "miningJob":
+                    raise ValueError(f"Expected miningJob, got {which}")
             job = job_msg.miningJob
             self.last_unallocated_sats = job.unallocatedSats
             self.graffiti_budget = job.graffitiBudget

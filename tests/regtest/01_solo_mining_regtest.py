@@ -53,7 +53,10 @@ def run_test():
 
         # Step 3: Run Simulated Miner over Direct Framed TCP
         log_step(3, "Connecting Simulated Miner over Direct Framed TCP")
-        miner = SimulatedWsMiner(port=TCP_PORT, worker="miner_regtest_01")
+        # Declare a hashrate close to what the simulator CPU reaches, so the
+        # vardiff starting target is solvable inside the timeout.
+        miner = SimulatedWsMiner(port=TCP_PORT, worker="miner_regtest_01",
+                                 hashrate=25000, solve_timeout=60)
         success = miner.run_solve_cycle()
         assert success, "Miner solve cycle failed!"
 
