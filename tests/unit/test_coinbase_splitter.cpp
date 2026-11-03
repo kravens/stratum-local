@@ -216,10 +216,68 @@ static void test_split_and_assemble_with_miner_graffiti() {
     assert(txid1 == txid2);
 }
 
+static void test_split_with_duplicate_miner_output() {
+    MiningJobData job;
+    job.coinbase_version = 2;
+    job.coinbase_sequence = 0xFFFFFFFE;
+    job.coinbase_lock_time = 840000;
+    job.script_sig_head = encode_bip34_height(840001);
+
+    // Template already pays the miner's script.
+    std::vector<uint8_t> spk = {0x00, 0x14};
+    spk.insert(spk.end(), 20, 0x42);
+    auto payout = [&](uint64_t sats) {
+        std::vector<uint8_t> out;
+        for (int i = 0; i < 8; ++i) out.push_back(static_cast<uint8_t>((sats >> (8 * i)) & 0xff));
+        write_compact_size(spk.size(), out);
+        out.insert(out.end(), spk.begin(), spk.end());
+        return out;
+    };
+    job.template_vouts = payout(100000);
+    job.template_vout_count = 1;
+
+    auto miner_vouts = payout(546);
+
+    Sv1CoinbaseSplit split;
+    assert(CoinbaseSplitter::split_job_to_coinb(job, 2, 2, split, miner_vouts, 1));
+
+    const uint8_t extranonce1[2] = {0x12, 0x34};
+    const uint8_t en2[2] = {0x56, 0x78};
+    const uint8_t full_en[4] = {0x12, 0x34, 0x56, 0x78};
+
+    auto sv1_cb = CoinbaseSplitter::assemble_coinbase_from_coinb(split.coinb1, extranonce1, en2, split.coinb2);
+    auto local_cb = assemble_legacy_coinbase(
+        job.coinbase_version,
+        job.script_sig_head,
+        job.script_sig_tail,
+        full_en,
+        job.template_graffiti,
+        {},
+        miner_vouts, 1,
+        job.template_vouts,
+        job.template_vout_count,
+        job.coinbase_sequence,
+        job.coinbase_lock_time);
+
+    // coinb2 and the consensus assembler agree on the folded single output.
+    assert(sv1_cb == local_cb);
+    size_t vout_count_offset = 4 + 1 + 32 + 4 + 1 + job.script_sig_head.size() + sizeof(full_en) + 4;
+    assert(local_cb[vout_count_offset] == 1);
+    uint64_t folded_sats = 0;
+    for (size_t b = 0; b < 8; ++b) {
+        folded_sats |= static_cast<uint64_t>(local_cb[vout_count_offset + 1 + b]) << (8 * b);
+    }
+    assert(folded_sats == 100546);
+
+    auto txid1 = CoinbaseSplitter::compute_cb_txid(split.coinb1, extranonce1, en2, split.coinb2);
+    assert(txid1 == sha256d(local_cb));
+}
+
 int main() {
     std::cout << "Running CoinbaseSplitter and SV1 translation tests..." << std::endl;
     test_split_and_assemble_mode_a();
     test_split_and_assemble_with_miner_graffiti();
+    test_split_with_duplicate_miner_output();
     test_parse_mode_b();
     test_diff_target_conversions();
     test_prevhash_endian_swap();

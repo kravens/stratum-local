@@ -254,7 +254,9 @@ ValidatedShare StratumValidator::validateShare(
         share.getNonce()
     );
 
-    size_t miner_additions_bytes = miner_extranonce.size() + miner_graffiti.size() + miner_vouts.size();
+    // Outputs folded into a same-script template output no longer count as additions.
+    size_t miner_additions_bytes = miner_extranonce.size() + miner_graffiti.size()
+        + miner_vouts.size() - pow.merged_vout_bytes;
     size_t miner_additions_wu = miner_additions_bytes * 4;
     uint32_t effective_budget = job.coinbase_weight_budget;
     if (miner_additions_wu > effective_budget) {

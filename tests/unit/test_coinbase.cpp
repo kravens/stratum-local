@@ -1,5 +1,6 @@
 #include "stratum-local/common.h"
 
+#include <algorithm>
 #include <iostream>
 #include <cassert>
 #include <vector>
@@ -118,6 +119,90 @@ void test_coinbase_assembly() {
     for (auto b : val_key) assert(b != 0 || true); // non-empty
 
     std::cout << "  [PASS] Legacy and Extended coinbase assembled and verified." << std::endl;
+}
+
+static std::vector<uint8_t> make_vout(uint64_t sats, std::span<const uint8_t> spk) {
+    std::vector<uint8_t> out;
+    for (int i = 0; i < 8; ++i) out.push_back(static_cast<uint8_t>((sats >> (8 * i)) & 0xff));
+    write_compact_size(spk.size(), out);
+    out.insert(out.end(), spk.begin(), spk.end());
+    return out;
+}
+
+void test_duplicate_vout_merge() {
+    std::cout << "[TEST] Duplicate-script miner output folds into the template output..." << std::endl;
+
+    std::vector<uint8_t> spk_x = {0x00, 0x14};
+    spk_x.insert(spk_x.end(), 20, 0x21);
+    std::vector<uint8_t> spk_y = {0x00, 0x14};
+    spk_y.insert(spk_y.end(), 20, 0x22);
+    std::vector<uint8_t> spk_z = {0x51, 0x20};
+    spk_z.insert(spk_z.end(), 32, 0x23);
+
+    // Template: payout to X, witness commitment, payout to Y.
+    std::vector<uint8_t> commitment_spk = from_hex("6a24aa21a9ed");
+    commitment_spk.insert(commitment_spk.end(), 32, 0x55);
+    std::vector<uint8_t> commitment = make_vout(0, commitment_spk);
+
+    std::vector<uint8_t> template_vouts = make_vout(1000, spk_x);
+    template_vouts.insert(template_vouts.end(), commitment.begin(), commitment.end());
+    auto payout_y = make_vout(2000, spk_y);
+    template_vouts.insert(template_vouts.end(), payout_y.begin(), payout_y.end());
+
+    // Miner: finder claim to X (already present) plus a fresh output to Z.
+    std::vector<uint8_t> miner_vouts = make_vout(546, spk_x);
+    auto fresh_z = make_vout(700, spk_z);
+    miner_vouts.insert(miner_vouts.end(), fresh_z.begin(), fresh_z.end());
+
+    MergedCoinbaseVouts merged;
+    bool ok = merge_duplicate_vouts(miner_vouts, 2, template_vouts, 3, merged);
+    assert(ok);
+    assert(merged.merged_bytes == 8 + 1 + spk_x.size());
+    // Only the non-matching miner output survives as a miner output.
+    assert(merged.miner_vout_count == 1);
+    assert(merged.miner_vouts == fresh_z);
+    // Template output count is unchanged and the folded sats land on X.
+    assert(merged.template_vout_count == 3);
+    std::vector<uint8_t> expected_x = make_vout(1546, spk_x);
+    assert(std::equal(expected_x.begin(), expected_x.end(), merged.template_vouts.begin()));
+    assert(merged.template_vouts.size() == template_vouts.size());
+
+    // Assembly keeps the merged form and the same total sats.
+    std::vector<uint8_t> script_sig_head = encode_bip34_height(101);
+    auto cb = assemble_legacy_coinbase(
+        2, script_sig_head, {}, {}, {}, {},
+        miner_vouts, 2, template_vouts, 3, 0xffffffff, 0);
+
+    auto cb2 = assemble_legacy_coinbase(
+        2, script_sig_head, {}, {}, {}, {},
+        miner_vouts, 2, template_vouts, 3, 0xffffffff, 0,
+        nullptr);
+    assert(cb == cb2);
+
+    // Locate the vout count after the 41-byte prefix (version 4, vin 1, prevout 36, script len 1, script).
+    std::span<const uint8_t> cb_span(cb);
+    size_t vout_count_offset = 4 + 1 + 32 + 4 + 1 + script_sig_head.size() + 4;
+    // One surviving miner output plus the three unchanged template outputs.
+    assert(cb_span[vout_count_offset] == 4);
+    size_t prefix_len = vout_count_offset + 1;
+    assert(cb.size() > prefix_len);
+    std::span<const uint8_t> vouts_after_prefix = cb_span.subspan(prefix_len, cb.size() - prefix_len - 4);
+    bool same = vouts_after_prefix.size() == merged.miner_vouts.size() + merged.template_vouts.size();
+    assert(same);
+    assert(std::equal(merged.miner_vouts.begin(), merged.miner_vouts.end(), vouts_after_prefix.begin()));
+    assert(std::equal(merged.template_vouts.begin(), merged.template_vouts.end(),
+                      vouts_after_prefix.begin() + static_cast<std::ptrdiff_t>(merged.miner_vouts.size())));
+
+    // The merged bytes fall out of the miner additions accounting.
+    std::vector<std::array<uint8_t, 32>> empty_path;
+    auto pow = evaluate_share_pow(
+        2, script_sig_head, {}, {}, {}, {},
+        miner_vouts, 2, template_vouts, 3,
+        0xffffffff, 0, empty_path, 0x20000000, std::array<uint8_t, 32>{}, 0, 0, 0);
+    assert(pow.merged_vout_bytes == merged.merged_bytes);
+    assert(pow.legacy_coinbase == cb);
+
+    std::cout << "  [PASS] Duplicate output folded; distinct output appended." << std::endl;
 }
 
 void test_payout_script_key() {
@@ -447,6 +532,7 @@ int main() {
     test_compact_size();
     test_target_derivation();
     test_coinbase_assembly();
+    test_duplicate_vout_merge();
     test_payout_script_key();
     test_lru_cache();
     test_coinbase_weight_calculation();

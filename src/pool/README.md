@@ -28,7 +28,12 @@ A naive on-chain pool design might set `MiningJob.unallocatedSats = 0` so the po
    - When the PPLNS sliding window is empty (cold start) and no `fallback_address` is configured, `sl-pool` places only the configured pool fee output (if any) into `V_pool` and leaves the **entire remaining block reward** (e.g., 99% of `available_sats`) in `MiningJob.unallocatedSats`.
    - If the very first share submitted to the pool happens to solve a block on cold start, the miner who found it claims the full distributable block reward directly via its own `SubmitShare.minerVouts`.
 
-4. **Associative Coinbase Output Composition (`V_miner || V_pool || T_up`)**:
+4. **Duplicate-Script Fold**:
+   - The finder claim output often pays the same `scriptPubKey` that already receives that miner's PPLNS payout, because the winner is by definition a contributor. Appending it would put the same address in the coinbase twice.
+   - Assembly folds a miner output whose script already appears in `templateVouts` into that output instead, adding the claim's sats to the existing value. The output count and the block reward total stay unchanged; only the placement of those sats changes.
+   - The rule is deterministic and lives in the shared assembler, so the SV1 `coinb2` sent to the miner, the pool's own PoW check, and the upstream server's validation and block assembly all serialize identical bytes. A miner output whose script is not yet in `templateVouts` (for example a new contributor still below the dust threshold) is appended as before.
+
+5. **Associative Coinbase Output Composition (`V_miner || V_pool || T_up`)**:
    - In Stratum Local, candidate coinbase outputs are assembled in deterministic order:
      `TxOut_total = minerVouts || templateVouts`
    - When `sl-pool` synthesizes a downstream job from an upstream job with outputs `T_up` (which may contain an upstream server fee output followed by the mandatory 0-value BIP 141 SegWit witness commitment `OP_RETURN 0xaa21a9ed...`), `sl-pool` **prepends** its PPLNS contributor and pool-fee outputs `V_pool` ahead of `T_up`:
@@ -39,14 +44,14 @@ A naive on-chain pool design might set `MiningJob.unallocatedSats = 0` so the po
      `minerVouts_up = V_miner || V_pool`
    - By associativity of concatenation, `(V_miner || V_pool) || T_up == V_miner || (V_pool || T_up)`, allowing the upstream `sl-server` daemon to reconstruct the exact coinbase transaction hashed by the leaf ASIC without post-PoW mutation.
 
-5. **Associative Coinbase Graffiti Chaining**:
+6. **Associative Coinbase Graffiti Chaining**:
    - For open templates (`scriptSigLen == 0`), candidate coinbase scriptSig is structured deterministically as:
      `scriptSig = scriptSigHead || minerExtranonce || templateGraffiti || minerGraffiti || scriptSigTail`
    - `sl-pool` appends its configured `--graffiti` to upstream `templateGraffiti` in synthesized downstream jobs (`templateGraffiti_down = templateGraffiti_up || poolGraffiti`) while adjusting remaining graffiti and weight budgets.
    - When forwarding shares upstream, `sl-pool` prepends `poolGraffiti` ahead of `downstream_share.minerGraffiti` (`minerGraffiti_up = poolGraffiti || minerGraffiti_down`).
    - By associativity of string concatenation, upstream `templateGraffiti_up || (poolGraffiti || minerGraffiti_down) == (templateGraffiti_up || poolGraffiti) || minerGraffiti_down`, ensuring that the candidate block template hashed by downstream miners is 100% hash-identical to the block solution validated by upstream Bitcoin Core.
 
-6. **Coinbase Weight Budget Cutoff**:
+7. **Coinbase Weight Budget Cutoff**:
    - Every job carries the remaining `coinbaseWeightBudget`. `sl-pool` keeps a 400 WU reserve for the miner's own submission (claim output, extranonce, graffiti) and only adds payout outputs while they fit.
    - Payouts are considered largest-first. Outputs that no longer fit are omitted, and their sats are folded into the largest included payout so the distributable reward stays allocated and `unallocatedSats` remains the finder reserve.
    - This degrades gracefully instead of exhausting the budget and rejecting every share with `coinbase-weight-exceeded`.
