@@ -174,6 +174,21 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
         m_downstream_server->setNetworkTarget(target_from_nbits(job_data.nbits));
     }
 
+    // 3000 WU is roughly 20 standard payout outputs plus the miner reserve.
+    constexpr uint32_t kLowCoinbaseBudgetWu = 3000;
+    if (job_data.coinbase_weight_budget > 0 &&
+        job_data.coinbase_weight_budget < kLowCoinbaseBudgetWu) {
+        if (!m_low_budget_warned) {
+            SL_LOG_WARN("[JOB] Upstream coinbase weight budget is low: "
+                        << job_data.coinbase_weight_budget << " WU; only ~"
+                        << (job_data.coinbase_weight_budget / 124)
+                        << " payout outputs fit. Ask the upstream operator to raise blockreservedweight.");
+            m_low_budget_warned = true;
+        }
+    } else {
+        m_low_budget_warned = false;
+    }
+
     const size_t base_vouts_size = job_data.template_vouts.size();
     const uint16_t base_vout_count = job_data.template_vout_count;
 
@@ -241,7 +256,8 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
 
     SL_LOG_INFO("[JOB] Broadcasting: id=" << job_id
                 << " outputs=" << synthetic_vout_count
-                << " reward=" << total_sats << " sats");
+                << " reward=" << total_sats << " sats"
+                << " budget=" << job_data.coinbase_weight_budget << " WU");
 }
 
 void StratumPool::recordWinningBlock(

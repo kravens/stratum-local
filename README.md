@@ -1,6 +1,6 @@
-# Stratum Local (`sl-server`)
+# Stratum Local Reference Implementation
 
-> **Binary Mining Protocol for Local Networks with Cap'n Proto Serialization & Consensus Pre-Validation**
+> **Binary Mining Protocol for Local Networks**
 
 `stratum-local` is the reference implementation and companion daemon suite for the **Stratum Local** mining protocol specified in [BIP: Stratum Local](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md).
 
@@ -19,7 +19,7 @@ Building this repository (`cmake --build build`) produces the following componen
 | **`sl-sv1-listener`** | [`src/sv1/`](src/sv1/README.md) | SV1 Listener | SV1 listener for legacy miners. Translates legacy SV1 miners (ASICs, Bitaxe, ESP32) into high-efficiency Stratum Local binary streams. |
 | **`sl-sv1-upstream`** | [`src/sv1/`](src/sv1/README.md) | SV1 Upstream | SV1 upstream client for legacy pools. Connects native Stratum Local miners to external legacy SV1 mining pools. |
 | **`sl-router`** | [`src/router/`](src/router/README.md) | Traffic Management | Unified multi-upstream router. Selects an active upstream by priority or highest reward, or rotates a shared fleet-wide job stream by weight, with mid-session failover and virtual job IDs. |
-| **`sl-pool`** | [`src/pool/`](src/pool/README.md) | Micro-Pool | Accountless on-chain PPLNS pool coordinator. Reserves a ≥ 546-sat `unallocatedSats` finder slot so miners self-declare PoW-committed `scriptPubKey`s via `SubmitShare.minerVouts` from share #1 while keeping `MiningJob` broadcasts byte-identical. |
+| **`sl-pool`** | [`src/pool/`](src/pool/README.md) | Micro-Pool | Accountless on-chain PPLNS pool coordinator. Reserves an `unallocatedSats` finder slot so miners self-declare PoW-committed `scriptPubKey`s via `SubmitShare.minerVouts` from share #1 while keeping `MiningJob` broadcasts byte-identical. |
 | **`sl-miner-sim`** | [`tools/sl-miner-sim.cpp`](tools/sl-miner-sim.cpp) | Test Harness | Headless simulated miner client for benchmarking, automated testing, and network verification. It searches a real nonce range against the delivered target, so point it at an upstream with a low `mindiff` when a share would otherwise need more hashes than a CPU can do. |
 
 ---

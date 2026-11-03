@@ -64,6 +64,7 @@ private:
     std::mutex m_template_mutex;
     std::array<uint8_t, 32> m_active_tip_prev_hash{};
     bool m_has_active_tip{false};
+    bool m_low_budget_warned{false};
     std::vector<uint8_t> m_latest_broadcast_job;
     std::atomic<uint64_t> m_rejected_upstream_jobs{0};
 
