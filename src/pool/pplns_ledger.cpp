@@ -1,6 +1,7 @@
 #include "stratum-local/pool/pplns_ledger.h"
 #include "stratum-local/common.h"
 #include "stratum-local/json_utils.h"
+#include "stratum-local/logging.h"
 #include <cmath>
 #include <chrono>
 #include <cstring>
@@ -12,6 +13,13 @@
 #include <cstdio>
 
 namespace stratum_local {
+
+namespace {
+// Headroom kept for the miner's own SubmitShare additions: a claim output for
+// a standard script (<= 43 bytes), miner graffiti (<= 32 bytes) and the
+// extranonce bytes. A non-standard claim script can still exceed this.
+constexpr uint32_t kMinerSubmissionReserveWu = 400;
+} // namespace
 
 
 PplnsLedger::PplnsLedger(PplnsConfig config)
@@ -499,6 +507,7 @@ std::vector<uint8_t> PplnsLedger::buildTemplateVouts(
     uint64_t available_sats,
     const std::vector<uint8_t>& base_template_vouts,
     uint16_t base_vout_count,
+    uint32_t weight_budget_wu,
     uint16_t& out_vout_count,
     uint64_t& out_unallocated_sats) const {
 
@@ -542,7 +551,54 @@ std::vector<uint8_t> PplnsLedger::buildTemplateVouts(
         for (const auto& p : payouts) candidate_sum += p.amount_sats;
 
         if (available_sats >= candidate_sum + finder_reserve) {
-            for (const auto& p : payouts) {
+            // A zero budget means the upstream omitted the field; fall back to
+            // the pre-cutoff behavior instead of dropping every payout.
+            uint64_t budget_wu = (weight_budget_wu == 0)
+                ? UINT32_MAX : weight_budget_wu;
+            if (budget_wu > kMinerSubmissionReserveWu) {
+                budget_wu -= kMinerSubmissionReserveWu;
+            } else {
+                budget_wu = 0;
+            }
+            std::vector<bool> included(payouts.size(), false);
+            size_t fold_index = payouts.size();
+            uint64_t dropped_sats = 0;
+            size_t dropped_count = 0;
+            uint64_t used_wu = 0;
+
+            for (size_t i = 0; i < payouts.size(); ++i) {
+                size_t out_bytes = 8 + compact_size_len(payouts[i].script_pubkey.size()) +
+                    payouts[i].script_pubkey.size();
+                uint64_t need_wu = static_cast<uint64_t>(out_bytes) * 4;
+                if (used_wu + need_wu > budget_wu) {
+                    dropped_sats += payouts[i].amount_sats;
+                    ++dropped_count;
+                    continue;
+                }
+                included[i] = true;
+                used_wu += need_wu;
+                // Payouts are sorted largest-first, so the first included entry
+                // (the largest contributor, or the fee if nothing else fits)
+                // absorbs the shares that did not fit.
+                if (fold_index == payouts.size()) fold_index = i;
+            }
+
+            if (dropped_sats > 0) {
+                if (fold_index < payouts.size()) {
+                    payouts[fold_index].amount_sats += dropped_sats;
+                    SL_LOG_WARN("[JOB] Coinbase budget exhausted: omitted "
+                                << dropped_count << " payout output(s), folded "
+                                << dropped_sats << " sats into an included output");
+                } else {
+                    SL_LOG_WARN("[JOB] Coinbase budget exhausted: omitted "
+                                << dropped_count << " payout output(s), "
+                                << dropped_sats << " sats left unallocated");
+                }
+            }
+
+            for (size_t i = 0; i < payouts.size(); ++i) {
+                if (!included[i]) continue;
+                const auto& p = payouts[i];
                 uint8_t out_buf[MAX_COINBASE_OUTPUT_LEN];
                 size_t written = build_coinbase_output(
                     out_buf, sizeof(out_buf), p.amount_sats, p.script_pubkey.data(), p.script_pubkey.size());
@@ -574,30 +630,9 @@ std::vector<uint8_t> PplnsLedger::buildTemplateVouts(
     uint16_t base_vout_count,
     uint16_t& out_vout_count) const {
 
-    std::vector<uint8_t> out_vouts;
-    out_vout_count = 0;
-
-    if (available_sats == 0 || available_sats < m_config.dust_threshold_sats) {
-        return {};
-    }
-
-    auto payouts = computePayouts(available_sats);
-    for (const auto& p : payouts) {
-        uint8_t out_buf[MAX_COINBASE_OUTPUT_LEN];
-        size_t written = build_coinbase_output(
-            out_buf, sizeof(out_buf), p.amount_sats, p.script_pubkey.data(), p.script_pubkey.size());
-        if (written > 0) {
-            out_vouts.insert(out_vouts.end(), out_buf, out_buf + written);
-            out_vout_count++;
-        }
-    }
-
-    if (!base_template_vouts.empty() && base_vout_count > 0) {
-        out_vouts.insert(out_vouts.end(), base_template_vouts.begin(), base_template_vouts.end());
-        out_vout_count += base_vout_count;
-    }
-
-    return out_vouts;
+    uint64_t unused_unallocated = 0;
+    return buildTemplateVouts(available_sats, base_template_vouts, base_vout_count,
+                              UINT32_MAX, out_vout_count, unused_unallocated);
 }
 
 size_t PplnsLedger::shareCount() const {

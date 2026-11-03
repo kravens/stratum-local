@@ -134,14 +134,18 @@ public:
     // Prepends pool PPLNS + fee outputs in front of base_template_vouts (V_pool || T_up) and
     // reserves out_unallocated_sats >= finder_reward_sats so downstream miners always populate
     // SubmitShare.minerVouts (and (V_miner || V_pool) || T_up == V_miner || (V_pool || T_up)).
+    // weight_budget_wu is the remaining coinbase weight; outputs that no longer
+    // fit are omitted and their sats folded into an included output, keeping
+    // headroom for the miner's own submission.
     std::vector<uint8_t> buildTemplateVouts(
         uint64_t available_sats,
         const std::vector<uint8_t>& base_template_vouts,
         uint16_t base_vout_count,
+        uint32_t weight_budget_wu,
         uint16_t& out_vout_count,
         uint64_t& out_unallocated_sats) const;
 
-    // 4-argument overload (allocates full available_sats into templateVouts)
+    // 4-argument overload (unlimited budget, allocates full available_sats)
     std::vector<uint8_t> buildTemplateVouts(
         uint64_t available_sats,
         const std::vector<uint8_t>& base_template_vouts,

@@ -181,7 +181,7 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
     uint64_t downstream_unallocated_sats = 0;
     auto synthetic_vouts = m_ledger.buildTemplateVouts(
         unallocated_sats, job_data.template_vouts, base_vout_count,
-        synthetic_vout_count, downstream_unallocated_sats);
+        job_data.coinbase_weight_budget, synthetic_vout_count, downstream_unallocated_sats);
 
     const size_t pool_vout_bytes = (synthetic_vouts.size() >= base_vouts_size)
         ? (synthetic_vouts.size() - base_vouts_size) : 0;

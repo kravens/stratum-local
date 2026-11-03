@@ -450,7 +450,7 @@ void test_pplns_upstream_fee_and_zero_unallocated() {
         uint16_t out_vout_count = 0;
         uint64_t out_unallocated_sats = 0;
         auto synthetic_vouts = ledger.buildTemplateVouts(
-            unallocated_sats, base_vouts, 2, out_vout_count, out_unallocated_sats);
+            unallocated_sats, base_vouts, 2, UINT32_MAX, out_vout_count, out_unallocated_sats);
         // Associative prefixing (V_pool || T_up):
         // [0] miner payout, [1] pool fee, [2] upstream fee, [3] SegWit commitment
         assert(out_vout_count == 4);
@@ -504,6 +504,74 @@ void test_pplns_upstream_fee_and_zero_unallocated() {
     }
 }
 
+void test_pplns_coinbase_budget_cutoff() {
+    std::cout << "[RUN] test_pplns_coinbase_budget_cutoff..." << std::endl;
+
+    stratum_local::PplnsConfig cfg;
+    cfg.mode = stratum_local::AccountingMode::FIFO_WINDOW;
+    cfg.window_total_difficulty = 1000.0;
+    cfg.pool_fee_percent = 1.0;
+    cfg.pool_fee_address = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa";
+
+    stratum_local::PplnsLedger ledger(cfg);
+    const char* miners[] = {
+        "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
+        "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3",
+        "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr",
+        "bc1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0was9fqzwh"
+    };
+    for (const char* m : miners) {
+        assert(ledger.recordShare(m, 10.0));
+    }
+
+    std::vector<uint8_t> segwit_script = {0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed};
+    segwit_script.resize(38, 0xee);
+    uint8_t base_txout[128];
+    size_t base_len = build_coinbase_output(base_txout, sizeof(base_txout), 0, segwit_script.data(), segwit_script.size());
+    std::vector<uint8_t> base_vouts(base_txout, base_txout + base_len);
+
+    // 400 WU miner reserve leaves 380 WU, less than the full payout set.
+    const uint64_t available = 100000546ULL;   // 100,000,000 distributable + 546 finder reserve
+    uint16_t out_vout_count = 0;
+    uint64_t unallocated = 0;
+    auto vouts = ledger.buildTemplateVouts(available, base_vouts, 1, 780, out_vout_count, unallocated);
+
+    assert(out_vout_count >= 2);
+    assert(out_vout_count < 5);
+    assert(unallocated == 546);
+
+    uint64_t sum_sats = 0;
+    uint64_t max_sats = 0;
+    size_t pos = 0;
+    size_t pool_bytes = vouts.size() - base_len;
+    while (pos < pool_bytes) {
+        uint64_t amount = 0;
+        for (size_t b = 0; b < 8; ++b) amount |= static_cast<uint64_t>(vouts[pos + b]) << (8 * b);
+        pos += 8;
+        uint8_t script_len = vouts[pos++];
+        pos += script_len;
+        sum_sats += amount;
+        if (amount > max_sats) max_sats = amount;
+    }
+    // All distributable sats stay allocated: the three omitted shares and the
+    // fee are folded into the largest included contributor.
+    assert(sum_sats == 100000000ULL);
+    assert(max_sats > 24750000ULL); // omitted slices were folded, not dropped
+    assert(pool_bytes * 4 <= 780 - 400);
+    assert(std::memcmp(vouts.data() + vouts.size() - base_len, base_vouts.data(), base_len) == 0);
+
+    // With a generous budget all four contributors and the fee fit.
+    uint16_t full_count = 0;
+    uint64_t full_unallocated = 0;
+    auto full_vouts = ledger.buildTemplateVouts(
+        available, base_vouts, 1, UINT32_MAX, full_count, full_unallocated);
+    assert(full_count == 6);
+    assert(full_unallocated == 546);
+    assert(full_vouts.size() > vouts.size());
+
+    std::cout << "  [PASS] budget cutoff omitted outputs, folded sats, kept the reserve!" << std::endl;
+}
+
 int main() {
     test_pplns_address_parsing();
     test_pplns_share_accounting_and_trimming();
@@ -512,6 +580,7 @@ int main() {
     test_pplns_state_persistence_all_modes();
     test_pplns_template_vout_synthesis();
     test_pplns_upstream_fee_and_zero_unallocated();
+    test_pplns_coinbase_budget_cutoff();
     std::cout << "\n>>> ALL PPLNS LEDGER TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }
