@@ -74,9 +74,31 @@ def get_sl_observer_bin() -> str:
 
     return obs_bin
 
+def _component_bin(binary_name: str, cli_flag: str, env_name: str) -> str:
+    for i, arg in enumerate(sys.argv):
+        if arg == cli_flag and i + 1 < len(sys.argv):
+            return os.path.abspath(sys.argv[i + 1])
+        elif arg.startswith(cli_flag + "="):
+            return os.path.abspath(arg.split("=", 1)[1])
+
+    if os.environ.get(env_name):
+        return os.path.abspath(os.environ[env_name])
+
+    return os.path.join(PROJECT_DIR, "build", binary_name)
+
+def get_sl_pool_bin() -> str:
+    """Resolves sl-pool binary path via CLI arg, env var, or build directory."""
+    return _component_bin("sl-pool", "--sl-pool", "SL_POOL_PATH")
+
+def get_sl_router_bin() -> str:
+    """Resolves sl-router binary path via CLI arg, env var, or build directory."""
+    return _component_bin("sl-router", "--sl-router", "SL_ROUTER_PATH")
+
 BITCOIND_BIN = get_bitcoind_bin()
 SL_SERVER_BIN = get_sl_server_bin()
 SL_OBSERVER_BIN = get_sl_observer_bin()
+SL_POOL_BIN = get_sl_pool_bin()
+SL_ROUTER_BIN = get_sl_router_bin()
 
 # Regtest Network Ports
 RPC_USER = "regtest"
@@ -84,6 +106,8 @@ RPC_PASS = "regtest"
 RPC_PORT = 19443
 P2P_PORT = 19444
 TCP_PORT = 13332
+POOL_PORT = 13399
+ROUTER_PORT = 13398
 WS_PORT = TCP_PORT
 HTTP_PORT = 18080
 

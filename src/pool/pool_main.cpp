@@ -13,6 +13,7 @@ int main(int argc, char* argv[]) {
             set_log_level(config.log_level);
 
             SL_LOG_STARTUP("sl-pool: PPLNS Micro-Pool");
+            SL_LOG_STARTUP("  log level : " << log_level_to_string(config.log_level));
             SL_LOG_STARTUP("  upstream  : " << config.upstream_endpoint.to_string());
             SL_LOG_STARTUP("  listen    : " << config.listen_endpoint.to_string());
             SL_LOG_STARTUP("  accounting: " << accounting_mode_to_string(config.pplns.mode));

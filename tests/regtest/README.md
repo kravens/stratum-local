@@ -23,6 +23,7 @@ tests/regtest/
 ├── 03_vardiff_retargeting.py                   # Test 3: Dynamic vardiff retargeting & BIP Section 8 compliance
 ├── 05_json_observability_regtest.py            # Test 5: Companion HTTP REST & JSON observability stream
 ├── 06_inconclusive_handling_regtest.py         # Test 6: Inconclusive IPC & non-blocking ACK verification
+├── 07_pool_regtest.py                          # Test 7: PPLNS pool template synthesis and payout
 └── run_all_regtest.py                          # Master test runner
 ```
 
@@ -80,6 +81,14 @@ tests/regtest/
   - Solution Relay: Solutions in the active solution queue are relayed to Bitcoin Core and mined on-chain.
   - Definitive Error Caching: Deterministic invalid coinbases (e.g. overclaim) are cached as `INVALID` and rejected immediately without poisoning subsequent templates.
 
+### 7. Topology 7: PPLNS Pool Regtest Verification ([`07_pool_regtest.py`](07_pool_regtest.py))
+* **Focus:** Pool template synthesis, share forwarding, and on-chain PPLNS payout.
+* **Flow:**
+  - Full deployment topology: simulated miner → `sl-pool` → `sl-router` → `sl-server` → bitcoind IPC.
+  - Verifies the pool accepts the upstream template and broadcasts a synthesized job with its own outputs and an unallocated finder reserve.
+  - Miner claims the reserve, submits a solving share, and the block connects on-chain.
+  - Confirms the coinbase pays the pool fee address and the miner script, and that the ledger credited the share and recorded the block.
+
 ---
 
 ## Network & Port Allocation Scheme
@@ -122,4 +131,7 @@ python3 tests/regtest/05_json_observability_regtest.py
 
 # Topology 6: Inconclusive IPC & Non-Blocking ACK Verification
 python3 tests/regtest/06_inconclusive_handling_regtest.py
+
+# Topology 7: PPLNS Pool Regtest Verification
+python3 tests/regtest/07_pool_regtest.py
 ```

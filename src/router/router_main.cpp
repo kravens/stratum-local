@@ -13,6 +13,7 @@ int main(int argc, char* argv[]) {
             set_log_level(config.log_level);
 
             SL_LOG_STARTUP("sl-router: Unified Multi-Upstream Router");
+            SL_LOG_STARTUP("  log level : " << log_level_to_string(config.log_level));
             SL_LOG_STARTUP("  mode      : " << router_mode_name(config.mode));
             for (size_t i = 0; i < config.upstreams.size(); ++i) {
                 const auto& upstream = config.upstreams[i];
