@@ -556,23 +556,13 @@ Lead bytes with high nibble `0xF0..0xFF` are reserved.
 
 ##### Slot Encoding Formulation
 To encode a 0-based integer `slot` into High-Bit prefix bytes:
-* **Tier 0 ($0 \le \text{slot} < 128$):**
-  $\text{byte}_0 = \text{slot} \ \& \ \text{0x7F}$
-* **Tier 1 ($128 \le \text{slot} < 16,512$):**
-  $s = \text{slot} - 128$
-  $\text{byte}_0 = \text{0x80} \mid ((s \gg 8) \ \& \ \text{0x3F})$
-  $\text{byte}_1 = s \ \& \ \text{0xFF}$
-* **Tier 2 ($16,512 \le \text{slot} < 2,113,664$):**
-  $s = \text{slot} - 16,512$
-  $\text{byte}_0 = \text{0xC0} \mid ((s \gg 16) \ \& \ \text{0x1F})$
-  $\text{byte}_1 = (s \gg 8) \ \& \ \text{0xFF}$
-  $\text{byte}_2 = s \ \& \ \text{0xFF}$
-* **Tier 3 ($2,113,664 \le \text{slot} < 270,549,120$):**
-  $s = \text{slot} - 2,113,664$
-  $\text{byte}_0 = \text{0xE0} \mid ((s \gg 24) \ \& \ \text{0x0F})$
-  $\text{byte}_1 = (s \gg 16) \ \& \ \text{0xFF}$
-  $\text{byte}_2 = (s \gg 8) \ \& \ \text{0xFF}$
-  $\text{byte}_3 = s \ \& \ \text{0xFF}$
+
+| Tier | Offset (`s`) | `byte[0]` | `byte[1]` | `byte[2]` | `byte[3]` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **0** | `slot` | `s & 0x7F` | — | — | — |
+| **1** | `slot - 128` | `0x80 \| ((s >> 8) & 0x3F)` | `s & 0xFF` | — | — |
+| **2** | `slot - 16512` | `0xC0 \| ((s >> 16) & 0x1F)` | `(s >> 8) & 0xFF` | `s & 0xFF` | — |
+| **3** | `slot - 2113664` | `0xE0 \| ((s >> 24) & 0x0F)` | `(s >> 16) & 0xFF` | `(s >> 8) & 0xFF` | `s & 0xFF` |
 
 ##### Prefix-Freedom and Collision Immunity
 Because the lead bits (`0`, `10`, `110`, `1110`) strictly define the byte length of the prefix:
