@@ -57,24 +57,18 @@ bool CoinbaseSplitter::split_job_to_coinb(
     out_split.coinb2.push_back(static_cast<uint8_t>((job.coinbase_sequence >> 16) & 0xff));
     out_split.coinb2.push_back(static_cast<uint8_t>((job.coinbase_sequence >> 24) & 0xff));
 
-    // Fold miner outputs paying an already-present script into that template
-    // output so the coinbase never carries the same script twice.
-    MergedCoinbaseVouts merged;
-    merge_duplicate_vouts(miner_vouts, miner_vout_count,
-                          job.template_vouts, job.template_vout_count, merged);
-
-    // Vout count: surviving miner vouts + template vouts
-    uint64_t total_vouts = static_cast<uint64_t>(merged.miner_vout_count) + merged.template_vout_count;
+    // Vout count: miner_vout_count + template_vout_count
+    uint64_t total_vouts = static_cast<uint64_t>(miner_vout_count) + job.template_vout_count;
     write_compact_size(total_vouts, out_split.coinb2);
 
     // miner_vouts (if any)
-    if (!merged.miner_vouts.empty() && merged.miner_vout_count > 0) {
-        out_split.coinb2.insert(out_split.coinb2.end(), merged.miner_vouts.begin(), merged.miner_vouts.end());
+    if (!miner_vouts.empty() && miner_vout_count > 0) {
+        out_split.coinb2.insert(out_split.coinb2.end(), miner_vouts.begin(), miner_vouts.end());
     }
 
     // template_vouts
-    if (!merged.template_vouts.empty()) {
-        out_split.coinb2.insert(out_split.coinb2.end(), merged.template_vouts.begin(), merged.template_vouts.end());
+    if (!job.template_vouts.empty()) {
+        out_split.coinb2.insert(out_split.coinb2.end(), job.template_vouts.begin(), job.template_vouts.end());
     }
 
     // Locktime (4 bytes LE)

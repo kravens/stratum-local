@@ -141,37 +141,7 @@ std::array<uint8_t, 32> fold_merkle_root(
     const std::vector<std::array<uint8_t, 32>>& merkle_path);
 
 /**
- * Miner and template payout outputs after duplicate-script merging.
- * A miner output whose scriptPubKey already appears in the template is folded
- * into that template output instead of being appended, so the coinbase carries
- * one output per script. `merged_bytes` is the serialized size removed from the
- * miner additions, for weight-budget accounting.
- */
-struct MergedCoinbaseVouts {
-    std::vector<uint8_t> miner_vouts;
-    uint16_t miner_vout_count{0};
-    std::vector<uint8_t> template_vouts;
-    uint16_t template_vout_count{0};
-    size_t merged_bytes{0};
-};
-
-/**
- * Merges miner payout outputs into same-script template outputs.
- * Falls back to plain concatenation (and returns false) if either side cannot
- * be parsed.
- */
-bool merge_duplicate_vouts(
-    std::span<const uint8_t> miner_vouts,
-    uint16_t miner_vout_count,
-    std::span<const uint8_t> template_vouts,
-    uint16_t template_vout_count,
-    MergedCoinbaseVouts& out);
-
-/**
  * Serializes candidate legacy coinbase transaction (BIP Section 3.1).
- * Duplicate-script miner outputs are folded into the matching template output;
- * `merged_vout_bytes_out` (optional) receives the bytes removed from the miner
- * additions.
  */
 std::vector<uint8_t> assemble_legacy_coinbase(
     uint32_t coinbase_version,
@@ -185,8 +155,7 @@ std::vector<uint8_t> assemble_legacy_coinbase(
     std::span<const uint8_t> template_vouts,
     uint16_t template_vout_count,
     uint32_t coinbase_sequence = 0xFFFFFFFF,
-    uint32_t coinbase_lock_time = 0,
-    size_t* merged_vout_bytes_out = nullptr);
+    uint32_t coinbase_lock_time = 0);
 
 /**
  * Appends operator graffiti to a job's template graffiti on Open Mode jobs. The
@@ -213,7 +182,6 @@ std::vector<uint8_t> reconstruct_miner_extranonce(
 
 /**
  * Serializes extended BIP 141 witness coinbase transaction (BIP Section 3.2).
- * Applies the same duplicate-script merging as the legacy assembler.
  */
 std::vector<uint8_t> assemble_extended_coinbase(
     uint32_t coinbase_version,
@@ -228,8 +196,7 @@ std::vector<uint8_t> assemble_extended_coinbase(
     uint16_t template_vout_count,
     std::span<const uint8_t> witness_reserved,
     uint32_t coinbase_sequence = 0xFFFFFFFF,
-    uint32_t coinbase_lock_time = 0,
-    size_t* merged_vout_bytes_out = nullptr);
+    uint32_t coinbase_lock_time = 0);
 
 /**
  * Assembles 80-byte candidate block header (BIP Section 3.4).
@@ -254,7 +221,6 @@ struct ValidatedSharePoW {
     std::array<uint8_t, 32> net_target{};
     bool block_found{false};
     double share_diff{0.0};
-    size_t merged_vout_bytes{0};
 };
 
 /**

@@ -222,104 +222,6 @@ std::array<uint8_t, 32> fold_merkle_root(
     return root;
 }
 
-namespace {
-
-struct ParsedVout {
-    size_t start;
-    size_t end;
-    size_t script_offset;
-    size_t script_len;
-    uint64_t sats;
-};
-
-bool parse_vouts(std::span<const uint8_t> buf, uint16_t count, std::vector<ParsedVout>& out) {
-    out.clear();
-    out.reserve(count);
-    size_t offset = 0;
-    for (uint16_t i = 0; i < count; ++i) {
-        if (offset + 8 > buf.size()) return false;
-        ParsedVout v{};
-        v.start = offset;
-        for (size_t b = 0; b < 8; ++b) {
-            v.sats |= static_cast<uint64_t>(buf[offset + b]) << (8 * b);
-        }
-        offset += 8;
-
-        uint64_t spk_len = 0;
-        size_t cs_len = 0;
-        if (!read_compact_size(buf.subspan(offset), spk_len, cs_len)) return false;
-        offset += cs_len;
-        if (spk_len > buf.size() - offset) return false;
-        v.script_offset = offset;
-        v.script_len = static_cast<size_t>(spk_len);
-        offset += v.script_len;
-        v.end = offset;
-        out.push_back(v);
-    }
-    return offset == buf.size();
-}
-
-} // namespace
-
-bool merge_duplicate_vouts(
-    std::span<const uint8_t> miner_vouts,
-    uint16_t miner_vout_count,
-    std::span<const uint8_t> template_vouts,
-    uint16_t template_vout_count,
-    MergedCoinbaseVouts& out) {
-
-    std::vector<ParsedVout> miner_parsed;
-    std::vector<ParsedVout> template_parsed;
-    if (!parse_vouts(miner_vouts, miner_vout_count, miner_parsed) ||
-        !parse_vouts(template_vouts, template_vout_count, template_parsed)) {
-        out.miner_vouts.assign(miner_vouts.begin(), miner_vouts.end());
-        out.miner_vout_count = miner_vout_count;
-        out.template_vouts.assign(template_vouts.begin(), template_vouts.end());
-        out.template_vout_count = template_vout_count;
-        out.merged_bytes = 0;
-        return false;
-    }
-
-    out.miner_vouts.clear();
-    out.miner_vout_count = 0;
-    out.template_vouts.assign(template_vouts.begin(), template_vouts.end());
-    out.template_vout_count = template_vout_count;
-    out.merged_bytes = 0;
-
-    std::vector<bool> consumed(template_parsed.size(), false);
-    for (const auto& mv : miner_parsed) {
-        auto script = miner_vouts.subspan(mv.script_offset, mv.script_len);
-        bool merged = false;
-        for (size_t i = 0; i < template_parsed.size(); ++i) {
-            const auto& tv = template_parsed[i];
-            if (consumed[i] || tv.script_len != mv.script_len) continue;
-            if (std::memcmp(template_vouts.data() + tv.script_offset, script.data(), script.size()) != 0) {
-                continue;
-            }
-
-            uint64_t sum = 0;
-            for (size_t b = 0; b < 8; ++b) {
-                sum |= static_cast<uint64_t>(out.template_vouts[tv.start + b]) << (8 * b);
-            }
-            sum += mv.sats;
-            for (size_t b = 0; b < 8; ++b) {
-                out.template_vouts[tv.start + b] = static_cast<uint8_t>((sum >> (8 * b)) & 0xff);
-            }
-            consumed[i] = true;
-            out.merged_bytes += mv.end - mv.start;
-            merged = true;
-            break;
-        }
-        if (!merged) {
-            out.miner_vouts.insert(out.miner_vouts.end(),
-                                   miner_vouts.begin() + static_cast<std::ptrdiff_t>(mv.start),
-                                   miner_vouts.begin() + static_cast<std::ptrdiff_t>(mv.end));
-            ++out.miner_vout_count;
-        }
-    }
-    return true;
-}
-
 std::vector<uint8_t> assemble_legacy_coinbase(
     uint32_t coinbase_version,
     std::span<const uint8_t> script_sig_head,
@@ -332,14 +234,7 @@ std::vector<uint8_t> assemble_legacy_coinbase(
     std::span<const uint8_t> template_vouts,
     uint16_t template_vout_count,
     uint32_t coinbase_sequence,
-    uint32_t coinbase_lock_time,
-    size_t* merged_vout_bytes_out) {
-
-    MergedCoinbaseVouts merged;
-    merge_duplicate_vouts(miner_vouts, miner_vout_count, template_vouts, template_vout_count, merged);
-    if (merged_vout_bytes_out != nullptr) {
-        *merged_vout_bytes_out = merged.merged_bytes;
-    }
+    uint32_t coinbase_lock_time) {
 
     std::vector<uint8_t> tx;
     // 1. Version (LE)
@@ -373,10 +268,10 @@ std::vector<uint8_t> assemble_legacy_coinbase(
     tx.push_back(static_cast<uint8_t>((coinbase_sequence >> 16) & 0xff));
     tx.push_back(static_cast<uint8_t>((coinbase_sequence >> 24) & 0xff));
 
-    // 4. Vout count = surviving miner vouts + template vouts
-    write_compact_size(static_cast<uint64_t>(merged.miner_vout_count) + merged.template_vout_count, tx);
-    tx.insert(tx.end(), merged.miner_vouts.begin(), merged.miner_vouts.end());
-    tx.insert(tx.end(), merged.template_vouts.begin(), merged.template_vouts.end());
+    // 4. Vout count = miner_vout_count + template_vout_count
+    write_compact_size(static_cast<uint64_t>(miner_vout_count) + template_vout_count, tx);
+    tx.insert(tx.end(), miner_vouts.begin(), miner_vouts.end());
+    tx.insert(tx.end(), template_vouts.begin(), template_vouts.end());
 
     // 5. Locktime (LE)
     tx.push_back(static_cast<uint8_t>(coinbase_lock_time & 0xff));
@@ -452,14 +347,7 @@ std::vector<uint8_t> assemble_extended_coinbase(
     uint16_t template_vout_count,
     std::span<const uint8_t> witness_reserved,
     uint32_t coinbase_sequence,
-    uint32_t coinbase_lock_time,
-    size_t* merged_vout_bytes_out) {
-
-    MergedCoinbaseVouts merged;
-    merge_duplicate_vouts(miner_vouts, miner_vout_count, template_vouts, template_vout_count, merged);
-    if (merged_vout_bytes_out != nullptr) {
-        *merged_vout_bytes_out = merged.merged_bytes;
-    }
+    uint32_t coinbase_lock_time) {
 
     std::vector<uint8_t> tx;
     // 1. Version (LE)
@@ -497,10 +385,10 @@ std::vector<uint8_t> assemble_extended_coinbase(
     tx.push_back(static_cast<uint8_t>((coinbase_sequence >> 16) & 0xff));
     tx.push_back(static_cast<uint8_t>((coinbase_sequence >> 24) & 0xff));
 
-    // 4. Vout count = surviving miner vouts + template vouts
-    write_compact_size(static_cast<uint64_t>(merged.miner_vout_count) + merged.template_vout_count, tx);
-    tx.insert(tx.end(), merged.miner_vouts.begin(), merged.miner_vouts.end());
-    tx.insert(tx.end(), merged.template_vouts.begin(), merged.template_vouts.end());
+    // 4. Vout count = miner_vout_count + template_vout_count
+    write_compact_size(static_cast<uint64_t>(miner_vout_count) + template_vout_count, tx);
+    tx.insert(tx.end(), miner_vouts.begin(), miner_vouts.end());
+    tx.insert(tx.end(), template_vouts.begin(), template_vouts.end());
 
     // 5. Witness data for vin[0]:
     // 1 item in stack
@@ -597,8 +485,7 @@ ValidatedSharePoW evaluate_share_pow(
         template_vouts,
         template_vout_count,
         coinbase_sequence,
-        coinbase_lock_time,
-        &out.merged_vout_bytes);
+        coinbase_lock_time);
     out.coinbase_txid = sha256d(out.legacy_coinbase);
     out.merkle_root = fold_merkle_root(out.coinbase_txid, merkle_path);
     out.header = assemble_block_header(version, prev_hash, out.merkle_root, ntime, nbits, nonce);
