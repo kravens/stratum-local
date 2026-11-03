@@ -122,8 +122,9 @@ python3 tests/regtest/01_solo_mining_regtest.py
 All components share a unified Bitcoin Core INI-style configuration file format (`key=value`) and command-line interface with hierarchical search order (`CLI args` > `-c <path>` > `./sl.conf` > `~/.sl/sl.conf` > `/etc/sl/sl.conf`).
 
 ```bash
-# Minimal solo server (uses default /run/bitcoind/mining.sock and listens on tcp://0.0.0.0:3332)
-./build/sl-server --payout bc1qxxxxxx...
+# Minimal server (listens on tcp://0.0.0.0:3332, connects to /run/bitcoind/mining.sock;
+# leaves full block reward in unallocatedSats for miners/pools, or pass --payout <addr> to lock server-side)
+./build/sl-server
 ```
 
 * **Comprehensive Configuration Guide:** [docs/configuration.md](docs/configuration.md)

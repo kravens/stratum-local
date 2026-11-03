@@ -242,8 +242,7 @@ Coordinate a non-custodial local micro-pool with friends, family, or hosting cli
 [server]
 listen=unix:///run/sl/sl.sock
 ipcsocket=/run/bitcoind/mining.sock
-# Server leaves unallocated sats for the pool coordinator
-allowunallocated=1
+# Omitting payout leaves 100% of the block reward in unallocatedSats for sl-pool
 
 [pool]
 upstream=unix:///run/sl/sl.sock

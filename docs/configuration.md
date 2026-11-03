@@ -27,14 +27,9 @@ This document provides a complete reference for configuring **Stratum Local** (`
 ### Command-Line Invocation
 Every daemon can be started directly from the command line without a configuration file:
 
-```bash
-# Minimal solo server (uses default /run/bitcoind/mining.sock and listens on tcp://0.0.0.0:3332)
-sl-server --payout bc1qxxxxxx...
-
-# Companion services pointing at a local server socket
-sl-observer --upstream unix:///run/sl/sl.sock
-sl-sv1-listener --upstream unix:///run/sl/sl.sock --listen tcp://0.0.0.0:3333
-```
+`sl-server` without any parameters connects to `/run/bitcoind/mining.sock` and listens on `tcp://0.0.0.0:3332`. It leaves
+full block reward in unallocatedSats for miners/pools. Adding `--payout <addr>` to partially or fully allocate funds in
+the template.
 
 ### File Format & Syntax
 Configuration files use **Bitcoin Core INI-style syntax**:
@@ -147,14 +142,14 @@ Section header: `[server]` (or top-level directives).
 * `ipcsocket=<path>` (CLI: `--ipcsocket`): Path to Bitcoin Core multiprocess IPC UNIX socket (default: `/run/bitcoind/mining.sock`).
 
 #### Payout Destination Rules & Autonomy
-* `payout=<address[:spec]>` (CLI: `--payout`): Payout destination rule. Can be specified multiple times for multi-party splits.
-  - Omitted or `10000bps` / `100%`: 100% of the block reward to cold storage.
+* `payout=<address[:spec]>` (CLI: `--payout`): Payout destination rule, repeatable for multi-party splits. When `payout` is omitted entirely, `sl-server` leaves 100% of the block reward in `MiningJob.unallocatedSats` so autonomous miners or downstream pools (`sl-pool`) claim it via `SubmitShare.minerVouts`.
+  - `<spec>` omitted or `10000bps` / `100%`: 100% of the block reward to the specified address.
   - `<N>bps`: Basis points (`100bps` = 1.00%).
   - `<N>ppm`: Parts per million (`10000ppm` = 1.00%).
   - `<N>%`: Floating percentage (e.g. `1.5%` = 15000 ppm).
   - `<N>sat`: Fixed satoshi amount (e.g. `50000sat`).
   - *Supported formats*: SegWit v0 (`bc1q...`), Taproot v1 (`bc1p...`), Legacy P2PKH (`1...`), P2SH (`3...`), and Testnet/Regtest prefixes.
-* `allowunallocated=<0|1>` (CLI: `--allow-unallocated`): Policy guard. When `0` (default), miners cannot submit templates leaving unallocated block reward satoshis. When `1`, autonomous/solo miners can allocate remaining rewards via `SubmitShare.minerVouts`.
+* `allowunallocated=<0|1>` (CLI: `--allow-unallocated`): Policy guard against burning block rewards. When `0` (default), `SubmitShare.minerVouts` must claim all of `MiningJob.unallocatedSats` (`claimed == unallocatedSats`). When `1`, shares claiming fewer satoshis than `MiningJob.unallocatedSats` are also accepted.
 * `valcachesize=<count>` (CLI: `--val-cache-size`): Maximum number of consensus pre-validated `scriptPubKey`s to retain in the LRU cache (default: `1000`).
 * `graffiti=<text>` (CLI: `--graffiti`): Farm/operator graffiti appended to the candidate coinbase template graffiti, after the extranonce space. Applies on open templates (`scriptSigLen == 0`). The full tag is kept even if it overflows the 100-byte scriptSig limit; the miner graffiti budget then clamps to zero and a warning is logged.
 
