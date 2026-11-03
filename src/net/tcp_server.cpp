@@ -1026,7 +1026,9 @@ void init_stratum_server(StratumServer& server, const ServerInitOptions& opts) {
         server.enablePeriodicMiningTicker();
     }
     if (opts.init_default_slicer) {
-        server.slicer().set_base({}, 8, 1, 1);
+        // slot_bytes = 0 selects self-delimiting High-Bit prefixes so the
+        // extranonce1 counter scales past the 256 fixed-byte slots.
+        server.slicer().set_base({}, 8, 1, 0);
     }
 }
 

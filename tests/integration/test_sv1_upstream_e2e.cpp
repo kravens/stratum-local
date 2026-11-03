@@ -680,7 +680,7 @@ void test_sv1_chained_bridge_and_gateway_e2e() {
 // =============================================================================
 // Test 4: Industrial SV1 Mode A (8B Upstream Pool -> Sv1UpstreamBridge ->
 //         Sv1DownstreamGateway -> Multiple SV1 Miners with extranonce2_size=4
-//         and 4B slot prefix as extranonce1)
+//         and self-delimiting slot prefix as extranonce1)
 // =============================================================================
 void test_sv1_chained_8byte_mode_a_e2e() {
     std::cout << "[RUN] test_sv1_chained_8byte_mode_a_e2e (8B SV1 Pool -> Bridge -> Gateway Mode A -> SV1 Miners)..." << std::endl;
@@ -743,16 +743,15 @@ void test_sv1_chained_8byte_mode_a_e2e() {
     std::string buf1, buf2;
 
     // Gateway receives empty sessionExtranonce from bridge.
-    // Miner 1 gets 4-byte slot 0 -> "00000000"
-    // Miner 2 gets 4-byte slot 1 -> "00000001"
+    // Self-delimiting slot prefixes: miner 1 gets "0000" (slot 0), miner 2 gets "0001" (slot 1)
     writeLine(*miner1, R"({"id": 1, "method": "mining.subscribe", "params": ["bm1370/1.0"]})").wait(waitScope);
     std::string sub1_line = readLine(*miner1, buf1).wait(waitScope);
     stratum_local::Sv1Message sub1_msg;
     assert(stratum_local::Sv1Protocol::parse_line(sub1_line, sub1_msg));
     stratum_local::Sv1SubscribeResult sub1_res;
     assert(stratum_local::Sv1Protocol::parse_subscribe_response(sub1_msg, sub1_res));
-    assert(stratum_local::to_hex(sub1_res.extranonce1) == "00000000");
-    assert(sub1_res.extranonce2_size == 4);
+    assert(stratum_local::to_hex(sub1_res.extranonce1) == "0000");
+    assert(sub1_res.extranonce2_size == 6);
 
     writeLine(*miner2, R"({"id": 1, "method": "mining.subscribe", "params": ["bm1370/1.0"]})").wait(waitScope);
     std::string sub2_line = readLine(*miner2, buf2).wait(waitScope);
@@ -760,18 +759,18 @@ void test_sv1_chained_8byte_mode_a_e2e() {
     assert(stratum_local::Sv1Protocol::parse_line(sub2_line, sub2_msg));
     stratum_local::Sv1SubscribeResult sub2_res;
     assert(stratum_local::Sv1Protocol::parse_subscribe_response(sub2_msg, sub2_res));
-    assert(stratum_local::to_hex(sub2_res.extranonce1) == "00000001");
-    assert(sub2_res.extranonce2_size == 4);
+    assert(stratum_local::to_hex(sub2_res.extranonce1) == "0001");
+    assert(sub2_res.extranonce2_size == 6);
 
-    // Miner 2 submits a share with 4-byte extranonce2="cafebabe"
-    // Upstream pool must receive 8-byte extranonce2 = "00000001cafebabe"
-    writeLine(*miner2, R"({"id": 4, "method": "mining.submit", "params": ["worker2", "00000001", "cafebabe", "4f4e70e6", "00000002"]})").wait(waitScope);
+    // Miner 2 submits a share with 6-byte extranonce2="cafebabe1234"
+    // Upstream pool must receive 8-byte extranonce2 = "0001cafebabe1234"
+    writeLine(*miner2, R"({"id": 4, "method": "mining.submit", "params": ["worker2", "00000001", "cafebabe1234", "4f4e70e6", "00000002"]})").wait(waitScope);
 
     std::string pool_sub_line = readLineUntil(*pool_stream, pool_buf, "mining.submit").wait(waitScope);
     stratum_local::Sv1Message pool_sub_msg;
     assert(stratum_local::Sv1Protocol::parse_line(pool_sub_line, pool_sub_msg));
     assert(pool_sub_msg.params.size() >= 5);
-    assert(pool_sub_msg.params[2] == "00000001cafebabe");
+    assert(pool_sub_msg.params[2] == "0001cafebabe1234");
     std::cout << "  [PASS] Chained 8B SV1 Mode A forwarded extranonce2=" << pool_sub_msg.params[2] << "!" << std::endl;
 
     std::string pool_resp = R"({"id": )" + pool_sub_msg.id_str + R"(, "result": true, "error": null})";

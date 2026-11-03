@@ -314,15 +314,13 @@ kj::Promise<void> Sv1DownstreamGateway::onUpstreamConnect(kj::AsyncIoStream& str
             m_upstream_extranonce2_len = (nominal > upstream_prefix_len)
                 ? static_cast<uint8_t>(nominal - upstream_prefix_len)
                 : 0;
-            uint8_t slot_bytes = 1;
-            uint8_t min_budget = 1;
-            if (m_config.extranonce2_size > 0 && m_upstream_extranonce2_len > m_config.extranonce2_size) {
-                slot_bytes = static_cast<uint8_t>(m_upstream_extranonce2_len - m_config.extranonce2_size);
-                min_budget = m_config.extranonce2_size;
-            }
+            // slot_bytes = 0: self-delimiting prefixes; the configured
+            // extranonce2_size becomes the minimum child budget.
+            uint8_t min_budget = (m_config.extranonce2_size > 0)
+                ? m_config.extranonce2_size : 1;
 
             std::lock_guard<std::mutex> lock(m_sessions_mutex);
-            updateSlicerGeometryLocked(m_upstream_extranonce2_len, min_budget, slot_bytes);
+            updateSlicerGeometryLocked(m_upstream_extranonce2_len, min_budget, 0);
         });
 }
 
@@ -375,10 +373,9 @@ void Sv1DownstreamGateway::handleUpstreamMessage(const stratum::capnp::StratumMe
                 : 0;
         }
 
-        uint8_t slot_bytes = 1;
+        uint8_t slot_bytes = 0;
         uint8_t min_budget = 1;
-        if (m_config.extranonce2_size > 0 && m_upstream_extranonce2_len > m_config.extranonce2_size) {
-            slot_bytes = static_cast<uint8_t>(m_upstream_extranonce2_len - m_config.extranonce2_size);
+        if (m_config.extranonce2_size > 0) {
             min_budget = m_config.extranonce2_size;
         }
         bool has_slicer = false;
@@ -450,11 +447,14 @@ void Sv1DownstreamGateway::handleUpstreamMessage(const stratum::capnp::StratumMe
             auto miner_graf = effectiveMinerGraffiti(jd_copy);
             for (auto& [sid, session] : m_sessions) {
                 if (!session || !session->authorized) continue;
-                std::string cache_key = to_hex(session->payout_script);
+                uint8_t sess_en1_len = static_cast<uint8_t>(session->extranonce1.size());
+                uint8_t sess_en2_len = session->extranonce2_size;
+                std::string cache_key = to_hex(session->payout_script) + ":" +
+                    std::to_string(sess_en1_len) + ":" + std::to_string(sess_en2_len);
                 auto it = notify_cache.find(cache_key);
                 if (it == notify_cache.end()) {
                     Sv1NotifyParams sess_notify = buildNotifyForJobAndPayout(
-                        jd_copy, extranonce1_len, en2_len, session->payout_script, miner_graf);
+                        jd_copy, sess_en1_len, sess_en2_len, session->payout_script, miner_graf);
                     sess_notify.clean_jobs = clean_jobs;
                     auto msg_str = std::make_shared<const std::string>(Sv1Protocol::format_notify(sess_notify));
                     it = notify_cache.emplace(std::move(cache_key), std::move(msg_str)).first;
@@ -918,12 +918,8 @@ void Sv1DownstreamGateway::processClientLine(const std::shared_ptr<Sv1Session>& 
             std::lock_guard<std::mutex> lock(m_job_mutex);
             if (m_has_job && !m_recent_jobs.empty()) {
                 const auto& jd = m_recent_jobs.back().job_data;
-                uint8_t slot_bytes = m_slicer_slot_bytes;
-                bool has_slicer = (m_slicer != nullptr);
-                uint8_t extranonce1_len = static_cast<uint8_t>(m_session_extranonce.size() + (has_slicer ? slot_bytes : 0));
-                uint8_t en2_len = (m_upstream_extranonce2_len >= slot_bytes)
-                    ? static_cast<uint8_t>(m_upstream_extranonce2_len - slot_bytes)
-                    : ((m_config.extranonce2_size > 0) ? m_config.extranonce2_size : 4);
+                uint8_t extranonce1_len = static_cast<uint8_t>(session->extranonce1.size());
+                uint8_t en2_len = session->extranonce2_size;
                 auto miner_graf = effectiveMinerGraffiti(jd);
                 Sv1NotifyParams sess_notify = buildNotifyForJobAndPayout(
                     jd, extranonce1_len, en2_len, session_payout_script, miner_graf);
