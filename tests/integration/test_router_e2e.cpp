@@ -900,6 +900,95 @@ void test_router_weighted_mid_session_failover_e2e() {
     router->stop();
 }
 
+double read_target_diff(kj::AsyncIoStream& stream, kj::WaitScope& wait_scope) {
+    auto words = readFrame(stream).wait(wait_scope);
+    capnp::FlatArrayMessageReader reader(words);
+    auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+    assert(msg.isSetTarget());
+    auto target_reader = msg.getSetTarget().getTarget();
+    assert(target_reader.size() == 32);
+    std::array<uint8_t, 32> target{};
+    std::memcpy(target.data(), target_reader.begin(), 32);
+    return stratum_local::difficulty_from_target(target);
+}
+
+double register_zero_nominal(kj::AsyncIoStream& stream, const std::string& identity,
+                             kj::WaitScope& wait_scope) {
+    ::capnp::MallocMessageBuilder reg_builder;
+    auto root = reg_builder.initRoot<stratum::capnp::StratumMessage>();
+    auto req = root.initRegisterRequest();
+    req.setUserIdentity(identity);
+    req.setNominalHashRate(0);
+    writeFrame(stream, reg_builder).wait(wait_scope);
+
+    auto reg_words = readFrame(stream).wait(wait_scope);
+    capnp::FlatArrayMessageReader reg_reader(reg_words);
+    assert(reg_reader.getRoot<stratum::capnp::StratumMessage>().isRegisterResponse());
+
+    double diff = read_target_diff(stream, wait_scope);
+    auto job_words = readFrame(stream).wait(wait_scope);
+    capnp::FlatArrayMessageReader job_reader(job_words);
+    assert(job_reader.getRoot<stratum::capnp::StratumMessage>().isMiningJob());
+    return diff;
+}
+
+void test_router_downstream_floor_from_upstream_target() {
+    std::cout << "[RUN] test_router_downstream_floor_from_upstream_target..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& wait_scope = io_context.waitScope;
+
+    const uint16_t upstream_port = 29790;
+    const uint16_t downstream_port = 29791;
+
+    stratum_local::StratumTcpServer upstream_server(upstream_port);
+    upstream_server.setCurrentJob(make_job_bytes(301, 312500000ULL));
+    upstream_server.setVardiffEngine(make_easy_vardiff());
+
+    auto upstream_addr = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", upstream_port).wait(wait_scope);
+    auto upstream_receiver = upstream_addr->listen();
+    runServerAcceptLoop(*upstream_receiver, upstream_server).detach([](kj::Exception&&) {});
+
+    stratum_local::RouterConfig config;
+    config.upstreams = {upstream("tcp://127.0.0.1:" + std::to_string(upstream_port))};
+    config.listen_endpoints = {stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(downstream_port))};
+    config.mode = stratum_local::RouterMode::PRIORITY;
+
+    auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
+    router->start().detach([](kj::Exception&& e) {
+        std::cerr << "Router start error: " << e.getDescription().cStr() << std::endl;
+    });
+
+    io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
+    assert(router->isUpstreamConnected(0));
+
+    const double floor_diff = 1e-9;
+    upstream_server.setTargetForAll(
+        floor_diff, stratum_local::target_from_difficulty(floor_diff));
+    upstream_server.processPendingBroadcasts();
+    io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
+
+    auto client_addr = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", downstream_port).wait(wait_scope);
+
+    // A pool registers with zero nominal; without the upstream floor it would be
+    // sent the default diff 1 and every forwarded share would be rejected.
+    auto pool = client_addr->connect().wait(wait_scope);
+    double first_diff = register_zero_nominal(*pool, "pool_01", wait_scope);
+    assert(std::fabs(first_diff - floor_diff) / floor_diff < 0.01);
+
+    // Later zero-nominal sessions must receive the floor at registration too.
+    auto pool2 = client_addr->connect().wait(wait_scope);
+    double second_diff = register_zero_nominal(*pool2, "pool_02", wait_scope);
+    assert(std::fabs(second_diff - floor_diff) / floor_diff < 0.01);
+
+    std::cout << "  [PASS] Downstream sessions received the upstream target floor"
+              << std::endl;
+    router->stop();
+}
+
 int main() {
     test_router_priority_e2e();
     test_router_highest_reward_policy();
@@ -910,6 +999,7 @@ int main() {
     test_router_weighted_catch_up_cap_e2e();
     test_router_closed_job_scriptsig_length_e2e();
     test_router_weighted_mid_session_failover_e2e();
+    test_router_downstream_floor_from_upstream_target();
     std::cout << "\n>>> ALL ROUTER TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }

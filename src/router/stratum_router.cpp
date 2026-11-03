@@ -199,6 +199,7 @@ void StratumRouter::handleUpstreamMessage(size_t idx, const stratum::capnp::Stra
     } else if (msg.isSetTarget()) {
         auto& upstream = *m_upstreams[idx];
         upstream.applySetTarget(msg.getSetTarget(), upstream.name());
+        refreshDownstreamFloor();
     } else if (msg.isShareResponse()) {
         m_share_tracker.handleShareResponse(idx, msg.getShareResponse());
     }
@@ -218,6 +219,7 @@ void StratumRouter::onUpstreamDisconnect(size_t idx, bool was_connected) {
     m_share_tracker.cancelUpstreamShares(idx);
     m_virtual_jobs.clearGroup(idx);
     applyVardiffForFleet();
+    refreshDownstreamFloor();
 
     if (!m_running.load() || !was_connected) {
         return;
@@ -539,9 +541,54 @@ void StratumRouter::applyVardiffForFleet() {
         cfg.target_share_interval_s *= std::min(min_weight / total_weight, 1.0);
     }
 
-    // Pool difficulties are only a forwarding filter, so the configured
-    // min_difficulty stays in force and targets follow the share cadence.
+    // Pool difficulties are only a forwarding filter, so targets follow the
+    // share cadence; the easiest upstream difficulty is the hard floor.
+    if (m_downstream_floor_diff > 0.0) {
+        cfg.min_difficulty = m_downstream_floor_diff;
+        cfg.initial_difficulty = m_downstream_floor_diff;
+    }
     engine->setConfig(cfg);
+}
+
+void StratumRouter::refreshDownstreamFloor() {
+    if (!m_downstream_server) {
+        return;
+    }
+
+    // A share must satisfy one upstream to go anywhere, so the easiest
+    // connected upstream is the lowest useful target. Without that floor a
+    // zero-nominal downstream (a pool) is sent diff 1 and every share it
+    // forwards is rejected on both sides.
+    double floor_diff = 0.0;
+    std::array<uint8_t, 32> floor_target{};
+    for (const auto& upstream : m_upstreams) {
+        if (!upstream->isConnected() || !upstream->has_upstream_target) {
+            continue;
+        }
+        double diff = difficulty_from_target(upstream->upstream_target);
+        if (diff <= 0.0) {
+            continue;
+        }
+        if (floor_diff == 0.0 || diff < floor_diff) {
+            floor_diff = diff;
+            floor_target = upstream->upstream_target;
+        }
+    }
+    if (floor_diff == 0.0 || floor_diff == m_downstream_floor_diff) {
+        return;
+    }
+
+    m_downstream_floor_diff = floor_diff;
+    if (auto engine = m_downstream_server->getVardiffEngine()) {
+        auto cfg = engine->getConfig();
+        cfg.min_difficulty = floor_diff;
+        cfg.initial_difficulty = floor_diff;
+        engine->setConfig(cfg);
+    }
+    m_downstream_server->setInitialTargetForZeroNominal(true);
+    m_downstream_server->setTargetForAll(floor_diff, floor_target);
+    m_downstream_server->processPendingBroadcasts();
+    SL_LOG_INFO("[TARGET] Downstream floor: diff=" << format_difficulty(floor_diff));
 }
 
 void StratumRouter::reassignOrphans(size_t publishing_idx) {
