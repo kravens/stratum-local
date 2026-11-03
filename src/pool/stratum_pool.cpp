@@ -3,13 +3,70 @@
 #include "stratum-local/message_validator.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <string>
 
 namespace stratum_local {
 
 namespace {
 constexpr size_t kMaxCachedPoolJobs = 64;
 } // namespace
+
+bool gate_state_file(const PoolConfig& config) {
+    if (config.state_file_path.empty()) {
+        return true;
+    }
+
+    PoolStateHeader header;
+    std::string err;
+    const StateCheck check = inspectStateFile(config.state_file_path, header, err);
+    if (check == StateCheck::MISSING) {
+        return true;
+    }
+
+    const char* configured = accounting_mode_to_string(config.pplns.mode);
+    const bool mode_mismatch = check == StateCheck::OK && header.mode != configured;
+    if (check != StateCheck::CORRUPT && !mode_mismatch) {
+        if (header.window_multiplier != config.pplns.window_multiplier ||
+            header.window_total_difficulty != config.pplns.window_total_difficulty) {
+            SL_LOG_WARN("[STATE] window settings changed (" << header.window_multiplier << " -> "
+                        << config.pplns.window_multiplier << ", "
+                        << header.window_total_difficulty << " -> "
+                        << config.pplns.window_total_difficulty
+                        << "); existing state carried over");
+        }
+        return true;
+    }
+
+    std::string reason = err;
+    if (mode_mismatch) {
+        reason = config.state_file_path + " was written in mode \"" + header.mode +
+                 "\", config uses \"" + configured + "\"";
+    }
+
+    if (!config.reset_state) {
+        SL_LOG_ERROR("[STATE] " << reason);
+        SL_LOG_ERROR("[STATE] restart with --reset-state to move it aside and start empty, or set "
+                     "\"mode\": \"" << configured << "\" in the file to adopt it");
+        return false;
+    }
+
+    const std::string tag = header.mode.empty() ? "unknown" : header.mode;
+    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    const std::string aside = config.state_file_path + ".pre-" + tag + "." + std::to_string(now);
+    std::error_code ec;
+    std::filesystem::rename(config.state_file_path, aside, ec);
+    if (ec) {
+        SL_LOG_WARN("[STATE] " << reason << "; could not move it aside ("
+                    << ec.message() << "), starting empty anyway");
+    } else {
+        SL_LOG_WARN("[STATE] " << reason << "; moved aside to " << aside);
+    }
+    return true;
+}
 
 StratumPool::StratumPool(kj::AsyncIoContext& context, PoolConfig config)
     : m_context(context),

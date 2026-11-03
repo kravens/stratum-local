@@ -110,6 +110,11 @@ add_executable(test_pplns_ledger unit/test_pplns_ledger.cpp)
 target_link_libraries(test_pplns_ledger PRIVATE stratum_common stratum_proto)
 add_test(NAME test_pplns_ledger COMMAND test_pplns_ledger)
 
+# Pool state gate (mode mismatch / corrupt file refusal)
+add_executable(test_state_gate unit/test_state_gate.cpp)
+target_link_libraries(test_state_gate PRIVATE stratum_pool_lib stratum_common stratum_proto)
+add_test(NAME test_state_gate COMMAND test_state_gate)
+
 # 20. Message Validator Unit Tests (BIP Section 1.1 Bounds & Defenses)
 add_executable(test_message_validator unit/test_message_validator.cpp)
 target_link_libraries(test_message_validator PRIVATE stratum_common stratum_proto)

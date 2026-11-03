@@ -135,6 +135,7 @@ struct PoolConfig {
     bool allow_non_standard_payouts{false};
     std::string graffiti;
     std::string state_file_path;
+    bool reset_state{false}; // CLI-only: rename an unreadable or other-mode state file
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};
 };

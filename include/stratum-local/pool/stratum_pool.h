@@ -25,6 +25,16 @@
 
 namespace stratum_local {
 
+/**
+ * @brief Refuses to start on a state file the configured run cannot adopt.
+ *
+ * A file written by another accounting mode has weights or a window that mean
+ * something else, so loading it would silently skew payouts. A corrupt file is
+ * refused for the same reason: it means somebody is working on it.
+ * `--reset-state` renames the file aside and lets the pool start empty.
+ */
+bool gate_state_file(const PoolConfig& config);
+
 class StratumPool : public kj::AsyncObject {
 public:
     StratumPool(kj::AsyncIoContext& context, PoolConfig config);

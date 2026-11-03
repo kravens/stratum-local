@@ -9,8 +9,12 @@ int main(int argc, char* argv[]) {
     return run_daemon<StratumPool, PoolConfig>(
         argc, argv, "sl-pool",
         load_pool_config,
-        [](PoolConfig& config) {
+        [](PoolConfig& config) -> bool {
             set_log_level(config.log_level);
+
+            if (!gate_state_file(config)) {
+                return false;
+            }
 
             SL_LOG_STARTUP("sl-pool: PPLNS Micro-Pool");
             SL_LOG_STARTUP("  log level : " << log_level_to_string(config.log_level));
@@ -30,5 +34,6 @@ int main(int argc, char* argv[]) {
             if (!config.pplns.pool_fee_address.empty()) {
                 SL_LOG_STARTUP("  fee addr  : " << config.pplns.pool_fee_address);
             }
+            return true;
         });
 }

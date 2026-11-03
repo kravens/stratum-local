@@ -103,11 +103,16 @@ To ensure zero loss of accumulated contributor shares across service restarts, u
    - **On Block Found**: Triggered immediately upon finding a candidate block to permanently commit the found block record and updated round stats.
    - **On Clean Shutdown**: Triggered during `StratumPool::stop()` or SIGINT/SIGTERM daemon shutdown.
 3. **Restored State**:
-   - Schema version and accounting configuration (`mode`, `window_multiplier`, `window_total_difficulty`, `pool_fee_percent`, `pool_fee_address`).
+   - Schema version, the accounting mode it was written under, and its window settings. The mode and window values are recorded only; the config file always owns the live values.
    - Cumulative telemetry (`total_shares_accepted`, `total_shares_rejected`, `total_difficulty_accepted`).
    - Complete block discovery history (`blocks_found`: height, hash, finder address, total reward sats, pool fee sats, timestamp).
    - Historical contributor statistics (`contributors`: total difficulty, shares accepted, first/last seen timestamps).
-   - Mode-specific internal state (`ema_state` weights, `fifo_state` shares queue, `prop_state` round number and weights).
+   - The active mode's internal state only (`ema_state` weights, `fifo_state` shares queue, or `prop_state` round number and weights).
+4. **Adoption rules**:
+   - Same accounting mode: the file loads. A changed `window_multiplier` or `window_total_difficulty` is logged and the state is carried over; a lowered FIFO bound is trimmed immediately on load.
+   - Different mode or an unreadable file: the pool refuses to start rather than interpreting one mode's numbers as another's. `--reset-state` moves the file to `<path>.pre-<mode>.<epoch>` and starts empty; renaming or deleting the file by hand works too.
+   - The writer's mode can be changed by editing `"mode"` in the file, which adopts it as empty state for that mode.
+   - File format version 2 (top level `mode`, `window_multiplier`, `window_total_difficulty`; no nested `config`). Version 1 files still load, taking the mode from `config.mode`.
 
 ---
 

@@ -62,6 +62,30 @@ struct ContributorStats {
     uint64_t last_seen_ms{0};
 };
 
+/// Current on-disk pool state format. Version 1 carried a nested "config"
+/// object and the mode under it; version 2 records mode and window settings at
+/// the top level and never applies them over the config file.
+inline constexpr uint32_t kPoolStateVersion = 2;
+
+/// Header fields a state file records about the run it came from.
+struct PoolStateHeader {
+    uint32_t version{0};
+    std::string mode;
+    double window_multiplier{0.0};
+    double window_total_difficulty{0.0};
+};
+
+enum class StateCheck {
+    MISSING,       // no file at the path
+    OK,            // readable, supported version, valid mode
+    MODE_MISMATCH, // caller compares header.mode against its configured mode
+    CORRUPT,       // unreadable, unparsable, unsupported version or mode
+};
+
+/// Reads only the header of a state file, before any ledger is constructed.
+/// Returns MODE_MISMATCH never; the caller compares `header.mode` itself.
+StateCheck inspectStateFile(const std::string& path, PoolStateHeader& header, std::string& err);
+
 struct PplnsShare {
     std::string key;                         // Canonical lowercase hex of script_pubkey
     std::string address;                     // Optional human-readable label/address (if known)

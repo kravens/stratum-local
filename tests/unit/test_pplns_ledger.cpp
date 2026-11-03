@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstring>
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 
 void test_pplns_address_parsing() {
     std::cout << "[RUN] test_pplns_address_parsing..." << std::endl;
@@ -268,11 +270,12 @@ void test_pplns_state_persistence_all_modes() {
 
         assert(ledger1.saveState(tmp_state_path));
 
-        // Restore into fresh instance
-        stratum_local::PplnsLedger ledger2;
+        // Restore into a fresh instance configured the same way
+        stratum_local::PplnsLedger ledger2(cfg);
         assert(ledger2.loadState(tmp_state_path));
 
         assert(ledger2.config().mode == stratum_local::AccountingMode::WORK_DECAY_EMA);
+        // The window setting comes from the config, which a real pool passes in.
         assert(std::abs(ledger2.config().window_multiplier - 500.0) < 1e-6);
         assert(ledger2.totalSharesAccepted() == 2);
         assert(std::abs(ledger2.totalDifficultyAccepted() - 30.0) < 1e-6);
@@ -303,7 +306,7 @@ void test_pplns_state_persistence_all_modes() {
 
         assert(ledger1.saveState(tmp_state_path));
 
-        stratum_local::PplnsLedger ledger2;
+        stratum_local::PplnsLedger ledger2(cfg);
         assert(ledger2.loadState(tmp_state_path));
 
         assert(ledger2.config().mode == stratum_local::AccountingMode::FIFO_WINDOW);
@@ -332,7 +335,7 @@ void test_pplns_state_persistence_all_modes() {
 
         assert(ledger1.saveState(tmp_state_path));
 
-        stratum_local::PplnsLedger ledger2;
+        stratum_local::PplnsLedger ledger2(cfg);
         assert(ledger2.loadState(tmp_state_path));
 
         assert(ledger2.config().mode == stratum_local::AccountingMode::PROPORTIONAL);
@@ -348,6 +351,101 @@ void test_pplns_state_persistence_all_modes() {
         std::cout << "  [PASS] PROPORTIONAL state persistence exact match verified!" << std::endl;
         std::remove(tmp_state_path.c_str());
     }
+}
+
+void test_pplns_state_format_and_inspection() {
+    std::cout << "[RUN] test_pplns_state_format_and_inspection..." << std::endl;
+    const std::string path = "/tmp/stratum_pool_test_state_format.json";
+    std::remove(path.c_str());
+
+    // Version 2 writes no nested config and only the active mode's block.
+    {
+        stratum_local::PplnsConfig cfg;
+        cfg.mode = stratum_local::AccountingMode::WORK_DECAY_EMA;
+        stratum_local::PplnsLedger ledger(cfg);
+        ledger.recordShare("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", 5.0);
+        assert(ledger.saveState(path));
+
+        std::ifstream in(path);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        const std::string json = ss.str();
+        assert(json.find("\"version\": 2") != std::string::npos);
+        assert(json.find("\"config\"") == std::string::npos);
+        assert(json.find("\"ema_state\"") != std::string::npos);
+        assert(json.find("\"fifo_state\"") == std::string::npos);
+        assert(json.find("\"prop_state\"") == std::string::npos);
+
+        stratum_local::PoolStateHeader header;
+        std::string err;
+        assert(stratum_local::inspectStateFile(path, header, err) == stratum_local::StateCheck::OK);
+        assert(header.mode == "ema");
+    }
+    std::remove(path.c_str());
+
+    // Version 1 keeps its mode under "config" and is still understood.
+    {
+        std::ofstream out(path);
+        out << "{\n  \"version\": 1,\n  \"config\": {\"mode\": \"fifo\"},\n"
+               "  \"total_shares_accepted\": 3\n}\n";
+        out.close();
+        stratum_local::PoolStateHeader header;
+        std::string err;
+        assert(stratum_local::inspectStateFile(path, header, err) == stratum_local::StateCheck::OK);
+        assert(header.mode == "fifo");
+
+        stratum_local::PplnsLedger ledger;
+        assert(ledger.loadState(path));
+        assert(ledger.config().mode == stratum_local::AccountingMode::FIFO_WINDOW);
+        assert(ledger.totalSharesAccepted() == 3);
+    }
+    std::remove(path.c_str());
+
+    // A missing file, a foreign version, and an unknown mode are reported.
+    {
+        stratum_local::PoolStateHeader header;
+        std::string err;
+        assert(stratum_local::inspectStateFile(path, header, err) == stratum_local::StateCheck::MISSING);
+
+        std::ofstream out(path);
+        out << "{\n  \"version\": 9,\n  \"mode\": \"ema\"\n}\n";
+        out.close();
+        assert(stratum_local::inspectStateFile(path, header, err) == stratum_local::StateCheck::CORRUPT);
+
+        out.open(path, std::ios::trunc);
+        out << "{\n  \"version\": 2,\n  \"mode\": \"lottery\"\n}\n";
+        out.close();
+        assert(stratum_local::inspectStateFile(path, header, err) == stratum_local::StateCheck::CORRUPT);
+
+        out.open(path, std::ios::trunc);
+        out << "not json\n";
+        out.close();
+        assert(stratum_local::inspectStateFile(path, header, err) == stratum_local::StateCheck::CORRUPT);
+    }
+    std::remove(path.c_str());
+
+    // A lowered FIFO bound trims the loaded window immediately.
+    {
+        const std::string wide = "/tmp/stratum_pool_test_state_wide.json";
+        std::remove(wide.c_str());
+        stratum_local::PplnsConfig cfg;
+        cfg.mode = stratum_local::AccountingMode::FIFO_WINDOW;
+        cfg.window_total_difficulty = 1000.0;
+        stratum_local::PplnsLedger ledger(cfg);
+        ledger.recordShare("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", 100.0);
+        ledger.recordShare("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", 100.0);
+        assert(ledger.saveState(wide));
+
+        stratum_local::PplnsConfig narrow;
+        narrow.mode = stratum_local::AccountingMode::FIFO_WINDOW;
+        narrow.window_total_difficulty = 120.0;
+        stratum_local::PplnsLedger reloaded(narrow);
+        assert(reloaded.loadState(wide));
+        assert(reloaded.shareCount() == 1);
+        std::remove(wide.c_str());
+    }
+
+    std::cout << "  [PASS] state format, inspection and load trimming verified!" << std::endl;
 }
 
 void test_pplns_template_vout_synthesis() {
@@ -578,6 +676,7 @@ int main() {
     test_pplns_ema_accounting();
     test_pplns_proportional_accounting();
     test_pplns_state_persistence_all_modes();
+    test_pplns_state_format_and_inspection();
     test_pplns_template_vout_synthesis();
     test_pplns_upstream_fee_and_zero_unallocated();
     test_pplns_coinbase_budget_cutoff();

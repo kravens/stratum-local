@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <sstream>
 #include <fstream>
+#include <filesystem>
 #include <iomanip>
 #include <cctype>
 #include <cstdio>
@@ -759,16 +760,14 @@ std::string PplnsLedger::serializeStateJson() const {
 
 std::string PplnsLedger::serializeStateJsonLocked() const {
     std::ostringstream ss;
+    // The accounting mode and its window settings are recorded, but the values
+    // in the config file always win on load. They are here so a mode change can
+    // be refused and a window change can be reported.
     ss << "{\n";
-    ss << "  \"version\": 1,\n";
+    ss << "  \"version\": 2,\n";
     ss << "  \"mode\": \"" << accounting_mode_to_string(m_config.mode) << "\",\n";
-    ss << "  \"config\": {\n";
-    ss << "    \"mode\": \"" << accounting_mode_to_string(m_config.mode) << "\",\n";
-    ss << "    \"window_multiplier\": " << m_config.window_multiplier << ",\n";
-    ss << "    \"window_total_difficulty\": " << m_config.window_total_difficulty << ",\n";
-    ss << "    \"pool_fee_percent\": " << m_config.pool_fee_percent << ",\n";
-    ss << "    \"pool_fee_address\": \"" << escape_json(m_config.pool_fee_address) << "\"\n";
-    ss << "  },\n";
+    ss << "  \"window_multiplier\": " << m_config.window_multiplier << ",\n";
+    ss << "  \"window_total_difficulty\": " << m_config.window_total_difficulty << ",\n";
     ss << "  \"total_shares_accepted\": " << m_total_shares_accepted << ",\n";
     ss << "  \"total_shares_rejected\": " << m_total_shares_rejected << ",\n";
     ss << "  \"total_difficulty_accepted\": " << std::setprecision(12) << m_total_difficulty_accepted << ",\n";
@@ -801,43 +800,43 @@ std::string PplnsLedger::serializeStateJsonLocked() const {
     }
     ss << "  },\n";
 
-    // ema_state
-    ss << "  \"ema_state\": {\n";
-    ss << "    \"total_weight\": " << m_ema_total_weight << ",\n";
-    ss << "    \"weights\": {\n";
-    size_t e_idx = 0;
-    for (const auto& [k, w] : m_ema_weights) {
-        ss << "      \"" << k << "\": " << w << (++e_idx < m_ema_weights.size() ? ",\n" : "\n");
+    // Only the active mode's block is written; the others would be empty anyway.
+    if (m_config.mode == AccountingMode::WORK_DECAY_EMA) {
+        ss << "  \"ema_state\": {\n";
+        ss << "    \"total_weight\": " << m_ema_total_weight << ",\n";
+        ss << "    \"weights\": {\n";
+        size_t e_idx = 0;
+        for (const auto& [k, w] : m_ema_weights) {
+            ss << "      \"" << k << "\": " << w << (++e_idx < m_ema_weights.size() ? ",\n" : "\n");
+        }
+        ss << "    }\n";
+        ss << "  }\n";
+    } else if (m_config.mode == AccountingMode::FIFO_WINDOW) {
+        ss << "  \"fifo_state\": {\n";
+        ss << "    \"cumulative_diff\": " << m_fifo_cumulative_diff << ",\n";
+        ss << "    \"shares\": [\n";
+        for (size_t i = 0; i < m_fifo_window.size(); ++i) {
+            const auto& s = m_fifo_window[i];
+            ss << "      {\"key\": \"" << s.key << "\", "
+               << "\"diff\": " << s.difficulty << ", "
+               << "\"timestamp_ms\": " << s.timestamp_ms << ", "
+               << "\"label\": \"" << escape_json(s.address) << "\"}"
+               << (i + 1 < m_fifo_window.size() ? ",\n" : "\n");
+        }
+        ss << "    ]\n";
+        ss << "  }\n";
+    } else {
+        ss << "  \"prop_state\": {\n";
+        ss << "    \"round_number\": " << m_round_number << ",\n";
+        ss << "    \"round_total_diff\": " << m_round_total_diff << ",\n";
+        ss << "    \"weights\": {\n";
+        size_t p_idx = 0;
+        for (const auto& [k, w] : m_round_diff_sum) {
+            ss << "      \"" << k << "\": " << w << (++p_idx < m_round_diff_sum.size() ? ",\n" : "\n");
+        }
+        ss << "    }\n";
+        ss << "  }\n";
     }
-    ss << "    }\n";
-    ss << "  },\n";
-
-    // fifo_state
-    ss << "  \"fifo_state\": {\n";
-    ss << "    \"cumulative_diff\": " << m_fifo_cumulative_diff << ",\n";
-    ss << "    \"shares\": [\n";
-    for (size_t i = 0; i < m_fifo_window.size(); ++i) {
-        const auto& s = m_fifo_window[i];
-        ss << "      {\"key\": \"" << s.key << "\", "
-           << "\"diff\": " << s.difficulty << ", "
-           << "\"timestamp_ms\": " << s.timestamp_ms << ", "
-           << "\"label\": \"" << escape_json(s.address) << "\"}"
-           << (i + 1 < m_fifo_window.size() ? ",\n" : "\n");
-    }
-    ss << "    ]\n";
-    ss << "  },\n";
-
-    // prop_state
-    ss << "  \"prop_state\": {\n";
-    ss << "    \"round_number\": " << m_round_number << ",\n";
-    ss << "    \"round_total_diff\": " << m_round_total_diff << ",\n";
-    ss << "    \"weights\": {\n";
-    size_t p_idx = 0;
-    for (const auto& [k, w] : m_round_diff_sum) {
-        ss << "      \"" << k << "\": " << w << (++p_idx < m_round_diff_sum.size() ? ",\n" : "\n");
-    }
-    ss << "    }\n";
-    ss << "  }\n";
     ss << "}\n";
     return ss.str();
 }
@@ -875,7 +874,67 @@ bool PplnsLedger::loadState(const std::string& path) {
     in.close();
 
     std::lock_guard<std::mutex> lock(m_mutex);
-    return deserializeStateJsonLocked(json_str);
+    bool ok = deserializeStateJsonLocked(json_str);
+    if (ok) trimFifoWindowLocked();
+    return ok;
+}
+
+StateCheck inspectStateFile(const std::string& path, PoolStateHeader& header, std::string& err) {
+    header = {};
+    if (!std::filesystem::exists(path)) {
+        err = "no state file at " + path;
+        return StateCheck::MISSING;
+    }
+
+    std::ifstream in(path);
+    if (!in.is_open()) {
+        err = "cannot read " + path;
+        return StateCheck::CORRUPT;
+    }
+    std::string json_str((std::istreambuf_iterator<char>(in)),
+                          std::istreambuf_iterator<char>());
+    in.close();
+    std::string_view json = trim_whitespace(json_str);
+    if (json.empty() || json.front() != '{' || json.back() != '}') {
+        err = path + " is not a JSON object";
+        return StateCheck::CORRUPT;
+    }
+
+    std::string_view val;
+    if (find_json_value(json, "version", val) != std::string_view::npos) {
+        header.version = static_cast<uint32_t>(std::strtoul(std::string(val).c_str(), nullptr, 10));
+    }
+    if (header.version == 0 || header.version > kPoolStateVersion) {
+        err = path + " has unsupported version " + std::to_string(header.version);
+        return StateCheck::CORRUPT;
+    }
+
+    std::string_view mode_val;
+    if (find_json_value(json, "mode", mode_val) == std::string_view::npos) {
+        std::string_view cfg_val;
+        if (find_json_value(json, "config", cfg_val) != std::string_view::npos) {
+            (void)find_json_value(cfg_val, "mode", mode_val);
+        }
+        if (mode_val.empty()) {
+            err = path + " records no accounting mode";
+            return StateCheck::CORRUPT;
+        }
+    }
+    header.mode = unescape_json(mode_val);
+    if (!parse_accounting_mode(header.mode)) {
+        err = path + " records unknown accounting mode \"" + header.mode + "\"";
+        return StateCheck::CORRUPT;
+    }
+
+    std::string_view window_val;
+    if (find_json_value(json, "window_multiplier", window_val) != std::string_view::npos) {
+        header.window_multiplier = std::strtod(std::string(window_val).c_str(), nullptr);
+    }
+    if (find_json_value(json, "window_total_difficulty", window_val) != std::string_view::npos) {
+        header.window_total_difficulty = std::strtod(std::string(window_val).c_str(), nullptr);
+    }
+
+    return StateCheck::OK;
 }
 
 bool PplnsLedger::deserializeStateJson(std::string_view json_str) {
@@ -900,25 +959,17 @@ bool PplnsLedger::deserializeStateJsonLocked(std::string_view json_str) {
         m_total_difficulty_accepted = std::strtod(std::string(val).c_str(), nullptr);
     }
 
-    std::string_view cfg_val;
-    if (find_json_value(json_str, "config", cfg_val) != std::string_view::npos) {
-        if (find_json_value(cfg_val, "mode", val) != std::string_view::npos) {
+    // The recorded mode is adopted. Window and fee settings are not: the config
+    // file always wins, so those keys only serve the mode gate and the drift
+    // warning. Version 1 files may carry the mode only under "config".
+    if (find_json_value(json_str, "mode", val) == std::string_view::npos) {
+        std::string_view cfg_val;
+        if (find_json_value(json_str, "config", cfg_val) != std::string_view::npos &&
+            find_json_value(cfg_val, "mode", val) != std::string_view::npos) {
             auto m = parse_accounting_mode(val);
             if (m) m_config.mode = *m;
         }
-        if (find_json_value(cfg_val, "window_multiplier", val) != std::string_view::npos) {
-            m_config.window_multiplier = std::strtod(std::string(val).c_str(), nullptr);
-        }
-        if (find_json_value(cfg_val, "window_total_difficulty", val) != std::string_view::npos) {
-            m_config.window_total_difficulty = std::strtod(std::string(val).c_str(), nullptr);
-        }
-        if (find_json_value(cfg_val, "pool_fee_percent", val) != std::string_view::npos) {
-            m_config.pool_fee_percent = std::strtod(std::string(val).c_str(), nullptr);
-        }
-        if (find_json_value(cfg_val, "pool_fee_address", val) != std::string_view::npos) {
-            m_config.pool_fee_address = unescape_json(val);
-        }
-    } else if (find_json_value(json_str, "mode", val) != std::string_view::npos) {
+    } else {
         auto m = parse_accounting_mode(val);
         if (m) m_config.mode = *m;
     }

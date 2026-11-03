@@ -796,6 +796,11 @@ bool handle_pool_param(
     } else if (key == "statefile" || key == "state" || key == "statefilepath") {
         config.state_file_path = val;
         config.pplns.state_file_path = val;
+    } else if (key == "resetstate") {
+        // Command-line only: a persisted true would reset on every start.
+        if (entry.lineno == 0) {
+            config.reset_state = true;
+        }
     } else if (key == "fee") {
         try { config.pplns.pool_fee_percent = std::stod(val); } catch (...) {}
     } else if (key == "feeaddress") {
@@ -1145,6 +1150,9 @@ static constexpr const char* POOL_HELP_TEXT =
     "  --window-multiplier <m>      Auto-scaling EMA window depth in share intervals (default: 720.0)\n"
     "  --window-diff <d>            PPLNS FIFO cumulative difficulty capacity (default: 10000.0)\n"
     "  --state-file <path>          On-disk JSON state persistence file path (saved on block/shutdown)\n"
+    "  --reset-state                Start with an empty ledger when the state file is\n"
+    "                               unreadable or was written by another accounting mode;\n"
+    "                               the old file is renamed, not deleted\n"
     "  --fee <pct>                  Pool fee percentage (default: 0.0)\n"
     "  --fee-address <addr>         Bitcoin address for pool fee rewards\n"
     "  --fallback-address <addr>    Fallback address for 100% coinbase when window empty\n"
