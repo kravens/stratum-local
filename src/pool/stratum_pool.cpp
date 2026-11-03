@@ -179,9 +179,11 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
     if (job_data.coinbase_weight_budget > 0 &&
         job_data.coinbase_weight_budget < kLowCoinbaseBudgetWu) {
         if (!m_low_budget_warned) {
+            const uint32_t usable = (job_data.coinbase_weight_budget > 400)
+                ? (job_data.coinbase_weight_budget - 400) : 0;
             SL_LOG_WARN("[JOB] Upstream coinbase weight budget is low: "
                         << job_data.coinbase_weight_budget << " WU; only ~"
-                        << (job_data.coinbase_weight_budget / 124)
+                        << (usable / 124)
                         << " payout outputs fit. Ask the upstream operator to raise blockreservedweight.");
             m_low_budget_warned = true;
         }
