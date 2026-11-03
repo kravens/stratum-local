@@ -232,68 +232,27 @@ ValidatedShare StratumValidator::validateShare(
     }
     out.payout_total_sats = payout_total_sats;
 
-    // 4. Construct Candidate Legacy Coinbase, Verify BIP 141 Weight, and Compute Merkle Root & PoW.
-    // The coinbase is hashed either with duplicate scripts folded or with the
-    // miner outputs plainly appended; whichever layout reaches a target wins.
-    auto evaluate_variant = [&](bool merge) {
-        return evaluate_share_pow(
-            job.coinbase_version,
-            job.script_sig_head,
-            job.script_sig_tail,
-            miner_extranonce,
-            job.template_graffiti,
-            miner_graffiti,
-            miner_vouts,
-            miner_vout_count,
-            job.template_vouts,
-            job.template_vout_count,
-            job.coinbase_sequence,
-            job.coinbase_lock_time,
-            job.merkle_path,
-            share.getVersion(),
-            job.prev_hash,
-            share.getNtime(),
-            job.nbits,
-            share.getNonce(),
-            merge);
-    };
-
-    auto meets_target = [&](const ValidatedSharePoW& p, double& out_diff) {
-        bool meets = false;
-        if (vardiff && vardiff_state) {
-            auto now = std::chrono::steady_clock::now();
-            if (check_target(p.header_hash, vardiff_state->current_target)) {
-                meets = true;
-                out_diff = vardiff_state->current_difficulty;
-            } else if (now < vardiff_state->previous_target_expiry &&
-                       check_target(p.header_hash, vardiff_state->previous_target)) {
-                meets = true;
-                out_diff = difficulty_from_target(vardiff_state->previous_target);
-            } else if (check_target(p.header_hash, p.net_target)) {
-                meets = true;
-                out_diff = difficulty_from_target(p.net_target);
-            }
-        } else {
-            meets = check_target(p.header_hash, session_target);
-            out_diff = difficulty_from_target(session_target);
-        }
-        return meets || check_target(p.header_hash, p.net_target);
-    };
-
-    auto pow = evaluate_variant(true);
-    bool used_merge = true;
-    double effective_target_diff = 1.0;
-    bool meets_worker = meets_target(pow, effective_target_diff);
-    if (!meets_worker && pow.merged_vout_bytes > 0) {
-        auto appended = evaluate_variant(false);
-        double appended_diff = 1.0;
-        if (meets_target(appended, appended_diff)) {
-            pow = std::move(appended);
-            used_merge = false;
-            meets_worker = true;
-            effective_target_diff = appended_diff;
-        }
-    }
+    // 4. Construct Candidate Legacy Coinbase, Verify BIP 141 Weight, and Compute Merkle Root & PoW
+    auto pow = evaluate_share_pow(
+        job.coinbase_version,
+        job.script_sig_head,
+        job.script_sig_tail,
+        miner_extranonce,
+        job.template_graffiti,
+        miner_graffiti,
+        miner_vouts,
+        miner_vout_count,
+        job.template_vouts,
+        job.template_vout_count,
+        job.coinbase_sequence,
+        job.coinbase_lock_time,
+        job.merkle_path,
+        share.getVersion(),
+        job.prev_hash,
+        share.getNtime(),
+        job.nbits,
+        share.getNonce()
+    );
 
     // Outputs folded into a same-script template output no longer count as additions.
     size_t miner_additions_bytes = miner_extranonce.size() + miner_graffiti.size()
@@ -317,6 +276,25 @@ ValidatedShare StratumValidator::validateShare(
     out.header_hash = pow.header_hash;
     out.net_target = pow.net_target;
 
+    bool meets_worker = false;
+    double effective_target_diff = 1.0;
+    if (vardiff && vardiff_state) {
+        auto now = std::chrono::steady_clock::now();
+        if (check_target(out.header_hash, vardiff_state->current_target)) {
+            meets_worker = true;
+            effective_target_diff = vardiff_state->current_difficulty;
+        } else if (now < vardiff_state->previous_target_expiry &&
+                   check_target(out.header_hash, vardiff_state->previous_target)) {
+            meets_worker = true;
+            effective_target_diff = difficulty_from_target(vardiff_state->previous_target);
+        } else if (check_target(out.header_hash, out.net_target)) {
+            meets_worker = true;
+            effective_target_diff = difficulty_from_target(out.net_target);
+        }
+    } else {
+        meets_worker = check_target(out.header_hash, session_target);
+        effective_target_diff = difficulty_from_target(session_target);
+    }
     out.meets_network = check_target(out.header_hash, out.net_target);
     out.share_diff = difficulty_from_target(out.header_hash);
     out.target_diff = effective_target_diff;
@@ -369,9 +347,7 @@ ValidatedShare StratumValidator::validateShare(
         job.template_vout_count,
         job.witness_reserved,
         job.coinbase_sequence,
-        job.coinbase_lock_time,
-        nullptr,
-        used_merge
+        job.coinbase_lock_time
     );
 
     out.status = stratum::capnp::ShareStatus::ACCEPTED;

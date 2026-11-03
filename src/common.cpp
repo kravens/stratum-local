@@ -333,18 +333,10 @@ std::vector<uint8_t> assemble_legacy_coinbase(
     uint16_t template_vout_count,
     uint32_t coinbase_sequence,
     uint32_t coinbase_lock_time,
-    size_t* merged_vout_bytes_out,
-    bool merge_vouts) {
+    size_t* merged_vout_bytes_out) {
 
     MergedCoinbaseVouts merged;
-    if (merge_vouts) {
-        merge_duplicate_vouts(miner_vouts, miner_vout_count, template_vouts, template_vout_count, merged);
-    } else {
-        merged.miner_vouts.assign(miner_vouts.begin(), miner_vouts.end());
-        merged.miner_vout_count = miner_vout_count;
-        merged.template_vouts.assign(template_vouts.begin(), template_vouts.end());
-        merged.template_vout_count = template_vout_count;
-    }
+    merge_duplicate_vouts(miner_vouts, miner_vout_count, template_vouts, template_vout_count, merged);
     if (merged_vout_bytes_out != nullptr) {
         *merged_vout_bytes_out = merged.merged_bytes;
     }
@@ -461,18 +453,10 @@ std::vector<uint8_t> assemble_extended_coinbase(
     std::span<const uint8_t> witness_reserved,
     uint32_t coinbase_sequence,
     uint32_t coinbase_lock_time,
-    size_t* merged_vout_bytes_out,
-    bool merge_vouts) {
+    size_t* merged_vout_bytes_out) {
 
     MergedCoinbaseVouts merged;
-    if (merge_vouts) {
-        merge_duplicate_vouts(miner_vouts, miner_vout_count, template_vouts, template_vout_count, merged);
-    } else {
-        merged.miner_vouts.assign(miner_vouts.begin(), miner_vouts.end());
-        merged.miner_vout_count = miner_vout_count;
-        merged.template_vouts.assign(template_vouts.begin(), template_vouts.end());
-        merged.template_vout_count = template_vout_count;
-    }
+    merge_duplicate_vouts(miner_vouts, miner_vout_count, template_vouts, template_vout_count, merged);
     if (merged_vout_bytes_out != nullptr) {
         *merged_vout_bytes_out = merged.merged_bytes;
     }
@@ -598,8 +582,7 @@ ValidatedSharePoW evaluate_share_pow(
     const std::array<uint8_t, 32>& prev_hash,
     uint32_t ntime,
     uint32_t nbits,
-    uint32_t nonce,
-    bool merge_vouts) {
+    uint32_t nonce) {
 
     ValidatedSharePoW out;
     out.legacy_coinbase = assemble_legacy_coinbase(
@@ -615,8 +598,7 @@ ValidatedSharePoW evaluate_share_pow(
         template_vout_count,
         coinbase_sequence,
         coinbase_lock_time,
-        &out.merged_vout_bytes,
-        merge_vouts);
+        &out.merged_vout_bytes);
     out.coinbase_txid = sha256d(out.legacy_coinbase);
     out.merkle_root = fold_merkle_root(out.coinbase_txid, merkle_path);
     out.header = assemble_block_header(version, prev_hash, out.merkle_root, ntime, nbits, nonce);
@@ -645,8 +627,7 @@ ValidatedSharePoW evaluate_share_pow(
     const std::array<uint8_t, 32>& prev_hash,
     uint32_t ntime,
     uint32_t nbits,
-    uint32_t nonce,
-    bool merge_vouts) {
+    uint32_t nonce) {
 
     auto branches = parse_merkle_branches(merkle_path_bytes);
     return evaluate_share_pow(
@@ -667,8 +648,7 @@ ValidatedSharePoW evaluate_share_pow(
         prev_hash,
         ntime,
         nbits,
-        nonce,
-        merge_vouts);
+        nonce);
 }
 
 std::vector<uint8_t> assemble_raw_block(

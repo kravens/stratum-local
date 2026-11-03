@@ -31,8 +31,7 @@ A naive on-chain pool design might set `MiningJob.unallocatedSats = 0` so the po
 4. **Duplicate-Script Fold**:
    - The finder claim output often pays the same `scriptPubKey` that already receives that miner's PPLNS payout, because the winner is by definition a contributor. Appending it would put the same address in the coinbase twice.
    - Assembly folds a miner output whose script already appears in `templateVouts` into that output instead, adding the claim's sats to the existing value. The output count and the block reward total stay unchanged; only the placement of those sats changes.
-   - Assembly is deterministic and lives in the shared assembler, so the SV1 `coinb2` sent to the miner, the pool's own PoW check, and the upstream server's validation and block assembly all serialize identical bytes.
-   - Miners that build their own coinbase keep the plain-append layout. Validation hashes the folded layout first and retries with the appended layout when the folded hash misses every target, so both kinds of producer are accepted. A miner output whose script is not yet in `templateVouts` (for example a new contributor still below the dust threshold) is appended as before.
+   - The rule is deterministic and lives in the shared assembler, so the SV1 `coinb2` sent to the miner, the pool's own PoW check, and the upstream server's validation and block assembly all serialize identical bytes. A miner output whose script is not yet in `templateVouts` (for example a new contributor still below the dust threshold) is appended as before.
 
 5. **Associative Coinbase Output Composition (`V_miner || V_pool || T_up`)**:
    - In Stratum Local, candidate coinbase outputs are assembled in deterministic order:
