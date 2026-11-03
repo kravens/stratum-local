@@ -232,7 +232,7 @@ Section header: `[router]`.
 | `weight` | `--weight <n>` | `1.0` | Weight for the preceding upstream (must be `> 0`). |
 | `select` | `-s, --select <mode>` | `priority` | Selection mode: `priority` or `reward`. |
 | `graffiti` | `--graffiti <text>` | *(none)* | Router-level tag appended to template graffiti on open templates (`scriptSigLen == 0`). |
-| `hashrate` | `--hashrate <rate>` | `0` | Fleet hashrate declared to upstreams at registration (e.g. `5TH`, `500GH`). An `sl-sv1-upstream` upstream uses it to suggest a matching pool difficulty instead of leaving the pool's default in place. |
+| `hashrate` | `--hashrate <rate>` | `0` | Optional fleet hashrate declared to upstreams at registration (e.g. `5TH`, `500GH`). Only an `sl-sv1-upstream` uses it, to suggest an initial pool difficulty. Vardiff holds each leaf miner at one share per target interval, so an unset value changes the pool's starting filter, not the forwarded share volume. |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
 **Modes:**
