@@ -340,6 +340,9 @@ int main(int argc, char* argv[]) {
         });
 
         worker->server->setValidatedShareCallback(handle_validated_share);
+        // Downstreams that report no hashrate (routers, pools) still need the
+        // starting target, otherwise they forward shares the session rejects.
+        worker->server->setInitialTargetForZeroNominal(true);
 
         worker->thread = std::thread([&, w_ptr = worker.get(), idx = i]() {
             try {
