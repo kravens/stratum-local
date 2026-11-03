@@ -357,6 +357,15 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
         });
 
     if (eval.decision == IntermediaryShareDecision::REJECT) {
+        SL_LOG_DEBUG("[SHARE] reject job=" << share.getJobId()
+                     << " conn=" << session->session_id
+                     << " reason=" << eval.immediate_result.reason
+                     << " share_diff=" << eval.pow.share_diff
+                     << " worker_diff=" << session->vardiff_state.current_difficulty
+                     << " upstream_diff="
+                     << (m_upstream.has_upstream_target
+                             ? difficulty_from_target(m_upstream.upstream_target)
+                             : 0.0));
         m_ledger.recordRejectedShare();
         return kj::Promise<StratumTcpServer::ShareResult>(std::move(eval.immediate_result));
     }
