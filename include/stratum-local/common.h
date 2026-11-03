@@ -169,9 +169,10 @@ bool merge_duplicate_vouts(
 
 /**
  * Serializes candidate legacy coinbase transaction (BIP Section 3.1).
- * Duplicate-script miner outputs are folded into the matching template output;
- * `merged_vout_bytes_out` (optional) receives the bytes removed from the miner
- * additions.
+ * With `merge_vouts` (default), duplicate-script miner outputs are folded into
+ * the matching template output. Pass false for the plain-append layout used by
+ * miners that build their own coinbase. `merged_vout_bytes_out` (optional)
+ * receives the bytes removed from the miner additions.
  */
 std::vector<uint8_t> assemble_legacy_coinbase(
     uint32_t coinbase_version,
@@ -186,7 +187,8 @@ std::vector<uint8_t> assemble_legacy_coinbase(
     uint16_t template_vout_count,
     uint32_t coinbase_sequence = 0xFFFFFFFF,
     uint32_t coinbase_lock_time = 0,
-    size_t* merged_vout_bytes_out = nullptr);
+    size_t* merged_vout_bytes_out = nullptr,
+    bool merge_vouts = true);
 
 /**
  * Appends operator graffiti to a job's template graffiti on Open Mode jobs. The
@@ -229,7 +231,8 @@ std::vector<uint8_t> assemble_extended_coinbase(
     std::span<const uint8_t> witness_reserved,
     uint32_t coinbase_sequence = 0xFFFFFFFF,
     uint32_t coinbase_lock_time = 0,
-    size_t* merged_vout_bytes_out = nullptr);
+    size_t* merged_vout_bytes_out = nullptr,
+    bool merge_vouts = true);
 
 /**
  * Assembles 80-byte candidate block header (BIP Section 3.4).
@@ -284,7 +287,8 @@ ValidatedSharePoW evaluate_share_pow(
     const std::array<uint8_t, 32>& prev_hash,
     uint32_t ntime,
     uint32_t nbits,
-    uint32_t nonce);
+    uint32_t nonce,
+    bool merge_vouts = true);
 
 ValidatedSharePoW evaluate_share_pow(
     uint32_t coinbase_version,
@@ -304,7 +308,8 @@ ValidatedSharePoW evaluate_share_pow(
     const std::array<uint8_t, 32>& prev_hash,
     uint32_t ntime,
     uint32_t nbits,
-    uint32_t nonce);
+    uint32_t nonce,
+    bool merge_vouts = true);
 
 /**
  * Assembles candidate serialized CBlock for consensus pre-validation.

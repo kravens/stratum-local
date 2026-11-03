@@ -1172,42 +1172,58 @@ void Sv1DownstreamGateway::processClientLine(const std::shared_ptr<Sv1Session>& 
             }
         }
 
-        auto pow = evaluate_share_pow(
-            jd.coinbase_version,
-            jd.script_sig_head,
-            jd.script_sig_tail,
-            miner_en,
-            jd.template_graffiti,
-            miner_graffiti,
-            miner_vouts,
-            miner_vout_count,
-            jd.template_vouts,
-            jd.template_vout_count,
-            jd.coinbase_sequence,
-            jd.coinbase_lock_time,
-            jd.merkle_path,
-            full_version,
-            jd.prev_hash,
-            ntime,
-            jd.nbits,
-            nonce);
+        auto evaluate_variant = [&](bool merge) {
+            return evaluate_share_pow(
+                jd.coinbase_version,
+                jd.script_sig_head,
+                jd.script_sig_tail,
+                miner_en,
+                jd.template_graffiti,
+                miner_graffiti,
+                miner_vouts,
+                miner_vout_count,
+                jd.template_vouts,
+                jd.template_vout_count,
+                jd.coinbase_sequence,
+                jd.coinbase_lock_time,
+                jd.merkle_path,
+                full_version,
+                jd.prev_hash,
+                ntime,
+                jd.nbits,
+                nonce,
+                merge);
+        };
 
-        auto now = std::chrono::steady_clock::now();
-        bool meets_worker = false;
-        double effective_target_diff = 1.0;
-        {
+        auto meets_target = [&](const ValidatedSharePoW& p, double& out_diff) {
+            auto now = std::chrono::steady_clock::now();
+            bool meets = false;
             std::lock_guard<std::mutex> lock(m_sessions_mutex);
             const auto& vs = session->vardiff_state;
-            if (check_target(pow.header_hash, vs.current_target)) {
-                meets_worker = true;
-                effective_target_diff = vs.current_difficulty;
+            if (check_target(p.header_hash, vs.current_target)) {
+                meets = true;
+                out_diff = vs.current_difficulty;
             } else if (now < vs.previous_target_expiry &&
-                       check_target(pow.header_hash, vs.previous_target)) {
+                       check_target(p.header_hash, vs.previous_target)) {
+                meets = true;
+                out_diff = difficulty_from_target(vs.previous_target);
+            } else if (p.block_found) {
+                meets = true;
+                out_diff = difficulty_from_target(p.net_target);
+            }
+            return meets;
+        };
+
+        auto pow = evaluate_variant(true);
+        double effective_target_diff = 1.0;
+        bool meets_worker = meets_target(pow, effective_target_diff);
+        if (!meets_worker && pow.merged_vout_bytes > 0) {
+            auto appended = evaluate_variant(false);
+            double appended_diff = 1.0;
+            if (meets_target(appended, appended_diff)) {
+                pow = std::move(appended);
                 meets_worker = true;
-                effective_target_diff = difficulty_from_target(vs.previous_target);
-            } else if (pow.block_found) {
-                meets_worker = true;
-                effective_target_diff = difficulty_from_target(pow.net_target);
+                effective_target_diff = appended_diff;
             }
         }
 
@@ -1215,6 +1231,8 @@ void Sv1DownstreamGateway::processClientLine(const std::shared_ptr<Sv1Session>& 
             reject_share(23, "Low difficulty share");
             return;
         }
+
+        auto now = std::chrono::steady_clock::now();
 
         // Per-tip duplicate share check so locally absorbed shares cannot be replayed
         {

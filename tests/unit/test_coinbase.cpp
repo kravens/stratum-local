@@ -202,6 +202,17 @@ void test_duplicate_vout_merge() {
     assert(pow.merged_vout_bytes == merged.merged_bytes);
     assert(pow.legacy_coinbase == cb);
 
+    // The plain-append layout stays available for miners that build their own coinbase.
+    auto appended = evaluate_share_pow(
+        2, script_sig_head, {}, {}, {}, {},
+        miner_vouts, 2, template_vouts, 3,
+        0xffffffff, 0, empty_path, 0x20000000, std::array<uint8_t, 32>{}, 0, 0, 0,
+        /*merge_vouts=*/false);
+    assert(appended.merged_vout_bytes == 0);
+    assert(appended.legacy_coinbase != pow.legacy_coinbase);
+    assert(appended.legacy_coinbase[vout_count_offset] == 5);
+    assert(appended.header_hash != pow.header_hash);
+
     std::cout << "  [PASS] Duplicate output folded; distinct output appended." << std::endl;
 }
 

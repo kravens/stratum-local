@@ -170,47 +170,66 @@ IntermediaryShareEvaluation evaluate_intermediary_share(
     out.resolved_version = share.getVersion() != 0 ? share.getVersion() : downstream_job.version;
     out.resolved_ntime = share.getNtime() != 0 ? share.getNtime() : downstream_job.ntime;
 
-    out.pow = evaluate_share_pow(
-        downstream_job.coinbase_version,
-        downstream_job.script_sig_head,
-        downstream_job.script_sig_tail,
-        out.full_miner_extranonce,
-        downstream_job.template_graffiti,
-        miner_graffiti,
-        miner_vouts,
-        miner_vout_count,
-        downstream_job.template_vouts,
-        downstream_job.template_vout_count,
-        downstream_job.coinbase_sequence,
-        downstream_job.coinbase_lock_time,
-        downstream_job.merkle_path,
-        out.resolved_version,
-        downstream_job.prev_hash,
-        out.resolved_ntime,
-        downstream_job.nbits,
-        share.getNonce());
+    auto evaluate_variant = [&](bool merge) {
+        return evaluate_share_pow(
+            downstream_job.coinbase_version,
+            downstream_job.script_sig_head,
+            downstream_job.script_sig_tail,
+            out.full_miner_extranonce,
+            downstream_job.template_graffiti,
+            miner_graffiti,
+            miner_vouts,
+            miner_vout_count,
+            downstream_job.template_vouts,
+            downstream_job.template_vout_count,
+            downstream_job.coinbase_sequence,
+            downstream_job.coinbase_lock_time,
+            downstream_job.merkle_path,
+            out.resolved_version,
+            downstream_job.prev_hash,
+            out.resolved_ntime,
+            downstream_job.nbits,
+            share.getNonce(),
+            merge);
+    };
 
+    auto meets_target = [&](const ValidatedSharePoW& p, double& out_diff) {
+        bool meets = false;
+        if (session != nullptr) {
+            auto now = std::chrono::steady_clock::now();
+            if (check_target(p.header_hash, session->vardiff_state.current_target)) {
+                meets = true;
+                out_diff = session->vardiff_state.current_difficulty;
+            } else if (session->vardiff_state.previous_target_expiry != std::chrono::steady_clock::time_point{} &&
+                       now < session->vardiff_state.previous_target_expiry &&
+                       check_target(p.header_hash, session->vardiff_state.previous_target)) {
+                meets = true;
+                out_diff = difficulty_from_target(session->vardiff_state.previous_target);
+            } else if (check_target(p.header_hash, session->target)) {
+                meets = true;
+                out_diff = difficulty_from_target(session->target);
+            } else if (p.block_found) {
+                meets = true;
+                out_diff = difficulty_from_target(p.net_target);
+            }
+        }
+        return meets;
+    };
+
+    out.pow = evaluate_variant(true);
     bool meets_worker = false;
     double effective_target_diff = (session != nullptr && session->vardiff_state.current_difficulty > 0.0)
         ? session->vardiff_state.current_difficulty
         : 1.0;
 
-    if (session != nullptr) {
-        auto now = std::chrono::steady_clock::now();
-        if (check_target(out.pow.header_hash, session->vardiff_state.current_target)) {
+    meets_worker = meets_target(out.pow, effective_target_diff);
+    if (!meets_worker && out.pow.merged_vout_bytes > 0) {
+        auto appended = evaluate_variant(false);
+        double appended_diff = effective_target_diff;
+        if (meets_target(appended, appended_diff)) {
+            out.pow = std::move(appended);
             meets_worker = true;
-            effective_target_diff = session->vardiff_state.current_difficulty;
-        } else if (session->vardiff_state.previous_target_expiry != std::chrono::steady_clock::time_point{} &&
-                   now < session->vardiff_state.previous_target_expiry &&
-                   check_target(out.pow.header_hash, session->vardiff_state.previous_target)) {
-            meets_worker = true;
-            effective_target_diff = difficulty_from_target(session->vardiff_state.previous_target);
-        } else if (check_target(out.pow.header_hash, session->target)) {
-            meets_worker = true;
-            effective_target_diff = difficulty_from_target(session->target);
-        } else if (out.pow.block_found) {
-            meets_worker = true;
-            effective_target_diff = difficulty_from_target(out.pow.net_target);
+            effective_target_diff = appended_diff;
         }
     }
     out.effective_target_diff = effective_target_diff;
