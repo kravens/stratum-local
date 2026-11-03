@@ -102,17 +102,13 @@ cmake --build . -j$(nproc)
 ctest --output-on-failure
 ```
 
+Pass `-DENABLE_TLS=ON` to `cmake` to enable native outbound TLS client support via `kj-tls` (default `OFF`, keeping the build free of OpenSSL and `kj-tls`).
+
 ### Bitcoin Core Requirements
 
 Requires the multiprocess `bitcoin-node` binary (not the standard `bitcoind`) started with `-ipcbind=unix:/run/bitcoind/mining.sock`. Bitcoin Core v31.1 and v32.x are supported; `sl-server` selects the available submission method automatically, with no configuration.
 
 Bitcoin Core 32+ validates Mining IPC template options instead of clamping them, and refuses to start when `-blockmaxweight < -blockreservedweight`. Ensure the node's `-blockmaxweight` covers `sl-server`'s `blockreservedweight` (default `8000` WU, range `2000`–`4000000`). Use `-debug=mining` for node-side template diagnostics.
-
-### Build Configuration Options
-| CMake Option | Default | Description |
-| :--- | :--- | :--- |
-| `-DENABLE_TLS=ON` | `OFF` | Enables native outbound TLS client support via `kj-tls`. Automatically detects system `kj-tls` and OpenSSL. |
-| `-DENABLE_TLS=OFF` | `OFF` | Default. Keeps the build free of OpenSSL and `kj-tls`, suitable for local and embedded deployments. |
 
 ### Running Regtest Integration Test
 ```bash
@@ -124,6 +120,11 @@ python3 tests/regtest/01_solo_mining_regtest.py
 ## Configuration
 
 All components share a unified Bitcoin Core INI-style configuration file format (`key=value`) and command-line interface with hierarchical search order (`CLI args` > `-c <path>` > `./sl.conf` > `~/.sl/sl.conf` > `/etc/sl/sl.conf`).
+
+```bash
+# Minimal solo server (uses default /run/bitcoind/mining.sock and listens on tcp://0.0.0.0:3332)
+./build/sl-server --payout bc1qxxxxxx...
+```
 
 * **Comprehensive Configuration Guide:** [docs/configuration.md](docs/configuration.md)
 * **Deployment Topologies & Architectures:** [docs/topologies.md](docs/topologies.md)
@@ -143,7 +144,7 @@ Stratum Local's associative output composition (`TxOut_total = V_miner || V_prox
 
 These directions are exploratory and not implemented in this repository.
 
-The static-buffer profile in [Appendix B](spec/bip-stratum-local.md#appendix-b-minimal-embedded-profile--buffer-sizing) makes a **single-upstream MCU accumulator** practical on ESP32- or STM32-class hardware: it registers upstream with `nominalHashRate = 0`, allocates per-miner `sessionExtranonce` prefixes, runs downstream vardiff, and aggregates shares over one connection.
+The static-buffer profile in [Appendix B](spec/bip-stratum-local.md#appendix-b-minimal-embedded-profile-buffer-sizing) makes a **single-upstream MCU accumulator** practical on ESP32- or STM32-class hardware: it registers upstream with `nominalHashRate = 0`, allocates per-miner `sessionExtranonce` prefixes, runs downstream vardiff, and aggregates shares over one connection.
 
 Broadcast-identical `MiningJob` messages also open non-IP fan-out options:
 
@@ -154,7 +155,7 @@ Broadcast-identical `MiningJob` messages also open non-IP fan-out options:
 
 Thread multicast removes per-miner job transfers outright. BLE broadcast scales the job downlink, while the share return path (connection slots or PAwR response slots) sets the practical miner count.
 
-For complete data-flow diagrams and operational invariants, see [Topology 8: Auxiliary Commitments & Non-Custodial Output Injection](docs/topologies.md#topology-8-auxiliary-commitments--non-custodial-output-injection-rsk-ots-bmm-facility-fees).
+For complete data-flow diagrams and operational invariants, see [Topology 8: Auxiliary Commitments & Non-Custodial Output Injection](docs/topologies.md#topology-8-auxiliary-commitments-non-custodial-output-injection-rsk-ots-bmm-facility-fees).
 
 ---
 

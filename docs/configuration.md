@@ -1,33 +1,40 @@
 # Stratum Local: Comprehensive Configuration Guide
 
-This document provides a complete reference for configuring **Stratum Local** (`sl-server`) and all companion daemons (`sl-observer`, `sl-sv1-listener`, `sl-sv1-upstream`, `sl-router`, and `sl-pool`).
+This document provides a complete reference for configuring **Stratum Local** (`sl-server`) and all companion daemons (`sl-observer`, `sl-sv1-listener`, `sl-sv1-upstream`, `sl-router`, and `sl-pool`). For end-to-end network diagrams and multi-daemon `sl.conf` examples, see [Deployment Topologies & Network Architectures](topologies.md).
 
 ---
 
 ## Table of Contents
 1. [Configuration Architecture](#1-configuration-architecture)
-   - [File Format & Syntax](#file-format--syntax)
+   - [Command-Line Invocation](#command-line-invocation)
+   - [File Format & Syntax](#file-format-syntax)
    - [Search Hierarchy](#search-hierarchy)
    - [Unified vs. Dedicated Configuration Files](#unified-vs-dedicated-configuration-files)
 2. [Shared Companion Settings (`[common]`)](#2-shared-companion-settings-common)
 3. [Component Configuration Reference](#3-component-configuration-reference)
-   - [Core Server (`sl-server`)](#31-core-server-sl-server)
-   - [Observability Gateway (`sl-observer`)](#32-observability-gateway-sl-observer)
-   - [SV1 Listener (`sl-sv1-listener`)](#33-sv1-listener-sl-sv1-listener)
-   - [SV1 Upstream (`sl-sv1-upstream`)](#34-sv1-upstream-sl-sv1-upstream)
-   - [Multi-Upstream Router (`sl-router`)](#35-multi-upstream-router-sl-router)
-   - [PPLNS Micro-Pool (`sl-pool`)](#36-pplns-micro-pool-sl-pool)
+   - [Core Server (`sl-server`)](#3-1-core-server-sl-server)
+   - [Observability Gateway (`sl-observer`)](#3-2-observability-gateway-sl-observer)
+   - [SV1 Listener (`sl-sv1-listener`)](#3-3-sv1-listener-sl-sv1-listener)
+   - [SV1 Upstream (`sl-sv1-upstream`)](#3-4-sv1-upstream-sl-sv1-upstream)
+   - [Multi-Upstream Router (`sl-router`)](#3-5-multi-upstream-router-sl-router)
+   - [PPLNS Micro-Pool (`sl-pool`)](#3-6-pplns-micro-pool-sl-pool)
 4. [Master Configuration Matrix](#4-master-configuration-matrix)
-5. [Quickstart Configuration Snippets](#5-quickstart-configuration-snippets)
-   - [5.1 Solo Sovereign Mining (`sl-server` + `sl-observer`)](#51-solo-sovereign-mining-sl-server--sl-observer)
-   - [5.2 SV1 Listener (`sl-sv1-listener`)](#52-sv1-listener-sl-sv1-listener)
-   - [5.3 Multi-Upstream Routing (`sl-router`)](#53-multi-upstream-routing-sl-router)
-   - [5.4 Accountless PPLNS Micro-Pool (`sl-pool`)](#54-accountless-pplns-micro-pool-sl-pool)
-6. [Deployment Topologies & Architectures Guide](topologies.md)
 
 ---
 
 ## 1. Configuration Architecture
+
+### Command-Line Invocation
+Every daemon can be started directly from the command line without a configuration file:
+
+```bash
+# Minimal solo server (uses default /run/bitcoind/mining.sock and listens on tcp://0.0.0.0:3332)
+sl-server --payout bc1qxxxxxx...
+
+# Companion services pointing at a local server socket
+sl-observer --upstream unix:///run/sl/sl.sock
+sl-sv1-listener --upstream unix:///run/sl/sl.sock --listen tcp://0.0.0.0:3333
+```
 
 ### File Format & Syntax
 Configuration files use **Bitcoin Core INI-style syntax**:
@@ -47,7 +54,7 @@ When launched without an explicit path, each daemon searches for its configurati
 6. **System Root**: `/etc/sl.conf`.
 
 ### Unified vs. Dedicated Configuration Files
-* **Unified Mode**: You can manage all daemons inside a single master configuration file (see [config/sl.conf.example](file:///home/mutatrum/workspace-mut/stratum-local/config/sl.conf.example)). Each daemon parses options under its matching section header and inherits options defined in `[common]`.
+* **Unified Mode**: You can manage all daemons inside a single master configuration file (see [config/sl.conf.example](../config/sl.conf.example)). Each daemon parses options under its matching section header and inherits options defined in `[common]`.
 * **Dedicated Mode**: Alternatively, each service can use its own isolated configuration file (e.g. `sl-observer.conf`). In dedicated files, options can be placed at the top level without a section header.
 
 ---
@@ -164,7 +171,7 @@ Section header: `[server]` (or top-level directives).
 * `mcastttl=<ttl>` (CLI: `--mcast-ttl`): Multicast time-to-live datagram hop count (default: `1`).
 
 > [!NOTE]
-> HTTP, REST polling (`/job.json`, `/status`), Prometheus metrics (`/metrics`), and WebSocket streaming (`/ws/capnp`, `/ws/json`) are handled exclusively by the companion gateway daemon [sl-observer](#32-observability-gateway-sl-observer), keeping `sl-server` free of web server dependencies.
+> HTTP, REST polling (`/job.json`, `/status`), Prometheus metrics (`/metrics`), and WebSocket streaming (`/ws/capnp`, `/ws/json`) are handled exclusively by the companion gateway daemon [sl-observer](#3-2-observability-gateway-sl-observer), keeping `sl-server` free of web server dependencies.
 
 ---
 
@@ -227,7 +234,7 @@ Section header: `[router]`.
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `listen` | `-l, --listen <uri>` | *(required)* | Downstream listener endpoint (`tcp://` or `unix://`), repeatable. Give a `tcp://` endpoint for miners and a `unix://` endpoint for local companions such as `sl-observer`. |
-| `upstream` | `-u, --upstream <spec>` | *(required, repeatable)* | Upstream endpoint in priority order, optionally followed by `weight=<n>` (`tcp://` or `unix://`). |
+| `upstream` | `-u, --upstream <spec>` | *(required, repeatable)* | Upstream endpoint in priority order, optionally followed by `weight=<n>` (`tcp://`, `unix://`, or `stratum-local+tls://`). |
 | `weight` | `--weight <n>` | `1.0` | Weight for the preceding upstream (must be `> 0`). |
 | `select` | `-s, --select <mode>` | `priority` | Selection mode: `priority` or `reward`. |
 | `graffiti` | `--graffiti <text>` | *(none)* | Router-level tag appended to template graffiti on open templates (`scriptSigLen == 0`). |
@@ -243,6 +250,7 @@ Section header: `[router]`.
 **Upstream Syntax:**
 * `upstream=tcp://node-a.local:3332 weight=70`: Relative weight for weighted rotation.
 * `upstream=unix:///run/sl/sl.sock`: Plain upstream with weight 1.0.
+* `upstream=stratum-local+tls://remote.mining.example.com:4332`: Outbound TLS upstream (requires building with `-DENABLE_TLS=ON`; builds without it accept `tls://` endpoints at parse time and fail connection with an explicit `"TLS disabled in this build"` error).
 
 When the active upstream disconnects, the whole fleet moves to a healthy upstream and receives its current job without reconnecting. The router's downstream vardiff owns each miner's target; targets are not forwarded when the fleet moves.
 
@@ -319,85 +327,4 @@ Section header: `[pool]`.
 | **`sl-pool`** | `[pool]` | `fallback_address`| `--fallback-address`| *(none)* | Cold-start 100% address |
 | **`sl-pool`** | `[pool]` | `window_diff` | `--window-diff` | `10000.0` | PPLNS window difficulty |
 | **`sl-pool`** | `[pool]` | `graffiti` | `--graffiti` | *(none)* | Coinbase template graffiti tag (open templates) |
-
----
-
-## 5. Quickstart Configuration Snippets
-
-> [!TIP]
-> For comprehensive network diagrams, routing patterns, and multi-daemon farm architectures (including multi-node failover, hybrid SV1 pool bridges, and proportional job-stream rotation), consult the dedicated guide: **[Deployment Topologies & Network Architectures](topologies.md)**.
-
-### 5.1 Solo Sovereign Mining (`sl-server` + `sl-observer`)
-Direct solo mining from a local Bitcoin Core multiprocess node with browser telemetry:
-
-```ini
-# /etc/sl/sl.conf
-[server]
-listen=tcp://0.0.0.0:3332
-listen=unix:///run/sl/sl.sock
-ipcsocket=/run/bitcoind/mining.sock
-payout=bc1qxxxxxxmycoldstorageaddress...:100%
-allowunallocated=0
-graffiti=/SovereignFarm/
-templateinterval=25.0
-feethreshold=50000
-
-[observer]
-upstream=unix:///run/sl/sl.sock
-listen=tcp://0.0.0.0:8080
-```
-
-### 5.2 SV1 Listener (`sl-sv1-listener`)
-Bridge stock SV1 miners (ASICs, Bitaxe, ESP32) into a local `sl-server` over a UNIX socket:
-
-```ini
-[sv1-listener]
-upstream=unix:///run/sl/sl.sock
-listen=tcp://0.0.0.0:3333
-extranonce2size=4
-initial_diff=2048.0
-```
-
-### 5.3 Multi-Upstream Routing (`sl-router`)
-Zero-downtime failover between a local node, a secondary LAN node, and an off-site TLS backup:
-
-```ini
-[router]
-listen=tcp://0.0.0.0:3332
-listen=unix:///run/sl/router.sock
-upstream=unix:///run/sl/sl.sock
-upstream=tcp://backup-node.lan:3332
-upstream=stratum-local+tls://remote.mining.example.com:4332
-```
-
-> [!NOTE]
-> Native outbound TLS requires a build with `-DENABLE_TLS=ON` and the `kj-tls` package. Builds without it accept `tls://` endpoints but fail the connection with an explicit "TLS disabled in this build" error.
-
-Divide a fleet's hashrate 70% to solo mining and 30% to a pool by rotating the active multicast job stream as share work is delivered:
-
-```ini
-[router]
-listen=tcp://0.0.0.0:3332
-listen=unix:///run/sl/router.sock
-upstream=unix:///run/sl/sl.sock weight=70
-upstream=tcp://pool.example.com:3332 weight=30
-```
-
-### 5.4 Accountless PPLNS Micro-Pool (`sl-pool`)
-Non-custodial micro-pool with automatic on-chain coinbase settlement:
-
-```ini
-[pool]
-upstream=unix:///run/sl/sl.sock
-listen=tcp://0.0.0.0:3333
-fee=1.0
-fee_address=bc1qfeerewardaddressxxxx...
-fallback_address=bc1qoperatorcoldstoragexxxx...
-window_diff=50000.0
-
-[common]
-min_diff=16.0
-target_interval=10.0
-```
-
 
