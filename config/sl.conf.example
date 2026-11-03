@@ -1,22 +1,9 @@
 ##
 ## sl.conf - Bitcoin Core INI-style configuration for Stratum Local
 ##
-## Configuration Search Hierarchy:
-##   1. CLI argument: -c, -conf, --conf, or --config (e.g. sl-server -c /etc/sl/sl.conf)
-##   2. Local directory: ./sl.conf
-##   3. User directory: ~/.sl/sl.conf
-##   4. System directory: /etc/sl/sl.conf
-##   5. System root: /etc/sl.conf
-##
-## Command-line arguments always override options specified in this file.
-## Syntax is identical to bitcoin.conf:
-##   - Lines starting with '#' or ';' are comments
-##   - Options are specified as key=value (whitespace around '=' is optional)
-##   - Boolean options can be specified as 1/0, true/false, y/n, yes/no, on/off, or bare key / nokey
-##   - Component options are grouped under their respective section header:
-##     [server], [observer], [sv1-listener], [sv1-upstream], [router], or [pool]
-##   - Shared defaults across services can be grouped under [common]
-##   - Options placed at the top-level (before any section header) apply to [server]
+## Search order: CLI args > -c <path> > ./sl.conf > ~/.sl/sl.conf > /etc/sl/sl.conf > /etc/sl.conf
+## Sections: [server] (or top-level), [common], [observer], [sv1-listener], [sv1-upstream], [router], [pool]
+## Full reference: docs/configuration.md | Deployment topologies: docs/topologies.md
 ##
 
 # ==============================================================================
@@ -136,9 +123,6 @@ initial_diff=1.0
 # Downstream client/miner inactivity timeout in seconds (default: 180)
 timeout=180
 
-# Nominal hashrate in H/s (0 = auto / relay mode)
-# hashrate=1000000000000
-
 # Logical node, pool, or proxy identifier for logging and handshake
 # (Populates serverIdentity downstream and userIdentity in upstream registrations; defaults to component name)
 # identity=farm-node-01
@@ -215,10 +199,6 @@ upstream=tcp://127.0.0.1:3332
 # upstream=unix:///run/sl/sl.sock
 # upstream=tcp://node-a.local:3332 weight=70
 # upstream=tcp://node-b.local:3332 weight=30
-# Weighted-mode work quantum in seconds of fleet work; the whole fleet shares
-# one job stream and rotates between upstreams as share work is delivered
-# (default: 30)
-# rotationinterval=30
 # Selection mode: priority (default) or reward (highest reward)
 # select=priority
 # select=reward

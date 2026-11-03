@@ -52,34 +52,9 @@ All routed shares go through one pipeline:
 
 ---
 
-## Endpoint Specifications
+## Configuration & Command-Line Usage
 
-`sl-router` supports both TCP network endpoints and local Unix domain stream sockets:
-- `tcp://<host>:<port>` (e.g. `tcp://127.0.0.1:3332`)
-- `unix://<path>` (e.g. `unix:///run/bitcoin/sl-server.sock`)
-- `stratum-local+tls://<host>:<port>` for encrypted upstreams, with optional `?ca=/path/to/ca.crt`
-
----
-
-## Command-Line Usage
-
-```bash
-sl-router [options]
-```
-
-### Options:
-- `-c, --config <path>`: Path to configuration file (default search: `./sl-router.conf`, `~/.sl/sl-router.conf`, `/etc/sl/sl-router.conf`, or `[router]` in `sl.conf`).
-- `-u, --upstream <uri> [weight=<n>]`: Upstream endpoint in priority order (required, repeatable). Adding a weight selects weighted mode; `--weight <n>` sets the weight for the preceding `-u`.
-- `-l, --listen <uri>`: Downstream listening endpoint (required, repeatable; `tcp://` for miners, `unix://` for local companions).
-- `-s, --select <priority|reward>`: Fleet selection mode (default: `priority`).
-- `--graffiti <text>`: Router graffiti text appended to template graffiti on open templates.
-- `--magic <hex|dec>`: 4-byte Bitcoin network magic (default: `0xD9B4BEF9`).
-- `--user-agent <string>`: Upstream client user agent string.
-- `--timeout <sec>`: Client inactivity timeout in seconds (default: `180s`).
-- `--loglevel <level>`: Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`, default: `info`).
-- `-v, --verbose`: Verbose logging (alias for `--loglevel debug`).
-- `-q, --quiet`: Quiet logging (alias for `--loglevel warn`).
-- `-h, --help`: Display help and options.
+For all `[router]` INI keys, endpoint schemes (`tcp://`, `unix://`, `stratum-local+tls://`), and CLI flags, see [Comprehensive Configuration Guide — §3.5 Multi-Upstream Router (`sl-router`)](../../docs/configuration.md#3-5-multi-upstream-router-sl-router).
 
 ### Examples:
 

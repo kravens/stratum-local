@@ -65,51 +65,23 @@ Bridges upstream legacy Stratum V1 pools (e.g. Braiins Pool, Antpool, F2Pool, pu
   - Receives downstream framed `SubmitShare` messages, reconstructs `mining.submit`, forwards it upstream, and maps pool acknowledgements back to downstream miners.
   - *Note on Graffiti:* Legacy SV1 upstream pools mandate strict Closed Mode (`scriptSigLen > 0`) with predetermined `coinb1`/`coinb2` byte sequences. The SV1 protocol contains no provision for miner-specified graffiti, and altering coinbase bytes would invalidate the pool's Merkle root. Therefore, `sl-sv1-upstream` intentionally does not support the `--graffiti` option.
 
+For the complete wire field mappings, endianness rules, and error code translations between Stratum Local and Stratum V1, see [Field Translation & Migration Reference](../../docs/translation-reference.md).
+
 ---
 
-## Command-Line Usage
+## Configuration & Command-Line Usage
+
+For all `[sv1-listener]` and `[sv1-upstream]` INI keys and CLI flags, see [Comprehensive Configuration Guide — §§3.3–3.4](../../docs/configuration.md#3-3-sv1-listener-sl-sv1-listener).
 
 ### `sl-sv1-listener`
 
-```bash
-sl-sv1-listener [options]
-```
-
-#### Options:
-- `-c, --config <path>`: Path to configuration file (default search: `./sl-sv1-listener.conf`, `~/.sl/sl-sv1-listener.conf`, `/etc/sl/sl-sv1-listener.conf`, or `[sv1-listener]` in `sl.conf`).
-- `--upstream <endpoint>`: Upstream `sl-server` endpoint (TCP host:port or `unix:///...`; required).
-- `--listen <endpoint>`: Downstream listener endpoint for SV1 miners (`tcp://host:port` or `unix:///...`; default: `tcp://0.0.0.0:3333`).
-- `--extranonce2-size <bytes>`: Extranonce2 length in bytes (`2` or `4`, default: `2`).
-- `--initial-diff <val>`: Initial difficulty (default: `1.0`).
-- `--graffiti <text>`: Custom farm/miner tag placed in the candidate coinbase miner graffiti slot on open templates (`scriptSigLen == 0`).
-- `--magic <hex|dec>`: 4-byte Bitcoin network magic (default: `0xD9B4BEF9`).
-- `--loglevel <level>`: Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`).
-- `-h, --help`: Display help and options.
-
-#### Example:
-Connect to local `sl-server` via UNIX domain socket and serve SV1 miners on port 3333:
+Connect to a local `sl-server` via UNIX domain socket and serve SV1 miners on port 3333:
 ```bash
 ./build/sl-sv1-listener --upstream unix:///run/sl/sl.sock --listen tcp://0.0.0.0:3333
 ```
 
----
-
 ### `sl-sv1-upstream`
 
-```bash
-sl-sv1-upstream [options]
-```
-
-#### Options:
-- `-c, --config <path>`: Path to configuration file (default search: `./sl-sv1-upstream.conf`, `~/.sl/sl-sv1-upstream.conf`, `/etc/sl/sl-sv1-upstream.conf`, or `[sv1-upstream]` in `sl.conf`).
-- `--upstream <endpoint>`: Upstream legacy SV1 pool endpoint (default: `127.0.0.1:3333`).
-- `--listen <endpoint>`: Downstream listener endpoint for Stratum Local miners (`tcp://host:port` or `unix:///...`; required).
-- `--user <username>`: SV1 pool username/worker (default: `proxy_worker`).
-- `--pass <password>`: SV1 pool worker password (default: `x`).
-- `--loglevel <level>`: Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`).
-- `-h, --help`: Display help and options.
-
-#### Example:
 Connect to an external legacy pool and expose a Stratum Local endpoint:
 ```bash
 ./build/sl-sv1-upstream --upstream stratum+tcp://solo.ckpool.org:3333 --user bc1qmyaddress.worker1 --pass x --listen tcp://0.0.0.0:3332

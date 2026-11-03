@@ -135,11 +135,7 @@ All components share a unified Bitcoin Core INI-style configuration file format 
 
 ## Extensible Companion Ecosystem & Future Extensions
 
-Stratum Local's associative output composition (`TxOut_total = V_miner || V_proxy || T_up`) and Leaf 0 Merkle path invariance enable lightweight companion proxies to inject coinbase components with zero SHA-256 recalculation:
-
-* **Cryptographic Commitment Proxies (`OP_RETURN` Generators):** Zero-satoshi state commitments such as AuxPoW merge mining (`stratum-rsk-proxy`), OpenTimestamps notarization (`stratum-ots-proxy`), and BIP 301 Blind Merged Mining (`stratum-bmm-proxy`).
-* **Monetary Distribution Proxies (Value-Bearing `TxOut` Generators):** Non-custodial on-chain reward slicing such as facility hosting fee deduction (`stratum-fee-proxy`), mining syndicate splits (`stratum-coop-proxy`), and autonomous PPLNS pooling (`sl-pool`).
-* **Header Governance Proxies (`versionRollingMask` Modulators):** Soft-fork signaling proxies (`stratum-voting-proxy`) that dynamically unmask BIP 8/9 version bits, delegating consensus voting to individual ASICs rather than centralized pools.
+Stratum Local's associative output composition (`TxOut_total = V_miner || V_proxy || T_up`) and Leaf 0 Merkle path invariance enable lightweight companion proxies to inject zero-satoshi `OP_RETURN` state commitments (AuxPoW, OpenTimestamps, BIP 301 BMM), value-bearing fee/syndicate splits, or soft-fork `versionRollingMask` policies with zero SHA-256 recalculation. For complete data-flow diagrams, invariants, and proxy classes, see [Topology 8: Auxiliary Commitments & Non-Custodial Output Injection](docs/topologies.md#topology-8-auxiliary-commitments-non-custodial-output-injection-rsk-ots-bmm-facility-fees).
 
 ### Embedded Accumulators & Non-IP Transports
 
@@ -156,20 +152,11 @@ Broadcast-identical `MiningJob` messages also open non-IP fan-out options:
 
 Thread multicast removes per-miner job transfers outright. BLE broadcast scales the job downlink, while the share return path (connection slots or PAwR response slots) sets the practical miner count.
 
-For complete data-flow diagrams and operational invariants, see [Topology 8: Auxiliary Commitments & Non-Custodial Output Injection](docs/topologies.md#topology-8-auxiliary-commitments-non-custodial-output-injection-rsk-ots-bmm-facility-fees).
-
 ---
 
-## Documentation & Specification
+## Specification & Auxiliary References
 
 * **Protocol Specification:** [bip-stratum-local.md](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md)
-* **Configuration Guide:** [docs/configuration.md](docs/configuration.md)
-* **Deployment Topologies:** [docs/topologies.md](docs/topologies.md)
-* **Core Mining Daemon:** [src/server/README.md](src/server/README.md)
-* **Observability & Web Gateway:** [src/observer/README.md](src/observer/README.md)
-* **SV1 Listener & Upstream:** [src/sv1/README.md](src/sv1/README.md)
-* **Multi-Upstream Router:** [src/router/README.md](src/router/README.md)
-* **PPLNS Micro-Pool (`sl-pool`):** [src/pool/README.md](src/pool/README.md)
 * **Protocol Translation Reference:** [docs/translation-reference.md](docs/translation-reference.md)
 * **Web & Browser Bindings:** [docs/web-bindings.md](docs/web-bindings.md)
 * **Upstream Bitcoin Core IPC:** [interfaces::Mining](https://github.com/bitcoin/bitcoin/blob/master/src/ipc/capnp/mining.capnp)

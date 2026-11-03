@@ -132,7 +132,9 @@ Given an upstream `MiningJob` with `available_sats = base_job.unallocatedSats`:
 
 ---
 
-## CLI Usage
+## Configuration & CLI Usage
+
+For all `[pool]` INI keys and CLI flags, see [Comprehensive Configuration Guide — §3.6 PPLNS Micro-Pool (`sl-pool`)](../../docs/configuration.md#3-6-pplns-micro-pool-sl-pool).
 
 ```bash
 sl-pool \
@@ -145,19 +147,4 @@ sl-pool \
   --fee-address bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4
 ```
 
-| Option | Default | Description |
-| :--- | :--- | :--- |
-| `-c, --config <path>` | *(search path)* | Path to configuration file (`sl-pool.conf` or `[pool]` in `sl.conf`). |
-| `-u, --upstream <uri>` | *(required)* | Upstream `sl-server` or proxy endpoint (`tcp://` or `unix://`). |
-| `-l, --listen <uri>` | *(required)* | Downstream listen endpoint for miners and proxies. |
-| `--accounting <mode>` | `ema` | Reward accounting engine: `ema` (continuous), `fifo` (discrete window), `prop` (round-based). |
-| `--window-multiplier <m>` | `720.0` | Auto-scaling EMA window depth in share intervals ($N = M \times \sum D_{\text{clients}}$). |
-| `--window-diff <diff>` | `10000.0` | Discrete FIFO sliding window cumulative difficulty capacity. |
-| `--state-file <path>` | *(none)* | Path for atomic on-disk JSON state persistence. |
-| `--fee <percent>` | `0.0` | Pool fee percentage deducted from `available_sats`. |
-| `--fee-address <addr>` | *(none)* | Bitcoin address (Bech32/Bech32m/Base58) for pool fee output. |
-| `--fallback-address <addr>` | *(none)* | Optional fallback address when the PPLNS window is empty. |
-| `--graffiti <text>` | *(none)* | Pool graffiti text appended to template graffiti on open templates. |
-| `--magic <hex\|dec>` | `0xD9B4BEF9` | 4-byte Bitcoin network magic. |
-| `--loglevel <level>` | `INFO` | Log verbosity (`DEBUG`, `INFO`, `WARN`, `ERROR`). |
 

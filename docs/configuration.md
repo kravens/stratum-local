@@ -18,7 +18,6 @@ This document provides a complete reference for configuring **Stratum Local** (`
    - [SV1 Upstream (`sl-sv1-upstream`)](#3-4-sv1-upstream-sl-sv1-upstream)
    - [Multi-Upstream Router (`sl-router`)](#3-5-multi-upstream-router-sl-router)
    - [PPLNS Micro-Pool (`sl-pool`)](#3-6-pplns-micro-pool-sl-pool)
-4. [Master Configuration Matrix](#4-master-configuration-matrix)
 
 ---
 
@@ -28,7 +27,7 @@ This document provides a complete reference for configuring **Stratum Local** (`
 Every daemon can be started directly from the command line without a configuration file:
 
 `sl-server` without any parameters connects to `/run/bitcoind/mining.sock` and listens on `tcp://0.0.0.0:3332`. It leaves
-full block reward in unallocatedSats for miners/pools. Adding `--payout <addr>` to partially or fully allocate funds in
+the full block reward in `unallocatedSats` for miners or pools. Pass `--payout <addr[:spec]>` to partially or fully allocate funds in
 the template.
 
 ### File Format & Syntax
@@ -72,6 +71,7 @@ Options specified under `[common]` apply as defaults across all companion servic
 | `identity` | `--identity <str>` | String | *(service default)* | Logical node, pool, or proxy name (populates downstream `serverIdentity` and upstream `userIdentity`; e.g. `sl-server`, `farm-node-01`). Aliases: `server_identity`, `--server-identity`. |
 | `server_agent` | `--server-agent <str>` | String | *(service banner)* | Custom server software banner string (e.g. `sl-server/0.1.0`). |
 | `user_agent` | `--user-agent <str>` | String | *(service banner)* | Custom upstream client User-Agent string. |
+| `graffiti` | `--graffiti <text>` | String | *(none)* | Custom coinbase graffiti tag for open templates (`scriptSigLen == 0`). |
 | `loglevel` | `--loglevel <level>` | String | `info` | Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`, `off`). |
 | `verbose` | `-v, --verbose` | Boolean | `false` | Verbose logging (alias for `--loglevel debug`). |
 | `quiet` | `-q, --quiet` | Boolean | `false` | Quiet logging (alias for `--loglevel warn`). |
@@ -150,6 +150,7 @@ Section header: `[server]` (or top-level directives).
   - `<N>sat`: Fixed satoshi amount (e.g. `50000sat`).
   - *Supported formats*: SegWit v0 (`bc1q...`), Taproot v1 (`bc1p...`), Legacy P2PKH (`1...`), P2SH (`3...`), and Testnet/Regtest prefixes.
 * `allowunallocated=<0|1>` (CLI: `--allow-unallocated`): Policy guard against burning block rewards. When `0` (default), `SubmitShare.minerVouts` must claim all of `MiningJob.unallocatedSats` (`claimed == unallocatedSats`). When `1`, shares claiming fewer satoshis than `MiningJob.unallocatedSats` are also accepted.
+* `allownonstandardpayouts=<0|1>` (CLI: `--allow-non-standard-payouts`): Permit non-standard miner payout `scriptPubKey`s in `SubmitShare.minerVouts` (default: `0`, standard scripts only).
 * `valcachesize=<count>` (CLI: `--val-cache-size`): Maximum number of consensus pre-validated `scriptPubKey`s to retain in the LRU cache (default: `1000`).
 * `graffiti=<text>` (CLI: `--graffiti`): Farm/operator graffiti appended to the candidate coinbase template graffiti, after the extranonce space. Applies on open templates (`scriptSigLen == 0`). The full tag is kept even if it overflows the 100-byte scriptSig limit; the miner graffiti budget then clamps to zero and a warning is logged.
 
@@ -159,6 +160,7 @@ Section header: `[server]` (or top-level directives).
 * `versionmask=<hex|dec>` (CLI: `--version-mask`): Allowed block header `nVersion` rolling bits (default: `0x1fffffe0`, BIP 323 bits 5..28). `0x1fffe000` selects the narrower BIP 320 range (bits 13..28). Bits 29..31 (BIP 9 top tag) are rejected. Setting bits 0..4 delegates soft-fork signalling to miners and is intended for solo/private deployments. The value is carried to native downstream components in `MiningJob.versionRollingMask`.
 * `templateinterval=<sec>` (CLI: `--template-interval`): Template refresh cadence in seconds (default: `25.0s`, same-tip expiry retention window is 3x).
 * `feethreshold=<sats>` (CLI: `--fee-threshold`): Mempool fee increase in satoshis to trigger an immediate template refresh (default: `50000`, `0` to disable).
+* `maxhashrate=<rate>` (CLI: `--max-hashrate <rate>`): Maximum allowed worker hashrate cap (e.g. `5TH`, `500GH`; default: `0` = unlimited).
 
 #### UDP Multicast Job Distribution (BIP Appendix A.2)
 * `mcast=<0|1>` (CLI: `--mcast`, `--no-mcast`): Enable UDP multicast job broadcasts (default: `0`).
@@ -194,9 +196,10 @@ Section header: `[sv1-listener]`.
 | :--- | :--- | :--- | :--- |
 | `upstream` | `--upstream <endpoint>` | *(required)* | Upstream `sl-server` endpoint (TCP or `unix:///...`). |
 | `listen` | `--listen <endpoint>` | `tcp://0.0.0.0:3333` | Downstream listener for legacy SV1 ASIC hardware. |
+| `payout` | `--payout <address>` | *(worker address)* | Lock all SV1 payouts to this address (default: derived from SV1 worker username when `unallocatedSats > 0`). |
 | `extranonce2size` | `--extranonce2-size <bytes>` | `2` | Extranonce2 length in bytes allocated to SV1 miners (`2` or `4`). |
 | `versionmask` | `--version-mask <mask>` | `0x1fffffe0` | Fallback rolling mask advertised in `mining.configure` before the first upstream job arrives. Once a job is known, its `versionRollingMask` takes precedence. If a later job changes the mask, the listener pushes `mining.set_version_mask`, intersected with the client's requested mask. |
-| `initial_diff` | `--initial-diff <diff>` | `1.0` | Initial share difficulty assigned to SV1 workers. |
+| `initial_diff` | `--initial-diff <diff>` | `1024.0` | Initial share difficulty assigned to SV1 workers. |
 | `graffiti` | `--graffiti <text>` | *(none)* | Custom farm/miner tag injected into candidate coinbase scriptSig on open templates (`scriptSigLen == 0`). It occupies the miner graffiti slot, after any template graffiti. |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
@@ -260,66 +263,14 @@ Section header: `[pool]`.
 | :--- | :--- | :--- | :--- |
 | `upstream` | `-u, --upstream <uri>` | *(required)* | Upstream template provider endpoint (`tcp://` or `unix://`). |
 | `listen` | `-l, --listen <uri>` | *(required)* | Downstream listener endpoint for miners and proxies. |
+| `accounting` | `--accounting <mode>` | `ema` | Reward accounting engine: `ema` (continuous work-decay), `fifo` (discrete window), `prop` (round-based). |
+| `window_multiplier` | `--window-multiplier <m>` | `720.0` | Auto-scaling EMA window depth in share intervals ($N = M \times \sum D_{\text{clients}}$). |
+| `window_diff` | `--window-diff <diff>` | `10000.0` | Discrete FIFO sliding window cumulative difficulty capacity $N$. |
+| `state_file` | `--state-file <path>` | *(none)* | Path for atomic on-disk JSON state persistence (saved on block found and clean shutdown). |
 | `fee` | `--fee <percent>` | `0.0` | Pool fee percentage deducted from available unallocated satoshis. |
 | `fee_address` | `--fee-address <addr>` | *(none)* | Bitcoin address for pool fee output (Bech32/Bech32m/Base58). |
 | `fallback_address` | `--fallback-address <addr>`| *(none)* | Optional payout address for 100% coinbase reward on cold start. |
-| `window_diff` | `--window-diff <diff>` | `10000.0` | Sliding window cumulative difficulty capacity $N$. |
 | `graffiti` | `--graffiti <text>` | *(none)* | Pool-level tag appended to template graffiti on open templates (`scriptSigLen == 0`). |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
----
-
-## 4. Master Configuration Matrix
-
-| Component | Section | Key | CLI Flag | Default | Role |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **All Services** | `[common]` | `magic` | `--magic` | `0xD9B4BEF9` | Bitcoin network magic |
-| **All Services** | `[common]` | `target_interval` | `--target-interval` | `10.0` | Vardiff cadence (sec) |
-| **All Services** | `[common]` | `retarget_interval`| `--retarget-interval`| `30.0` | Retarget interval (sec) |
-| **All Services** | `[common]` | `vardiff_trigger` | `--vardiff-trigger` | `60.0` | Step-down silence (sec) |
-| **All Services** | `[common]` | `min_diff` | `--min-diff` | `1.0` | Minimum difficulty floor |
-| **All Services** | `[common]` | `max_diff` | `--max-diff` | `1e12` / `1e15` | Maximum difficulty ceiling |
-| **All Services** | `[common]` | `initial_diff` | `--initial-diff` | `1.0` | Initial difficulty |
-| **All Services** | `[common]` | `timeout` | `--timeout` | `180` | Client timeout (sec) |
-| **All Services** | `[common]` | `identity` | `--identity` | *(service default)* | Logical node/service identity (alias: `server_identity`) |
-| **All Services** | `[common]` | `server_agent` | `--server-agent` | *(banner)* | Server software banner |
-| **All Services** | `[common]` | `user_agent` | `--user-agent` | *(banner)* | Client User-Agent |
-| **All Services** | `[common]` | `graffiti` | `--graffiti` | *(none)* | Coinbase template/miner graffiti tag |
-| **All Services** | `[common]` | `loglevel` | `--loglevel` | `info` | Log verbosity |
-| **`sl-server`** | `[server]` | `listen` | `-l, --listen <endpoint>` | `tcp://0.0.0.0:3332` | Listener endpoints (repeatable; an empty value yields none) |
-| **`sl-server`** | `[server]` | `ipcsocket` | `--ipcsocket` | `/run/.../mining.sock` | Bitcoin Core IPC socket |
-| **`sl-server`** | `[server]` | `payout` | `--payout` | *(none)* | Payout rules (repeatable) |
-| **`sl-server`** | `[server]` | `allowunallocated`| `--allow-unallocated`| `0` (false) | Unallocated sats policy |
-| **`sl-server`** | `[server]` | `valcachesize` | `--val-cache-size` | `1000` | Pre-validation cache size |
-| **`sl-server`** | `[server]` | `graffiti` | `--graffiti` | *(none)* | Coinbase template graffiti tag |
-| **`sl-server`** | `[server]` | `workers` | `--workers` | `1` | Concurrency worker threads |
-| **`sl-server`** | `[server]` | `blockreservedweight`| `--block-reserved-weight`| `8000` | Coinbase WU reservation |
-| **`sl-server`** | `[server]` | `templateinterval`| `--template-interval` | `25.0` | Template refresh (sec) |
-| **`sl-server`** | `[server]` | `feethreshold` | `--fee-threshold` | `50000` | Mempool trigger (sats) |
-| **`sl-server`** | `[server]` | `mcast` | `--mcast` | `0` (false) | Multicast broadcast toggle |
-| **`sl-server`** | `[server]` | `mcastgroup` | `--mcast-group` | `239.255.33.32:3332` | Multicast group & port |
-| **`sl-server`** | `[server]` | `mcastttl` | `--mcast-ttl` | `1` | Multicast TTL |
-| **`sl-observer`**| `[observer]` | `upstream` | `-u, --upstream` | *(required)* | Upstream target |
-| **`sl-observer`**| `[observer]` | `listen` | `--listen <endpoint>` | `tcp://0.0.0.0:8080` | Web & telemetry listener |
-| **`sl-observer`**| `[observer]` | `acceptshares` | `--accept-shares` | `false` | Accept WS share submissions |
-| **`sl-observer`**| `[observer]` | `allowedorigins`| `--allowed-origins` | *(empty)* | CSWSH allowed origins |
-| **`sl-sv1-listener`**| `[sv1-listener]` | `upstream` | `--upstream` | *(required)* | Upstream target |
-| **`sl-sv1-listener`**| `[sv1-listener]` | `listen` | `--listen` | `tcp://0.0.0.0:3333` | Downstream SV1 listener |
-| **`sl-sv1-listener`**| `[sv1-listener]` | `extranonce2size`| `--extranonce2-size` | `2` | Extranonce2 byte size |
-| **`sl-sv1-listener`**| `[sv1-listener]` | `graffiti` | `--graffiti` | *(none)* | Coinbase miner graffiti tag (open templates) |
-| **`sl-sv1-upstream`** | `[sv1-upstream]` | `upstream` | `--upstream` | `127.0.0.1:3333` | Upstream SV1 pool URI |
-| **`sl-sv1-upstream`** | `[sv1-upstream]` | `listen` | `--listen` | *(required)* | Downstream listener |
-| **`sl-sv1-upstream`** | `[sv1-upstream]` | `user` / `pass` | `--user` / `--pass` | `proxy_worker` / `x` | SV1 pool credentials |
-| **`sl-router`** | `[router]` | `listen` | `-l, --listen` | *(required)* | Downstream listener endpoints (repeatable) |
-| **`sl-router`** | `[router]` | `upstream` | `-u, --upstream` | *(required, repeatable)* | Priority upstreams with optional weights |
-| **`sl-router`** | `[router]` | `weight` | `--weight` | `1.0` | Weight for the preceding upstream |
-| **`sl-router`** | `[router]` | `select` | `-s, --select` | `priority` | `priority` or `reward` |
-| **`sl-router`** | `[router]` | `graffiti` | `--graffiti` | *(none)* | Coinbase template graffiti tag (open templates) |
-| **`sl-pool`** | `[pool]` | `upstream` | `-u, --upstream` | *(required)* | Upstream target |
-| **`sl-pool`** | `[pool]` | `listen` | `-l, --listen` | *(required)* | Downstream listener |
-| **`sl-pool`** | `[pool]` | `fee` | `--fee` | `0.0` | PPLNS pool fee percent |
-| **`sl-pool`** | `[pool]` | `fee_address` | `--fee-address` | *(none)* | Bitcoin address for fee |
-| **`sl-pool`** | `[pool]` | `fallback_address`| `--fallback-address`| *(none)* | Cold-start 100% address |
-| **`sl-pool`** | `[pool]` | `window_diff` | `--window-diff` | `10000.0` | PPLNS window difficulty |
-| **`sl-pool`** | `[pool]` | `graffiti` | `--graffiti` | *(none)* | Coinbase template graffiti tag (open templates) |
 

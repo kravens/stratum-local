@@ -28,32 +28,13 @@ A lightweight, asynchronous WebSocket and HTTP observability gateway bridging we
 | `/` or `/status` | HTTP REST | JSON telemetry status (active clients, tip height, accepted/rejected share counters). |
 | `/metrics` | HTTP REST | Prometheus-compatible metrics endpoint for Grafana and cluster scraping. |
 
----
-
-## Security & Origin Validation (CSWSH)
-
-To mitigate Cross-Site WebSocket Hijacking (CSWSH) in browser environments:
-- By default, requests with standard browser `Origin` headers are checked against configured allowed origins.
-- Custom origins can be provided via `--allowed-origins <origin1,origin2,...>` (e.g. `https://pool.example.com,http://localhost:3000`).
+For WebSocket subprotocol negotiation, downstream `_meta` enrichment fields, and Cross-Site WebSocket Hijacking (CSWSH) `Origin` validation rules, see [Web & Monitoring Bindings](../../docs/web-bindings.md).
 
 ---
 
-## Command-Line Usage
+## Configuration & Command-Line Usage
 
-```bash
-sl-observer [options]
-```
-
-### Options:
-- `-c, --config <path>`: Path to configuration file (default search: `./sl-observer.conf`, `~/.sl/sl-observer.conf`, `/etc/sl/sl-observer.conf`, or `[observer]` in `sl.conf`).
-- `-u, --upstream <endpoint>`: Upstream `sl-server` endpoint as `host[:port]` or `unix:///path` (required).
-- `--listen <endpoint>`: HTTP / WebSocket listener endpoint as `tcp://<ip>:<port>` or `unix://<path>` (default: `tcp://0.0.0.0:8080`).
-- `--accept-shares`: Accept mining share submissions over WebSocket (default: false, broadcast-only).
-- `--allowed-origins <origins>`: Comma-separated list of allowed HTTP origins for WebSocket connections.
-- `--loglevel <level>`: Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`, default: `info`).
-- `-v, --verbose`: Verbose logging (alias for `--loglevel debug`).
-- `-q, --quiet`: Quiet logging (alias for `--loglevel warn`).
-- `-h, --help`: Display help and options.
+For all `[observer]` INI keys and CLI flags, see [Comprehensive Configuration Guide — §3.2 Observability Gateway (`sl-observer`)](../../docs/configuration.md#3-2-observability-gateway-sl-observer).
 
 ### Examples:
 
