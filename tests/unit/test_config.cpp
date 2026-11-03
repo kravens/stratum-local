@@ -875,7 +875,6 @@ void test_common_service_config() {
           << "maxdiff = 500000.0\n"
           << "initialdiff = 2.0\n"
           << "timeout = 120\n"
-          << "hashrate = 500000000000\n"
           << "useragent = custom-agent/1.0\n"
           << "graffiti = /CommonFarm/\n"
           << "[router]\n"
@@ -901,7 +900,6 @@ void test_common_service_config() {
         assert(cfg.vardiff.max_difficulty == 500000.0);
         assert(cfg.vardiff.initial_difficulty == 2.0);
         assert(cfg.inactivity_timeout_seconds == 120);
-        assert(cfg.nominal_hashrate == 500000000000ULL);
         assert(cfg.user_agent == "custom-agent/1.0");
         assert(cfg.graffiti == "/CommonFarm/");
         assert(cfg.upstreams.size() == 2);
@@ -918,10 +916,9 @@ void test_common_service_config() {
             "--max-diff", "100000.0",
             "--initial-diff", "8.0",
             "--timeout", "300",
-            "--hashrate", "2000000000000",
             "--user-agent", "cli-agent/2.0"
         };
-        assert(stratum_local::load_router_config(21, const_cast<char**>(cli_argv), cfg, err));
+        assert(stratum_local::load_router_config(19, const_cast<char**>(cli_argv), cfg, err));
         assert(cfg.vardiff.target_share_interval_s == 15.0);
         assert(cfg.vardiff.retarget_interval_s == 40.0);
         assert(cfg.vardiff.vardiff_trigger_interval_s == 90.0);
@@ -929,7 +926,6 @@ void test_common_service_config() {
         assert(cfg.vardiff.max_difficulty == 100000.0);
         assert(cfg.vardiff.initial_difficulty == 8.0);
         assert(cfg.inactivity_timeout_seconds == 300);
-        assert(cfg.nominal_hashrate == 2000000000000ULL);
         assert(cfg.user_agent == "cli-agent/2.0");
     }
 
@@ -961,7 +957,6 @@ void test_common_service_config() {
         assert(cfg.vardiff.initial_difficulty == 2.0);
         assert(cfg.initial_difficulty == 2.0);
         assert(cfg.inactivity_timeout_seconds == 120);
-        assert(cfg.nominal_hashrate == 500000000000ULL);
         assert(cfg.user_agent == "custom-agent/1.0");
         assert(cfg.graffiti == "/CommonFarm/");
 
@@ -988,7 +983,6 @@ void test_common_service_config() {
         assert(cfg.vardiff.max_difficulty == 500000.0);
         assert(cfg.vardiff.initial_difficulty == 2.0);
         assert(cfg.inactivity_timeout_seconds == 120);
-        assert(cfg.nominal_hashrate == 500000000000ULL);
         assert(cfg.user_agent == "custom-agent/1.0");
         assert(cfg.graffiti == "/CommonFarm/");
 

@@ -364,6 +364,9 @@ void test_pool_vardiff_e2e() {
 
     stratum_local::StratumTcpServer node_server(node_port);
     node_server.setCurrentJob(make_node_template_bytes(1, 312500000ULL));
+    // The pool registers with nominalHashRate 0 and vardiffs itself, so the
+    // node must push the session target that stands in for a pool difficulty.
+    node_server.setInitialTargetForZeroNominal(true);
     bool node_received_low_diff_share = false;
     node_server.setShareCallback([&](
         const stratum::capnp::SubmitShare::Reader&,
@@ -381,6 +384,9 @@ void test_pool_vardiff_e2e() {
     pool_cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(upstream_port));
     pool_cfg.vardiff_min_diff = 1e-8;
     pool_cfg.vardiff.min_difficulty = 1e-8;
+    // The pool's own session target, much harder than the miner target below,
+    // so a share can miss both and exercise the low-difficulty rejection.
+    pool_cfg.vardiff.initial_difficulty = 1000000.0;
 
     auto pool = std::make_unique<stratum_local::StratumPool>(io_context, pool_cfg);
     pool->start().detach([](kj::Exception&&) {});
@@ -441,8 +447,10 @@ void test_pool_vardiff_e2e() {
 
         std::vector<uint8_t> full_en = high_en1;
         full_en.push_back(0x01);
+        // Failing the harder pool session target also fails the miner target.
+        const auto pool_target = stratum_local::target_from_difficulty(1000000.0);
         uint32_t bad_nonce = mine_nonce_matching(
-            high_job, full_en, std::span<const uint8_t>(vout, vout_len), 1, high_target, 0, false);
+            high_job, full_en, std::span<const uint8_t>(vout, vout_len), 1, pool_target, 0, false);
 
         ::capnp::MallocMessageBuilder sub_msg;
         auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();

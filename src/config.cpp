@@ -411,7 +411,6 @@ static bool apply_log_level_alias(const std::string& key, const std::string& val
 bool handle_common_param(
     VardiffConfig& vardiff,
     uint32_t& timeout_sec,
-    uint64_t& nominal_hashrate,
     std::string& user_agent,
     uint32_t& magic,
     LogLevel& log_level,
@@ -464,15 +463,6 @@ bool handle_common_param(
         return true;
     } else if (key == "timeout") {
         try { timeout_sec = static_cast<uint32_t>(std::stoul(val)); } catch (...) {}
-        return true;
-    } else if (key == "hashrate") {
-        uint64_t rate = 0;
-        std::string err;
-        if (parse_hashrate(val, rate, err)) {
-            nominal_hashrate = rate;
-        } else {
-            try { nominal_hashrate = std::stoull(val); } catch (...) {}
-        }
         return true;
     } else if (key == "useragent") {
         user_agent = val;
@@ -533,7 +523,7 @@ bool handle_server_param(
     }
 
     if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds,
-                            config.nominal_hashrate, config.user_agent, config.magic,
+                            config.user_agent, config.magic,
                             config.log_level, entry, &config.identity,
                             &config.server_agent, &config.graffiti)) {
         return true;
@@ -677,7 +667,7 @@ bool handle_router_param(
 
     if (!section_matches(entry.section, {"router"}, is_dedicated)) return true;
 
-    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.identity, &config.server_agent, &config.graffiti)) {
+    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.user_agent, config.magic, config.log_level, entry, &config.identity, &config.server_agent, &config.graffiti)) {
         return true;
     }
 
@@ -770,7 +760,7 @@ bool handle_pool_param(
     (void)err_msg;
     if (!section_matches(entry.section, {"pool"}, is_dedicated)) return true;
 
-    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.identity, &config.server_agent, &config.graffiti)) {
+    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.user_agent, config.magic, config.log_level, entry, &config.identity, &config.server_agent, &config.graffiti)) {
         config.vardiff_min_diff = config.vardiff.min_difficulty;
         return true;
     }
@@ -826,7 +816,7 @@ bool handle_sv1_listener_param(
 
     if (!section_matches(entry.section, {"sv1listener", "sv1-listener"}, is_dedicated)) return true;
 
-    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.nominal_hashrate, config.user_agent, config.magic, config.log_level, entry, &config.identity, nullptr, &config.graffiti)) {
+    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.user_agent, config.magic, config.log_level, entry, &config.identity, nullptr, &config.graffiti)) {
         config.initial_difficulty = config.vardiff.initial_difficulty;
         return true;
     }
@@ -870,9 +860,8 @@ bool handle_sv1_upstream_param(
     if (!section_matches(entry.section, {"sv1upstream", "sv1-upstream"}, is_dedicated)) return true;
 
     uint32_t dummy_inactivity = 0;
-    uint64_t dummy_hashrate = 0;
     uint32_t dummy_magic = 0;
-    if (handle_common_param(config.vardiff, dummy_inactivity, dummy_hashrate, config.user, dummy_magic, config.log_level, entry, &config.identity, &config.server_agent)) {
+    if (handle_common_param(config.vardiff, dummy_inactivity, config.user, dummy_magic, config.log_level, entry, &config.identity, &config.server_agent)) {
         return true;
     }
 
@@ -914,10 +903,9 @@ bool handle_observer_param(
 
     VardiffConfig dummy_vardiff;
     uint32_t dummy_timeout = 0;
-    uint64_t dummy_hashrate = 0;
     std::string dummy_user_agent;
     std::string dummy_server_agent;
-    if (handle_common_param(dummy_vardiff, dummy_timeout, dummy_hashrate, dummy_user_agent,
+    if (handle_common_param(dummy_vardiff, dummy_timeout, dummy_user_agent,
                             config.magic, config.log_level, entry, &config.identity,
                             &dummy_server_agent, nullptr)) {
         return true;

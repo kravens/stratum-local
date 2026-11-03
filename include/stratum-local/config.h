@@ -72,7 +72,6 @@ struct ServerConfig {
         return v;
     }();
     uint64_t max_hashrate = 0; // 0 = unlimited
-    uint64_t nominal_hashrate = 0;
     uint32_t inactivity_timeout_seconds = 180;
 
     // Multicast job distribution (BIP Section A.2)
@@ -113,7 +112,6 @@ struct RouterConfig {
     std::string user_agent{"sl-router/0.1.0"};
     VardiffConfig vardiff;
     uint32_t inactivity_timeout_seconds{180};
-    uint64_t nominal_hashrate{0};
     uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet
     bool allow_non_standard_payouts{false};
     std::string graffiti;
@@ -129,7 +127,6 @@ struct PoolConfig {
     PplnsConfig pplns;
     VardiffConfig vardiff;
     uint32_t inactivity_timeout_seconds{180};
-    uint64_t nominal_hashrate{1000000000000ULL}; // 1 TH/s default nominal pool hashrate
     std::string identity{"sl-pool"};
     std::string server_agent{"sl-pool/0.1.0"};
     std::string user_agent{"sl-pool/0.1.0"};

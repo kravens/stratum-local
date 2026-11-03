@@ -69,12 +69,11 @@ public:
 
     // Account for accepted share work (in difficulty units) delivered to an
     // upstream, then rotate if an owed upstream holds a fresh job. Public so
-    // tests can drive work-based rotation without mining real shares. The
-    // overloaded form takes the delivery time so tests can drive the catch-up
-    // cap without sleeping.
-    void recordWeightedWork(double work, size_t upstream_idx);
+    // tests can drive work-based rotation without mining real shares; the
+    // explicit timestamp lets them drive the catch-up cap without sleeping.
     void recordWeightedWork(double work, size_t upstream_idx,
-                            std::chrono::steady_clock::time_point at);
+                            std::chrono::steady_clock::time_point at =
+                                std::chrono::steady_clock::now());
 
     // How far an upstream is behind its configured share of delivered work.
     // Positive means it is owed work.
