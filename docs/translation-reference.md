@@ -66,14 +66,14 @@ Translators between Stratum Local and Stratum V1 map these rules directly to the
 | `coinbaseVersion` | `UInt32` | Transaction version in `coinb1` (4 bytes LE) | Prefix version | Coinbase transaction version (default `2`). |
 | `coinbaseSequence` | `UInt32` | Sequence in `coinb2` (4 bytes LE) | Suffix sequence | Consensus `nSequence` field of the coinbase input (default `0xFFFFFFFF`). |
 | `coinbaseLockTime` | `UInt32` | Locktime in `coinb2` (4 bytes LE) | Suffix locktime | Consensus `nLockTime` field of the coinbase transaction (default `0`). |
-| `scriptSigHead` | `Data` | Head of `coinb1` | Head of `coinbase_tx_prefix` | Mandatory BIP 34 block height push + optional server/fleet extranonce prefix (see [Section 4.3](#4-3-coinbase-splitting-reconstruction)). |
+| `scriptSigHead` | `Data` | Head of `coinb1` | Head of `coinbase_tx_prefix` | Mandatory BIP 34 block height push + optional server/fleet extranonce prefix (see [Section 4.3](#43-coinbase-splitting--reconstruction)). |
 | `scriptSigTail` | `Data` | Head of `coinb2` scriptSig suffix | Tail of `coinbase_tx_prefix` | Optional trailing `scriptSig` bytes following `minerExtranonce || templateGraffiti || minerGraffiti`. |
 | `templateGraffiti` | `Data` | Static upstream tag | Static tag | Upstream/pool graffiti tag (e.g. `"/Ocean/"`). |
 | `templateVoutCount` | `UInt16` | Output count in `coinb2` | Output count | Number of outputs serialized in `templateVouts`. |
 | `templateVouts` | `Data` | Serialized outputs in `coinb2` | Serialized outputs | Mandatory consensus outputs concatenated verbatim (SegWit commitment, pool PPLNS outputs, fee cut). |
 | `merklePath` | `Data` | `params[4]` (`merkle_branch` hex array) | `merkle_path` | Contiguous 32 × N byte buffer of intermediate transaction hashes in internal SHA256d order. |
 | `version` | `UInt32` | `params[5]` (`version` hex) in `mining.notify` | `version` | Base block header version (4 bytes, little-endian). |
-| `prevHash` | `Data` (32B LE) | `params[1]` (`prevhash` hex) in `mining.notify` | `prev_hash` (32 bytes) | Consensus wire order (LE). In SV1, pools transmit 8 32-bit big-endian words (see [Section 4.1](#4-1-byte-ordering-hash-reversal)). Governs consensus work invalidation. |
+| `prevHash` | `Data` (32B LE) | `params[1]` (`prevhash` hex) in `mining.notify` | `prev_hash` (32 bytes) | Consensus wire order (LE). In SV1, pools transmit 8 32-bit big-endian words (see [Section 4.1](#41-byte-ordering--hash-reversal)). Governs consensus work invalidation. |
 | `ntime` | `UInt32` | `params[7]` (`ntime` hex) in `mining.notify` | `min_ntime` / `ntime` | Candidate block header timestamp (unix epoch seconds). |
 | `nbits` | `UInt32` | `params[6]` (`nbits` hex) in `mining.notify` | `nbits` | Network difficulty target in compact format (4 bytes, little-endian). |
 | `height` | `UInt32` | *None* (embedded in `coinb1`) | *None* / out-of-band | Candidate block height being mined. |
@@ -108,7 +108,7 @@ Translators between Stratum Local and Stratum V1 map these rules directly to the
 | :--- | :--- | :--- | :--- | :--- |
 | `shareId` | `UInt8` | JSON-RPC `id` | `sequence_number` | Echoes `SubmitShare.shareId`. |
 | `jobId` | `UInt32` | *Implicit* | `job_id` | Echoes `SubmitShare.jobId`. |
-| `status` | `ShareStatus` | `result: true` or error code | `SubmitSharesSuccess` / `Error` | Status enum (`accepted`, `stale`, `rejected`; see [Section 4.4](#4-4-share-status-mapping)). |
+| `status` | `ShareStatus` | `result: true` or error code | `SubmitSharesSuccess` / `Error` | Status enum (`accepted`, `stale`, `rejected`; see [Section 4.4](#44-share-status-mapping)). |
 | `blockFound` | `Bool` | *None* (inferred if share meets net target) | *None* | `true` if share met network `nBits` and was relayed as a valid block. |
 | `reason` | `Text` | JSON-RPC error `message` | `error_code` string | Diagnostic string on `status != accepted` (empty on accept). |
 

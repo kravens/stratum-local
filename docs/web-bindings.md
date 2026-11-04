@@ -2,7 +2,7 @@
 
 This document specifies optional browser WebSocket transports and companion HTTP/JSON interfaces for the **Stratum Local** protocol ([BIP Stratum Local](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md)).
 
-Production mining hardware communicates strictly via unpacked binary Cap'n Proto over Direct Framed TCP (`stratum-local://`, `stratum-local+tls://`) or UDP Multicast (`stratum-local+mcast://`) ([Appendix A of the BIP](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md#appendix-a-transport-bindings-network-framing)). This auxiliary specification enables web browsers, monitoring dashboards (such as Umbrel, Start9, Bitaxe WebUI), mobile applications, and development scripts to interface with companion daemons (`sl-server`) without requiring native raw TCP sockets or binary Cap'n Proto compilation.
+Production mining hardware communicates strictly via unpacked binary Cap'n Proto over Direct Framed TCP (`stratum-local://`, `stratum-local+tls://`) or UDP Multicast (`stratum-local+mcast://`) ([Appendix A of the BIP](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md#appendix-a-transport-bindings--network-framing)). This auxiliary specification enables web browsers, monitoring dashboards (such as Umbrel, Start9, Bitaxe WebUI), mobile applications, and development scripts to interface with companion daemons (`sl-server`) without requiring native raw TCP sockets or binary Cap'n Proto compilation.
 
 ---
 
@@ -17,11 +17,11 @@ For web browsers, monitoring dashboards, proxy gateways, and environments where 
 
 * **Cleartext Transport (`stratum-local+ws://`):** Default TCP port `8080` (or `3332` if multiplexed directly onto Direct Framed TCP). Standalone gateway daemons (`sl-observer`) listen on port `8080` by default.
 * **TLS Transport (`stratum-local+wss://`):** Default TCP port `8443` (or `4332` if encapsulated alongside Direct Framed TCP over TLS). Secure WebSocket connections are typically terminated via a reverse proxy on port `8443`.
-* **Subprotocol Negotiation:** Clients MUST initiate an HTTP/1.1 Upgrade handshake requesting subprotocol `stratum-local` ([BIP Appendix A.4](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md#a-4-optional-web-gateway-distribution-websocket-transport-stratum-local-ws-stratum-local-wss)). Servers MUST verify and echo this subprotocol token:
+* **Subprotocol Negotiation:** Clients MUST initiate an HTTP/1.1 Upgrade handshake requesting subprotocol `stratum-local` ([BIP Appendix A.4](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md#a4-optional-web--gateway-distribution-websocket-transport-stratum-localws-stratum-localwss)). Servers MUST verify and echo this subprotocol token:
   ```http
   Sec-WebSocket-Protocol: stratum-local
   ```
-* **Framing:** Unpacked Cap'n Proto binary messages MUST be transmitted as **Binary Data Frames** (WebSocket opcode `0x2`). Each binary frame encapsulates exactly one **unpacked** Cap'n Proto `StratumMessage`. Frame length demarcations are provided natively by WebSocket frame headers; the 4-byte length prefix used in Direct Framed TCP MUST NOT be included inside WebSocket frames. Binary miner sessions negotiated with `stratum-local` SHOULD reject Text frames (opcode `0x1`) with close code `1003` (Unsupported Data), unless the server supports dual-opcode auto-detection ([Section 3.2](#3-2-dual-opcode-policy-auto-detection)).
+* **Framing:** Unpacked Cap'n Proto binary messages MUST be transmitted as **Binary Data Frames** (WebSocket opcode `0x2`). Each binary frame encapsulates exactly one **unpacked** Cap'n Proto `StratumMessage`. Frame length demarcations are provided natively by WebSocket frame headers; the 4-byte length prefix used in Direct Framed TCP MUST NOT be included inside WebSocket frames. Binary miner sessions negotiated with `stratum-local` SHOULD reject Text frames (opcode `0x1`) with close code `1003` (Unsupported Data), unless the server supports dual-opcode auto-detection ([Section 3.2](#32-dual-opcode-policy--auto-detection)).
 * **Keepalives:** Standard WebSocket Ping (`0x9`) and Pong (`0xA`) control frames MUST be supported.
 * **Security:** WebSocket connections routed across untrusted networks or the public internet MUST use TLS (`stratum-local+wss://`) on port `8443` (or `4332`).
 

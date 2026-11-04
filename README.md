@@ -46,7 +46,7 @@ Building this repository (`cmake --build build`) produces the following componen
 
 | Metric / Feature | Stratum V1 | Stratum V2 (SV2) | Stratum Local |
 | :--- | :--- | :--- | :--- |
-| **Transport Protocol** | Raw TCP Stream | TCP with Noise encryption | Framed TCP (Default), UDP Multicast, Local IPC, or WebSocket ([BIP Appendix A](spec/bip-stratum-local.md#appendix-a-transport-bindings-network-framing)) |
+| **Transport Protocol** | Raw TCP Stream | TCP with Noise encryption | Framed TCP (Default), UDP Multicast, Local IPC, or WebSocket ([BIP Appendix A](spec/bip-stratum-local.md#appendix-a-transport-bindings--network-framing)) |
 | **Ports for Open Templates** | N/A (Closed) | 3 ports (Mining, JDP, TDP) | 1 single port (TCP default; optional multicast on LAN) |
 | **Serialization** | ASCII JSON-RPC | Binary frames | Cap'n Proto (Unpacked) |
 | **Transaction List Overhead** | None (Closed) | Full `wtxid` list (~96 KB) | Merkle Path only (~384 bytes) |
@@ -135,13 +135,13 @@ All components share a unified Bitcoin Core INI-style configuration file format 
 
 ## Extensible Companion Ecosystem & Future Extensions
 
-Stratum Local's associative output composition (`TxOut_total = V_miner || V_proxy || T_up`) and Leaf 0 Merkle path invariance enable lightweight companion proxies to inject zero-satoshi `OP_RETURN` state commitments (AuxPoW, OpenTimestamps, BIP 301 BMM), value-bearing fee/syndicate splits, or soft-fork `versionRollingMask` policies with zero SHA-256 recalculation. For complete data-flow diagrams, invariants, and proxy classes, see [Topology 8: Auxiliary Commitments & Non-Custodial Output Injection](docs/topologies.md#topology-8-auxiliary-commitments-non-custodial-output-injection-rsk-ots-bmm-facility-fees).
+Stratum Local's associative output composition (`TxOut_total = V_miner || V_proxy || T_up`) and Leaf 0 Merkle path invariance enable lightweight companion proxies to inject zero-satoshi `OP_RETURN` state commitments (AuxPoW, OpenTimestamps, BIP 301 BMM), value-bearing fee/syndicate splits, or soft-fork `versionRollingMask` policies with zero SHA-256 recalculation. For complete data-flow diagrams, invariants, and proxy classes, see [Topology 8: Auxiliary Commitments & Non-Custodial Output Injection](docs/topologies.md#topology-8-auxiliary-commitments--non-custodial-output-injection-rsk-ots-bmm-facility-fees).
 
 ### Embedded Accumulators & Non-IP Transports
 
 These directions are exploratory and not implemented in this repository.
 
-The static-buffer profile in [Appendix B](spec/bip-stratum-local.md#appendix-b-minimal-embedded-profile-buffer-sizing) makes a **single-upstream MCU accumulator** practical on ESP32- or STM32-class hardware: it registers upstream with `nominalHashRate = 0`, allocates per-miner `sessionExtranonce` prefixes, runs downstream vardiff, and aggregates shares over one connection.
+The static-buffer profile in [Minimal Embedded Profile](docs/embedded-profile.md) makes a **single-upstream MCU accumulator** practical on ESP32- or STM32-class hardware: it registers upstream with `nominalHashRate = 0`, allocates per-miner `sessionExtranonce` prefixes, runs downstream vardiff, and aggregates shares over one connection.
 
 Broadcast-identical `MiningJob` messages also open non-IP fan-out options:
 
@@ -157,6 +157,8 @@ Thread multicast removes per-miner job transfers outright. BLE broadcast scales 
 ## Specification & Auxiliary References
 
 * **Protocol Specification:** [bip-stratum-local.md](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md)
+* **Minimal Embedded Profile & Buffer Sizing:** [docs/embedded-profile.md](docs/embedded-profile.md)
+* **Protocol Glossary:** [docs/glossary.md](docs/glossary.md)
 * **Protocol Translation Reference:** [docs/translation-reference.md](docs/translation-reference.md)
 * **Web & Browser Bindings:** [docs/web-bindings.md](docs/web-bindings.md)
 * **Upstream Bitcoin Core IPC:** [interfaces::Mining](https://github.com/bitcoin/bitcoin/blob/master/src/ipc/capnp/mining.capnp)

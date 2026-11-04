@@ -6,14 +6,14 @@ This document details common network topologies, routing patterns, and deploymen
 
 ## Table of Contents
 1. [Core Design Principles](#1-core-design-principles)
-2. [Topology 1: Sovereign Solo Mining (Bitaxe / ESP32 / ASIC)](#topology-1-sovereign-solo-mining-bitaxe-esp32-asic)
+2. [Topology 1: Sovereign Solo Mining (Bitaxe / ESP32 / ASIC)](#topology-1-sovereign-solo-mining-bitaxe--esp32--asic)
 3. [Topology 2: Legacy SV1 ASIC Fleet Integration](#topology-2-legacy-sv1-asic-fleet-integration)
 4. [Topology 3: Multi-Node High-Availability Failover](#topology-3-multi-node-high-availability-failover)
-5. [Topology 4: Hybrid Failover (Local Node → External SV1 Mining Pools)](#topology-4-hybrid-failover-local-node-external-sv1-mining-pools)
+5. [Topology 4: Hybrid Failover (Local Node → External SV1 Mining Pools)](#topology-4-hybrid-failover-local-node--external-sv1-mining-pools)
 6. [Topology 5: Proportional Job-Stream Rotation](#topology-5-proportional-job-stream-rotation)
 7. [Topology 6: Accountless On-Chain PPLNS Micro-Pool](#topology-6-accountless-on-chain-pplns-micro-pool)
 8. [Topology 7: Enterprise Farm Architecture (Full Suite Integration)](#topology-7-enterprise-farm-architecture-full-suite-integration)
-9. [Topology 8: Auxiliary Commitments & Non-Custodial Output Injection (RSK, OTS, BMM, Facility Fees)](#topology-8-auxiliary-commitments-non-custodial-output-injection-rsk-ots-bmm-facility-fees)
+9. [Topology 8: Auxiliary Commitments & Non-Custodial Output Injection (RSK, OTS, BMM, Facility Fees)](#topology-8-auxiliary-commitments--non-custodial-output-injection-rsk-ots-bmm-facility-fees)
 
 ---
 

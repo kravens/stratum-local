@@ -54,7 +54,7 @@ All routed shares go through one pipeline:
 
 ## Configuration & Command-Line Usage
 
-For all `[router]` INI keys, endpoint schemes (`tcp://`, `unix://`, `stratum-local+tls://`), and CLI flags, see [Comprehensive Configuration Guide — §3.5 Multi-Upstream Router (`sl-router`)](../../docs/configuration.md#3-5-multi-upstream-router-sl-router).
+For all `[router]` INI keys, endpoint schemes (`tcp://`, `unix://`, `stratum-local+tls://`), and CLI flags, see [Comprehensive Configuration Guide — §3.5 Multi-Upstream Router (`sl-router`)](../../docs/configuration.md#35-multi-upstream-router-sl-router).
 
 ### Examples:
 

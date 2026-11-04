@@ -32,7 +32,7 @@ Observability, browser WebSockets, Prometheus metrics, and REST polling are deco
 
 ## Configuration & Command-Line Usage
 
-For all `[server]` and `[common]` INI keys and CLI flags, see [Comprehensive Configuration Guide — §3.1 Core Server (`sl-server`)](../../docs/configuration.md#3-1-core-server-sl-server) and [config/sl.conf.example](../../config/sl.conf.example).
+For all `[server]` and `[common]` INI keys and CLI flags, see [Comprehensive Configuration Guide — §3.1 Core Server (`sl-server`)](../../docs/configuration.md#31-core-server-sl-server) and [config/sl.conf.example](../../config/sl.conf.example).
 
 ### 1. Minimal Server (Default Socket & Listener, Open `unallocatedSats`)
 ```bash

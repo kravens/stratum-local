@@ -7,17 +7,17 @@ This document provides a complete reference for configuring **Stratum Local** (`
 ## Table of Contents
 1. [Configuration Architecture](#1-configuration-architecture)
    - [Command-Line Invocation](#command-line-invocation)
-   - [File Format & Syntax](#file-format-syntax)
+   - [File Format & Syntax](#file-format--syntax)
    - [Search Hierarchy](#search-hierarchy)
    - [Unified vs. Dedicated Configuration Files](#unified-vs-dedicated-configuration-files)
 2. [Shared Companion Settings (`[common]`)](#2-shared-companion-settings-common)
 3. [Component Configuration Reference](#3-component-configuration-reference)
-   - [Core Server (`sl-server`)](#3-1-core-server-sl-server)
-   - [Observability Gateway (`sl-observer`)](#3-2-observability-gateway-sl-observer)
-   - [SV1 Listener (`sl-sv1-listener`)](#3-3-sv1-listener-sl-sv1-listener)
-   - [SV1 Upstream (`sl-sv1-upstream`)](#3-4-sv1-upstream-sl-sv1-upstream)
-   - [Multi-Upstream Router (`sl-router`)](#3-5-multi-upstream-router-sl-router)
-   - [PPLNS Micro-Pool (`sl-pool`)](#3-6-pplns-micro-pool-sl-pool)
+   - [Core Server (`sl-server`)](#31-core-server-sl-server)
+   - [Observability Gateway (`sl-observer`)](#32-observability-gateway-sl-observer)
+   - [SV1 Listener (`sl-sv1-listener`)](#33-sv1-listener-sl-sv1-listener)
+   - [SV1 Upstream (`sl-sv1-upstream`)](#34-sv1-upstream-sl-sv1-upstream)
+   - [Multi-Upstream Router (`sl-router`)](#35-multi-upstream-router-sl-router)
+   - [PPLNS Micro-Pool (`sl-pool`)](#36-pplns-micro-pool-sl-pool)
 
 ---
 
@@ -168,7 +168,7 @@ Section header: `[server]` (or top-level directives).
 * `mcastttl=<ttl>` (CLI: `--mcast-ttl`): Multicast time-to-live datagram hop count (default: `1`).
 
 > [!NOTE]
-> HTTP, REST polling (`/job.json`, `/status`), Prometheus metrics (`/metrics`), and WebSocket streaming (`/ws/capnp`, `/ws/json`) are handled exclusively by the companion gateway daemon [sl-observer](#3-2-observability-gateway-sl-observer), keeping `sl-server` free of web server dependencies.
+> HTTP, REST polling (`/job.json`, `/status`), Prometheus metrics (`/metrics`), and WebSocket streaming (`/ws/capnp`, `/ws/json`) are handled exclusively by the companion gateway daemon [sl-observer](#32-observability-gateway-sl-observer), keeping `sl-server` free of web server dependencies.
 
 ---
 
