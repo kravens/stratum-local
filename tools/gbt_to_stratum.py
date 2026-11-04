@@ -17,6 +17,7 @@ Usage:
 """
 
 import sys, json, struct, hashlib, subprocess
+from datetime import datetime, timezone
 
 def sha256d(b: bytes) -> bytes:
     return hashlib.sha256(hashlib.sha256(b).digest()).digest()
@@ -135,11 +136,13 @@ def main():
                 "commitment": wc_hex[12:] if wc_hex.startswith("6a24aa21a9ed") else wc_hex
             })
 
+        ntime_iso = datetime.fromtimestamp(job_body["ntime"], tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         job_body["_meta"] = {
             "blockHash": gbt["previousblockhash"],
             "networkDifficulty": diff_str,
             "versionHex": f"0x{version:08x}",
             "versionRollingMaskHex": f"0x{version_mask:08x}",
+            "ntimeIso": ntime_iso,
             "totalRewardBtc": unallocated_btc,
             "unallocatedRewardBtc": unallocated_btc,
             "decodedOutputs": decoded_outputs

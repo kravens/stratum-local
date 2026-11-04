@@ -104,7 +104,6 @@ void test_enrich_mining_job() {
     assert(enriched.find("\"versionHex\":\"0x20000000\"") != std::string::npos);
     assert(enriched.find("\"versionRollingMaskHex\":\"0x1fffffe0\"") != std::string::npos);
     assert(enriched.find("\"ntimeIso\":\"2023-11-14T22:13:20Z\"") != std::string::npos);
-    assert(enriched.find("\"minNtimeIso\":\"2023-11-14T22:13:20Z\"") != std::string::npos);
     assert(enriched.find("\"totalRewardBtc\":\"3.62500000\"") != std::string::npos);
     assert(enriched.find("\"unallocatedRewardBtc\":\"3.62500000\"") != std::string::npos);
     assert(enriched.find("\"decodedOutputs\":[") != std::string::npos);

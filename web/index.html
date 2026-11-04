@@ -8,6 +8,27 @@
       font-family: monospace;
       font-size: 14px;
     }
+    table {
+      border-collapse: collapse;
+    }
+    th, td {
+      border: 1px solid black;
+      padding: 6px;
+      text-align: left;
+    }
+    td.nested-cell {
+      padding: 0;
+    }
+    table.nested th:first-child,
+    table.nested td:first-child {
+      border-left: none;
+    }
+    table.nested thead tr:first-child th {
+      border-top: none;
+    }
+    table.nested tbody tr:last-child td {
+      border-bottom: none;
+    }
   </style>
 </head>
 <body>
@@ -21,11 +42,11 @@
   </div>
   <br>
 
-  <table border="1" cellpadding="6" cellspacing="0">
+  <table>
     <thead>
       <tr>
-        <th align="left">Field</th>
-        <th align="left">Value</th>
+        <th>Field</th>
+        <th>Value</th>
       </tr>
     </thead>
     <tbody id="tbody">
@@ -98,14 +119,51 @@
     function render(data) {
       const job = data.miningJob || data;
       const tbody = document.getElementById('tbody');
-      tbody.innerHTML = '';
+      tbody.replaceChildren();
+
+      function renderArrayTable(arr) {
+        const cols = Array.from(new Set(arr.flatMap(item => Object.keys(item))));
+        const table = document.createElement('table');
+        table.className = 'nested';
+
+        const thead = document.createElement('thead');
+        const headTr = document.createElement('tr');
+        for (const col of cols) {
+          const th = document.createElement('th');
+          th.textContent = col;
+          headTr.appendChild(th);
+        }
+        thead.appendChild(headTr);
+        table.appendChild(thead);
+
+        const innerTbody = document.createElement('tbody');
+        for (const item of arr) {
+          const tr = document.createElement('tr');
+          for (const col of cols) {
+            const td = document.createElement('td');
+            const val = item[col];
+            td.textContent = (val === undefined || val === null)
+              ? ''
+              : (typeof val === 'object' ? JSON.stringify(val) : String(val));
+            tr.appendChild(td);
+          }
+          innerTbody.appendChild(tr);
+        }
+        table.appendChild(innerTbody);
+        return table;
+      }
 
       function addRow(k, v) {
         const tr = document.createElement('tr');
         const tdK = document.createElement('td');
         const tdV = document.createElement('td');
         tdK.textContent = k;
-        tdV.textContent = (typeof v === 'object' && v !== null) ? JSON.stringify(v, null, 2) : String(v);
+        if (Array.isArray(v) && v.length > 0 && v.every(item => typeof item === 'object' && item !== null && !Array.isArray(item))) {
+          tdV.className = 'nested-cell';
+          tdV.appendChild(renderArrayTable(v));
+        } else {
+          tdV.textContent = (typeof v === 'object' && v !== null) ? JSON.stringify(v, null, 2) : String(v);
+        }
         tr.appendChild(tdK);
         tr.appendChild(tdV);
         tbody.appendChild(tr);

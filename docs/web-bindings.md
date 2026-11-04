@@ -78,18 +78,16 @@ To provide human-readable representations (byte-reversed block hashes, difficult
 | `MiningJob` | `networkDifficulty` | String | Human-readable network difficulty derived from `nbits` (e.g., `"92.67 T"`). |
 | `MiningJob` | `versionHex` | String (Hex) | Hexadecimal representation of base `version` (e.g., `"0x20000000"`). |
 | `MiningJob` | `versionRollingMaskHex` | String (Hex) | Hexadecimal representation of BIP 323 rollable mask (e.g., `"0x1fffffe0"`). |
-| `MiningJob` | `ntimeIso` / `minNtimeIso` | String (ISO 8601) | UTC timestamp string of block template `ntime` (e.g., `"2026-10-04T12:00:00Z"`). |
-| `MiningJob` | `subsidyBtc` | String (Decimal) | Decimal string of block subsidy formatted in BTC (`totalReward - fees`, e.g., `"3.12500000"`). |
-| `MiningJob` | `feesBtc` | String (Decimal) | Decimal string of total candidate transaction fees formatted in BTC (e.g., `"0.50000000"`). |
-| `MiningJob` | `totalRewardBtc` | String (Decimal) | Decimal string of total candidate block reward formatted in BTC (e.g., `"3.62500000"`). |
-| `MiningJob` | `unallocatedRewardBtc` | String (Decimal) | Decimal string of unallocated satoshis formatted in BTC (e.g., `"3.62500000"`). |
-| `MiningJob` | `poolGraffiti` | String (UTF-8) | Printable ASCII/UTF-8 string extracted from `scriptSigHead` or `templateGraffiti` (if present). |
-| `MiningJob` | `decodedOutputs` | List(Object) | Parsed array of `templateVouts`: `{ "type", "valueSats", "valueBtc", "address" (Bech32/Base58), "commitment" }`. |
+| `MiningJob` | `ntimeIso` | String (ISO 8601) | UTC timestamp string of block template `ntime` (e.g., `"2026-10-04T12:00:00Z"`). |
+| `MiningJob` | `totalRewardBtc` | String (Decimal) | Decimal string of total candidate block reward (`totalSats`) formatted in BTC (e.g., `"3.62500000"`). |
+| `MiningJob` | `unallocatedRewardBtc` | String (Decimal) | Decimal string of unallocated satoshis (`unallocatedSats`) formatted in BTC (e.g., `"3.62500000"`). |
+| `MiningJob` | `poolGraffiti` | String (ASCII) | Printable ASCII string extracted from `scriptSigHead` or `templateGraffiti` (omitted if empty or non-ASCII). |
+| `MiningJob` | `decodedOutputs` | List(Object) | Parsed array of `templateVouts`: `{ "type", "valueSats", "valueBtc", "address" (Bech32/Base58, if spendable), "commitment" (Hex, if OP_RETURN) }`. |
 | `RegisterResponse` | `networkName` | String | Human-readable network name derived from `networkMagic` (e.g., `"mainnet"`, `"testnet4"`, `"signet"`, `"regtest"`). |
-| `RegisterResponse` | `networkMagicHex` | String (Hex) | Hexadecimal representation of 4-byte network magic in consensus wire order (e.g., `"0xd9b4bef9"`). |
+| `RegisterResponse` | `networkMagicHex` | String (Hex) | Hexadecimal representation of the 32-bit `networkMagic` value (e.g., `"0xd9b4bef9"`). |
 | `SetTarget` | `difficulty` | Float | Floating-point share difficulty relative to Diff-1 (`diff = target_1 / target`). |
 | `ShareResponse` | `statusDescription` | String | Human-readable diagnostic description of `status`. |
-| `ShareResponse` | `shareHash` | String (Hex) | Byte-reversed double-SHA256 candidate header hash achieving the share target. |
+| `ShareResponse` | `shareHash` | String (Hex) | Byte-reversed double-SHA256 candidate header hash achieving the share target (when evaluated). |
 
 ---
 
@@ -141,9 +139,6 @@ Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, i
       "versionHex": "0x20000000",
       "versionRollingMaskHex": "0x1fffffe0",
       "ntimeIso": "2023-11-14T22:13:20Z",
-      "minNtimeIso": "2023-11-14T22:13:20Z",
-      "subsidyBtc": "3.12500000",
-      "feesBtc": "0.50000000",
       "totalRewardBtc": "3.62500000",
       "unallocatedRewardBtc": "3.62500000",
       "decodedOutputs": [
@@ -197,7 +192,7 @@ Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, i
 {
   "shareResponse": {
     "shareId": 84,
-    "jobId": "101",
+    "jobId": 101,
     "status": "accepted",
     "blockFound": false,
     "reason": "",
