@@ -167,7 +167,8 @@ public:
         uint16_t base_vout_count,
         uint32_t weight_budget_wu,
         uint16_t& out_vout_count,
-        uint64_t& out_unallocated_sats) const;
+        uint64_t& out_unallocated_sats,
+        uint64_t& out_full_vout_wu) const;
 
     // 4-argument overload (unlimited budget, allocates full available_sats)
     std::vector<uint8_t> buildTemplateVouts(

@@ -21,6 +21,7 @@ This document provides a translation reference for developers implementing proxy
 | **Registration / Handshake** | `RegisterRequest` → `RegisterResponse` | `mining.subscribe` + `mining.authorize` | `SetupConnection` + `OpenStandardMiningChannel` |
 | **Job Distribution** | `MiningJob` | `mining.notify` | `NewExtendedMiningJob` + `SetNewPrevHash` |
 | **Difficulty Management** | `SetTarget` | `mining.set_difficulty` | `SetTarget` |
+| **Coinbase Weight Demand** | `CoinbaseWeightRequest` | *None* | *None* |
 | **Share Submission** | `SubmitShare` | `mining.submit` | `SubmitSharesStandard` / `SubmitSharesExtended` |
 | **Share Feedback** | `ShareResponse` | JSON-RPC result boolean / error object | `SubmitSharesSuccess` / `SubmitSharesError` |
 
@@ -119,6 +120,12 @@ Translators between Stratum Local and Stratum V1 map these rules directly to the
 | Stratum Local Field | Type | Stratum V1 Equivalent | Stratum V2 Equivalent | Conversion / Semantic Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | `target` | `Data` (32B LE) | `params[0]` (float) in `mining.set_difficulty` | `SetTarget.max_target` | Exact 32-byte difficulty boundary in little-endian byte order. |
+
+### 3.6 Coinbase Weight Request (`CoinbaseWeightRequest`)
+
+| Stratum Local Field | Type | Stratum V1 Equivalent | Stratum V2 Equivalent | Conversion / Semantic Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `totalDemandWu` | `UInt32` | *None* | *None* | Complete coinbase WU needed for the current job, sent downstream to upstream only after a fold. A bridge terminates the request locally when its upstream lacks a native equivalent; the upstream operator sizes the reservation instead. |
 
 ---
 

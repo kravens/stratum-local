@@ -21,8 +21,10 @@
 #include <deque>
 #include <future>
 #include <mutex>
+#include <algorithm>
 #include <condition_variable>
 #include <map>
+#include <unordered_map>
 #include <unordered_set>
 #include <unistd.h>
 
@@ -104,7 +106,9 @@ int main(int argc, char* argv[]) {
     SL_LOG_STARTUP("  Non-standard Payouts      : " << (config.allow_non_standard_payouts ? "ALLOWED (non-standard scripts permitted)" : "DISALLOWED (standard scripts only)"));
     SL_LOG_STARTUP("  SHA-256 Acceleration      : " << sha_impl);
     SL_LOG_STARTUP("  Workers                   : " << config.workers << (config.workers == 1 ? " (single reactor)" : " (SO_REUSEPORT multi-reactor)"));
-    SL_LOG_STARTUP("  Coinbase Reserved Weight  : " << config.block_reserved_weight << " WU");
+    SL_LOG_STARTUP("  Coinbase Reserved Weight  : starts at "
+                   << stratum_local::MIN_BLOCK_RESERVED_WEIGHT << " WU, max "
+                   << config.block_reserved_weight_max << " WU (adaptive)");
     SL_LOG_STARTUP("  Min PoW Difficulty        : " << stratum_local::format_difficulty(config.vardiff.min_difficulty));
     SL_LOG_STARTUP("  Target Share Interval     : " << config.vardiff.target_share_interval_s << "s");
     SL_LOG_STARTUP("  Retarget Interval         : " << config.vardiff.retarget_interval_s << "s (cooldown & grace)");
@@ -161,6 +165,24 @@ int main(int argc, char* argv[]) {
         std::thread thread;
     };
     std::vector<std::unique_ptr<WorkerReactor>> workers;
+
+    // Adaptive coinbase weight reservation. Downstreams report a total demand only after
+    // they had to fold payouts; the reserve takes the larger of the summed demand and a
+    // rate-limited decay, then clamps to the configured ceiling and the node's range.
+    struct WeightDemandState {
+        struct Entry {
+            uint32_t demand_wu{0};
+            uint64_t template_seq{0};
+        };
+        std::mutex mutex;
+        std::unordered_map<uint32_t, Entry> by_session;
+        uint64_t template_seq{0};
+        uint32_t effective_reserve{stratum_local::MIN_BLOCK_RESERVED_WEIGHT};
+        bool cap_warned{false};
+        std::chrono::steady_clock::time_point last_cap_warn{};
+    };
+    WeightDemandState weight_demand;
+    constexpr uint64_t kDemandTtlTemplates = 16;
 
     stratum_local::MulticastBroadcaster mcast;
     if (config.enable_multicast) {
@@ -340,6 +362,12 @@ int main(int argc, char* argv[]) {
         });
 
         worker->server->setValidatedShareCallback(handle_validated_share);
+        worker->server->setWeightRequestCallback(
+            [&weight_demand](uint32_t session_id, uint32_t total_demand_wu) {
+                std::lock_guard<std::mutex> lock(weight_demand.mutex);
+                weight_demand.by_session.insert_or_assign(
+                    session_id, WeightDemandState::Entry{total_demand_wu, weight_demand.template_seq});
+            });
         // Downstreams that report no hashrate (routers, pools) still need the
         // starting target, otherwise they forward shares the session rejects.
         worker->server->setInitialTargetForZeroNominal(true);
@@ -466,7 +494,7 @@ int main(int argc, char* argv[]) {
     // guaranteeing immediate 1-3ms checkBlock responses.
     std::thread valThread([&]() {
         stratum_local::MiningClient validationClient(config.socket_path);
-        validationClient.setBlockReservedWeight(config.block_reserved_weight);
+        validationClient.setBlockReservedWeight(stratum_local::MIN_BLOCK_RESERVED_WEIGHT);
 
         while (stratum_local::DaemonSignalWatcher::is_running() && !validationClient.isConnected()) {
             if (validationClient.connect()) {
@@ -559,7 +587,53 @@ int main(int argc, char* argv[]) {
     std::thread templateThread([&]() {
         stratum_local::MiningClient templateClient(config.socket_path);
         g_template_client.store(&templateClient);
-        templateClient.setBlockReservedWeight(config.block_reserved_weight);
+
+        auto refresh_reserve = [&]() -> uint32_t {
+            uint32_t target = 0;
+            uint32_t next = 0;
+            {
+                std::lock_guard<std::mutex> lock(weight_demand.mutex);
+                ++weight_demand.template_seq;
+                uint64_t sum = 0;
+                for (auto it = weight_demand.by_session.begin();
+                     it != weight_demand.by_session.end();) {
+                    if (weight_demand.template_seq - it->second.template_seq > kDemandTtlTemplates) {
+                        it = weight_demand.by_session.erase(it);
+                    } else {
+                        sum += it->second.demand_wu;
+                        ++it;
+                    }
+                }
+                target = static_cast<uint32_t>(
+                    std::min<uint64_t>(sum, stratum_local::MAX_BLOCK_RESERVED_WEIGHT));
+                uint32_t step = std::max<uint32_t>(1, weight_demand.effective_reserve / 8);
+                uint32_t decayed = (weight_demand.effective_reserve > step)
+                    ? weight_demand.effective_reserve - step
+                    : stratum_local::MIN_BLOCK_RESERVED_WEIGHT;
+                next = std::max({stratum_local::MIN_BLOCK_RESERVED_WEIGHT, target, decayed});
+                next = std::min(next, config.block_reserved_weight_max);
+                weight_demand.effective_reserve = next;
+            }
+            if (target > config.block_reserved_weight_max) {
+                auto now = std::chrono::steady_clock::now();
+                if (!weight_demand.cap_warned ||
+                    now - weight_demand.last_cap_warn >= std::chrono::seconds(60)) {
+                    SL_LOG_WARN("[JOB] Coinbase weight demand " << target
+                                << " WU exceeds blockreservedweightmax "
+                                << config.block_reserved_weight_max
+                                << " WU; folding payouts. Raise blockreservedweightmax.");
+                    weight_demand.cap_warned = true;
+                    weight_demand.last_cap_warn = now;
+                }
+            } else if (weight_demand.cap_warned) {
+                weight_demand.cap_warned = false;
+                SL_LOG_INFO("[JOB] Coinbase weight demand " << target
+                            << " WU back within blockreservedweightmax "
+                            << config.block_reserved_weight_max << " WU");
+            }
+            return next;
+        };
+        templateClient.setBlockReservedWeight(refresh_reserve());
         kj::Own<const kj::Executor> my_t_exec;
         uint32_t last_height = 0;
         std::array<uint8_t, 32> last_prev_hash{};
@@ -819,6 +893,7 @@ int main(int argc, char* argv[]) {
 
             // Stream new templates as blockchain tip advances or fees increase by >= fee_threshold sats
             double wait_timeout = active_solution_queue.empty() ? config.template_interval_s : 0.05;
+            templateClient.setBlockReservedWeight(refresh_reserve());
             auto next_job = templateClient.waitNext(wait_timeout, config.fee_threshold);
             if (next_job) {
                 last_watchdog = std::chrono::steady_clock::now();

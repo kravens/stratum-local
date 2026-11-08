@@ -107,6 +107,10 @@ public:
         bool job_fresh{false};
         MiningJobData cached_job;
         JobBuffer downstream_job;
+        // Base coinbase weight of downstream_job, used to turn a downstream's total
+        // demand into a delta this hop has to add.
+        uint32_t downstream_base_wu{0};
+        uint32_t last_forwarded_demand_wu{0};
 
         uint64_t allocated_hashrate{0};
         size_t worker_count{0};
@@ -146,6 +150,9 @@ private:
     // Session routes and per-upstream allocation counters
     mutable std::mutex m_routes_mutex;
     std::unordered_map<uint32_t, SessionRoute> m_session_routes;
+    // Per-session coinbase weight delta beyond the session's published base job.
+    std::mutex m_demands_mutex;
+    std::unordered_map<uint32_t, uint32_t> m_session_demand_deltas;
     // Delivered work per upstream and in total, both in difficulty units. The
     // deficit of an upstream is its weighted share of the total minus what it
     // actually received.
@@ -203,6 +210,7 @@ private:
                                const std::vector<uint32_t>& session_ids);
 
     // Downstream callbacks
+    void onWeightRequest(uint32_t session_id, uint32_t total_demand_wu);
     void onClientRegister(std::shared_ptr<ClientSession> session,
                           const stratum::capnp::RegisterRequest::Reader& req);
     JobBuffer onClientGetJob(const ClientSession& session);

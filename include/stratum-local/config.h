@@ -62,7 +62,7 @@ struct ServerConfig {
     }
     int64_t fee_threshold = 50000; // Minimum mempool fee increase in sats to trigger new block template
     uint32_t workers = 1; // Number of SO_REUSEPORT worker reactor threads
-    uint32_t block_reserved_weight = 8000; // Coinbase weight reservation in Weight Units
+    uint32_t block_reserved_weight_max = 8000; // Ceiling for the adaptive coinbase weight reservation (WU)
     uint32_t version_rolling_mask = 0x1fffffe0; // Allowed nVersion rolling bits (BIP 323 reserved range)
 
     // Mining Difficulty & Hashrate Policy

@@ -15,12 +15,9 @@
 
 namespace stratum_local {
 
-namespace {
-// Headroom kept for the miner's own SubmitShare additions: a claim output for
-// a standard script (<= 43 bytes), miner graffiti (<= 32 bytes) and the
-// extranonce bytes. A non-standard claim script can still exceed this.
-constexpr uint32_t kMinerSubmissionReserveWu = 400;
-} // namespace
+// kMinerSubmissionReserveWu covers a claim output for a standard script
+// (<= 43 bytes), miner graffiti (<= 32 bytes) and the extranonce bytes. A
+// non-standard claim script can still exceed it.
 
 
 PplnsLedger::PplnsLedger(PplnsConfig config)
@@ -510,11 +507,13 @@ std::vector<uint8_t> PplnsLedger::buildTemplateVouts(
     uint16_t base_vout_count,
     uint32_t weight_budget_wu,
     uint16_t& out_vout_count,
-    uint64_t& out_unallocated_sats) const {
+    uint64_t& out_unallocated_sats,
+    uint64_t& out_full_vout_wu) const {
 
     std::vector<uint8_t> out_vouts;
     out_vout_count = 0;
     out_unallocated_sats = 0;
+    out_full_vout_wu = 0;
 
     uint64_t dust = 546;
     uint64_t finder_reserve = 546;
@@ -571,6 +570,7 @@ std::vector<uint8_t> PplnsLedger::buildTemplateVouts(
                 size_t out_bytes = 8 + compact_size_len(payouts[i].script_pubkey.size()) +
                     payouts[i].script_pubkey.size();
                 uint64_t need_wu = static_cast<uint64_t>(out_bytes) * 4;
+                out_full_vout_wu += need_wu;
                 if (used_wu + need_wu > budget_wu) {
                     dropped_sats += payouts[i].amount_sats;
                     ++dropped_count;
@@ -632,8 +632,9 @@ std::vector<uint8_t> PplnsLedger::buildTemplateVouts(
     uint16_t& out_vout_count) const {
 
     uint64_t unused_unallocated = 0;
+    uint64_t unused_full_wu = 0;
     return buildTemplateVouts(available_sats, base_template_vouts, base_vout_count,
-                              UINT32_MAX, out_vout_count, unused_unallocated);
+                              UINT32_MAX, out_vout_count, unused_unallocated, unused_full_wu);
 }
 
 size_t PplnsLedger::shareCount() const {

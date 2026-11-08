@@ -26,6 +26,9 @@ std::unique_ptr<StratumTcpServer> create_intermediary_downstream_server(
     if (callbacks.on_share) {
         server->setAsyncShareCallback(std::move(callbacks.on_share));
     }
+    if (callbacks.on_weight_request) {
+        server->setWeightRequestCallback(std::move(callbacks.on_weight_request));
+    }
     return server;
 }
 
@@ -361,6 +364,16 @@ kj::Promise<StratumServer::ShareResult> forward_intermediary_share_upstream(
         }
         return res;
     });
+}
+
+void enqueue_weight_request(IntermediaryUpstreamPeer& upstream_peer, uint32_t total_demand_wu) {
+    if (!upstream_peer.connection || !upstream_peer.connection->isStreamOpen()) {
+        return;
+    }
+    ::capnp::MallocMessageBuilder msg;
+    auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+    root.initCoinbaseWeightRequest().setTotalDemandWu(total_demand_wu);
+    upstream_peer.connection->enqueueFrame(msg);
 }
 
 } // namespace stratum_local

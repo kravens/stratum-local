@@ -23,6 +23,15 @@ constexpr size_t MAX_FRAME_SIZE = 16 * 1024; // 16 KiB maximum frame and message
 // Worst-case miner extranonce width (session prefix + ASIC counter). The job's
 // graffitiBudget is a global, broadcast-identical bound computed from this width.
 constexpr size_t MAX_MINER_EXTRANONCE_LEN = 16;
+// Coinbase weight reservation bounds accepted by the node's template request.
+constexpr uint32_t MIN_BLOCK_RESERVED_WEIGHT = 2000;
+constexpr uint32_t MAX_BLOCK_RESERVED_WEIGHT = 4000000;
+
+// Coinbase weight held back for a miner's submission additions.
+constexpr uint32_t kMinerSubmissionReserveWu = 400;
+// A dust-sized P2WPKH payout output, the smallest hole an upstream must leave.
+constexpr uint32_t kDustPayoutOutputWu = 124;
+
 constexpr size_t MAX_USER_IDENTITY_LEN = 64;
 constexpr size_t MAX_SERVER_IDENTITY_LEN = 64;
 constexpr size_t MAX_USER_AGENT_LEN = 128;

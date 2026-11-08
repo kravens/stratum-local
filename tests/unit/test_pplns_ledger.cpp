@@ -547,8 +547,9 @@ void test_pplns_upstream_fee_and_zero_unallocated() {
 
         uint16_t out_vout_count = 0;
         uint64_t out_unallocated_sats = 0;
+        uint64_t full_wu = 0;
         auto synthetic_vouts = ledger.buildTemplateVouts(
-            unallocated_sats, base_vouts, 2, UINT32_MAX, out_vout_count, out_unallocated_sats);
+            unallocated_sats, base_vouts, 2, UINT32_MAX, out_vout_count, out_unallocated_sats, full_wu);
         // Associative prefixing (V_pool || T_up):
         // [0] miner payout, [1] pool fee, [2] upstream fee, [3] SegWit commitment
         assert(out_vout_count == 4);
@@ -632,7 +633,8 @@ void test_pplns_coinbase_budget_cutoff() {
     const uint64_t available = 100000546ULL;   // 100,000,000 distributable + 546 finder reserve
     uint16_t out_vout_count = 0;
     uint64_t unallocated = 0;
-    auto vouts = ledger.buildTemplateVouts(available, base_vouts, 1, 780, out_vout_count, unallocated);
+    uint64_t full_wu = 0;
+    auto vouts = ledger.buildTemplateVouts(available, base_vouts, 1, 780, out_vout_count, unallocated, full_wu);
 
     assert(out_vout_count >= 2);
     assert(out_vout_count < 5);
@@ -661,11 +663,17 @@ void test_pplns_coinbase_budget_cutoff() {
     // With a generous budget all four contributors and the fee fit.
     uint16_t full_count = 0;
     uint64_t full_unallocated = 0;
+    uint64_t full_wu_all = 0;
     auto full_vouts = ledger.buildTemplateVouts(
-        available, base_vouts, 1, UINT32_MAX, full_count, full_unallocated);
+        available, base_vouts, 1, UINT32_MAX, full_count, full_unallocated, full_wu_all);
     assert(full_count == 6);
     assert(full_unallocated == 546);
     assert(full_vouts.size() > vouts.size());
+
+    // The reported full weight covers every payout, not only the ones that fit,
+    // and is identical whether or not the budget cut anything.
+    assert(full_wu > 780 - 400);
+    assert(full_wu == full_wu_all);
 
     std::cout << "  [PASS] budget cutoff omitted outputs, folded sats, kept the reserve!" << std::endl;
 }

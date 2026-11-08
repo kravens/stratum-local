@@ -12,12 +12,13 @@ $Cxx.namespace("stratum::capnp");
 
 struct StratumMessage {
     union {
-        registerRequest  @0 :RegisterRequest;
-        registerResponse @1 :RegisterResponse;
-        miningJob        @2 :MiningJob;
-        submitShare      @3 :SubmitShare;
-        shareResponse    @4 :ShareResponse;
-        setTarget        @5 :SetTarget;
+        registerRequest       @0 :RegisterRequest;
+        registerResponse      @1 :RegisterResponse;
+        miningJob             @2 :MiningJob;
+        submitShare           @3 :SubmitShare;
+        shareResponse         @4 :ShareResponse;
+        setTarget             @5 :SetTarget;
+        coinbaseWeightRequest @6 :CoinbaseWeightRequest;
     }
 }
 
@@ -140,4 +141,15 @@ enum ShareStatus {
 
 struct SetTarget {
     target            @0 :Data;        # Exact 32-byte difficulty boundary (LE)
+}
+
+# ==============================================================================
+# 6. Coinbase Weight Request (downstream to upstream)
+# ==============================================================================
+
+struct CoinbaseWeightRequest {
+    # Total coinbase WU needed to fit every output in the sender's current job,
+    # including the base coinbase and everything the upstream already added.
+    # Sent only when the sender had to fold or discard payout outputs.
+    totalDemandWu     @0 :UInt32;
 }

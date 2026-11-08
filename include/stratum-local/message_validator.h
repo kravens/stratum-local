@@ -92,6 +92,15 @@ public:
         std::string& err);
 
     /**
+     * Validates a CoinbaseWeightRequest.
+     * Enforces totalDemandWu within 1..MAX_COINBASE_WEIGHT.
+     */
+    static bool validateCoinbaseWeightRequest(
+        const stratum::capnp::CoinbaseWeightRequest::Reader& demand,
+        uint32_t& total_demand_wu,
+        std::string& err);
+
+    /**
      * Validates MiningJob wire fields.
      * Enforces:
      * - prevHash.size() == 32 (BIP Section 1.1)

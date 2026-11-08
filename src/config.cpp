@@ -589,23 +589,23 @@ bool handle_server_param(
             uint32_t w = static_cast<uint32_t>(std::stoul(v));
             if (w >= 1 && w <= 256) config.workers = w;
         }
-    } else if (key == "blockreservedweight") {
+    } else if (key == "blockreservedweightmax") {
         try {
             uint64_t rw = std::stoull(val);
-            if (rw < 2000 || rw > 4000000) {
+            if (rw < MIN_BLOCK_RESERVED_WEIGHT || rw > MAX_BLOCK_RESERVED_WEIGHT) {
                 if (lineno > 0) {
-                    err_msg = "config file line " + std::to_string(lineno) + ": block-reserved-weight (" + std::to_string(rw) + ") must be between 2000 and 4000000 weight units";
+                    err_msg = "config file line " + std::to_string(lineno) + ": block-reserved-weight-max (" + std::to_string(rw) + ") must be between 2000 and 4000000 weight units";
                 } else {
-                    err_msg = "block-reserved-weight (" + std::to_string(rw) + ") must be between 2000 and 4000000 weight units";
+                    err_msg = "block-reserved-weight-max (" + std::to_string(rw) + ") must be between 2000 and 4000000 weight units";
                 }
                 return false;
             }
-            config.block_reserved_weight = static_cast<uint32_t>(rw);
+            config.block_reserved_weight_max = static_cast<uint32_t>(rw);
         } catch (...) {
             if (lineno > 0) {
-                err_msg = "config file line " + std::to_string(lineno) + ": invalid block-reserved-weight: " + val;
+                err_msg = "config file line " + std::to_string(lineno) + ": invalid block-reserved-weight-max: " + val;
             } else {
-                err_msg = "invalid block-reserved-weight: " + val;
+                err_msg = "invalid block-reserved-weight-max: " + val;
             }
             return false;
         }
@@ -1023,7 +1023,7 @@ static constexpr const char* SERVER_HELP_TEXT =
     "  --val-cache-size <count>     Maximum number of validated payout scripts to cache (default: 1000)\n"
     "  --graffiti <text>            Server graffiti text appended to scriptSig prefix\n"
     "  --workers <count>            Number of reactor worker threads (default: 1, 0 for auto)\n"
-    "  --block-reserved-weight <wu> Coinbase weight reservation in WU (default: 8000, min: 2000)\n"
+    "  --block-reserved-weight-max <wu> Adaptive coinbase weight reservation ceiling in WU (default: 8000, min: 2000)\n"
     "  --version-mask <mask>        Allowed nVersion rolling bits, hex or dec (default: 0x1fffffe0)\n"
     "  --template-interval <sec>    Cadence in seconds to refresh templates and reset miner watchdogs (default: 25.0s, expiry is 3x)\n"
     "  --fee-threshold <sats>       Mempool fee increase in sats to trigger template update (default: 50000, 0 to disable)\n"

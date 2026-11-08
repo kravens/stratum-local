@@ -167,6 +167,40 @@ void test_validate_set_target() {
     std::cout << "  -> test_validate_set_target passed!" << std::endl;
 }
 
+void test_validate_coinbase_weight_request() {
+    std::cout << "[TEST] Running test_validate_coinbase_weight_request..." << std::endl;
+
+    // Valid demand
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto demand = msg.initRoot<stratum::capnp::CoinbaseWeightRequest>();
+        demand.setTotalDemandWu(131072);
+
+        uint32_t out = 0;
+        std::string err;
+        assert(MessageValidator::validateCoinbaseWeightRequest(demand, out, err));
+        assert(out == 131072);
+    }
+
+    // Zero and above the maximum are rejected
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto demand = msg.initRoot<stratum::capnp::CoinbaseWeightRequest>();
+
+        uint32_t out = 0;
+        std::string err;
+        assert(!MessageValidator::validateCoinbaseWeightRequest(demand, out, err));
+
+        demand.setTotalDemandWu(stratum_local::MAX_BLOCK_RESERVED_WEIGHT + 1);
+        assert(!MessageValidator::validateCoinbaseWeightRequest(demand, out, err));
+
+        demand.setTotalDemandWu(stratum_local::MAX_BLOCK_RESERVED_WEIGHT);
+        assert(MessageValidator::validateCoinbaseWeightRequest(demand, out, err));
+    }
+
+    std::cout << "  -> test_validate_coinbase_weight_request passed!" << std::endl;
+}
+
 void test_validate_mining_job() {
     std::cout << "[TEST] Running test_validate_mining_job..." << std::endl;
 
@@ -445,6 +479,7 @@ int main() {
     test_validate_register_request();
     test_validate_register_response();
     test_validate_set_target();
+    test_validate_coinbase_weight_request();
     test_validate_mining_job();
     test_validate_share_response();
     test_validate_submit_share_wire();

@@ -345,6 +345,16 @@ kj::Promise<void> StratumServer::dispatchMessage(
             return handleRegister(stream, session, stratum_msg.getRegisterRequest());
         case stratum::capnp::StratumMessage::SUBMIT_SHARE:
             return handleSubmitShare(stream, session, stratum_msg.getSubmitShare());
+        case stratum::capnp::StratumMessage::COINBASE_WEIGHT_REQUEST: {
+            uint32_t demand_wu = 0;
+            std::string err;
+            if (MessageValidator::validateCoinbaseWeightRequest(
+                    stratum_msg.getCoinbaseWeightRequest(), demand_wu, err) &&
+                m_weight_request_callback) {
+                m_weight_request_callback(session->session_id, demand_wu);
+            }
+            return kj::READY_NOW;
+        }
         default:
             // Ignore unhandled messages for forward compatibility
             return kj::READY_NOW;

@@ -108,7 +108,7 @@ Pass `-DENABLE_TLS=ON` to `cmake` to enable native outbound TLS client support v
 
 Requires the multiprocess `bitcoin-node` binary (not the standard `bitcoind`) started with `-ipcbind=unix:/run/bitcoind/mining.sock`. Bitcoin Core v31.1 and v32.x are supported; `sl-server` selects the available submission method automatically, with no configuration.
 
-Bitcoin Core 32+ validates Mining IPC template options instead of clamping them, and refuses to start when `-blockmaxweight < -blockreservedweight`. Ensure the node's `-blockmaxweight` covers `sl-server`'s `blockreservedweight` (default `8000` WU, range `2000`–`4000000`). Use `-debug=mining` for node-side template diagnostics.
+Bitcoin Core 32+ validates Mining IPC template options instead of clamping them, and refuses to start when `-blockmaxweight < -blockreservedweight`. Ensure the node's `-blockmaxweight` covers `sl-server`'s `blockreservedweightmax` (default `8000` WU, range `2000`–`4000000`); the server adapts the reservation up to that ceiling from downstream demand. Use `-debug=mining` for node-side template diagnostics.
 
 ### Running Regtest Integration Test
 ```bash

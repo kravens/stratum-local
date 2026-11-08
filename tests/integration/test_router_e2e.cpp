@@ -145,6 +145,47 @@ std::pair<uint32_t, uint64_t> read_job(kj::AsyncIoStream& stream, kj::WaitScope&
     }
 }
 
+struct ReceivedJob {
+    uint32_t job_id{0};
+    uint32_t base_wu{0};
+};
+
+// Reads the next MiningJob and weighs the base coinbase exactly as the router
+// does, so demand assertions can name the total they expect.
+ReceivedJob read_job_with_base(kj::AsyncIoStream& stream, kj::WaitScope& wait_scope) {
+    for (;;) {
+        auto words = readFrame(stream).wait(wait_scope);
+        capnp::FlatArrayMessageReader reader(words);
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        if (msg.isSetTarget()) {
+            continue;
+        }
+        assert(msg.isMiningJob());
+        auto job = msg.getMiningJob();
+        auto head = job.getScriptSigHead();
+        auto tail = job.getScriptSigTail();
+        auto template_graffiti = job.getTemplateGraffiti();
+        auto vouts = job.getTemplateVouts();
+        auto base_cb = stratum_local::assemble_legacy_coinbase(
+            job.getCoinbaseVersion(),
+            std::span<const uint8_t>(head.begin(), head.size()),
+            std::span<const uint8_t>(tail.begin(), tail.size()),
+            {}, std::span<const uint8_t>(template_graffiti.begin(), template_graffiti.size()),
+            {}, {}, 0, std::span<const uint8_t>(vouts.begin(), vouts.size()),
+            job.getTemplateVoutCount(), job.getCoinbaseSequence(),
+            job.getCoinbaseLockTime());
+        return {job.getJobId(), static_cast<uint32_t>((base_cb.size() + 16) * 4)};
+    }
+}
+
+void send_weight_request(kj::AsyncIoStream& stream, uint32_t total_wu,
+                        kj::WaitScope& wait_scope) {
+    ::capnp::MallocMessageBuilder msg;
+    auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+    root.initCoinbaseWeightRequest().setTotalDemandWu(total_wu);
+    writeFrame(stream, msg).wait(wait_scope);
+}
+
 stratum::capnp::ShareStatus submit_share_status(
     kj::AsyncIoStream& stream, uint32_t share_id, uint32_t job_id,
     kj::WaitScope& wait_scope, const uint8_t* extranonce = nullptr,
@@ -901,6 +942,101 @@ void test_router_weighted_mid_session_failover_e2e() {
     router->stop();
 }
 
+void test_router_weight_request_aggregation_e2e() {
+    std::cout << "[RUN] test_router_weight_request_aggregation_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& wait_scope = io_context.waitScope;
+
+    const uint16_t upstream_port = 29830;
+    const uint16_t router_port = 29831;
+
+    stratum_local::StratumTcpServer upstream_server(upstream_port);
+    upstream_server.setCurrentJob(makeJobBuffer(make_job_bytes(1, 111000000ULL, 0x11)));
+    std::vector<uint32_t> forwarded;
+    upstream_server.setWeightRequestCallback(
+        [&forwarded](uint32_t, uint32_t total_wu) { forwarded.push_back(total_wu); });
+
+    auto upstream_addr = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", upstream_port).wait(wait_scope);
+    auto upstream_receiver = upstream_addr->listen();
+    runServerAcceptLoop(*upstream_receiver, upstream_server).detach([](kj::Exception&&) {});
+
+    stratum_local::RouterConfig config;
+    config.upstreams = {upstream("tcp://127.0.0.1:" + std::to_string(upstream_port))};
+    config.listen_endpoints = {stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(router_port))};
+    config.mode = stratum_local::RouterMode::PRIORITY;
+
+    auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
+    router->start().detach([](kj::Exception&&) {});
+    io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
+    assert(router->isUpstreamConnected(0));
+
+    auto client_addr = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", router_port).wait(wait_scope);
+    auto miner_a = client_addr->connect().wait(wait_scope);
+    register_miner(*miner_a, "worker_a", 100000000000ULL, wait_scope);
+    auto miner_b = client_addr->connect().wait(wait_scope);
+    register_miner(*miner_b, "worker_b", 100000000000ULL, wait_scope);
+
+    auto wait_for_demands = [&](size_t count) {
+        for (int i = 0; i < 200 && forwarded.size() < count; ++i) {
+            io_context.provider->getTimer().afterDelay(5 * kj::MILLISECONDS).wait(wait_scope);
+        }
+        assert(forwarded.size() == count);
+    };
+
+    // Registration already delivered the cached job; broadcast a fresh one so
+    // both sessions share a job the test can measure.
+    upstream_server.queueBroadcast(makeJobBuffer(make_job_bytes(2, 111000000ULL, 0x11)));
+    upstream_server.processPendingBroadcasts();
+    ReceivedJob job = read_job_with_base(*miner_a, wait_scope);
+    ReceivedJob job_b = read_job_with_base(*miner_b, wait_scope);
+    assert(job.job_id != 0);
+    assert(job_b.job_id == job.job_id);
+    assert(job_b.base_wu == job.base_wu);
+    // The session's own base plus the miner hole is what a lone report adds up to.
+    const uint32_t hole = stratum_local::kMinerSubmissionReserveWu +
+                          stratum_local::kDustPayoutOutputWu;
+
+    send_weight_request(*miner_a, job.base_wu + 2000, wait_scope);
+    wait_for_demands(1);
+    assert(forwarded[0] == job.base_wu + 2000 + hole);
+
+    // A second session's demand extends the shared base by its own delta.
+    send_weight_request(*miner_b, job.base_wu + 7000, wait_scope);
+    wait_for_demands(2);
+    assert(forwarded[1] == job.base_wu + 2000 + 7000 + hole);
+
+    // Repeating an unchanged total stays inside the 1000 WU step.
+    send_weight_request(*miner_a, job.base_wu + 2000, wait_scope);
+    io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
+    assert(forwarded.size() == 2);
+
+    // A rising total re-forwards the full aggregate.
+    send_weight_request(*miner_a, job.base_wu + 6000, wait_scope);
+    wait_for_demands(3);
+    assert(forwarded[2] == job.base_wu + 6000 + 7000 + hole);
+
+    // A new job resets the forwarding baseline, so the next report goes out even
+    // though its total sits below the previous one.
+    upstream_server.queueBroadcast(makeJobBuffer(make_job_bytes(3, 111000000ULL, 0x11)));
+    upstream_server.processPendingBroadcasts();
+    ReceivedJob next_job = read_job_with_base(*miner_a, wait_scope);
+    ReceivedJob next_job_b = read_job_with_base(*miner_b, wait_scope);
+    assert(next_job.job_id != job.job_id);
+    assert(next_job_b.job_id == next_job.job_id);
+
+    send_weight_request(*miner_a, next_job.base_wu + 1000, wait_scope);
+    wait_for_demands(4);
+    assert(forwarded[3] == next_job.base_wu + 1000 + 7000 + hole);
+    std::cout << "  [PASS] Weight demand is aggregated per upstream and re-based per job"
+              << std::endl;
+
+    router->stop();
+}
+
 double read_target_diff(kj::AsyncIoStream& stream, kj::WaitScope& wait_scope) {
     auto words = readFrame(stream).wait(wait_scope);
     capnp::FlatArrayMessageReader reader(words);
@@ -1000,6 +1136,7 @@ int main() {
     test_router_weighted_catch_up_cap_e2e();
     test_router_closed_job_scriptsig_length_e2e();
     test_router_weighted_mid_session_failover_e2e();
+    test_router_weight_request_aggregation_e2e();
     test_router_downstream_floor_from_upstream_target();
     std::cout << "\n>>> ALL ROUTER TESTS PASSED! <<<\n" << std::endl;
     return 0;

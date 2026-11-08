@@ -79,12 +79,13 @@ $Cxx.namespace("stratum::capnp");
 # Top-Level Multiplexing Envelope
 struct StratumMessage {
     union {
-        registerRequest  @0 :RegisterRequest;
-        registerResponse @1 :RegisterResponse;
-        miningJob        @2 :MiningJob;
-        submitShare      @3 :SubmitShare;
-        shareResponse    @4 :ShareResponse;
-        setTarget        @5 :SetTarget;
+        registerRequest       @0 :RegisterRequest;
+        registerResponse      @1 :RegisterResponse;
+        miningJob             @2 :MiningJob;
+        submitShare           @3 :SubmitShare;
+        shareResponse         @4 :ShareResponse;
+        setTarget             @5 :SetTarget;
+        coinbaseWeightRequest @6 :CoinbaseWeightRequest;
     }
 }
 
@@ -193,6 +194,12 @@ enum ShareStatus {
 # 5. Difficulty Management (Vardiff)
 struct SetTarget {
     target            @0 :Data;     # 32-byte difficulty boundary (LE)
+}
+
+# 6. Coinbase Weight Request (downstream to upstream)
+struct CoinbaseWeightRequest {
+    totalDemandWu     @0 :UInt32;   # Total coinbase WU needed for the received base coinbase,
+                                    # every desired payout output, and the miner submission hole
 }
 ```
 
@@ -349,6 +356,19 @@ An intermediary server connects upstream as a client (`nominalHashRate = 0`; [Se
 Collocated intermediary components operating on the same physical host, container namespace, or pod MAY communicate over local Unix domain stream sockets (`stratum-local+unix://`; [Appendix A.3](#a3-optional-local-inter-process-communication-unix-domain-sockets-stratum-localunix)) to avoid loopback TCP overhead and port exposure.
 
 For constrained hardware implementations (such as embedded microcontrollers and ASIC control boards), detailed buffer sizing, memory constraints, and zero-allocation parsing guidelines are provided in [`embedded-profile.md`](../docs/embedded-profile.md).
+
+#### 2.6 Coinbase Weight Request
+The coinbase weight reservation is sized per `createNewBlock` call, so every template can carry a different `coinbaseWeightBudget`. A server that publishes too little space forces downstream pools and proxies to fold payout outputs it never sees. A downstream that must fold at least one payout output MAY request more space with `CoinbaseWeightRequest` instead of relying on operator tuning.
+
+1. **Direction and Trigger:** `CoinbaseWeightRequest` travels downstream to upstream (client to server), including from a pool or proxy to its upstream. A sender MUST send it only after it received the `MiningJob` it refers to and only when that job's `coinbaseWeightBudget` forced it to fold or discard at least one payout output. A sender MUST NOT send a request before receiving any job.
+2. **Total Semantics:** `totalDemandWu` is the complete coinbase weight the sender needs for that job, covering the base coinbase as received, every payout output it wanted to include, and a miner submission hole of 524 WU (400 WU reserve plus one dust-sized P2WPKH output). It is a total, never a delta. The value MUST be in `1..4,000,000` WU.
+3. **Cadence:** A sender SHOULD send at most one request per job and SHOULD suppress a repeat until the total has grown by at least 1000 WU since its last request.
+4. **Receiver State:** A receiver MUST validate the range and SHOULD keep only the latest accepted value per session. A stored value expires after 16 templates or on session disconnect. Receivers MAY ignore an out-of-range request.
+5. **Root Server Reserve:** The root server derives the reservation for the next `createNewBlock` from the sum of the stored demands: it starts at the 2000 WU node floor, rises directly to the sum when the sum is larger, and lowers by at most 1/8 of the current reservation per template while no demand requires it. The result MUST be clamped to `[2000, blockreservedweightmax]` and to the node's accepted range. The default `blockreservedweightmax` is 8000 WU.
+6. **Intermediary Aggregation:** An intermediary MUST subtract the weight of the base coinbase it published to the reporting session from the received total to obtain that session's delta. It MUST sum the deltas of every downstream session sharing the same upstream, add the published base coinbase weight and the 524 WU hole once, and send that aggregate upstream. On a new job it MUST restart the 1000 WU cadence; the next report from a session replaces that session's delta, rebased against the new base.
+7. **Low-Budget Warning:** Because the reserve adapts, a receiver SHOULD warn only when the summed demand exceeds `blockreservedweightmax` and the reserve therefore binds, and SHOULD rate-limit that warning.
+
+The node floor of 2000 WU is the smallest accepted `blockreservedweight`; the ceiling bounds what a hostile or buggy downstream can cost in lost transaction space. Test vector 8 in [`test-vectors.md`](bip-stratum-local/test-vectors.md#8-coinbaseweightrequest) shows the wire encoding.
 
 ---
 
@@ -512,14 +532,14 @@ On `SubmitShare`, the server verifies:
 `share.minerExtranonce.starts_with(session.sessionExtranonce)`
 If `minerExtranonce` does not start with `session.sessionExtranonce`, the server MUST reject the share with `ShareStatus.rejected` (`reason = "invalid-extranonce-prefix"`).
 
-Comprehensive test vectors for High-Bit slot encoding across tiers, multi-hop composition chains, and prefix-free verification are provided in [`bip-stratum-local/test-vectors.md`](bip-stratum-local/test-vectors.md#9-high-bit-extranonce-partitioning-vectors).
+Comprehensive test vectors for High-Bit slot encoding across tiers, multi-hop composition chains, and prefix-free verification are provided in [`bip-stratum-local/test-vectors.md`](bip-stratum-local/test-vectors.md#10-high-bit-extranonce-partitioning-vectors).
 
 #### 4.3 Resource Budgets
 Every candidate block template specifies resource budget fields in `MiningJob` to bound downstream miner additions:
 1. **Reward Balance (`unallocatedSats`, `UInt64`):** The server MUST ensure that `unallocatedSats = totalSats - ∑ templateVouts[i].nValue`. Downstream miners that support custom payouts MUST parse `templateVouts` (using `templateVoutCount`) and verify both `unallocatedSats ≤ totalSats` and `unallocatedSats + ∑ templateVouts[i].nValue == totalSats` before hashing; a mismatch means the server and miner disagree on the reward split and the miner MUST NOT hash the job. When `unallocatedSats = 0` (server-allocated payouts, such as pooled mining), `minerVouts` MUST be empty (`minerVoutCount = 0`). When `unallocatedSats > 0` (miner-allocated payouts), the miner claims block subsidy and fees up to this budget. Intermediary proxies and pools MAY prepend coordination fee or payout `TxOut`s to `templateVouts` (incrementing `templateVoutCount` and reducing `unallocatedSats` by the added output values; [Section 2.5](#25-composable-server-chaining--multi-tier-roles)) without recomputing `merklePath` or the BIP 141 witness commitment.
 2. **Coinbase Weight Budget (`coinbaseWeightBudget`, `UInt32`):** The remaining BIP 141 Weight Units (WU) available for miner-supplied coinbase additions (`minerExtranonce`, `minerGraffiti`, and `minerVouts`), computed as `coinbaseWeightBudget = blockReservedWeight - Weight(BaseCoinbaseTx)` (with `templateGraffiti` included in `BaseCoinbaseTx`). Candidate miner additions MUST satisfy the linear pre-check:
    `(len(minerExtranonce) + len(minerGraffiti) + len(minerVouts)) × 4 ≤ coinbaseWeightBudget`
-   This fast allowance ignores CompactSize growth when `scriptSig` length or `vout` count crosses 253 bytes/entries; for those cases exact BIP 141 weight governs, and clients SHOULD reserve 3 bytes per CompactSize field when near a boundary. If candidate additions exceed `coinbaseWeightBudget`, the client MUST NOT hash the job rather than altering or dropping payout outputs or graffiti. Servers MUST recompute the exact weight of the candidate legacy and witness coinbase and reject shares that exceed `coinbaseWeightBudget` or the template's coinbase weight reservation with `ShareStatus.rejected` (`reason = "coinbase-weight-exceeded"`).
+   This fast allowance ignores CompactSize growth when `scriptSig` length or `vout` count crosses 253 bytes/entries; for those cases exact BIP 141 weight governs, and clients SHOULD reserve 3 bytes per CompactSize field when near a boundary. If candidate additions exceed `coinbaseWeightBudget`, the client MUST NOT hash the job rather than altering or dropping payout outputs or graffiti. Servers MUST recompute the exact weight of the candidate legacy and witness coinbase and reject shares that exceed `coinbaseWeightBudget` or the template's coinbase weight reservation with `ShareStatus.rejected` (`reason = "coinbase-weight-exceeded"`). A server MAY size `blockReservedWeight` per `createNewBlock` from downstream `CoinbaseWeightRequest` messages ([Section 2.6](#26-coinbase-weight-request)); `coinbaseWeightBudget` always reflects the reservation actually requested from the node.
 3. **Graffiti Budget (`graffitiBudget`, `UInt8`):** Global byte headroom available for `SubmitShare.minerGraffiti`, computed once for the shared job using `MAX_MINER_EXTRANONCE_LEN` ([Section 4.1](#41-wire-invariants)). If 0 (strict pools or zero-vanity policy), `minerGraffiti` MUST be empty (`[]`). If > 0, miners MAY append custom vanity text up to `graffitiBudget`.
 4. **ScriptSig Length (`scriptSigLen`, `UInt8`):** Required total `scriptSig` byte length. If 0 (Open Mode), total `scriptSig` length is dynamic and bounded by consensus limits ($2 \le \text{len} \le 100$). If in 2..100 (Closed Mode, e.g. upstream SV1 bridge), the candidate `scriptSig` MUST match `scriptSigLen` exactly. The value 1 is invalid.
 
@@ -689,6 +709,7 @@ All lengths below are byte lengths, not character counts; `Text` fields MUST be 
 | `SubmitShare.minerGraffiti` (`Data`) | 0..255 bytes | Reject when `len > MiningJob.graffitiBudget` (`reason = "graffiti-budget-exceeded"`). |
 | `MiningJob.prevHash` (`Data`) | Exactly 32 bytes | Reject the `MiningJob` if `len != 32`. |
 | `SetTarget.target` (`Data`) | Exactly 32 bytes | Reject the `SetTarget` if `len != 32`. |
+| `CoinbaseWeightRequest.totalDemandWu` (`UInt32`) | 1..4,000,000 WU | Ignore the request. |
 | `MiningJob.scriptSigHead` / `templateGraffiti` / `scriptSigTail` (`Data`) | `scriptSigHead` non-empty; combined with miner fields, total `scriptSig` MUST be 2..100 bytes | Do not hash the job. |
 | `MiningJob.merklePath` (`Data`) | 0..512 bytes (0..16 × 32 bytes; exact multiple of 32) | Reject the `MiningJob`. |
 | `MiningJob.templateVoutCount`, `SubmitShare.minerVoutCount` (`UInt16`) | 0..65,535 (`templateVouts` non-empty) | Reject when the serialized `TxOut` bytes do not match the declared count. |
