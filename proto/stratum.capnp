@@ -18,7 +18,6 @@ struct StratumMessage {
         submitShare           @3 :SubmitShare;
         shareResponse         @4 :ShareResponse;
         setTarget             @5 :SetTarget;
-        # @6 was coinbaseWeightRequest, retired 2026-11-08. Do not reuse the ordinal.
     }
 }
 

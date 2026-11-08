@@ -85,7 +85,6 @@ struct StratumMessage {
         submitShare           @3 :SubmitShare;
         shareResponse         @4 :ShareResponse;
         setTarget             @5 :SetTarget;
-        # @6 was coinbaseWeightRequest, retired 2026-11-08. Do not reuse the ordinal.
     }
 }
 
@@ -204,7 +203,7 @@ struct SetTarget {
 * **Byte Order & Cryptographic Digests:** All scalar integers (`UInt8`, `UInt16`, `UInt32`, `UInt64`), 80-byte block header fields (`version`, `nbits`, `ntime`, `nonce`), `prevHash` (32 bytes), and `SetTarget.target` (32 bytes) are serialized in little-endian byte order. A proof-of-work share satisfies difficulty if and only if `SHA256d(header) ≤ target`, where both values are evaluated as 256-bit little-endian unsigned integers. Variable-length `Data` fields (`scriptSig` slices, serialized `TxOut`s, and the concatenated 32-byte branch digests in `merklePath`) are transmitted in raw consensus / internal `SHA256d` byte order without byte reversal. Mandatory field presence and byte-length bounds are specified in [Appendix B.1](#b1-field-length-and-structural-bounds).
 
 #### 1.2 Schema Evolution & Extensibility
-The Cap'n Proto schema is the normative wire contract. Implementations MUST preserve all field ordinals and types that remain in the schema, and MUST NOT reassign a retired ordinal or union tag to a different meaning. Future revisions MAY add fields by appending new ordinals with zero defaults, and MAY retire a union tag; readers that do not know a new field MUST ignore its data word or pointer and continue processing the message. The following rules apply:
+The Cap'n Proto schema is the normative wire contract. Implementations MUST preserve all existing field ordinals, types, and union tags. Future revisions MAY add fields only by appending new ordinals with zero defaults; readers that do not know a new field MUST ignore its data word or pointer and continue processing the message. The following rules apply:
 
 * **Unknown data words and pointers:** A reader MUST ignore extra data words beyond the fields it knows and MUST ignore unknown pointers in a struct pointer section. It MUST NOT reinterpret them as known fields.
 * **Unknown union tags:** A `StratumMessage` discriminant outside the defined range MUST be ignored by clients (inbound server messages) and rejected by servers with a protocol error, because the server cannot know whether the client understood the message.
