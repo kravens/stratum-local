@@ -20,7 +20,6 @@ Each message on the wire is transmitted as:
 - `3`: `submitShare`
 - `4`: `shareResponse`
 - `5`: `setTarget`
-- `6`: `coinbaseWeightRequest`
 
 ---
 
@@ -286,34 +285,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 | Word  8 |  64.. 71 | `0x0001000000000000` | `00 00 00 00 00 00 01 00` | **target Data (bytes 24..31)**: byte 30 = `0x01` |
 
 ---
-## 8. CoinbaseWeightRequest
-
-A downstream that folded a payout output sends the total coinbase WU it needs for its current job. This example requests 12,000 WU (`0x2EE0`); the message travels downstream to upstream and is sent only after a job with an insufficient budget.
-
-- **Payload Size**: 40 bytes (5 words)
-- **4-Byte BE Length Prefix**: `0x00000028` (`00000028`)
-- **Total Framed Wire Size**: 44 bytes
-
-### Full Framed Wire Hex
-
-```hex
-0000002800000000040000000000000001000100060000000000000000000000
-01000000e02e000000000000
-```
-
-### Deconstructed Word-by-Word Breakdown
-
-| Word | Bytes | 64-bit Hex (LE) | Byte Sequence | Annotation |
-|:---:|:---:|:---|:---|:---|
-| Prefix | -4..-1 | `0x00000028` | `00 00 00 28` | **Transport Frame Length Prefix** (Big-Endian `40` bytes) |
-| Word  0 |   0..  7 | `0x0000000400000000` | `00 00 00 00 04 00 00 00` | **Stream Header**: Single segment, `seg0_words = 4` (0x04) |
-| Word  1 |   8.. 15 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **Root Struct Pointer**: points to `StratumMessage` (data=1, ptr=1, offset=0) |
-| Word  2 |  16.. 23 | `0x0000000000000006` | `06 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `6` (`coinbaseWeightRequest`) |
-| Word  3 |  24.. 31 | `0x0000000001000000` | `00 00 00 00 01 00 00 00` | **StratumMessage Struct Pointer**: points to `CoinbaseWeightRequest` struct (data=1, ptr=0, offset=0) |
-| Word  4 |  32.. 39 | `0x0000000000002ee0` | `e0 2e 00 00 00 00 00 00` | **CoinbaseWeightRequest Data**: `totalDemandWu = 12000` (uint32) |
-
----
-## 9. End-to-End Coinbase, Merkle Root & Block Header Derivation
+## 8. End-to-End Coinbase, Merkle Root & Block Header Derivation
 
 This section provides end-to-end cryptographic test vectors combining the session parameters from **Test Vector 2 (`RegisterResponse`)**, the template parameters from **Test Vector 3 (`MiningJob`)**, and the solved share parameters from **Test Vector 4 (Server-Allocated Payouts)** and **Test Vector 5 (Miner-Allocated / Solo Payouts)**.
 
@@ -336,7 +308,7 @@ This section provides end-to-end cryptographic test vectors combining the sessio
 
 ---
 
-### 9.1 Server-Allocated Payout Derivation (TV2 + TV3 + TV4, Empty `graffiti` and `minerVouts`)
+### 8.1 Server-Allocated Payout Derivation (TV2 + TV3 + TV4, Empty `graffiti` and `minerVouts`)
 
 When `minerGraffiti` is omitted, `minerVouts` is empty (`minerVoutCount = 0`, `voutCount = 0 + 1 = 1`), and `nonce = 0x12345678` (`78563412` LE):
 
@@ -383,7 +355,7 @@ Assembled `scriptSig` (12 bytes, `0x0c`):
 
 ---
 
-### 9.2 Autonomous / Solo Mode Derivation (TV2 + TV3 + TV5, With `minerVouts` & `minerGraffiti`)
+### 8.2 Autonomous / Solo Mode Derivation (TV2 + TV3 + TV5, With `minerVouts` & `minerGraffiti`)
 
 When `minerGraffiti` is populated (`"axe01"` = `0x6178653031`, 5 bytes), `minerVouts` is populated (`minerVoutCount = 1`, `voutCount = 1 + 1 = 2`, claiming `362,500,000 sats` to P2PKH `76a91411...1188ac`), and `nonce = 0x12345679` (`79563412` LE):
 
@@ -430,11 +402,11 @@ a04f9b15000000001976a9141111111111111111111111111111111111111111
 
 ---
 
-## 10. High-Bit Extranonce Partitioning Vectors
+## 9. High-Bit Extranonce Partitioning Vectors
 
 Normative test vectors for **Self-Describing Variable-Length High-Bit Prefix Encoding** search-space partitioning ([BIP Section 4.2](../bip-stratum-local.md#42-variable-length-extranonce-partitioning--high-bit-prefix-slicing)), implemented in [`PrefixSlicer`](../../src/protocol/prefix_slicer.cpp).
 
-### 10.1 Single-Hop Slot Encoding (`PrefixSlicer::encode_slot`)
+### 9.1 Single-Hop Slot Encoding (`PrefixSlicer::encode_slot`)
 
 | Slot ID (0-based) | Tier (`t`) | Byte Length (`k`) | Encoded Prefix (`Hex`) | Lead Bits | Encoded Binary | Annotation |
 |---:|:---:|:---:|:---|:---:|:---|:---|
@@ -454,7 +426,7 @@ Normative test vectors for **Self-Describing Variable-Length High-Bit Prefix Enc
 | 2113665 | 3 | 4 | `0xE0000001` | `1110` | `11100000 00000000 00000000 00000001` | Tier 3 Slot 1 |
 | 270549119 | 3 | 4 | `0xEFFFFFFF` | `1110` | `11101111 11111111 11111111 11111111` | Tier 3 Max (268,435,456 four-byte slots) |
 
-### 10.2 Multi-Hop Hierarchical Concatenation (`PrefixSlicer::combine`)
+### 9.2 Multi-Hop Hierarchical Concatenation (`PrefixSlicer::combine`)
 
 Hierarchical proxy chaining demonstrates how upstream extranonce allocations are progressively partitioned among downstream concentrators and leaf miners. Assuming an initial 8-byte extranonce budget:
 
@@ -472,7 +444,7 @@ Hierarchical proxy chaining demonstrates how upstream extranonce allocations are
 - Complete `SubmitShare.minerExtranonce`:
   `sessionExtranonce || asic_counter = 02 80 02 05 42 00 00 00`
 
-### 10.3 Validation Predicates & Edge Cases
+### 9.3 Validation Predicates & Edge Cases
 
 | Prefix (`Hex`) | Length (Bytes) | Inferred Length (`prefix_length`) | Valid Prefix | Reason / Classification |
 |:---|---:|:---:|:---:|:---|
@@ -490,7 +462,7 @@ Hierarchical proxy chaining demonstrates how upstream extranonce allocations are
 | `0xF0000000` | 4 | 0 | **False** | Invalid lead byte `0xF0` (reserved 5-byte pattern forbidden) |
 | `0xFFFFFFFF` | 4 | 0 | **False** | Invalid lead byte `0xFF` (unsupported tier) |
 
-### 10.4 Prefix-Freedom Guarantee
+### 9.4 Prefix-Freedom Guarantee
 
 For any two distinct valid slot encodings $A$ and $B$, $A$ is **never** a prefix of $B$:
 1. **Across Tiers:** The leading bit sequences (`0`, `10`, `110`, `1110`) are strictly prefix-free. A shorter tier's lead bit pattern can never match the lead bit pattern of a longer tier.

@@ -157,10 +157,6 @@ public:
     using DisconnectCallback = std::function<void(uint32_t session_id)>;
     void setDisconnectCallback(DisconnectCallback cb) { m_disconnect_callback = std::move(cb); }
 
-    // Downstream's total coinbase weight demand; arrives only when it had to fold outputs.
-    using WeightRequestCallback = std::function<void(uint32_t session_id, uint32_t total_demand_wu)>;
-    void setWeightRequestCallback(WeightRequestCallback cb) { m_weight_request_callback = std::move(cb); }
-
     void broadcastToFilter(JobBuffer job_bytes, std::function<bool(const ClientSession&)> filter);
 
     // Set every session to new_diff and push a SetTarget to all of them.
@@ -209,7 +205,6 @@ private:
     RegisterCallback m_register_callback;
     CustomJobProvider m_custom_job_provider;
     DisconnectCallback m_disconnect_callback;
-    WeightRequestCallback m_weight_request_callback;
     std::shared_ptr<VardiffEngine> m_vardiff{std::make_shared<VardiffEngine>()};
     std::shared_ptr<StratumValidator> m_validator{std::make_shared<StratumValidator>()};
     std::array<uint8_t, 32> m_network_target{target_from_difficulty(1.0)};

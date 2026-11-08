@@ -104,20 +104,6 @@ bool MessageValidator::validateSetTarget(
     return true;
 }
 
-bool MessageValidator::validateCoinbaseWeightRequest(
-    const stratum::capnp::CoinbaseWeightRequest::Reader& demand,
-    uint32_t& total_demand_wu,
-    std::string& err) {
-
-    uint32_t wu = demand.getTotalDemandWu();
-    if (wu == 0 || wu > MAX_BLOCK_RESERVED_WEIGHT) {
-        err = "CoinbaseWeightRequest totalDemandWu out of range: " + std::to_string(wu);
-        return false;
-    }
-    total_demand_wu = wu;
-    return true;
-}
-
 bool MessageValidator::validateMiningJob(
     const stratum::capnp::MiningJob::Reader& job,
     std::string& err) {
@@ -416,10 +402,6 @@ bool MessageValidator::validateMessage(
         case stratum::capnp::StratumMessage::SUBMIT_SHARE: {
             ValidatedSubmitShareWire out;
             return validateSubmitShareWire(msg.getSubmitShare(), out, err);
-        }
-        case stratum::capnp::StratumMessage::COINBASE_WEIGHT_REQUEST: {
-            uint32_t out = 0;
-            return validateCoinbaseWeightRequest(msg.getCoinbaseWeightRequest(), out, err);
         }
         default:
             err = "Unknown StratumMessage union discriminant";

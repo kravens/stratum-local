@@ -38,7 +38,6 @@ struct IntermediaryDownstreamCallbacks {
     StratumServer::CustomJobProvider on_get_job;
     StratumServer::DisconnectCallback on_disconnect;
     StratumServer::AsyncShareCallback on_share;
-    StratumServer::WeightRequestCallback on_weight_request;
 };
 
 /**
@@ -272,12 +271,6 @@ void populate_forwarded_submit_share(
  * forwarded SubmitShare onto `upstream_peer.connection`, and returns a promise resolving
  * to the correlated ShareResult with `validated_diff` populated on acceptance.
  */
-/**
- * Serializes and enqueues a CoinbaseWeightRequest carrying the total coinbase WU the
- * downstream job needs. Enqueues on the upstream connection's serialized write chain.
- */
-void enqueue_weight_request(IntermediaryUpstreamPeer& upstream_peer, uint32_t total_demand_wu);
-
 kj::Promise<StratumServer::ShareResult> forward_intermediary_share_upstream(
     IntermediaryUpstreamPeer& upstream_peer,
     UpstreamShareTracker& share_tracker,

@@ -68,9 +68,6 @@ StratumRouter::StratumRouter(kj::AsyncIoContext& context, RouterConfig config)
                                std::shared_ptr<ClientSession> session) {
                 return handleDownstreamShare(share, session);
             },
-            .on_weight_request = [this](uint32_t session_id, uint32_t total_demand_wu) {
-                onWeightRequest(session_id, total_demand_wu);
-            },
         });
 }
 
@@ -217,8 +214,6 @@ void StratumRouter::onUpstreamDisconnect(size_t idx, bool was_connected) {
     upstream.has_job = false;
     upstream.job_fresh = false;
     upstream.downstream_job.reset();
-    upstream.downstream_base_wu = 0;
-    upstream.last_forwarded_demand_wu = 0;
     upstream.resetOnDisconnect();
 
     m_share_tracker.cancelUpstreamShares(idx);
@@ -731,24 +726,6 @@ void StratumRouter::publishJob(size_t idx) {
         return;
     }
 
-    auto base_cb = assemble_legacy_coinbase(
-        downstream_job.coinbase_version,
-        downstream_job.script_sig_head,
-        downstream_job.script_sig_tail,
-        {},
-        downstream_job.template_graffiti,
-        {},
-        {},
-        0,
-        downstream_job.template_vouts,
-        downstream_job.template_vout_count,
-        downstream_job.coinbase_sequence,
-        downstream_job.coinbase_lock_time);
-    upstream.downstream_base_wu = static_cast<uint32_t>(
-        compute_coinbase_weight(base_cb.size() + 16, downstream_job.witness_reserved));
-    // Reports now describe this job's base; forward the next one whatever its size.
-    upstream.last_forwarded_demand_wu = 0;
-
     auto snapshot = std::make_shared<const MiningJobData>(std::move(downstream_job));
     m_virtual_jobs.insert(
         virtual_job_id,
@@ -864,64 +841,6 @@ void StratumRouter::onClientDisconnect(uint32_t session_id) {
                     << " workers_remaining=" << upstream.worker_count);
     }
     m_session_routes.erase(it);
-
-    std::lock_guard<std::mutex> demand_lock(m_demands_mutex);
-    m_session_demand_deltas.erase(session_id);
-}
-
-void StratumRouter::onWeightRequest(uint32_t session_id, uint32_t total_demand_wu) {
-    size_t idx = 0;
-    {
-        std::lock_guard<std::mutex> lock(m_routes_mutex);
-        auto it = m_session_routes.find(session_id);
-        if (it == m_session_routes.end()) {
-            return;
-        }
-        idx = it->second.upstream_idx;
-    }
-    if (idx >= m_upstreams.size()) {
-        return;
-    }
-    auto& upstream = *m_upstreams[idx];
-    if (!upstream.downstream_job || upstream.downstream_base_wu == 0) {
-        return;
-    }
-
-    // The report is a total over the job this session received. Convert it to the
-    // bytes this session adds on top of that job, so the shared base counts once.
-    uint32_t delta = (total_demand_wu > upstream.downstream_base_wu)
-        ? (total_demand_wu - upstream.downstream_base_wu) : 1;
-
-    std::vector<uint32_t> routed_sessions;
-    {
-        std::lock_guard<std::mutex> lock(m_routes_mutex);
-        for (const auto& [sid, route] : m_session_routes) {
-            if (route.upstream_idx == idx) {
-                routed_sessions.push_back(sid);
-            }
-        }
-    }
-
-    uint64_t sum = 0;
-    {
-        std::lock_guard<std::mutex> lock(m_demands_mutex);
-        m_session_demand_deltas[session_id] = delta;
-        for (uint32_t sid : routed_sessions) {
-            auto it = m_session_demand_deltas.find(sid);
-            if (it != m_session_demand_deltas.end()) {
-                sum += it->second;
-            }
-        }
-    }
-
-    constexpr uint64_t kMinerHoleWu = kMinerSubmissionReserveWu + kDustPayoutOutputWu;
-    constexpr uint32_t kDemandStepWu = 1000;
-    uint64_t total = static_cast<uint64_t>(upstream.downstream_base_wu) + sum + kMinerHoleWu;
-    uint32_t capped = static_cast<uint32_t>(std::min<uint64_t>(total, MAX_BLOCK_RESERVED_WEIGHT));
-    if (capped >= upstream.last_forwarded_demand_wu + kDemandStepWu) {
-        enqueue_weight_request(upstream, capped);
-        upstream.last_forwarded_demand_wu = capped;
-    }
 }
 
 kj::Promise<StratumTcpServer::ShareResult> StratumRouter::handleDownstreamShare(

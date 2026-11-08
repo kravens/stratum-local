@@ -203,7 +203,6 @@ void StratumPool::onUpstreamDisconnect(bool was_connected) {
     (void)was_connected;
     m_upstream.resetOnDisconnect();
     m_share_tracker.cancelUpstreamShares(0);
-    m_last_demand_wu = 0;
     m_jobs.clear();
     {
         std::lock_guard<std::mutex> lock(m_template_mutex);
@@ -215,9 +214,6 @@ void StratumPool::onUpstreamDisconnect(bool was_connected) {
 void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Reader& base_job) {
     MiningJobData job_data;
     unpack_mining_job(base_job, job_data);
-
-    // Each template carries its own base and budget; report its demand afresh.
-    m_last_demand_wu = 0;
 
     const uint64_t total_sats = job_data.total_sats;
     const uint64_t unallocated_sats = job_data.unallocated_sats;
@@ -247,38 +243,6 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
         unallocated_sats, job_data.template_vouts, base_vout_count,
         granted_budget_wu, synthetic_vout_count, downstream_unallocated_sats,
         full_vout_wu);
-
-    // The upstream reservation must also cover the miner's submission hole: the
-    // 400 WU reserve plus one dust-sized P2WPKH payout output.
-    constexpr uint64_t kMinerHoleWu = kMinerSubmissionReserveWu + kDustPayoutOutputWu;
-    constexpr uint32_t kDemandStepWu = 1000;
-    if (granted_budget_wu != 0 && full_vout_wu + kMinerHoleWu > granted_budget_wu) {
-        // Weigh the job's base coinbase as received, so the report is a total the
-        // upstream can use directly.
-        auto base_cb = assemble_legacy_coinbase(
-            job_data.coinbase_version,
-            job_data.script_sig_head,
-            job_data.script_sig_tail,
-            {},
-            job_data.template_graffiti,
-            {},
-            {},
-            0,
-            job_data.template_vouts,
-            job_data.template_vout_count,
-            job_data.coinbase_sequence,
-            job_data.coinbase_lock_time);
-        uint64_t base_wu = compute_coinbase_weight(base_cb.size() + 16, job_data.witness_reserved);
-        uint64_t total = base_wu + full_vout_wu + kMinerHoleWu;
-        uint32_t total_wu = static_cast<uint32_t>(
-            std::min<uint64_t>(total, MAX_BLOCK_RESERVED_WEIGHT));
-        if (m_last_demand_wu == 0 || total_wu >= m_last_demand_wu + kDemandStepWu) {
-            enqueue_weight_request(m_upstream, total_wu);
-            SL_LOG_INFO("[JOB] Coinbase weight demand " << total_wu
-                        << " WU reported upstream (budget " << granted_budget_wu << " WU)");
-            m_last_demand_wu = total_wu;
-        }
-    }
 
     const size_t pool_vout_bytes = (synthetic_vouts.size() >= base_vouts_size)
         ? (synthetic_vouts.size() - base_vouts_size) : 0;
