@@ -14,6 +14,7 @@
 
 namespace {
 
+using stratum_local::makeJobBuffer;
 using stratum_local::readExact;
 
 } // anonymous namespace
@@ -36,7 +37,7 @@ void test_tcp_server_lifecycle() {
         job.setHeight(840000);
         auto words = capnp::messageToFlatArray(job_msg);
         auto bytes = words.asBytes();
-        server.setCurrentJob(std::vector<uint8_t>(bytes.begin(), bytes.end()));
+        server.setCurrentJob(makeJobBuffer(std::vector<uint8_t>(bytes.begin(), bytes.end())));
     }
 
     // Connect via in-memory two-way pipe
@@ -548,7 +549,7 @@ void test_zero_hashrate_registration_skips_set_target() {
         job.setHeight(840000);
         auto words = capnp::messageToFlatArray(job_msg);
         auto bytes = words.asBytes();
-        server.setCurrentJob(std::vector<uint8_t>(bytes.begin(), bytes.end()));
+        server.setCurrentJob(makeJobBuffer(std::vector<uint8_t>(bytes.begin(), bytes.end())));
     }
 
     auto& client = *pipe.ends[1];

@@ -25,6 +25,7 @@
 
 namespace {
 
+using stratum_local::makeJobBuffer;
 using stratum_local::readExact;
 using stratum_local::writeFrame;
 using stratum_local::readFrame;
@@ -133,7 +134,7 @@ void test_sv1_downstream_gateway_e2e() {
 
     // 1. Setup upstream Stratum Local server
     stratum_local::StratumTcpServer upstream_server(upstream_port);
-    upstream_server.setCurrentJob(make_dummy_job_bytes(101));
+    upstream_server.setCurrentJob(makeJobBuffer(make_dummy_job_bytes(101)));
 
     bool share_received = false;
     uint32_t last_share_version = 0;
@@ -251,7 +252,7 @@ void test_sv1_downstream_gateway_e2e() {
         st.setTarget(capnp::Data::Reader(up_target.data(), up_target.size()));
         auto words = capnp::messageToFlatArray(st_msg);
         auto bytes = words.asBytes();
-        upstream_server.queueBroadcast(std::vector<uint8_t>(bytes.begin(), bytes.end()));
+        upstream_server.queueBroadcast(makeJobBuffer(std::vector<uint8_t>(bytes.begin(), bytes.end())));
         upstream_server.processPendingBroadcasts();
         io_context.provider->getTimer().afterDelay(30 * kj::MILLISECONDS).wait(waitScope);
     }
@@ -267,7 +268,7 @@ void test_sv1_downstream_gateway_e2e() {
 
     // E. A later job narrows the mask; the gateway must push
     // mining.set_version_mask to the already negotiated session.
-    upstream_server.queueBroadcast(make_dummy_job_bytes(102, 0x1fffe000));
+    upstream_server.queueBroadcast(makeJobBuffer(make_dummy_job_bytes(102, 0x1fffe000)));
     upstream_server.processPendingBroadcasts();
 
     bool got_mask_update = false;
@@ -799,7 +800,7 @@ void test_sv1_bitaxe_pipelining_disconnect_and_slicer_regression() {
 
     stratum_local::StratumTcpServer::resetClientIdCounter(1);
     stratum_local::StratumTcpServer upstream_server(upstream_port);
-    upstream_server.setCurrentJob(make_dummy_job_bytes(201, 0x1fffe000));
+    upstream_server.setCurrentJob(makeJobBuffer(make_dummy_job_bytes(201, 0x1fffe000)));
 
     auto upstream_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", upstream_port).wait(waitScope);
     auto upstream_receiver = upstream_addr->listen();
@@ -862,7 +863,7 @@ void test_sv1_bitaxe_pipelining_disconnect_and_slicer_regression() {
     std::cout << "  [PASS] Bitaxe pipelined handshake completed cleanly in order!" << std::endl;
 
     // 2. Broadcast a new MiningJob (202) while Miner 1 is connected; verify PrefixSlicer does NOT wipe active slot 0!
-    upstream_server.queueBroadcast(make_dummy_job_bytes(202, 0x1fffe000));
+    upstream_server.queueBroadcast(makeJobBuffer(make_dummy_job_bytes(202, 0x1fffe000)));
     upstream_server.processPendingBroadcasts();
     std::string m1_job202 = readLine(*miner1, buf1).wait(waitScope);
     assert(m1_job202.find("mining.notify") != std::string::npos);
@@ -893,7 +894,7 @@ void test_sv1_bitaxe_pipelining_disconnect_and_slicer_regression() {
     io_context.provider->getTimer().afterDelay(30 * kj::MILLISECONDS).wait(waitScope);
 
     // Broadcast another job (203) to ensure dead Miner 1 session was erased and does not SIGSEGV
-    upstream_server.queueBroadcast(make_dummy_job_bytes(203, 0x1fffe000));
+    upstream_server.queueBroadcast(makeJobBuffer(make_dummy_job_bytes(203, 0x1fffe000)));
     upstream_server.processPendingBroadcasts();
     std::string m2_job203 = readLine(*miner2, buf2).wait(waitScope);
     assert(m2_job203.find("000000cb") != std::string::npos); // 203 == 0xcb
@@ -1386,7 +1387,7 @@ void test_sv1_listener_graffiti_e2e() {
 
     // 1. Setup upstream Stratum Local server with initial Open Mode job
     stratum_local::StratumTcpServer upstream_server(upstream_port);
-    upstream_server.setCurrentJob(make_dummy_job_bytes(101, 0, 16, 0)); // open mode, graffiti_budget = 16
+    upstream_server.setCurrentJob(makeJobBuffer(make_dummy_job_bytes(101, 0, 16, 0))); // open mode, graffiti_budget = 16
 
     std::string received_miner_graffiti;
     uint32_t last_share_job_id = 0;
@@ -1478,7 +1479,7 @@ void test_sv1_listener_graffiti_e2e() {
 
     // 5. Broadcast Closed Mode job (script_sig_len > 0, graffiti_budget = 0)
     received_miner_graffiti = "UNTOUCHED";
-    upstream_server.queueBroadcast(make_dummy_job_bytes(102, 0, 0, 11)); // Closed Mode
+    upstream_server.queueBroadcast(makeJobBuffer(make_dummy_job_bytes(102, 0, 0, 11))); // Closed Mode
     upstream_server.processPendingBroadcasts();
 
     got_notify = false;
@@ -1532,7 +1533,7 @@ void test_sv1_in_flight_share_cap() {
     const uint16_t sv1_listen_port = 29563;
 
     stratum_local::StratumTcpServer upstream_server(upstream_port);
-    upstream_server.setCurrentJob(make_dummy_job_bytes(101));
+    upstream_server.setCurrentJob(makeJobBuffer(make_dummy_job_bytes(101)));
 
     std::atomic<int> forwarded{0};
     upstream_server.setAsyncShareCallback([&](const stratum::capnp::SubmitShare::Reader&,

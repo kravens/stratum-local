@@ -8,6 +8,8 @@
 #include <cassert>
 #include <iostream>
 
+using stratum_local::makeJobBuffer;
+
 void test_metrics_and_status() {
     std::cout << "[RUN] test_metrics_and_status..." << std::endl;
 
@@ -118,7 +120,7 @@ void test_websocket_session_lifecycle() {
         std::vector<uint8_t> job_buf(reinterpret_cast<const uint8_t*>(flat_job.asBytes().begin()), reinterpret_cast<const uint8_t*>(flat_job.asBytes().end()));
         
         // Start broadcast (unbuffered pipe requires concurrent receive)
-        auto broadcast_promise = server.broadcastMiningJob(job_buf);
+        auto broadcast_promise = server.broadcastMiningJob(makeJobBuffer(job_buf));
 
         // Client receives broadcasted job
         auto msg = client_ws->receive(65536).wait(waitScope);
@@ -259,7 +261,7 @@ void test_websocket_zero_hashrate_registration() {
     job.setHeight(840002);
     auto flat_job = capnp::messageToFlatArray(job_msg);
     std::vector<uint8_t> job_buf(reinterpret_cast<const uint8_t*>(flat_job.asBytes().begin()), reinterpret_cast<const uint8_t*>(flat_job.asBytes().end()));
-    server.broadcastMiningJob(job_buf).detach([](kj::Exception&&) {});
+    server.broadcastMiningJob(makeJobBuffer(job_buf)).detach([](kj::Exception&&) {});
 
     auto ws_pipe = kj::newWebSocketPipe();
 
@@ -321,7 +323,7 @@ void test_websocket_json_broadcast() {
     job.setHeight(850000);
     auto flat_job = capnp::messageToFlatArray(job_msg);
     std::vector<uint8_t> job_buf(reinterpret_cast<const uint8_t*>(flat_job.asBytes().begin()), reinterpret_cast<const uint8_t*>(flat_job.asBytes().end()));
-    server.setCurrentJob(job_buf);
+    server.setCurrentJob(makeJobBuffer(job_buf));
 
     auto ws_pipe = kj::newWebSocketPipe();
     auto server_promise = server.acceptSession(kj::mv(ws_pipe.ends[0]), stratum_local::SessionType::JSON).eagerlyEvaluate(nullptr);
@@ -350,7 +352,7 @@ void test_websocket_json_broadcast() {
         auto flat_job2 = capnp::messageToFlatArray(job_msg2);
         std::vector<uint8_t> job_buf2(reinterpret_cast<const uint8_t*>(flat_job2.asBytes().begin()), reinterpret_cast<const uint8_t*>(flat_job2.asBytes().end()));
 
-        server.queueBroadcast(std::move(job_buf2));
+        server.queueBroadcast(makeJobBuffer(std::move(job_buf2)));
         server.processPendingBroadcasts();
 
         // Client receives broadcasted JSON job

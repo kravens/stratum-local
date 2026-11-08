@@ -75,7 +75,7 @@ private:
     std::array<uint8_t, 32> m_active_tip_prev_hash{};
     bool m_has_active_tip{false};
     bool m_low_budget_warned{false};
-    std::vector<uint8_t> m_latest_broadcast_job;
+    JobBuffer m_latest_broadcast_job;
     std::atomic<uint64_t> m_rejected_upstream_jobs{0};
 
     // Downstream miner server
@@ -100,7 +100,7 @@ private:
     // Downstream event hooks
     void onClientRegister(std::shared_ptr<ClientSession> session,
                           const stratum::capnp::RegisterRequest::Reader& req);
-    std::vector<uint8_t> onClientGetJob(const ClientSession& session);
+    JobBuffer onClientGetJob(const ClientSession& session);
     void onClientDisconnect(uint32_t session_id);
 
     kj::Promise<StratumTcpServer::ShareResult> handleDownstreamShare(

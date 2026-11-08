@@ -18,6 +18,7 @@
 
 namespace {
 
+using stratum_local::makeJobBuffer;
 using stratum_local::readExact;
 using stratum_local::writeFrame;
 using stratum_local::readFrame;
@@ -142,7 +143,7 @@ void test_pool_pplns_onchain_payouts_e2e() {
     easy_vcfg.target_share_interval_s = 0.0;
     easy_vcfg.min_shares_for_retarget = 100;
     node_server.setVardiffEngine(std::make_shared<stratum_local::VardiffEngine>(easy_vcfg));
-    node_server.setCurrentJob(make_node_template_bytes(1, 312500000ULL)); // 3.125 BTC
+    node_server.setCurrentJob(makeJobBuffer(make_node_template_bytes(1, 312500000ULL))); // 3.125 BTC
     bool upstream_share_received = false;
     uint16_t upstream_received_vout_count = 0;
     std::vector<uint8_t> upstream_received_extranonce;
@@ -270,7 +271,7 @@ void test_pool_pplns_onchain_payouts_e2e() {
 
     // 6. Upstream Bitcoin Node delivers new block template (Job 2) with a 2% upstream server fee (6,250,000 sats)
     auto job2_bytes = make_node_template_bytes(2, 312500000ULL, 6250000ULL);
-    node_server.queueBroadcast(job2_bytes);
+    node_server.queueBroadcast(makeJobBuffer(job2_bytes));
     node_server.processPendingBroadcasts();
 
     // 7. Verify Alice receives synthesized Job 2 with associative V_pool || T_up + finder unallocatedSats
@@ -343,7 +344,7 @@ void test_pool_pplns_onchain_payouts_e2e() {
     // 9. Upstream sends Job 3 with 100% allocated upstream (unallocatedSats == 0) -> Pool MUST reject it!
     assert(pool->rejectedUpstreamJobs() == 0);
     auto job3_fully_allocated = make_node_template_bytes(3, 312500000ULL, 312500000ULL);
-    node_server.queueBroadcast(job3_fully_allocated);
+    node_server.queueBroadcast(makeJobBuffer(job3_fully_allocated));
     node_server.processPendingBroadcasts();
     io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
     assert(pool->rejectedUpstreamJobs() == 1);
@@ -363,7 +364,7 @@ void test_pool_vardiff_e2e() {
     const uint16_t upstream_port = 29823;
 
     stratum_local::StratumTcpServer node_server(node_port);
-    node_server.setCurrentJob(make_node_template_bytes(1, 312500000ULL));
+    node_server.setCurrentJob(makeJobBuffer(make_node_template_bytes(1, 312500000ULL)));
     // The pool registers with nominalHashRate 0 and vardiffs itself, so the
     // node must push the session target that stands in for a pool difficulty.
     node_server.setInitialTargetForZeroNominal(true);
@@ -596,7 +597,7 @@ void test_pool_job_history_and_upstream_response_e2e() {
     easy_vcfg.target_share_interval_s = 0.0;
     easy_vcfg.min_shares_for_retarget = 100;
     node_server.setVardiffEngine(std::make_shared<stratum_local::VardiffEngine>(easy_vcfg));
-    node_server.setCurrentJob(make_node_template_bytes(1, 312500000ULL, 0, 0x33));
+    node_server.setCurrentJob(makeJobBuffer(make_node_template_bytes(1, 312500000ULL, 0, 0x33)));
 
     uint32_t last_forwarded_job_id = 0;
     node_server.setShareCallback([&](
@@ -652,7 +653,7 @@ void test_pool_job_history_and_upstream_response_e2e() {
     }
 
     // 1. Upstream broadcasts Job 2 on the SAME block tip (prevhash 0x33)
-    node_server.queueBroadcast(make_node_template_bytes(2, 313000000ULL, 0, 0x33));
+    node_server.queueBroadcast(makeJobBuffer(make_node_template_bytes(2, 313000000ULL, 0, 0x33)));
     node_server.processPendingBroadcasts();
     uint64_t job2_unallocated = 0;
     {
@@ -716,7 +717,7 @@ void test_pool_job_history_and_upstream_response_e2e() {
     }
 
     // 4. Upstream broadcasts Job 3 on a NEW block tip (prevhash 0x44) -> old-tip Job 1 MUST be evicted as STALE!
-    node_server.queueBroadcast(make_node_template_bytes(3, 312500000ULL, 0, 0x44));
+    node_server.queueBroadcast(makeJobBuffer(make_node_template_bytes(3, 312500000ULL, 0, 0x44)));
     node_server.processPendingBroadcasts();
     {
         auto words = readFrame(*miner).wait(waitScope); // Job 3

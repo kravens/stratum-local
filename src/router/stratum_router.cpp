@@ -154,7 +154,7 @@ kj::Promise<void> StratumRouter::onUpstreamConnect(size_t idx, kj::AsyncIoStream
             upstream.applyRegistration(std::move(info));
             upstream.has_job = false;
             upstream.job_fresh = false;
-            upstream.downstream_job.clear();
+            upstream.downstream_job.reset();
         });
 }
 
@@ -213,7 +213,7 @@ void StratumRouter::onUpstreamDisconnect(size_t idx, bool was_connected) {
     auto& upstream = *m_upstreams[idx];
     upstream.has_job = false;
     upstream.job_fresh = false;
-    upstream.downstream_job.clear();
+    upstream.downstream_job.reset();
     upstream.resetOnDisconnect();
 
     m_share_tracker.cancelUpstreamShares(idx);
@@ -626,7 +626,7 @@ void StratumRouter::reassignOrphans(size_t publishing_idx) {
 
     for (auto& [idx, session_ids] : groups) {
         auto& upstream = *m_upstreams[idx];
-        if (!upstream.downstream_job.empty()) {
+        if (upstream.downstream_job && !upstream.downstream_job->empty()) {
             broadcastToSessionIds(upstream.downstream_job, session_ids);
         }
     }
@@ -719,10 +719,10 @@ void StratumRouter::publishJob(size_t idx) {
     std::vector<uint8_t> router_graffiti;
     append_open_mode_graffiti(downstream_job, m_config.graffiti, &router_graffiti);
 
-    std::vector<uint8_t> payload = serialize_mining_job(downstream_job);
-    if (payload.size() > MAX_FRAME_SIZE) {
+    JobBuffer payload = makeJobBuffer(serialize_mining_job(downstream_job));
+    if (payload->size() > MAX_FRAME_SIZE) {
         SL_LOG_ERROR("[JOB] Refusing to broadcast MiningJob: payload exceeds 16 KiB ceiling ("
-                     << payload.size() << " bytes)");
+                     << payload->size() << " bytes)");
         return;
     }
 
@@ -742,8 +742,8 @@ void StratumRouter::publishJob(size_t idx) {
     broadcastToUpstreamSessions(idx, payload);
 }
 
-void StratumRouter::broadcastToUpstreamSessions(size_t idx, const std::vector<uint8_t>& payload) {
-    if (payload.empty()) {
+void StratumRouter::broadcastToUpstreamSessions(size_t idx, JobBuffer payload) {
+    if (!payload || payload->empty()) {
         return;
     }
     m_downstream_server->broadcastToFilter(payload, [this, idx](const ClientSession& session) {
@@ -753,9 +753,9 @@ void StratumRouter::broadcastToUpstreamSessions(size_t idx, const std::vector<ui
     });
 }
 
-void StratumRouter::broadcastToSessionIds(const std::vector<uint8_t>& payload,
+void StratumRouter::broadcastToSessionIds(JobBuffer payload,
                                           const std::vector<uint32_t>& session_ids) {
-    if (payload.empty() || session_ids.empty()) {
+    if (!payload || payload->empty() || session_ids.empty()) {
         return;
     }
     auto targets = std::make_shared<std::unordered_set<uint32_t>>(session_ids.begin(), session_ids.end());
@@ -799,7 +799,7 @@ void StratumRouter::onClientRegister(
                 << " workers=" << workers_now);
 }
 
-std::vector<uint8_t> StratumRouter::onClientGetJob(const ClientSession& session) {
+JobBuffer StratumRouter::onClientGetJob(const ClientSession& session) {
     size_t upstream_idx = kNoUpstream;
     {
         std::lock_guard<std::mutex> lock(m_routes_mutex);

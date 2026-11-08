@@ -474,7 +474,7 @@ kj::Promise<void> StratumServer::handleRegister(
     // Coalesce RegisterResponse, optional SetTarget, and MiningJob frames into a single TCP write
     JobBuffer current_job;
     if (m_custom_job_provider) {
-        current_job = std::make_shared<const std::vector<uint8_t>>(m_custom_job_provider(*session));
+        current_job = m_custom_job_provider(*session);
     } else {
         std::lock_guard<std::mutex> lock(m_mutex);
         current_job = m_current_job;
@@ -685,10 +685,6 @@ kj::Promise<void> StratumServer::handleSubmitShare(
     return writeFrame(stream, msg);
 }
 
-void StratumServer::setCurrentJob(std::vector<uint8_t> job_bytes) {
-    setCurrentJob(std::make_shared<const std::vector<uint8_t>>(std::move(job_bytes)));
-}
-
 void StratumServer::setCurrentJob(JobBuffer job) {
     if (job->size() > MAX_FRAME_SIZE) {
         SL_LOG_ERROR("[JOB] Refusing to set MiningJob: payload exceeds 16 KiB ceiling (" << job->size() << " bytes)");
@@ -711,15 +707,6 @@ void StratumServer::setCurrentJob(JobBuffer job) {
     } catch (...) {}
     std::lock_guard<std::mutex> lock(m_mutex);
     m_current_job = std::move(job);
-}
-
-StratumServer::JobBuffer StratumServer::getCurrentJob() const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_current_job;
-}
-
-void StratumServer::queueBroadcast(std::vector<uint8_t> job_bytes) {
-    queueBroadcast(std::make_shared<const std::vector<uint8_t>>(std::move(job_bytes)));
 }
 
 void StratumServer::queueBroadcast(JobBuffer job) {
@@ -827,7 +814,7 @@ void StratumServer::processPendingBroadcasts() {
         std::vector<uint8_t> frame_buf(4 + job->size());
         std::memcpy(frame_buf.data(), &len_be, 4);
         std::memcpy(frame_buf.data() + 4, job->data(), job->size());
-        auto frame = std::make_shared<const std::vector<uint8_t>>(std::move(frame_buf));
+        auto frame = makeJobBuffer(std::move(frame_buf));
 
         // 2. Dispatch unicast writes outside m_mutex.
         // Each write promise attaches a copy of the shared_ptr, keeping the single buffer alive.
@@ -841,8 +828,8 @@ void StratumServer::processPendingBroadcasts() {
         }
     }
 
-    for (const auto& raw : pending_frames) {
-        auto frame = std::make_shared<const std::vector<uint8_t>>(raw);
+    for (auto& raw : pending_frames) {
+        auto frame = makeJobBuffer(std::move(raw));
         for (const auto& session : sessions_snapshot) {
             if (session->stream != nullptr) {
                 auto frame_ref = frame;
@@ -961,10 +948,10 @@ kj::Own<kj::ConnectionReceiver> create_reuseport_listener(
 }
 
 void StratumServer::broadcastToFilter(
-    const std::vector<uint8_t>& job_bytes,
+    JobBuffer job_bytes,
     std::function<bool(const ClientSession&)> filter) {
 
-    if (job_bytes.empty()) return;
+    if (!job_bytes || job_bytes->empty()) return;
 
     std::vector<std::shared_ptr<ClientSession>> targets;
     {
@@ -978,11 +965,11 @@ void StratumServer::broadcastToFilter(
 
     if (targets.empty()) return;
 
-    uint32_t len_be = htonl(static_cast<uint32_t>(job_bytes.size()));
-    std::vector<uint8_t> frame_buf(4 + job_bytes.size());
+    uint32_t len_be = htonl(static_cast<uint32_t>(job_bytes->size()));
+    std::vector<uint8_t> frame_buf(4 + job_bytes->size());
     std::memcpy(frame_buf.data(), &len_be, 4);
-    std::memcpy(frame_buf.data() + 4, job_bytes.data(), job_bytes.size());
-    auto frame = std::make_shared<const std::vector<uint8_t>>(std::move(frame_buf));
+    std::memcpy(frame_buf.data() + 4, job_bytes->data(), job_bytes->size());
+    auto frame = makeJobBuffer(std::move(frame_buf));
 
     for (const auto& session : targets) {
         if (session->stream != nullptr) {

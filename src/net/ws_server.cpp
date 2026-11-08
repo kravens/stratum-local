@@ -544,10 +544,10 @@ kj::Promise<void> StratumWsServer::handleRegister(
     resp.setRejectReason("");
 
     auto flat = capnp::messageToFlatArray(msg);
-    auto bytes_vec = std::make_shared<const std::vector<uint8_t>>(
+    auto bytes_vec = makeJobBuffer(std::vector<uint8_t>(
         reinterpret_cast<const uint8_t*>(flat.asBytes().begin()),
         reinterpret_cast<const uint8_t*>(flat.asBytes().end())
-    );
+    ));
     OutboundWsMessage out_resp;
     out_resp.is_json = false;
     out_resp.binary = bytes_vec;
@@ -560,10 +560,10 @@ kj::Promise<void> StratumWsServer::handleRegister(
         set_target.setTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
 
         auto target_flat = capnp::messageToFlatArray(target_msg);
-        auto target_bytes = std::make_shared<const std::vector<uint8_t>>(
+        auto target_bytes = makeJobBuffer(std::vector<uint8_t>(
             reinterpret_cast<const uint8_t*>(target_flat.asBytes().begin()),
             reinterpret_cast<const uint8_t*>(target_flat.asBytes().end())
-        );
+        ));
         OutboundWsMessage out_target;
         out_target.is_json = false;
         out_target.binary = target_bytes;
@@ -664,10 +664,10 @@ kj::Promise<void> StratumWsServer::handleSubmitShare(
     resp.setReason(reason);
 
     auto flat = capnp::messageToFlatArray(msg);
-    auto bytes_vec = std::make_shared<const std::vector<uint8_t>>(
+    auto bytes_vec = makeJobBuffer(std::vector<uint8_t>(
         reinterpret_cast<const uint8_t*>(flat.asBytes().begin()),
         reinterpret_cast<const uint8_t*>(flat.asBytes().end())
-    );
+    ));
     OutboundWsMessage out_resp;
     out_resp.is_json = false;
     out_resp.binary = bytes_vec;
@@ -717,10 +717,6 @@ kj::Promise<void> StratumWsServer::handleSubmitShareJson(
     return kj::READY_NOW;
 }
 
-void StratumWsServer::setCurrentJob(std::vector<uint8_t> job_bytes) {
-    setCurrentJob(std::make_shared<const std::vector<uint8_t>>(std::move(job_bytes)));
-}
-
 void StratumWsServer::setCurrentJob(JobBuffer job) {
     if (job->size() > MAX_FRAME_SIZE) {
         SL_LOG_ERROR("[JOB] Refusing to set MiningJob over WebSocket: payload exceeds 16 KiB ceiling (" << job->size() << " bytes)");
@@ -749,11 +745,6 @@ void StratumWsServer::setCurrentJob(JobBuffer job) {
     }
 }
 
-StratumWsServer::JobBuffer StratumWsServer::getCurrentJob() const {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    return m_current_job;
-}
-
 void StratumWsServer::setCurrentJobJson(std::string job_json) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_current_job_json = std::move(job_json);
@@ -763,10 +754,6 @@ void StratumWsServer::setCurrentJobJson(std::string job_json) {
 std::string StratumWsServer::getCurrentJobJson() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_current_job_json;
-}
-
-void StratumWsServer::queueBroadcast(std::vector<uint8_t> job_bytes) {
-    queueBroadcast(std::make_shared<const std::vector<uint8_t>>(std::move(job_bytes)));
 }
 
 void StratumWsServer::queueBroadcast(JobBuffer capnp_shared) {
@@ -839,8 +826,7 @@ void StratumWsServer::processPendingBroadcasts() {
     }
 }
 
-kj::Promise<void> StratumWsServer::broadcastMiningJob(const std::vector<uint8_t>& serialized_capnp_job) {
-    auto capnp_shared = std::make_shared<const std::vector<uint8_t>>(serialized_capnp_job);
+kj::Promise<void> StratumWsServer::broadcastMiningJob(JobBuffer capnp_shared) {
     queueBroadcast(capnp_shared);
     std::shared_ptr<const std::string> json_shared;
     std::vector<std::shared_ptr<WsClientSession>> sessions_snapshot;

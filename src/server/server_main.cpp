@@ -574,7 +574,7 @@ int main(int argc, char* argv[]) {
                 SL_LOG_ERROR("[JOB] Refusing to broadcast MiningJob: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
                 return;
             }
-            auto shared_job = std::make_shared<const std::vector<uint8_t>>(job_bytes);
+            auto shared_job = stratum_local::makeJobBuffer(job_bytes);
             for (auto& worker : workers) {
                 worker->server->queueBroadcast(shared_job);
                 if (worker->executor && worker->executor->isLive()) {

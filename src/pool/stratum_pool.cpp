@@ -205,7 +205,7 @@ void StratumPool::onUpstreamDisconnect(bool was_connected) {
     m_jobs.clear();
     {
         std::lock_guard<std::mutex> lock(m_template_mutex);
-        m_latest_broadcast_job.clear();
+        m_latest_broadcast_job.reset();
         m_has_active_tip = false;
     }
 }
@@ -286,6 +286,7 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
         return;
     }
 
+    auto job_shared = makeJobBuffer(std::move(payload));
     const uint32_t job_id = job_data.job_id;
     {
         std::lock_guard<std::mutex> lock(m_template_mutex);
@@ -297,7 +298,7 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
         }
         m_active_tip_prev_hash = job_data.prev_hash;
         m_has_active_tip = true;
-        m_latest_broadcast_job = payload;
+        m_latest_broadcast_job = job_shared;
     }
 
     auto cached = std::make_shared<const CachedPoolJob>(CachedPoolJob{
@@ -309,7 +310,6 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
     });
     m_jobs.insert(job_id, std::move(cached));
 
-    auto job_shared = std::make_shared<const std::vector<uint8_t>>(std::move(payload));
     m_downstream_server->setCurrentJob(job_shared);
     m_downstream_server->queueBroadcast(std::move(job_shared));
     m_downstream_server->processPendingBroadcasts();
@@ -389,7 +389,7 @@ void StratumPool::onClientRegister(
     (void)req;
 }
 
-std::vector<uint8_t> StratumPool::onClientGetJob(const ClientSession&) {
+JobBuffer StratumPool::onClientGetJob(const ClientSession&) {
     std::lock_guard<std::mutex> lock(m_template_mutex);
     return m_latest_broadcast_job;
 }

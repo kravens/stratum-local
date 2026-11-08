@@ -1,6 +1,7 @@
 #pragma once
 
 #include "stratum-local/common.h"
+#include "stratum-local/job_buffer.h"
 #include "stratum-local/prefix_slicer.h"
 #include "stratum-local/json_codec.h"
 #include "stratum-local/meta_enricher.h"
@@ -30,7 +31,7 @@ enum class SessionType {
 struct OutboundWsMessage {
     bool is_json{false};
     std::shared_ptr<const std::string> text;
-    std::shared_ptr<const std::vector<uint8_t>> binary;
+    JobBuffer binary;
 };
 
 struct WsClientSession {
@@ -123,19 +124,14 @@ public:
     kj::Promise<void> acceptSession(kj::Own<kj::WebSocket> ws, SessionType type = SessionType::CAPNP);
 
     // Broadcast a new mining job to all connected active clients
-    kj::Promise<void> broadcastMiningJob(const std::vector<uint8_t>& serialized_capnp_job);
-
-    using JobBuffer = std::shared_ptr<const std::vector<uint8_t>>;
+    kj::Promise<void> broadcastMiningJob(JobBuffer serialized_capnp_job);
 
     // Thread-safe broadcast queuing and processing on the event loop thread
     void queueBroadcast(JobBuffer job);
-    void queueBroadcast(std::vector<uint8_t> job);
     void processPendingBroadcasts();
 
     // Cache latest block template for instant delivery to new registrants & GET /job.json
     void setCurrentJob(JobBuffer job);
-    void setCurrentJob(std::vector<uint8_t> job_bytes);
-    JobBuffer getCurrentJob() const;
 
     void setCurrentJobJson(std::string job_json);
     std::string getCurrentJobJson() const;
@@ -176,7 +172,7 @@ private:
     JobBuffer m_current_job;
     std::string m_current_job_json;
     std::shared_ptr<const std::string> m_current_job_json_ptr;
-    std::vector<std::shared_ptr<const std::vector<uint8_t>>> m_pending_broadcasts;
+    std::vector<JobBuffer> m_pending_broadcasts;
     std::vector<std::shared_ptr<const std::string>> m_pending_json_broadcasts;
     ShareCallback m_share_callback;
     StatsProvider m_stats_provider;

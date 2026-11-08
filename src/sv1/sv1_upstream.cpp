@@ -471,7 +471,7 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             auto bytes = words.asBytes();
             std::vector<uint8_t> frame_bytes(bytes.begin(), bytes.end());
 
-            m_tcp_server->queueBroadcast(std::move(frame_bytes));
+            m_tcp_server->queueBroadcast(makeJobBuffer(std::move(frame_bytes)));
             m_tcp_server->processPendingBroadcasts();
 
             SL_LOG_INFO("[JOB] Broadcasting: id=" << job.job_id

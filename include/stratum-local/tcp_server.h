@@ -2,6 +2,7 @@
 
 #include "stratum-local/common.h"
 #include "stratum-local/job.h"
+#include "stratum-local/job_buffer.h"
 #include "stratum-local/validator.h"
 #include "stratum-local/prefix_slicer.h"
 #include "stratum-local/vardiff.h"
@@ -63,14 +64,8 @@ public:
     // Handle an accepted raw TCP connection loop
     kj::Promise<void> handleConnection(kj::Own<kj::AsyncIoStream> stream, uint32_t session_id);
 
-    // Broadcast payloads are immutable once serialized; share them between workers
-    // and sessions instead of copying per fan-out.
-    using JobBuffer = std::shared_ptr<const std::vector<uint8_t>>;
-
     // Cache latest block template for instant delivery to new registrants
     void setCurrentJob(JobBuffer job);
-    void setCurrentJob(std::vector<uint8_t> job_bytes);
-    JobBuffer getCurrentJob() const;
 
     // Set global network target for difficulty clamping
     void setNetworkTarget(std::array<uint8_t, 32> net_target);
@@ -133,7 +128,6 @@ public:
 
     // Thread-safe broadcast queuing and processing on the event loop thread
     void queueBroadcast(JobBuffer serialized_job);
-    void queueBroadcast(std::vector<uint8_t> serialized_job);
     void processPendingBroadcasts();
 
     // Share submission callback
@@ -157,13 +151,13 @@ public:
     using RegisterCallback = std::function<void(std::shared_ptr<ClientSession> session, const stratum::capnp::RegisterRequest::Reader& req)>;
     void setRegisterCallback(RegisterCallback cb) { m_register_callback = std::move(cb); }
 
-    using CustomJobProvider = std::function<std::vector<uint8_t>(const ClientSession& session)>;
+    using CustomJobProvider = std::function<JobBuffer(const ClientSession& session)>;
     void setCustomJobProvider(CustomJobProvider cb) { m_custom_job_provider = std::move(cb); }
 
     using DisconnectCallback = std::function<void(uint32_t session_id)>;
     void setDisconnectCallback(DisconnectCallback cb) { m_disconnect_callback = std::move(cb); }
 
-    void broadcastToFilter(const std::vector<uint8_t>& job_bytes, std::function<bool(const ClientSession&)> filter);
+    void broadcastToFilter(JobBuffer job_bytes, std::function<bool(const ClientSession&)> filter);
 
     // Set every session to new_diff and push a SetTarget to all of them.
     void setTargetForAll(double new_diff, const std::array<uint8_t, 32>& new_target);

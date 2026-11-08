@@ -4,6 +4,7 @@
 #include "stratum-local/endpoint.h"
 #include "stratum-local/framing.h"
 #include "stratum-local/job.h"
+#include "stratum-local/job_buffer.h"
 #include "stratum-local/logging.h"
 #include "stratum-local/prefix_slicer.h"
 #include "stratum-local/stratum_intermediary.h"
@@ -105,7 +106,7 @@ public:
         // fleet has already seen.
         bool job_fresh{false};
         MiningJobData cached_job;
-        std::vector<uint8_t> downstream_job;
+        JobBuffer downstream_job;
 
         uint64_t allocated_hashrate{0};
         size_t worker_count{0};
@@ -197,14 +198,14 @@ private:
     void cacheJob(size_t idx, const stratum::capnp::MiningJob::Reader& job);
     bool evaluateSwitchOnJob(size_t idx);
     void publishJob(size_t idx);
-    void broadcastToUpstreamSessions(size_t idx, const std::vector<uint8_t>& payload);
-    void broadcastToSessionIds(const std::vector<uint8_t>& payload,
+    void broadcastToUpstreamSessions(size_t idx, JobBuffer payload);
+    void broadcastToSessionIds(JobBuffer payload,
                                const std::vector<uint32_t>& session_ids);
 
     // Downstream callbacks
     void onClientRegister(std::shared_ptr<ClientSession> session,
                           const stratum::capnp::RegisterRequest::Reader& req);
-    std::vector<uint8_t> onClientGetJob(const ClientSession& session);
+    JobBuffer onClientGetJob(const ClientSession& session);
     void onClientDisconnect(uint32_t session_id);
 
     kj::Promise<StratumTcpServer::ShareResult> handleDownstreamShare(

@@ -19,6 +19,7 @@
 
 namespace {
 
+using stratum_local::makeJobBuffer;
 using stratum_local::readFrame;
 using stratum_local::writeFrame;
 using stratum_local::runServerAcceptLoop;
@@ -202,8 +203,8 @@ void test_router_priority_e2e() {
     const std::vector<uint8_t> upstream_graffiti = {
         '/', 's', 'e', 'r', 'v', 'e', 'r', '/'
     };
-    primary_server.setCurrentJob(
-        make_job_bytes(101, 312500000ULL, 0x11, 840001, upstream_graffiti, 32));
+    primary_server.setCurrentJob(makeJobBuffer(
+        make_job_bytes(101, 312500000ULL, 0x11, 840001, upstream_graffiti, 32)));
     primary_server.setVardiffEngine(make_easy_vardiff());
     int primary_share_count = 0;
     std::vector<uint8_t> primary_received_extranonce;
@@ -227,7 +228,7 @@ void test_router_priority_e2e() {
     runServerAcceptLoop(*primary_receiver, primary_server).detach([](kj::Exception&&) {});
 
     stratum_local::StratumTcpServer backup_server(backup_port);
-    backup_server.setCurrentJob(make_job_bytes(202, 312500000ULL));
+    backup_server.setCurrentJob(makeJobBuffer(make_job_bytes(202, 312500000ULL)));
     backup_server.setVardiffEngine(make_easy_vardiff());
     bool backup_share_received = false;
     backup_server.setAsyncShareCallback([&backup_share_received](
@@ -308,7 +309,7 @@ void test_router_priority_e2e() {
     assert(backup_share_received);
 
     backup_share_received = false;
-    backup_server.queueBroadcast(make_job_bytes(203, 312500000ULL, 0x22));
+    backup_server.queueBroadcast(makeJobBuffer(make_job_bytes(203, 312500000ULL, 0x22)));
     backup_server.processPendingBroadcasts();
     auto [virtual_job_3, total_sats_3] = read_job(*client, wait_scope);
     assert(virtual_job_3 != virtual_job_2);
@@ -332,13 +333,13 @@ void test_router_highest_reward_policy() {
     const uint16_t downstream_port = 29775;
 
     stratum_local::StratumTcpServer u1_server(u1_port);
-    u1_server.setCurrentJob(make_job_bytes(10, 314000000ULL, 0xaa));
+    u1_server.setCurrentJob(makeJobBuffer(make_job_bytes(10, 314000000ULL, 0xaa)));
     u1_server.setVardiffEngine(make_easy_vardiff());
     auto u1_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", u1_port).wait(wait_scope);
     auto u1_receiver = u1_addr->listen();
 
     stratum_local::StratumTcpServer u2_server(u2_port);
-    u2_server.setCurrentJob(make_job_bytes(20, 325000000ULL, 0xaa));
+    u2_server.setCurrentJob(makeJobBuffer(make_job_bytes(20, 325000000ULL, 0xaa)));
     u2_server.setVardiffEngine(make_easy_vardiff());
     bool u2_share_received = false;
     u2_server.setAsyncShareCallback([&u2_share_received](
@@ -381,23 +382,23 @@ void test_router_highest_reward_policy() {
     submit_share(*client, 1, initial.job_id, wait_scope);
     assert(u2_share_received);
 
-    u1_server.queueBroadcast(make_job_bytes(11, 312500000ULL, 0xbb, 840002));
+    u1_server.queueBroadcast(makeJobBuffer(make_job_bytes(11, 312500000ULL, 0xbb, 840002)));
     u1_server.processPendingBroadcasts();
     io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(wait_scope);
     assert(router->activeUpstreamIndex() == 0);
     read_job(*client, wait_scope);
 
-    u2_server.queueBroadcast(make_job_bytes(21, 350000000ULL, 0xaa, 840001));
+    u2_server.queueBroadcast(makeJobBuffer(make_job_bytes(21, 350000000ULL, 0xaa, 840001)));
     u2_server.processPendingBroadcasts();
     io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(wait_scope);
     assert(router->activeUpstreamIndex() == 0);
 
-    u2_server.queueBroadcast(make_job_bytes(22, 360000000ULL, 0xcc, 840002));
+    u2_server.queueBroadcast(makeJobBuffer(make_job_bytes(22, 360000000ULL, 0xcc, 840002)));
     u2_server.processPendingBroadcasts();
     io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(wait_scope);
     assert(router->activeUpstreamIndex() == 0);
 
-    u2_server.queueBroadcast(make_job_bytes(23, 360000000ULL, 0xbb, 840002));
+    u2_server.queueBroadcast(makeJobBuffer(make_job_bytes(23, 360000000ULL, 0xbb, 840002)));
     u2_server.processPendingBroadcasts();
     io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(wait_scope);
     assert(router->activeUpstreamIndex() == 1);
@@ -421,7 +422,7 @@ void test_router_network_magic_mismatch_rejection() {
 
     stratum_local::StratumTcpServer primary_server(primary_port);
     primary_server.setNetworkMagic(0xD9B4BEF9);
-    primary_server.setCurrentJob(make_job_bytes(101, 312500000ULL));
+    primary_server.setCurrentJob(makeJobBuffer(make_job_bytes(101, 312500000ULL)));
     auto primary_addr = io_context.provider->getNetwork()
         .parseAddress("127.0.0.1", primary_port).wait(wait_scope);
     auto primary_receiver = primary_addr->listen();
@@ -429,7 +430,7 @@ void test_router_network_magic_mismatch_rejection() {
 
     stratum_local::StratumTcpServer backup_server(backup_port);
     backup_server.setNetworkMagic(0x11223344);
-    backup_server.setCurrentJob(make_job_bytes(202, 312500000ULL));
+    backup_server.setCurrentJob(makeJobBuffer(make_job_bytes(202, 312500000ULL)));
     auto backup_addr = io_context.provider->getNetwork()
         .parseAddress("127.0.0.1", backup_port).wait(wait_scope);
     auto backup_receiver = backup_addr->listen();
@@ -466,13 +467,13 @@ void test_router_weighted_rotation_e2e() {
     const uint16_t router_port = 29785;
 
     stratum_local::StratumTcpServer p1_server(p1_port);
-    p1_server.setCurrentJob(make_job_bytes(1, 111000000ULL));
+    p1_server.setCurrentJob(makeJobBuffer(make_job_bytes(1, 111000000ULL)));
     auto p1_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", p1_port).wait(wait_scope);
     auto p1_receiver = p1_addr->listen();
     runServerAcceptLoop(*p1_receiver, p1_server).detach([](kj::Exception&&) {});
 
     stratum_local::StratumTcpServer p2_server(p2_port);
-    p2_server.setCurrentJob(make_job_bytes(2, 222000000ULL));
+    p2_server.setCurrentJob(makeJobBuffer(make_job_bytes(2, 222000000ULL)));
     auto p2_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", p2_port).wait(wait_scope);
     auto p2_receiver = p2_addr->listen();
     runServerAcceptLoop(*p2_receiver, p2_server).detach([](kj::Exception&&) {});
@@ -571,13 +572,13 @@ void test_router_deficit_rotation_e2e() {
     const uint16_t router_port = 29805;
 
     stratum_local::StratumTcpServer p1_server(p1_port);
-    p1_server.setCurrentJob(make_job_bytes(1, 111000000ULL));
+    p1_server.setCurrentJob(makeJobBuffer(make_job_bytes(1, 111000000ULL)));
     auto p1_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", p1_port).wait(wait_scope);
     auto p1_receiver = p1_addr->listen();
     runServerAcceptLoop(*p1_receiver, p1_server).detach([](kj::Exception&&) {});
 
     stratum_local::StratumTcpServer p2_server(p2_port);
-    p2_server.setCurrentJob(make_job_bytes(2, 222000000ULL));
+    p2_server.setCurrentJob(makeJobBuffer(make_job_bytes(2, 222000000ULL)));
     auto p2_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", p2_port).wait(wait_scope);
     auto p2_receiver = p2_addr->listen();
     runServerAcceptLoop(*p2_receiver, p2_server).detach([](kj::Exception&&) {});
@@ -605,7 +606,7 @@ void test_router_deficit_rotation_e2e() {
     assert(router->upstreamDeficit(1) == 0.0);
 
     // A fresh job on an upstream with no deficit does not move the fleet.
-    p2_server.queueBroadcast(make_job_bytes(3, 222000000ULL));
+    p2_server.queueBroadcast(makeJobBuffer(make_job_bytes(3, 222000000ULL)));
     p2_server.processPendingBroadcasts();
     io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(wait_scope);
     assert(router->activeUpstreamIndex() == 0);
@@ -624,7 +625,7 @@ void test_router_deficit_rotation_e2e() {
     assert(router->upstreamDeficit(1) == -0.5);
 
     // A new job on the owed upstream switches the fleet without a share.
-    p1_server.queueBroadcast(make_job_bytes(4, 111000000ULL));
+    p1_server.queueBroadcast(makeJobBuffer(make_job_bytes(4, 111000000ULL)));
     p1_server.processPendingBroadcasts();
     io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(wait_scope);
     assert(router->activeUpstreamIndex() == 0);
@@ -648,13 +649,13 @@ void test_router_weighted_work_ratio_e2e() {
     const uint16_t router_port = 29815;
 
     stratum_local::StratumTcpServer p1_server(p1_port);
-    p1_server.setCurrentJob(make_job_bytes(1, 111000000ULL));
+    p1_server.setCurrentJob(makeJobBuffer(make_job_bytes(1, 111000000ULL)));
     auto p1_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", p1_port).wait(wait_scope);
     auto p1_receiver = p1_addr->listen();
     runServerAcceptLoop(*p1_receiver, p1_server).detach([](kj::Exception&&) {});
 
     stratum_local::StratumTcpServer p2_server(p2_port);
-    p2_server.setCurrentJob(make_job_bytes(2, 222000000ULL));
+    p2_server.setCurrentJob(makeJobBuffer(make_job_bytes(2, 222000000ULL)));
     auto p2_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", p2_port).wait(wait_scope);
     auto p2_receiver = p2_addr->listen();
     runServerAcceptLoop(*p2_receiver, p2_server).detach([](kj::Exception&&) {});
@@ -745,7 +746,7 @@ void test_router_closed_job_scriptsig_length_e2e() {
     const uint16_t router_port = 29821;
 
     stratum_local::StratumTcpServer upstream_server(upstream_port);
-    upstream_server.setCurrentJob(make_job_bytes(1, 111000000ULL));
+    upstream_server.setCurrentJob(makeJobBuffer(make_job_bytes(1, 111000000ULL)));
     upstream_server.setVardiffEngine(make_easy_vardiff());
     int forwarded = 0;
     upstream_server.setAsyncShareCallback([&forwarded](
@@ -784,8 +785,8 @@ void test_router_closed_job_scriptsig_length_e2e() {
     head.push_back(0x42);
     uint16_t exact_len = static_cast<uint16_t>(
         head.size() + 1 + initial.session_extranonce.size() + 4);
-    upstream_server.queueBroadcast(
-        make_job_bytes(2, 111000000ULL, 0x11, 840001, {}, 0, exact_len));
+    upstream_server.queueBroadcast(makeJobBuffer(
+        make_job_bytes(2, 111000000ULL, 0x11, 840001, {}, 0, exact_len)));
     upstream_server.processPendingBroadcasts();
     auto [job_id, total] = read_job(*miner, wait_scope);
     assert(total == 111000000ULL);
@@ -826,13 +827,13 @@ void test_router_weighted_mid_session_failover_e2e() {
     const uint16_t router_port = 29795;
 
     stratum_local::StratumTcpServer p1_server(p1_port);
-    p1_server.setCurrentJob(make_job_bytes(1, 111000000ULL, 0x11));
+    p1_server.setCurrentJob(makeJobBuffer(make_job_bytes(1, 111000000ULL, 0x11)));
     auto p1_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", p1_port).wait(wait_scope);
     auto p1_receiver = p1_addr->listen();
     runServerAcceptLoop(*p1_receiver, p1_server).detach([](kj::Exception&&) {});
 
     stratum_local::StratumTcpServer p2_server(p2_port);
-    p2_server.setCurrentJob(make_job_bytes(2, 222000000ULL, 0x22));
+    p2_server.setCurrentJob(makeJobBuffer(make_job_bytes(2, 222000000ULL, 0x22)));
     bool p2_share_received = false;
     p2_server.setAsyncShareCallback([&p2_share_received](
         const stratum::capnp::SubmitShare::Reader& share,
@@ -942,7 +943,7 @@ void test_router_downstream_floor_from_upstream_target() {
     const uint16_t downstream_port = 29791;
 
     stratum_local::StratumTcpServer upstream_server(upstream_port);
-    upstream_server.setCurrentJob(make_job_bytes(301, 312500000ULL));
+    upstream_server.setCurrentJob(makeJobBuffer(make_job_bytes(301, 312500000ULL)));
     upstream_server.setVardiffEngine(make_easy_vardiff());
 
     auto upstream_addr = io_context.provider->getNetwork()

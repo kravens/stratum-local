@@ -137,7 +137,7 @@ private:
                                     << " id=" << job.getJobId()
                                     << " reward=" << job.getTotalSats() << " sats");
 
-                        auto frame_shared = std::make_shared<const std::vector<uint8_t>>(std::move(frame_bytes));
+                        auto frame_shared = stratum_local::makeJobBuffer(std::move(frame_bytes));
                         m_ws_server.setCurrentJob(frame_shared);
                         m_ws_server.queueBroadcast(std::move(frame_shared));
                         m_ws_server.processPendingBroadcasts();
