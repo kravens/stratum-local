@@ -198,8 +198,7 @@ struct SetTarget {
 
 # 6. Coinbase Weight Request (downstream to upstream)
 struct CoinbaseWeightRequest {
-    totalDemandWu     @0 :UInt32;   # Total coinbase WU needed for the received base coinbase,
-                                    # every desired payout output, and the miner submission hole
+    totalDemandWu     @0 :UInt32;   # Total coinbase WU desired for the sender's current job
 }
 ```
 
@@ -234,13 +233,18 @@ Miner (Client)                Mining Daemon (Server)           Bitcoin Core (Nod
       |<-- 3. SetTarget (if nominal >0)-|                               |
       |<-- 4. MiningJob (cached job) ---|                               |
       |                                 |                               |
+      |    [Payout additions do not fit]                                |
+      |                                 |                               |
+      |--- 5. CoinbaseWeightRequest --->|                               | (optional demand)
+      |       (totalDemandWu)           |--- createNewBlock(reserve) --->| (next template)
+      |                                 |                               |
       |    [Roll minerExtranonce]       |                               |
       |                                 |                               |
-      |--- 5. SubmitShare ------------->|                               |
+      |--- 6. SubmitShare ------------->|                               |
       |                                 |--- checkBlock(no-PoW) ------->| (new coinbase shape)
       |                                 |--- submitSolution() --------->| (if hash <= nbits)
       |<-- SetTarget (if retarget) -----|                               |
-      |<-- 6. ShareResponse ------------|                               |
+      |<-- 7. ShareResponse ------------|                               |
       |                                 |                               |
       |                                 |<-- waitNext() (Tip / Fees) ---|
       |<-- MiningJob (new template) ----|                               |
@@ -358,17 +362,16 @@ Collocated intermediary components operating on the same physical host, containe
 For constrained hardware implementations (such as embedded microcontrollers and ASIC control boards), detailed buffer sizing, memory constraints, and zero-allocation parsing guidelines are provided in [`embedded-profile.md`](../docs/embedded-profile.md).
 
 #### 2.6 Coinbase Weight Request
-The coinbase weight reservation is sized per `createNewBlock` call, so every template can carry a different `coinbaseWeightBudget`. A server that publishes too little space forces downstream pools and proxies to fold payout outputs it never sees. A downstream that must fold at least one payout output MAY request more space with `CoinbaseWeightRequest` instead of relying on operator tuning.
+A downstream pool or proxy may have insufficient coinbase space for the payouts it wants to insert, and a miner may have insufficient space for its own additions. `CoinbaseWeightRequest` provides a downstream-to-upstream signal requesting enough space for the sender's desired coinbase construction. The receiver applies the request when sizing a subsequent template's reservation and consequently its `coinbaseWeightBudget`.
 
-1. **Direction and Trigger:** `CoinbaseWeightRequest` travels downstream to upstream (client to server), including from a pool or proxy to its upstream. A sender MUST send it only after it received the `MiningJob` it refers to and only when that job's `coinbaseWeightBudget` forced it to fold or discard at least one payout output. A sender MUST NOT send a request before receiving any job.
-2. **Total Semantics:** `totalDemandWu` is the complete coinbase weight the sender needs for that job, covering the base coinbase as received, every payout output it wanted to include, and a miner submission hole of 524 WU (400 WU reserve plus one dust-sized P2WPKH output). It is a total, never a delta. The value MUST be in `1..4,000,000` WU.
-3. **Cadence:** A sender SHOULD send at most one request per job and SHOULD suppress a repeat until the total has grown by at least 1000 WU since its last request.
-4. **Receiver State:** A receiver MUST validate the range and SHOULD keep only the latest accepted value per session. A stored value expires after 16 templates or on session disconnect. Receivers MAY ignore an out-of-range request.
-5. **Root Server Reserve:** The root server derives the reservation for the next `createNewBlock` from the sum of the stored demands: it starts at the 2000 WU node floor, rises directly to the sum when the sum is larger, and lowers by at most 1/8 of the current reservation per template while no demand requires it. The result MUST be clamped to `[2000, blockreservedweightmax]` and to the node's accepted range. The default `blockreservedweightmax` is 8000 WU.
-6. **Intermediary Aggregation:** An intermediary MUST subtract the weight of the base coinbase it published to the reporting session from the received total to obtain that session's delta. It MUST sum the deltas of every downstream session sharing the same upstream, add the published base coinbase weight and the 524 WU hole once, and send that aggregate upstream. On a new job it MUST restart the 1000 WU cadence; the next report from a session replaces that session's delta, rebased against the new base.
-7. **Low-Budget Warning:** Because the reserve adapts, a receiver SHOULD warn only when the summed demand exceeds `blockreservedweightmax` and the reserve therefore binds, and SHOULD rate-limit that warning.
+1. **Direction and Trigger:** The message travels downstream to upstream on an existing session. A sender MAY send it after receiving a `MiningJob` when that job cannot accommodate all the payout outputs the sender wants to include. A sender MUST NOT send the request before receiving a job.
+2. **Total Semantics:** `totalDemandWu` is an absolute total, not an increment or a delta. It states the coinbase weight the sender desires for its current job, calculated from the base coinbase as received and all coinbase additions the sender wants to accommodate. The value MUST be in `1..4,000,000` WU. Anticipated downstream additions MAY be included when the sender knows their size, but the protocol does not prescribe any particular allowance or reserve for another component's payouts. A component needing further space may issue its own request.
+3. **Asynchronous Delivery:** The message has no response and applies independently of share submission. A sender MAY repeat it when its job or its requirements change, and MAY rate-limit requests. Requests do not consume `shareId` values or affect the in-flight share window.
+4. **Latest Demand per Session:** The receiver uses at most the latest valid request from each session; it MUST NOT accumulate separate requests from one session as additive demands. A request is discarded when its session disconnects. Receivers MAY expire requests that have not been refreshed for an implementation-defined number of template updates to avoid stale demands indefinitely enlarging later templates.
+5. **Aggregation:** An intermediary that combines several downstream sessions over one upstream session MUST account for the requested coinbase additions from all of them while counting shared coinbase content only once. The total received from one downstream session MUST NOT simply be summed with another total, because each total includes the common base coinbase. The intermediary makes a separate demand calculation on its own upstream session using its current job.
+6. **Reserve Selection:** A root server MAY apply the aggregate current demand to a subsequent `createNewBlock` call, starting without demand at the node floor and clamping the request to the node's accepted reservation range and its configured ceiling. A configured ceiling bounds the template space surrendered to downstream demand. The choice of expiration period, decay policy, request cadence, and operational warnings is implementation-defined.
 
-The node floor of 2000 WU is the smallest accepted `blockreservedweight`; the ceiling bounds what a hostile or buggy downstream can cost in lost transaction space. Test vector 8 in [`test-vectors.md`](bip-stratum-local/test-vectors.md#8-coinbaseweightrequest) shows the wire encoding.
+The wire format imposes no specific miner payout allowance. Test vector 8 in [`test-vectors.md`](bip-stratum-local/test-vectors.md#8-coinbaseweightrequest) shows the message encoding.
 
 ---
 
