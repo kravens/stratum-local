@@ -472,17 +472,18 @@ kj::Promise<void> StratumServer::handleRegister(
 
     // 3. Deliver cached candidate template immediately upon registration
     // Coalesce RegisterResponse, optional SetTarget, and MiningJob frames into a single TCP write
-    std::vector<uint8_t> current_job;
+    JobBuffer current_job;
     if (m_custom_job_provider) {
-        current_job = m_custom_job_provider(*session);
+        current_job = std::make_shared<const std::vector<uint8_t>>(m_custom_job_provider(*session));
     } else {
         std::lock_guard<std::mutex> lock(m_mutex);
         current_job = m_current_job;
     }
+    const size_t current_job_size = current_job ? current_job->size() : 0;
 
     size_t total_len = (4 + resp_bytes.size())
                      + (target_bytes_vec.empty() ? 0 : (4 + target_bytes_vec.size()))
-                     + (current_job.empty() ? 0 : (4 + current_job.size()));
+                     + (current_job_size == 0 ? 0 : (4 + current_job_size));
     auto buffer = kj::heapArray<uint8_t>(total_len);
     uint8_t* ptr = buffer.begin();
 
@@ -500,11 +501,11 @@ kj::Promise<void> StratumServer::handleRegister(
         ptr += target_bytes_vec.size();
     }
 
-    if (!current_job.empty()) {
-        uint32_t job_len_be = htonl(static_cast<uint32_t>(current_job.size()));
+    if (current_job_size > 0) {
+        uint32_t job_len_be = htonl(static_cast<uint32_t>(current_job_size));
         std::memcpy(ptr, &job_len_be, 4);
         ptr += 4;
-        std::memcpy(ptr, current_job.data(), current_job.size());
+        std::memcpy(ptr, current_job->data(), current_job_size);
     }
 
     auto slice = buffer.asPtr();
@@ -685,15 +686,19 @@ kj::Promise<void> StratumServer::handleSubmitShare(
 }
 
 void StratumServer::setCurrentJob(std::vector<uint8_t> job_bytes) {
-    if (job_bytes.size() > MAX_FRAME_SIZE) {
-        SL_LOG_ERROR("[JOB] Refusing to set MiningJob: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
+    setCurrentJob(std::make_shared<const std::vector<uint8_t>>(std::move(job_bytes)));
+}
+
+void StratumServer::setCurrentJob(JobBuffer job) {
+    if (job->size() > MAX_FRAME_SIZE) {
+        SL_LOG_ERROR("[JOB] Refusing to set MiningJob: payload exceeds 16 KiB ceiling (" << job->size() << " bytes)");
         return;
     }
     try {
-        if (job_bytes.size() >= sizeof(capnp::word) && job_bytes.size() % sizeof(capnp::word) == 0) {
+        if (job->size() >= sizeof(capnp::word) && job->size() % sizeof(capnp::word) == 0) {
             auto words = kj::ArrayPtr<const capnp::word>(
-                reinterpret_cast<const capnp::word*>(job_bytes.data()),
-                job_bytes.size() / sizeof(capnp::word));
+                reinterpret_cast<const capnp::word*>(job->data()),
+                job->size() / sizeof(capnp::word));
             ::capnp::FlatArrayMessageReader reader(words);
             auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
             if (msg.isMiningJob()) {
@@ -705,24 +710,28 @@ void StratumServer::setCurrentJob(std::vector<uint8_t> job_bytes) {
         }
     } catch (...) {}
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_current_job = std::move(job_bytes);
+    m_current_job = std::move(job);
 }
 
-std::vector<uint8_t> StratumServer::getCurrentJob() const {
+StratumServer::JobBuffer StratumServer::getCurrentJob() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_current_job;
 }
 
 void StratumServer::queueBroadcast(std::vector<uint8_t> job_bytes) {
-    if (job_bytes.size() > MAX_FRAME_SIZE) {
-        SL_LOG_ERROR("[JOB] Refusing to broadcast MiningJob: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
+    queueBroadcast(std::make_shared<const std::vector<uint8_t>>(std::move(job_bytes)));
+}
+
+void StratumServer::queueBroadcast(JobBuffer job) {
+    if (job->size() > MAX_FRAME_SIZE) {
+        SL_LOG_ERROR("[JOB] Refusing to broadcast MiningJob: payload exceeds 16 KiB ceiling (" << job->size() << " bytes)");
         return;
     }
     try {
-        if (job_bytes.size() >= sizeof(capnp::word) && job_bytes.size() % sizeof(capnp::word) == 0) {
+        if (job->size() >= sizeof(capnp::word) && job->size() % sizeof(capnp::word) == 0) {
             auto words = kj::ArrayPtr<const capnp::word>(
-                reinterpret_cast<const capnp::word*>(job_bytes.data()),
-                job_bytes.size() / sizeof(capnp::word));
+                reinterpret_cast<const capnp::word*>(job->data()),
+                job->size() / sizeof(capnp::word));
             ::capnp::FlatArrayMessageReader reader(words);
             auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
             if (msg.isMiningJob()) {
@@ -734,8 +743,8 @@ void StratumServer::queueBroadcast(std::vector<uint8_t> job_bytes) {
         }
     } catch (...) {}
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_current_job = job_bytes;
-    m_pending_broadcasts.push_back(std::move(job_bytes));
+    m_current_job = job;
+    m_pending_broadcasts.push_back(std::move(job));
 }
 
 void StratumServer::setTargetForAll(
@@ -792,7 +801,7 @@ void StratumServer::setTargetForAll(
 }
 
 void StratumServer::processPendingBroadcasts() {
-    std::vector<std::vector<uint8_t>> pending;
+    std::vector<JobBuffer> pending;
     std::vector<std::vector<uint8_t>> pending_frames;
     std::vector<std::shared_ptr<ClientSession>> sessions_snapshot;
     {
@@ -814,10 +823,10 @@ void StratumServer::processPendingBroadcasts() {
     for (const auto& job : pending) {
         // 1. Pre-frame the job ONCE: [4-byte BE length] || [job payload]
         // Eliminates N separate heap allocations and memcpys for N connected miners.
-        uint32_t len_be = htonl(static_cast<uint32_t>(job.size()));
-        std::vector<uint8_t> frame_buf(4 + job.size());
+        uint32_t len_be = htonl(static_cast<uint32_t>(job->size()));
+        std::vector<uint8_t> frame_buf(4 + job->size());
         std::memcpy(frame_buf.data(), &len_be, 4);
-        std::memcpy(frame_buf.data() + 4, job.data(), job.size());
+        std::memcpy(frame_buf.data() + 4, job->data(), job->size());
         auto frame = std::make_shared<const std::vector<uint8_t>>(std::move(frame_buf));
 
         // 2. Dispatch unicast writes outside m_mutex.

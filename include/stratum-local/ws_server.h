@@ -125,13 +125,17 @@ public:
     // Broadcast a new mining job to all connected active clients
     kj::Promise<void> broadcastMiningJob(const std::vector<uint8_t>& serialized_capnp_job);
 
+    using JobBuffer = std::shared_ptr<const std::vector<uint8_t>>;
+
     // Thread-safe broadcast queuing and processing on the event loop thread
-    void queueBroadcast(std::vector<uint8_t> job_bytes);
+    void queueBroadcast(JobBuffer job);
+    void queueBroadcast(std::vector<uint8_t> job);
     void processPendingBroadcasts();
 
     // Cache latest block template for instant delivery to new registrants & GET /job.json
+    void setCurrentJob(JobBuffer job);
     void setCurrentJob(std::vector<uint8_t> job_bytes);
-    std::vector<uint8_t> getCurrentJob() const;
+    JobBuffer getCurrentJob() const;
 
     void setCurrentJobJson(std::string job_json);
     std::string getCurrentJobJson() const;
@@ -169,7 +173,7 @@ private:
     mutable std::mutex m_mutex;
     PrefixSlicer m_slicer;
     std::unordered_map<uint32_t, std::shared_ptr<WsClientSession>> m_sessions;
-    std::vector<uint8_t> m_current_job;
+    JobBuffer m_current_job;
     std::string m_current_job_json;
     std::shared_ptr<const std::string> m_current_job_json_ptr;
     std::vector<std::shared_ptr<const std::vector<uint8_t>>> m_pending_broadcasts;

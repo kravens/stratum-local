@@ -63,9 +63,14 @@ public:
     // Handle an accepted raw TCP connection loop
     kj::Promise<void> handleConnection(kj::Own<kj::AsyncIoStream> stream, uint32_t session_id);
 
+    // Broadcast payloads are immutable once serialized; share them between workers
+    // and sessions instead of copying per fan-out.
+    using JobBuffer = std::shared_ptr<const std::vector<uint8_t>>;
+
     // Cache latest block template for instant delivery to new registrants
+    void setCurrentJob(JobBuffer job);
     void setCurrentJob(std::vector<uint8_t> job_bytes);
-    std::vector<uint8_t> getCurrentJob() const;
+    JobBuffer getCurrentJob() const;
 
     // Set global network target for difficulty clamping
     void setNetworkTarget(std::array<uint8_t, 32> net_target);
@@ -127,6 +132,7 @@ public:
     }
 
     // Thread-safe broadcast queuing and processing on the event loop thread
+    void queueBroadcast(JobBuffer serialized_job);
     void queueBroadcast(std::vector<uint8_t> serialized_job);
     void processPendingBroadcasts();
 
@@ -196,8 +202,8 @@ private:
     mutable std::mutex m_mutex;
     PrefixSlicer m_slicer;
     std::unordered_map<uint32_t, std::shared_ptr<ClientSession>> m_sessions;
-    std::vector<uint8_t> m_current_job;
-    std::vector<std::vector<uint8_t>> m_pending_broadcasts;
+    JobBuffer m_current_job;
+    std::vector<JobBuffer> m_pending_broadcasts;
     std::vector<std::vector<uint8_t>> m_pending_frames; // raw length-prefixed frames
     ShareCallback m_share_callback;
     ValidatedShareCallback m_validated_share_callback;

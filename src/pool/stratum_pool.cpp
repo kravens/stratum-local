@@ -309,8 +309,9 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
     });
     m_jobs.insert(job_id, std::move(cached));
 
-    m_downstream_server->setCurrentJob(payload);
-    m_downstream_server->queueBroadcast(payload);
+    auto job_shared = std::make_shared<const std::vector<uint8_t>>(std::move(payload));
+    m_downstream_server->setCurrentJob(job_shared);
+    m_downstream_server->queueBroadcast(std::move(job_shared));
     m_downstream_server->processPendingBroadcasts();
 
     SL_LOG_INFO("[JOB] Broadcasting: id=" << job_id

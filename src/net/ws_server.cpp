@@ -570,16 +570,15 @@ kj::Promise<void> StratumWsServer::handleRegister(
         enqueueMessage(session, std::move(out_target), false);
     }
 
-    std::vector<uint8_t> current_job;
+    JobBuffer current_job;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         current_job = m_current_job;
     }
-    if (!current_job.empty()) {
-        auto job_bytes = std::make_shared<const std::vector<uint8_t>>(std::move(current_job));
+    if (current_job && !current_job->empty()) {
         OutboundWsMessage out_job;
         out_job.is_json = false;
-        out_job.binary = job_bytes;
+        out_job.binary = std::move(current_job);
         enqueueMessage(session, std::move(out_job), false);
     }
 
@@ -719,17 +718,21 @@ kj::Promise<void> StratumWsServer::handleSubmitShareJson(
 }
 
 void StratumWsServer::setCurrentJob(std::vector<uint8_t> job_bytes) {
-    if (job_bytes.size() > MAX_FRAME_SIZE) {
-        SL_LOG_ERROR("[JOB] Refusing to set MiningJob over WebSocket: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
+    setCurrentJob(std::make_shared<const std::vector<uint8_t>>(std::move(job_bytes)));
+}
+
+void StratumWsServer::setCurrentJob(JobBuffer job) {
+    if (job->size() > MAX_FRAME_SIZE) {
+        SL_LOG_ERROR("[JOB] Refusing to set MiningJob over WebSocket: payload exceeds 16 KiB ceiling (" << job->size() << " bytes)");
         return;
     }
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_current_job = job_bytes;
+    m_current_job = job;
 
-    if (job_bytes.size() % sizeof(capnp::word) == 0 && !job_bytes.empty()) {
+    if (job->size() % sizeof(capnp::word) == 0 && !job->empty()) {
         kj::ArrayPtr<const capnp::word> words(
-            reinterpret_cast<const capnp::word*>(job_bytes.data()),
-            job_bytes.size() / sizeof(capnp::word)
+            reinterpret_cast<const capnp::word*>(job->data()),
+            job->size() / sizeof(capnp::word)
         );
         try {
             capnp::FlatArrayMessageReader reader(words);
@@ -746,7 +749,7 @@ void StratumWsServer::setCurrentJob(std::vector<uint8_t> job_bytes) {
     }
 }
 
-std::vector<uint8_t> StratumWsServer::getCurrentJob() const {
+StratumWsServer::JobBuffer StratumWsServer::getCurrentJob() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_current_job;
 }
@@ -763,13 +766,16 @@ std::string StratumWsServer::getCurrentJobJson() const {
 }
 
 void StratumWsServer::queueBroadcast(std::vector<uint8_t> job_bytes) {
-    if (job_bytes.size() > MAX_FRAME_SIZE) {
-        SL_LOG_ERROR("[JOB] Refusing to broadcast MiningJob over WebSocket: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
+    queueBroadcast(std::make_shared<const std::vector<uint8_t>>(std::move(job_bytes)));
+}
+
+void StratumWsServer::queueBroadcast(JobBuffer capnp_shared) {
+    if (capnp_shared->size() > MAX_FRAME_SIZE) {
+        SL_LOG_ERROR("[JOB] Refusing to broadcast MiningJob over WebSocket: payload exceeds 16 KiB ceiling (" << capnp_shared->size() << " bytes)");
         return;
     }
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_current_job = job_bytes;
-    auto capnp_shared = std::make_shared<const std::vector<uint8_t>>(std::move(job_bytes));
+    m_current_job = capnp_shared;
     m_pending_broadcasts.push_back(capnp_shared);
 
     if (capnp_shared->size() % sizeof(capnp::word) == 0 && !capnp_shared->empty()) {
@@ -834,9 +840,8 @@ void StratumWsServer::processPendingBroadcasts() {
 }
 
 kj::Promise<void> StratumWsServer::broadcastMiningJob(const std::vector<uint8_t>& serialized_capnp_job) {
-    queueBroadcast(serialized_capnp_job);
-
     auto capnp_shared = std::make_shared<const std::vector<uint8_t>>(serialized_capnp_job);
+    queueBroadcast(capnp_shared);
     std::shared_ptr<const std::string> json_shared;
     std::vector<std::shared_ptr<WsClientSession>> sessions_snapshot;
     {
