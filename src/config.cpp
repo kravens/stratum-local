@@ -310,8 +310,10 @@ void apply_server_policy(const ServerConfig& config, MiningJobData& job) {
             job.coinbase_lock_time
         );
         size_t base_weight = compute_coinbase_weight(base_cb.size() + 16, job.witness_reserved);
-        uint32_t total_max_weight = (job.max_coinbase_weight > 0) ? job.max_coinbase_weight : 8000;
-        job.coinbase_weight_budget = (total_max_weight > base_weight) ? static_cast<uint32_t>(total_max_weight - base_weight) : 0;
+        uint32_t ceiling = (job.max_coinbase_weight > 0)
+            ? job.max_coinbase_weight
+            : DEFAULT_BLOCK_RESERVED_WEIGHT - kCoinbaseEnvelopeWeightWu;
+        job.coinbase_weight_budget = (ceiling > base_weight) ? static_cast<uint32_t>(ceiling - base_weight) : 0;
     }
 }
 

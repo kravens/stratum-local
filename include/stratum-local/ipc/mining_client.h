@@ -63,6 +63,9 @@ public:
 
     void setBlockReservedWeight(uint32_t weight) { m_block_reserved_weight = weight; }
     uint32_t getBlockReservedWeight() const { return m_block_reserved_weight; }
+    // Reservation the retained template was built with. waitNext() rebuilds with
+    // the template's captured options, so a changed reservation needs createNewBlock().
+    uint32_t getTemplateReserve() const { return m_template_reserve; }
 
     // True once a Bitcoin Core 31.x node rejected submitSolution @10 and the client
     // switched to the legacy @7 method for this connection.
@@ -70,7 +73,8 @@ public:
 
 private:
     std::string m_socket_path;
-    uint32_t m_block_reserved_weight{8000};
+    uint32_t m_block_reserved_weight{DEFAULT_BLOCK_RESERVED_WEIGHT};
+    uint32_t m_template_reserve{DEFAULT_BLOCK_RESERVED_WEIGHT};
     std::atomic<bool> m_connected{false};
     std::atomic<bool> m_have_mining{false};
     std::atomic<bool> m_has_template{false};

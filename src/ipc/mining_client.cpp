@@ -208,6 +208,7 @@ std::optional<MiningJobData> MiningClient::createNewBlock() {
 
         auto resp = req.send().wait(ws);
         auto tpl = resp.getResult();
+        m_template_reserve = m_block_reserved_weight;
         uint32_t job_id = m_next_job_id.fetch_add(1);
         m_templates.insert_or_assign(job_id, tpl);
         m_latest_job_id = job_id;
@@ -393,7 +394,9 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
 
     MiningJobData job;
     job.job_id = job_id;
-    job.max_coinbase_weight = m_block_reserved_weight;
+    job.max_coinbase_weight = (m_template_reserve > stratum_local::kCoinbaseEnvelopeWeightWu)
+        ? m_template_reserve - stratum_local::kCoinbaseEnvelopeWeightWu
+        : 0;
 
     // 1. Extract block header parameters (80 bytes)
     {
@@ -477,8 +480,8 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
         );
         // Include conservative headroom for worker scriptSigBody (16 bytes = 64 WU)
         size_t base_weight = stratum_local::compute_coinbase_weight(base_cb.size() + 16, job.witness_reserved);
-        uint32_t total_max_weight = (m_block_reserved_weight > 0) ? m_block_reserved_weight : 8000;
-        job.coinbase_weight_budget = (total_max_weight > base_weight) ? static_cast<uint32_t>(total_max_weight - base_weight) : 0;
+        job.coinbase_weight_budget = (job.max_coinbase_weight > base_weight)
+            ? static_cast<uint32_t>(job.max_coinbase_weight - base_weight) : 0;
     }
 
     // 3. Extract Merkle Path

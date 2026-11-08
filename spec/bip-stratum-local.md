@@ -233,21 +233,21 @@ Miner (Client)                Mining Daemon (Server)           Bitcoin Core (Nod
       |<-- 3. SetTarget (if nominal >0)-|                               |
       |<-- 4. MiningJob (cached job) ---|                               |
       |                                 |                               |
-      |    [Payout additions do not fit]                                |
-      |                                 |                               |
-      |--- 5. CoinbaseWeightRequest --->|                               | (optional demand)
-      |       (totalDemandWu)           |--- createNewBlock(reserve) --->| (next template)
-      |                                 |                               |
       |    [Roll minerExtranonce]       |                               |
       |                                 |                               |
       |--- 6. SubmitShare ------------->|                               |
       |                                 |--- checkBlock(no-PoW) ------->| (new coinbase shape)
       |                                 |--- submitSolution() --------->| (if hash <= nbits)
-      |<-- SetTarget (if retarget) -----|                               |
       |<-- 7. ShareResponse ------------|                               |
       |                                 |                               |
       |                                 |<-- waitNext() (Tip / Fees) ---|
       |<-- MiningJob (new template) ----|                               |
+      |                                 |                               |
+      |<-- SetTarget (if retarget) -----|                               |
+      |                                 |                               |
+      |--- 5. CoinbaseWeightRequest --->|                               | (optional demand)
+      |   (Payout additions do not fit) |--- createNewBlock(reserve) --->| (next template)
+      |                                 |                               |
 ```
 
 #### 2.1 Registration Handshake
@@ -540,9 +540,9 @@ Comprehensive test vectors for High-Bit slot encoding across tiers, multi-hop co
 #### 4.3 Resource Budgets
 Every candidate block template specifies resource budget fields in `MiningJob` to bound downstream miner additions:
 1. **Reward Balance (`unallocatedSats`, `UInt64`):** The server MUST ensure that `unallocatedSats = totalSats - ∑ templateVouts[i].nValue`. Downstream miners that support custom payouts MUST parse `templateVouts` (using `templateVoutCount`) and verify both `unallocatedSats ≤ totalSats` and `unallocatedSats + ∑ templateVouts[i].nValue == totalSats` before hashing; a mismatch means the server and miner disagree on the reward split and the miner MUST NOT hash the job. When `unallocatedSats = 0` (server-allocated payouts, such as pooled mining), `minerVouts` MUST be empty (`minerVoutCount = 0`). When `unallocatedSats > 0` (miner-allocated payouts), the miner claims block subsidy and fees up to this budget. Intermediary proxies and pools MAY prepend coordination fee or payout `TxOut`s to `templateVouts` (incrementing `templateVoutCount` and reducing `unallocatedSats` by the added output values; [Section 2.5](#25-composable-server-chaining--multi-tier-roles)) without recomputing `merklePath` or the BIP 141 witness commitment.
-2. **Coinbase Weight Budget (`coinbaseWeightBudget`, `UInt32`):** The remaining BIP 141 Weight Units (WU) available for miner-supplied coinbase additions (`minerExtranonce`, `minerGraffiti`, and `minerVouts`), computed as `coinbaseWeightBudget = blockReservedWeight - Weight(BaseCoinbaseTx)` (with `templateGraffiti` included in `BaseCoinbaseTx`). Candidate miner additions MUST satisfy the linear pre-check:
+2. **Coinbase Weight Budget (`coinbaseWeightBudget`, `UInt32`):** The remaining BIP 141 Weight Units (WU) available for miner-supplied coinbase additions (`minerExtranonce`, `minerGraffiti`, and `minerVouts`), computed as `coinbaseWeightBudget = blockReservedWeight - Weight(BlockHeader) - Weight(TxCount) - Weight(BaseCoinbaseTx)` (with `templateGraffiti` included in `BaseCoinbaseTx`). The reserved weight covers the 320 WU block header and the 4–12 WU transaction-count CompactSize as well as the coinbase, so the coinbase ceiling is at most 332 WU below `blockReservedWeight`. Candidate miner additions MUST satisfy the linear pre-check:
    `(len(minerExtranonce) + len(minerGraffiti) + len(minerVouts)) × 4 ≤ coinbaseWeightBudget`
-   This fast allowance ignores CompactSize growth when `scriptSig` length or `vout` count crosses 253 bytes/entries; for those cases exact BIP 141 weight governs, and clients SHOULD reserve 3 bytes per CompactSize field when near a boundary. If candidate additions exceed `coinbaseWeightBudget`, the client MUST NOT hash the job rather than altering or dropping payout outputs or graffiti. Servers MUST recompute the exact weight of the candidate legacy and witness coinbase and reject shares that exceed `coinbaseWeightBudget` or the template's coinbase weight reservation with `ShareStatus.rejected` (`reason = "coinbase-weight-exceeded"`). A server MAY size `blockReservedWeight` per `createNewBlock` from downstream `CoinbaseWeightRequest` messages ([Section 2.6](#26-coinbase-weight-request)); `coinbaseWeightBudget` always reflects the reservation actually requested from the node.
+   This fast allowance ignores CompactSize growth when `scriptSig` length or `vout` count crosses 253 bytes/entries; for those cases exact BIP 141 weight governs, and clients SHOULD reserve 3 bytes per CompactSize field when near a boundary. If candidate additions exceed `coinbaseWeightBudget`, the client MUST NOT hash the job rather than altering or dropping payout outputs or graffiti. Servers MUST recompute the exact weight of the candidate legacy and witness coinbase and reject shares that exceed `coinbaseWeightBudget` or the template's coinbase ceiling (`blockReservedWeight - 332 WU`) with `ShareStatus.rejected` (`reason = "coinbase-weight-exceeded"`). A server MAY size `blockReservedWeight` per `createNewBlock` from downstream `CoinbaseWeightRequest` messages ([Section 2.6](#26-coinbase-weight-request)); `coinbaseWeightBudget` always reflects the reservation actually requested from the node.
 3. **Graffiti Budget (`graffitiBudget`, `UInt8`):** Global byte headroom available for `SubmitShare.minerGraffiti`, computed once for the shared job using `MAX_MINER_EXTRANONCE_LEN` ([Section 4.1](#41-wire-invariants)). If 0 (strict pools or zero-vanity policy), `minerGraffiti` MUST be empty (`[]`). If > 0, miners MAY append custom vanity text up to `graffitiBudget`.
 4. **ScriptSig Length (`scriptSigLen`, `UInt8`):** Required total `scriptSig` byte length. If 0 (Open Mode), total `scriptSig` length is dynamic and bounded by consensus limits ($2 \le \text{len} \le 100$). If in 2..100 (Closed Mode, e.g. upstream SV1 bridge), the candidate `scriptSig` MUST match `scriptSigLen` exactly. The value 1 is invalid.
 
@@ -738,7 +738,7 @@ When `status == accepted`, `reason` MUST be empty (`""`). When `status == stale`
 | `rejected` | `"invalid-version-mask"` | Header Policy | Version bits modified outside allowed `MiningJob.versionRollingMask`. |
 | `rejected` | `"time-too-new"` | Header Policy | `SubmitShare.ntime > adjustedTime + 7200` (exceeds 2-hour consensus clock drift limit). |
 | `rejected` | `"time-too-old"` | Header Policy | `SubmitShare.ntime < MiningJob.ntime`. |
-| `rejected` | `"coinbase-weight-exceeded"` | Coinbase & Budgets | Miner additions exceed `coinbaseWeightBudget` or total coinbase exceeds block reservation. |
+| `rejected` | `"coinbase-weight-exceeded"` | Coinbase & Budgets | Miner additions exceed `coinbaseWeightBudget` or total coinbase exceeds the coinbase ceiling (`blockReservedWeight - 332 WU`). |
 | `rejected` | `"graffiti-budget-exceeded"` | Coinbase & Budgets | `len(minerGraffiti)` exceeds `MiningJob.graffitiBudget`. |
 | `rejected` | `"malformed-payout-output"` | Coinbase & Budgets | Serialized `minerVouts` buffer truncated or contains invalid `TxOut` length. |
 | `rejected` | `"malformed-payout-script"` | Coinbase & Budgets | CompactSize or `scriptPubKey` encoding in `minerVouts` is invalid. |

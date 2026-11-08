@@ -291,6 +291,12 @@ void test_mining_client_ipc_flow() {
     assert(job.template_vout_count == 1);
     assert(job.template_vouts.size() == 38);
     assert(job.merkle_path.size() == 2);
+    // The reservation covers the block header and tx-count envelope, so the job
+    // carries the coinbase ceiling rather than the raw reservation.
+    assert(client.getTemplateReserve() == stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT);
+    assert(job.max_coinbase_weight ==
+           stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT - stratum_local::kCoinbaseEnvelopeWeightWu);
+    assert(job.coinbase_weight_budget <= job.max_coinbase_weight);
     std::cout << "  [PASS] createNewBlock() extracted structured MiningJobData." << std::endl;
 
     // Verify checkBlock (consensus pre-validation)
@@ -338,6 +344,22 @@ void test_mining_client_ipc_flow() {
     client.retainTemplates({job.job_id});
     assert(submit(kNonceAccepted).status == stratum_local::SubmitStatus::ACCEPTED);
     std::cout << "  [PASS] retainTemplates preserved valid template capability." << std::endl;
+
+    // A changed reservation applies on the next createNewBlock; waitNext() rebuilds
+    // the retained template with the reservation it captured.
+    client.setBlockReservedWeight(stratum_local::MIN_BLOCK_RESERVED_WEIGHT);
+    auto lagged = client.waitNext(0.0, 0);
+    assert(lagged.has_value());
+    assert(client.getTemplateReserve() == stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT);
+    assert(lagged->max_coinbase_weight ==
+           stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT - stratum_local::kCoinbaseEnvelopeWeightWu);
+
+    auto rebuilt = client.createNewBlock();
+    assert(rebuilt.has_value());
+    assert(client.getTemplateReserve() == stratum_local::MIN_BLOCK_RESERVED_WEIGHT);
+    assert(rebuilt->max_coinbase_weight ==
+           stratum_local::MIN_BLOCK_RESERVED_WEIGHT - stratum_local::kCoinbaseEnvelopeWeightWu);
+    std::cout << "  [PASS] Reservation changes take effect on the next createNewBlock only." << std::endl;
 
     client.disconnect();
     assert(!client.isConnected());

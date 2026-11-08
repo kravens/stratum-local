@@ -26,6 +26,15 @@ constexpr size_t MAX_MINER_EXTRANONCE_LEN = 16;
 // Coinbase weight reservation bounds accepted by the node's template request.
 constexpr uint32_t MIN_BLOCK_RESERVED_WEIGHT = 2000;
 constexpr uint32_t MAX_BLOCK_RESERVED_WEIGHT = 4000000;
+// Reservation requested at startup before the share-driven controller adapts it.
+constexpr uint32_t DEFAULT_BLOCK_RESERVED_WEIGHT = 8000;
+
+// Bitcoin Core counts the reserved weight against the block header, the
+// transaction-count CompactSize, and the coinbase transaction. The usable
+// coinbase ceiling is therefore the reservation minus this envelope.
+constexpr uint32_t kBlockHeaderWeightWu = 80 * 4;
+constexpr uint32_t kMaxTxCountWeightWu = 12; // 3-byte CompactSize: 253..65,535 txs
+constexpr uint32_t kCoinbaseEnvelopeWeightWu = kBlockHeaderWeightWu + kMaxTxCountWeightWu;
 
 // Coinbase weight held back for a miner's submission additions.
 constexpr uint32_t kMinerSubmissionReserveWu = 400;
