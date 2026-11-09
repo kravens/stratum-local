@@ -218,27 +218,24 @@ Stratum Local coordinates work distribution, share submission, and search-space 
 
 ```
 Miner (Client)                Mining Daemon (Server)           Bitcoin Core (Node)
-      |                                 |<-- createNewBlock() ----------| (initial template)
+      |                                 |--- createNewBlock() --------->| [initial template]
+      |                                 |<-- BlockTemplate -------------|
       |                                 |                               |
-      |--- 1. RegisterRequest --------->|                               |
-      |       (nominalHashRate)         |                               |
-      |<-- 2. RegisterResponse ---------|                               |
-      |       (sessionExtranonce)       |                               |
-      |<-- 3. SetTarget (if nominal >0)-|                               |
-      |<-- 4. MiningJob (cached job) ---|                               |
+      |--- RegisterRequest ------------>|                               | [connect]
+      |<-- RegisterResponse ------------|                               | [assign sessionExtranonce]
+      |<-- SetTarget -------------------|                               | [if nominalHashRate > 0]
+      |<-- MiningJob -------------------|                               | [active cached job]
       |                                 |                               |
-      |    [Roll minerExtranonce]       |                               |
+      |    [Hash candidate header]      |                               |
+      |--- SubmitShare ---------------->|                               | [hash <= target]
+      |                                 |--- checkBlock(no-PoW) ------->| [if new coinbase shape]
+      |                                 |--- submitSolution() --------->| [if hash <= nbits]
+      |<-- ShareResponse ---------------|                               | [accepted / stale / rejected]
       |                                 |                               |
-      |--- 5. SubmitShare ------------->|                               |
-      |                                 |--- checkBlock(no-PoW) ------->| (new coinbase shape)
-      |                                 |--- submitSolution() --------->| (if hash <= nbits)
-      |<-- 6. ShareResponse ------------|                               |
-      |                                 |                               |
-      |                                 |<-- waitNext() (Tip / Fees) ---|
-      |<-- MiningJob (new template) ----|                               |
-      |                                 |                               |
-      |<-- SetTarget (if retarget) -----|                               |
-      |                                 |                               |
+      |                                 |--- waitNext() --------------->|
+      |                                 |<-- BlockTemplate -------------| [new tip or higher fees]
+      |<-- MiningJob -------------------|                               | [broadcast update]
+      |<-- SetTarget -------------------|                               | [if vardiff retargets]
 ```
 
 #### 2.1 Registration Handshake
