@@ -183,32 +183,27 @@ int main(int argc, char* argv[]) {
         std::chrono::steady_clock::time_point last_cap_warn{};
     };
     WeightReserveState weight_reserve;
-    weight_reserve.reserve = std::min(config.block_reserved_weight_max,
-                                      std::max(stratum_local::MIN_BLOCK_RESERVED_WEIGHT,
-                                               stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT));
 
     // Session IDs come from a process-wide counter, so they identify a report
     // across worker reactors without a reactor dimension.
 
-    // Computes the reservation implied by the current per-session reports. The
-    // caller must hold weight_reserve.mutex.
-    auto needed_reserve_locked = [&]() -> uint32_t {
+    // Both helpers require weight_reserve.mutex.
+    auto max_reported_need_locked = [&]() -> uint32_t {
         uint32_t max_need = 0;
-        for (const auto& [key, need] : weight_reserve.need_by_session) {
-            (void)key;
-            max_need = std::max(max_need, need);
+        for (const auto& entry : weight_reserve.need_by_session) {
+            max_need = std::max(max_need, entry.second);
         }
-        if (max_need == 0) {
-            return std::min(config.block_reserved_weight_max,
-                            std::max(stratum_local::MIN_BLOCK_RESERVED_WEIGHT,
-                                     stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT));
-        }
-        const uint64_t needed = static_cast<uint64_t>(max_need)
-                              + stratum_local::kCoinbaseEnvelopeWeightWu;
+        return max_need;
+    };
+    auto reserve_for_need_locked = [&](uint32_t max_need) -> uint32_t {
+        const uint64_t needed = (max_need == 0)
+            ? stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT
+            : static_cast<uint64_t>(max_need) + stratum_local::kCoinbaseEnvelopeWeightWu;
         return static_cast<uint32_t>(std::min<uint64_t>(
             std::max<uint64_t>(needed, stratum_local::MIN_BLOCK_RESERVED_WEIGHT),
             config.block_reserved_weight_max));
     };
+    weight_reserve.reserve = reserve_for_need_locked(0);
 
     stratum_local::MulticastBroadcaster mcast;
     if (config.enable_multicast) {
@@ -241,7 +236,6 @@ int main(int argc, char* argv[]) {
     auto note_reported_need = [&](uint32_t session_id, uint32_t need) {
         uint32_t max_need = 0;
         uint32_t next_reserve = 0;
-        bool raise = false;
         bool warn_cap = false;
         {
             std::lock_guard<std::mutex> lock(weight_reserve.mutex);
@@ -256,18 +250,14 @@ int main(int argc, char* argv[]) {
                 }
                 it->second = need;
             }
-            for (const auto& [k, v] : weight_reserve.need_by_session) {
-                (void)k;
-                max_need = std::max(max_need, v);
-            }
-            const uint32_t needed = needed_reserve_locked();
+            max_need = max_reported_need_locked();
+            const uint32_t needed = reserve_for_need_locked(max_need);
             if (needed <= weight_reserve.reserve) {
                 return;
             }
             weight_reserve.reserve = needed;
             weight_reserve.raise_pending = true;
             next_reserve = needed;
-            raise = true;
             if (next_reserve >= config.block_reserved_weight_max) {
                 const auto now = std::chrono::steady_clock::now();
                 if (!weight_reserve.cap_warned ||
@@ -277,9 +267,6 @@ int main(int argc, char* argv[]) {
                     warn_cap = true;
                 }
             }
-        }
-        if (!raise) {
-            return;
         }
         if (warn_cap) {
             SL_LOG_WARN("[JOB] Reported coinbase need " << max_need << " WU reaches blockreservedweightmax "
@@ -697,7 +684,7 @@ int main(int argc, char* argv[]) {
         // for this path; they wake the template thread as soon as they arrive.
         auto adopt_needed_reserve = [&]() -> uint32_t {
             std::lock_guard<std::mutex> lock(weight_reserve.mutex);
-            const uint32_t needed = needed_reserve_locked();
+            const uint32_t needed = reserve_for_need_locked(max_reported_need_locked());
             if (needed < weight_reserve.reserve) {
                 SL_LOG_INFO("[JOB] Coinbase weight reserve " << weight_reserve.reserve
                             << " -> " << needed << " WU (reported downstream need)");
