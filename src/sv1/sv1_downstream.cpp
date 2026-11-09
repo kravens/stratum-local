@@ -1345,6 +1345,11 @@ void Sv1DownstreamGateway::processClientLine(const std::shared_ptr<Sv1Session>& 
             sub.setMinerVouts(capnp::Data::Reader(miner_vouts.data(), miner_vouts.size()));
             sub.setMinerVoutCount(miner_vout_count);
         }
+        // Report the exact coinbase weight this SV1 miner's share needs, including
+        // the mandatory 32-byte coinbase witness reserved value.
+        const std::array<uint8_t, 32> witness_reserved{};
+        sub.setCoinbaseWeightNeed(static_cast<uint32_t>(
+            compute_coinbase_weight(pow.legacy_coinbase.size(), witness_reserved)));
 
         if (!m_upstream->enqueueFrame(submit_msg)) {
             {

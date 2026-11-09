@@ -118,6 +118,8 @@ private:
         uint32_t real_job_id{0};
         std::shared_ptr<const MiningJobData> downstream_job;
         std::vector<uint8_t> router_graffiti;
+        // Largest absolute coinbase need reported by any session on this job.
+        std::shared_ptr<std::atomic<uint32_t>> max_need_wu;
     };
 
     struct SessionRoute {

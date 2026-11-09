@@ -50,6 +50,7 @@ struct ValidatedSubmitShareWire {
     std::vector<uint8_t> miner_graffiti;
     uint16_t miner_vout_count{0};
     std::vector<uint8_t> miner_vouts;
+    uint32_t coinbase_weight_need{0};
 };
 
 /**

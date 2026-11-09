@@ -114,6 +114,12 @@ struct SubmitShare {
     minerVoutCount    @7 :UInt16;      # Number of serialized TxOuts in minerVouts (0 if minerVouts is empty)
     minerVouts        @8 :Data;        # Serialized Bitcoin TxOuts paying the miner
                                        # (Sum of values must be <= unallocatedSats; empty if unallocatedSats == 0)
+
+    # --- Submitter's Coinbase Requirement ---
+    coinbaseWeightNeed @9 :UInt32;     # Total coinbase weight (WU) this submitter's job needs to fit every
+                                       # intended payout output, including the received base coinbase and
+                                       # every output this submitter or an upstream hop already added.
+                                       # Restated on each submission; 0 = no request.
 }
 
 # ==============================================================================

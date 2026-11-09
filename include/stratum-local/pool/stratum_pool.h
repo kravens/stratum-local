@@ -55,6 +55,12 @@ private:
         std::vector<uint8_t> pool_vouts;
         uint16_t pool_vout_count{0};
         std::vector<uint8_t> pool_graffiti;
+        // Coinbase weight the job needs to fit every payout before folding, and
+        // the weight the fold removed; both include the mandatory coinbase witness.
+        uint32_t pool_full_wu{0};
+        uint32_t fold_wu{0};
+        // Largest absolute coinbase need reported by any miner on this job.
+        std::shared_ptr<std::atomic<uint32_t>> max_miner_need_wu;
     };
 
     kj::AsyncIoContext& m_context;

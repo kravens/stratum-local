@@ -148,12 +148,16 @@ stratum::capnp::ShareStatus submit_share_status(
     kj::AsyncIoStream& stream, uint32_t share_id, uint32_t job_id,
     kj::WaitScope& wait_scope, const uint8_t* extranonce = nullptr,
     size_t extranonce_size = 0, uint32_t nonce = 1,
-    std::span<const uint8_t> graffiti = {}) {
+    std::span<const uint8_t> graffiti = {},
+    uint32_t coinbase_weight_need = 0) {
     ::capnp::MallocMessageBuilder sub_msg;
     auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
     auto sub = root.initSubmitShare();
     sub.setShareId(static_cast<uint8_t>(share_id));
     sub.setJobId(job_id);
+    if (coinbase_weight_need != 0) {
+        sub.setCoinbaseWeightNeed(coinbase_weight_need);
+    }
     if (extranonce != nullptr) {
         sub.setMinerExtranonce(capnp::Data::Reader(extranonce, extranonce_size));
     }
@@ -180,9 +184,10 @@ stratum::capnp::ShareStatus submit_share_status(
 void submit_share(kj::AsyncIoStream& stream, uint32_t share_id, uint32_t job_id,
                   kj::WaitScope& wait_scope, const uint8_t* extranonce = nullptr,
                   size_t extranonce_size = 0, uint32_t nonce = 1,
-                  std::span<const uint8_t> graffiti = {}) {
+                  std::span<const uint8_t> graffiti = {},
+                  uint32_t coinbase_weight_need = 0) {
     assert(submit_share_status(stream, share_id, job_id, wait_scope, extranonce,
-                               extranonce_size, nonce, graffiti) ==
+                               extranonce_size, nonce, graffiti, coinbase_weight_need) ==
            stratum::capnp::ShareStatus::ACCEPTED);
 }
 
@@ -207,11 +212,13 @@ void test_router_priority_e2e() {
     primary_server.setVardiffEngine(make_easy_vardiff());
     int primary_share_count = 0;
     std::vector<uint8_t> primary_received_extranonce;
-    primary_server.setAsyncShareCallback([&primary_share_count, &primary_received_extranonce](
+    uint32_t primary_received_need = 0;
+    primary_server.setAsyncShareCallback([&primary_share_count, &primary_received_extranonce, &primary_received_need](
         const stratum::capnp::SubmitShare::Reader& share,
         std::shared_ptr<stratum_local::ClientSession>) -> kj::Promise<stratum_local::StratumTcpServer::ShareResult> {
         ++primary_share_count;
         assert(share.getJobId() == 101);
+        primary_received_need = share.getCoinbaseWeightNeed();
         if (share.hasMinerExtranonce()) {
             auto extranonce = share.getMinerExtranonce();
             primary_received_extranonce.assign(extranonce.begin(), extranonce.end());
@@ -274,8 +281,9 @@ void test_router_priority_e2e() {
     std::cout << "  [PASS] Router graffiti appended after upstream template graffiti" << std::endl;
 
     submit_share(*client, 10, initial.job_id, wait_scope,
-                 reinterpret_cast<const uint8_t*>("\x11\x22\x33"), 3, 0x02);
+                 reinterpret_cast<const uint8_t*>("\x11\x22\x33"), 3, 0x02, {}, 2400);
     assert(primary_share_count == 1);
+    assert(primary_received_need == 2400);
     assert(primary_received_extranonce.size() == 5);
     assert(primary_received_extranonce[0] == 0x00);
     assert(primary_received_extranonce[1] == 0x00);
@@ -289,6 +297,9 @@ void test_router_priority_e2e() {
     submit_share(*client, 13, initial.job_id, wait_scope,
                  reinterpret_cast<const uint8_t*>("\x11\x22\x33"), 3, 0x02);
     assert(primary_share_count == 2);
+    // The router restates the largest need seen on this job, including on shares
+    // that carry no report of their own.
+    assert(primary_received_need == 2400);
     submit_share(*client, 14, initial.job_id, wait_scope,
                  reinterpret_cast<const uint8_t*>("\x11\x22\x33"), 3, 0x03);
     assert(primary_share_count == 3);

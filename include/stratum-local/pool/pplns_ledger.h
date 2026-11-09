@@ -160,7 +160,9 @@ public:
     // SubmitShare.minerVouts (and (V_miner || V_pool) || T_up == V_miner || (V_pool || T_up)).
     // weight_budget_wu is the remaining coinbase weight; outputs that no longer
     // fit are omitted and their sats folded into an included output, keeping
-    // headroom for the miner's own submission.
+    // headroom for the miner's own submission. out_full_vout_wu is the weight of
+    // every wanted payout output; out_full_vout_count, when set, receives their
+    // count so callers can size the output-count CompactSize of the unfolded set.
     std::vector<uint8_t> buildTemplateVouts(
         uint64_t available_sats,
         const std::vector<uint8_t>& base_template_vouts,
@@ -168,7 +170,8 @@ public:
         uint32_t weight_budget_wu,
         uint16_t& out_vout_count,
         uint64_t& out_unallocated_sats,
-        uint64_t& out_full_vout_wu) const;
+        uint64_t& out_full_vout_wu,
+        uint64_t* out_full_vout_count = nullptr) const;
 
     // 4-argument overload (unlimited budget, allocates full available_sats)
     std::vector<uint8_t> buildTemplateVouts(

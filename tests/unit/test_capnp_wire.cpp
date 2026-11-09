@@ -157,6 +157,7 @@ void test_register_and_share_cycle() {
 
         uint8_t tail[4] = {0x01, 0x02, 0x03, 0x04};
         share.setMinerGraffiti(::capnp::Data::Reader(tail, 4));
+        share.setCoinbaseWeightNeed(2436);
 
         auto words = capnp::messageToFlatArray(msg);
         ::capnp::FlatArrayMessageReader reader(words);
@@ -168,6 +169,7 @@ void test_register_and_share_cycle() {
         assert(s.getMinerVoutCount() == 0);
         assert(s.getMinerExtranonce().size() == 6);
         assert(s.getMinerGraffiti().size() == 4);
+        assert(s.getCoinbaseWeightNeed() == 2436);
     }
 
     // 4. ShareResponse Roundtrip

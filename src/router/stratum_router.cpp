@@ -729,7 +729,8 @@ void StratumRouter::publishJob(size_t idx) {
     auto snapshot = std::make_shared<const MiningJobData>(std::move(downstream_job));
     m_virtual_jobs.insert(
         virtual_job_id,
-        VirtualJobMapping{idx, cached.job_id, std::move(snapshot), std::move(router_graffiti)},
+        VirtualJobMapping{idx, cached.job_id, std::move(snapshot), std::move(router_graffiti),
+                          std::make_shared<std::atomic<uint32_t>>(0)},
         idx);
 
     upstream.downstream_job = payload;
@@ -887,6 +888,20 @@ kj::Promise<StratumTcpServer::ShareResult> StratumRouter::handleDownstreamShare(
                      << " reason=" << eval.immediate_result.reason);
         return kj::Promise<StratumTcpServer::ShareResult>(std::move(eval.immediate_result));
     }
+
+    // Track the largest need reported on this virtual job, including shares
+    // absorbed locally. The router adds no coinbase content of its own (its
+    // graffiti is already part of the published job), so it forwards the max
+    // unchanged.
+    const uint32_t reported_need = share.getCoinbaseWeightNeed();
+    if (reported_need > 0) {
+        uint32_t previous = mapping->max_need_wu->load(std::memory_order_relaxed);
+        while (reported_need > previous &&
+               !mapping->max_need_wu->compare_exchange_weak(
+                   previous, reported_need, std::memory_order_relaxed)) {
+        }
+    }
+
     if (eval.decision == IntermediaryShareDecision::ABSORB_LOCALLY) {
         // Absorbed locally, but the work still counts toward the weighted split.
         recordWeightedWork(eval.effective_target_diff, upstream_idx);
@@ -899,7 +914,7 @@ kj::Promise<StratumTcpServer::ShareResult> StratumRouter::handleDownstreamShare(
     recordWeightedWork(eval.effective_target_diff, upstream_idx);
     return forward_intermediary_share_upstream(
         upstream, m_share_tracker, upstream_idx, mapping->real_job_id, share, session.get(), eval,
-        {}, 0, mapping->router_graffiti);
+        {}, 0, mapping->router_graffiti, mapping->max_need_wu->load(std::memory_order_relaxed));
 }
 
 } // namespace stratum_local

@@ -309,7 +309,7 @@ void apply_server_policy(const ServerConfig& config, MiningJobData& job) {
             job.coinbase_sequence,
             job.coinbase_lock_time
         );
-        size_t base_weight = compute_coinbase_weight(base_cb.size() + 16, job.witness_reserved);
+        size_t base_weight = compute_coinbase_weight(base_cb.size(), job.witness_reserved);
         uint32_t ceiling = (job.max_coinbase_weight > 0)
             ? job.max_coinbase_weight
             : DEFAULT_BLOCK_RESERVED_WEIGHT - kCoinbaseEnvelopeWeightWu;

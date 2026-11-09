@@ -496,6 +496,24 @@ int main(int argc, char* argv[]) {
             if (!state.miner_vouts.empty()) {
                 submit.setMinerVouts(capnp::Data::Reader(state.miner_vouts.data(), state.miner_vouts.size()));
             }
+            {
+                auto cb = stratum_local::assemble_legacy_coinbase(
+                    state.job.coinbase_version,
+                    state.job.script_sig_head,
+                    state.job.script_sig_tail,
+                    state.miner_en2,
+                    state.job.template_graffiti,
+                    miner_graffiti,
+                    state.miner_vouts,
+                    state.miner_vout_count,
+                    state.job.template_vouts,
+                    state.job.template_vout_count,
+                    state.job.coinbase_sequence,
+                    state.job.coinbase_lock_time);
+                const std::array<uint8_t, 32> witness_reserved{};
+                submit.setCoinbaseWeightNeed(static_cast<uint32_t>(
+                    stratum_local::compute_coinbase_weight(cb.size(), witness_reserved)));
+            }
 
             stratum_local::writeFrame(*stream, share_msg).wait(waitScope);
             std::cout << "[MINER] Submitted share #" << (n + 1) << " id=" << static_cast<int>(share_id)

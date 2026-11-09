@@ -478,8 +478,7 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
             job.coinbase_sequence,
             job.coinbase_lock_time
         );
-        // Include conservative headroom for worker scriptSigBody (16 bytes = 64 WU)
-        size_t base_weight = stratum_local::compute_coinbase_weight(base_cb.size() + 16, job.witness_reserved);
+        size_t base_weight = stratum_local::compute_coinbase_weight(base_cb.size(), job.witness_reserved);
         job.coinbase_weight_budget = (job.max_coinbase_weight > base_weight)
             ? static_cast<uint32_t>(job.max_coinbase_weight - base_weight) : 0;
     }

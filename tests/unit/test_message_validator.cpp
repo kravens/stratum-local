@@ -347,6 +347,7 @@ void test_validate_submit_share_wire() {
         share.setNonce(0x12345678);
         uint8_t en[8] = {1, 2, 3, 4, 5, 6, 7, 8};
         share.setMinerExtranonce(::capnp::Data::Reader(en, 8));
+        share.setCoinbaseWeightNeed(2436);
 
         ValidatedSubmitShareWire out;
         std::string err;
@@ -355,6 +356,7 @@ void test_validate_submit_share_wire() {
         assert(out.job_id == 100);
         assert(out.nonce == 0x12345678);
         assert(out.miner_extranonce.size() == 8);
+        assert(out.coinbase_weight_need == 2436);
     }
 
     // Empty extranonce -> valid (miner does not roll coinbase extranonce)
@@ -374,6 +376,17 @@ void test_validate_submit_share_wire() {
         auto share = msg.initRoot<stratum::capnp::SubmitShare>();
         uint8_t huge_en[20] = {0};
         share.setMinerExtranonce(::capnp::Data::Reader(huge_en, 20));
+
+        ValidatedSubmitShareWire out;
+        std::string err;
+        assert(!MessageValidator::validateSubmitShareWire(share, out, err));
+    }
+
+    // Oversized coinbase weight need (> block reserve maximum) -> rejected
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto share = msg.initRoot<stratum::capnp::SubmitShare>();
+        share.setCoinbaseWeightNeed(MAX_BLOCK_RESERVED_WEIGHT + 1);
 
         ValidatedSubmitShareWire out;
         std::string err;

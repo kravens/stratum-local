@@ -109,7 +109,8 @@ int main(int argc, char* argv[]) {
                    << std::min(config.block_reserved_weight_max,
                                stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT)
                    << " WU, floor " << stratum_local::MIN_BLOCK_RESERVED_WEIGHT
-                   << " WU, max " << config.block_reserved_weight_max << " WU (adaptive)");
+                   << " WU, max " << config.block_reserved_weight_max
+                   << " WU (sized from reported need + 332 WU)");
     SL_LOG_STARTUP("  Min PoW Difficulty        : " << stratum_local::format_difficulty(config.vardiff.min_difficulty));
     SL_LOG_STARTUP("  Target Share Interval     : " << config.vardiff.target_share_interval_s << "s");
     SL_LOG_STARTUP("  Retarget Interval         : " << config.vardiff.retarget_interval_s << "s (cooldown & grace)");
@@ -167,18 +168,17 @@ int main(int argc, char* argv[]) {
     };
     std::vector<std::unique_ptr<WorkerReactor>> workers;
 
-    // Adaptive coinbase weight reservation driven by accepted shares. A share that
-    // leaves less spare room than a miner submission can add raises the reservation
-    // to the room that coinbase needs; a template window with no tight share decays
-    // it by 1/8 toward the node floor, never below the largest coinbase observed,
-    // and holds the previous observation when a window receives no shares.
+    // Coinbase weight reservation driven by the absolute need each downstream
+    // restates on its shares. The reservation is max(reported need) + the 332 WU
+    // block-header and transaction-count envelope, clamped to the node floor and
+    // the configured ceiling. A raise rebuilds the template immediately; a drop
+    // is adopted at the next scheduled build. With no live report the reservation
+    // holds the default so silent submitters keep a working budget.
     struct WeightReserveState {
         std::mutex mutex;
         uint32_t reserve{stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT};
-        bool raise_requested{false};
-        bool tight_in_window{false};
-        uint32_t max_cb_weight_in_window{0};
-        uint32_t last_observed_cb_weight{0};
+        std::unordered_map<uint64_t, uint32_t> need_by_session;
+        bool raise_pending{false};
         bool cap_warned{false};
         std::chrono::steady_clock::time_point last_cap_warn{};
     };
@@ -186,12 +186,30 @@ int main(int argc, char* argv[]) {
     weight_reserve.reserve = std::min(config.block_reserved_weight_max,
                                       std::max(stratum_local::MIN_BLOCK_RESERVED_WEIGHT,
                                                stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT));
-    // Spare coinbase weight below which the reservation grows. It exceeds the
-    // pool's 400 WU submission hole so a folded template does not read as tight.
-    constexpr uint32_t kRaiseSpareWu = 512;
-    // Decay stops at this much spare room, giving a hysteresis band above the
-    // raise threshold so a settled fleet does not oscillate.
-    constexpr uint32_t kDecayFloorSpareWu = 768;
+
+    auto reserve_session_key = [](uint32_t worker_id, uint32_t session_id) -> uint64_t {
+        return (static_cast<uint64_t>(worker_id) << 32) | session_id;
+    };
+
+    // Computes the reservation implied by the current per-session reports. The
+    // caller must hold weight_reserve.mutex.
+    auto needed_reserve_locked = [&]() -> uint32_t {
+        uint32_t max_need = 0;
+        for (const auto& [key, need] : weight_reserve.need_by_session) {
+            (void)key;
+            max_need = std::max(max_need, need);
+        }
+        if (max_need == 0) {
+            return std::min(config.block_reserved_weight_max,
+                            std::max(stratum_local::MIN_BLOCK_RESERVED_WEIGHT,
+                                     stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT));
+        }
+        const uint64_t needed = static_cast<uint64_t>(max_need)
+                              + stratum_local::kCoinbaseEnvelopeWeightWu;
+        return static_cast<uint32_t>(std::min<uint64_t>(
+            std::max<uint64_t>(needed, stratum_local::MIN_BLOCK_RESERVED_WEIGHT),
+            config.block_reserved_weight_max));
+    };
 
     stratum_local::MulticastBroadcaster mcast;
     if (config.enable_multicast) {
@@ -217,69 +235,75 @@ int main(int argc, char* argv[]) {
     stratum_local::LruCache<std::string, stratum_local::ScriptValidationEntry> val_cache(config.val_cache_size);
     std::unordered_set<std::string> in_flight_keys;
 
-    // Measures an accepted share against the coinbase ceiling of the job it was
-    // mined on. Tight shares double the reservation and wake the template thread.
-    auto observe_coinbase_weight = [&](const stratum_local::ValidatedShare& val) {
-        uint32_t cb_weight = val.coinbase_weight;
-        uint32_t spare = 0;
+    // Records the need a downstream restates on each share. A zero clears the
+    // session's request. A reservation that has to grow is published right away
+    // by waking the template thread; a reservation that can shrink waits for the
+    // next scheduled template build.
+    auto note_reported_need = [&](uint32_t worker_id, uint32_t session_id, uint32_t need) {
+        uint32_t max_need = 0;
         uint32_t next_reserve = 0;
         bool raise = false;
+        bool warn_cap = false;
+        const uint64_t key = reserve_session_key(worker_id, session_id);
         {
             std::lock_guard<std::mutex> lock(weight_reserve.mutex);
-            const uint32_t job_ceiling = val.job.max_coinbase_weight;
-            const uint32_t current_ceiling = (weight_reserve.reserve > stratum_local::kCoinbaseEnvelopeWeightWu)
-                ? weight_reserve.reserve - stratum_local::kCoinbaseEnvelopeWeightWu : 0;
-            // A job built at a smaller reservation already drove the raise that
-            // replaced it; its shares say nothing about the current ceiling.
-            if (job_ceiling < current_ceiling) {
+            if (need == 0) {
+                if (weight_reserve.need_by_session.erase(key) == 0) {
+                    return;
+                }
+            } else {
+                auto [it, inserted] = weight_reserve.need_by_session.try_emplace(key, need);
+                if (!inserted && it->second == need) {
+                    return;
+                }
+                it->second = need;
+            }
+            for (const auto& [k, v] : weight_reserve.need_by_session) {
+                (void)k;
+                max_need = std::max(max_need, v);
+            }
+            const uint32_t needed = needed_reserve_locked();
+            if (needed <= weight_reserve.reserve) {
                 return;
             }
-            if (cb_weight > weight_reserve.max_cb_weight_in_window) {
-                weight_reserve.max_cb_weight_in_window = cb_weight;
-            }
-            spare = (job_ceiling > cb_weight) ? job_ceiling - cb_weight : 0;
-            if (spare >= kRaiseSpareWu) {
-                return;
-            }
-            weight_reserve.tight_in_window = true;
-            if (weight_reserve.raise_requested) {
-                return;
-            }
-            if (weight_reserve.reserve >= config.block_reserved_weight_max) {
-                auto now = std::chrono::steady_clock::now();
+            weight_reserve.reserve = needed;
+            weight_reserve.raise_pending = true;
+            next_reserve = needed;
+            raise = true;
+            if (next_reserve >= config.block_reserved_weight_max) {
+                const auto now = std::chrono::steady_clock::now();
                 if (!weight_reserve.cap_warned ||
                     now - weight_reserve.last_cap_warn >= std::chrono::seconds(60)) {
-                    SL_LOG_WARN("[JOB] Coinbase weight " << cb_weight << " WU leaves " << spare
-                                << " WU under the ceiling at blockreservedweightmax "
-                                << config.block_reserved_weight_max
-                                << " WU; downstream payouts will be folded.");
                     weight_reserve.cap_warned = true;
                     weight_reserve.last_cap_warn = now;
+                    warn_cap = true;
                 }
-                return;
-            }
-            next_reserve = std::min(config.block_reserved_weight_max,
-                                    weight_reserve.max_cb_weight_in_window
-                                        + stratum_local::kCoinbaseEnvelopeWeightWu
-                                        + kDecayFloorSpareWu);
-            weight_reserve.reserve = next_reserve;
-            weight_reserve.raise_requested = true;
-            weight_reserve.cap_warned = false;
-            raise = true;
-        }
-        if (raise) {
-            SL_LOG_INFO("[JOB] Coinbase weight " << cb_weight << " WU leaves " << spare
-                        << " WU spare; raising reservation to " << next_reserve << " WU");
-            const auto* exec = template_executor.load();
-            auto* client = g_template_client.load();
-            if (exec && exec->isLive() && client) {
-                try {
-                    exec->executeAsync([client]() {
-                        client->interruptWait();
-                    }).detach([](kj::Exception&&) {});
-                } catch (...) {}
             }
         }
+        if (!raise) {
+            return;
+        }
+        if (warn_cap) {
+            SL_LOG_WARN("[JOB] Reported coinbase need " << max_need << " WU reaches blockreservedweightmax "
+                        << config.block_reserved_weight_max
+                        << " WU; downstream payouts beyond it will be folded.");
+        }
+        SL_LOG_INFO("[JOB] Downstream needs " << max_need << " WU coinbase; raising reservation to "
+                    << next_reserve << " WU");
+        const auto* exec = template_executor.load();
+        auto* client = g_template_client.load();
+        if (exec && exec->isLive() && client) {
+            try {
+                exec->executeAsync([client]() {
+                    client->interruptWait();
+                }).detach([](kj::Exception&&) {});
+            } catch (...) {}
+        }
+    };
+
+    auto forget_session_need = [&](uint32_t worker_id, uint32_t session_id) {
+        std::lock_guard<std::mutex> lock(weight_reserve.mutex);
+        weight_reserve.need_by_session.erase(reserve_session_key(worker_id, session_id));
     };
 
     // Node-specific consensus pre-validation cache & winning solution relay handler
@@ -287,10 +311,13 @@ int main(int argc, char* argv[]) {
     auto handle_validated_share = [&](
         const stratum::capnp::SubmitShare::Reader& share,
         std::shared_ptr<stratum_local::ClientSession> session,
-        const stratum_local::ValidatedShare& val
+        const stratum_local::ValidatedShare& val,
+        uint32_t worker_id
     ) -> stratum_local::StratumServer::ShareResult {
         const auto& user_identity = session->user_identity;
         const auto& job = val.job;
+
+        note_reported_need(worker_id, session->session_id, share.getCoinbaseWeightNeed());
 
         // 1. Consensus Pre-Validation Caching (ScriptPubKey Invariant Caching)
         auto miner_vouts_capnp = share.getMinerVouts();
@@ -348,8 +375,6 @@ int main(int argc, char* argv[]) {
                << " (±" << std::fixed << std::setprecision(0) << conf_margin << "% conf)";
             stats_str = ss.str();
         }
-
-        observe_coinbase_weight(val);
 
         if (val.meets_network) {
             auto now = std::chrono::steady_clock::now();
@@ -437,7 +462,17 @@ int main(int argc, char* argv[]) {
             .enable_mining_ticker = false,
         });
 
-        worker->server->setValidatedShareCallback(handle_validated_share);
+        worker->server->setValidatedShareCallback(
+            [&handle_validated_share, worker_id = i](
+                const stratum::capnp::SubmitShare::Reader& share,
+                std::shared_ptr<stratum_local::ClientSession> session,
+                const stratum_local::ValidatedShare& val) {
+                return handle_validated_share(share, std::move(session), val, worker_id);
+            });
+        worker->server->setDisconnectCallback(
+            [&forget_session_need, worker_id = i](uint32_t session_id) {
+                forget_session_need(worker_id, session_id);
+            });
         // Downstreams that report no hashrate (routers, pools) still need the
         // starting target, otherwise they forward shares the session rejects.
         worker->server->setInitialTargetForZeroNominal(true);
@@ -664,51 +699,23 @@ int main(int argc, char* argv[]) {
         };
         auto raise_is_pending = [&]() -> bool {
             std::lock_guard<std::mutex> lock(weight_reserve.mutex);
-            return weight_reserve.raise_requested;
+            return weight_reserve.raise_pending;
         };
-        // Ends a measurement window after a template was built with `reserve_used`.
-        // Decay is rate-limited to one step per template interval so a burst of
-        // fee-driven rebuilds cannot drop the reservation before shares arrive.
-        auto last_decay = std::chrono::steady_clock::now();
-        auto note_template_built = [&](uint32_t reserve_used, bool allow_decay = true) {
+        auto clear_raise_pending = [&]() {
             std::lock_guard<std::mutex> lock(weight_reserve.mutex);
-            const bool tight = weight_reserve.tight_in_window;
-            const uint32_t observed = weight_reserve.max_cb_weight_in_window;
-            bool carried = false;
-            uint32_t floor_cb = observed;
-            weight_reserve.tight_in_window = false;
-            weight_reserve.max_cb_weight_in_window = 0;
-            if (observed > 0) {
-                weight_reserve.last_observed_cb_weight = observed;
-            } else if (weight_reserve.last_observed_cb_weight > 0) {
-                // No share measured this window, so the previous coinbase still
-                // bounds the reservation; otherwise the floor would fall to 0.
-                floor_cb = weight_reserve.last_observed_cb_weight;
-                carried = true;
-            }
-            if (weight_reserve.reserve == reserve_used) {
-                weight_reserve.raise_requested = false;
-            }
-            const auto now = std::chrono::steady_clock::now();
-            if (!allow_decay || tight ||
-                weight_reserve.reserve <= stratum_local::MIN_BLOCK_RESERVED_WEIGHT ||
-                now - last_decay < std::chrono::duration<double>(config.template_interval_s)) {
-                return;
-            }
-            uint32_t step = std::max<uint32_t>(1, weight_reserve.reserve / 8);
-            uint32_t decayed = (weight_reserve.reserve > step)
-                ? weight_reserve.reserve - step
-                : stratum_local::MIN_BLOCK_RESERVED_WEIGHT;
-            uint32_t needed = floor_cb + stratum_local::kCoinbaseEnvelopeWeightWu + kDecayFloorSpareWu;
-            uint32_t next = std::max({stratum_local::MIN_BLOCK_RESERVED_WEIGHT, decayed, needed});
-            next = std::min(next, config.block_reserved_weight_max);
-            last_decay = now;
-            if (next != weight_reserve.reserve) {
+            weight_reserve.raise_pending = false;
+        };
+        // Adopts a smaller reported need at a scheduled build. Raises never wait
+        // for this path; they wake the template thread as soon as they arrive.
+        auto adopt_needed_reserve = [&]() -> uint32_t {
+            std::lock_guard<std::mutex> lock(weight_reserve.mutex);
+            const uint32_t needed = needed_reserve_locked();
+            if (needed < weight_reserve.reserve) {
                 SL_LOG_INFO("[JOB] Coinbase weight reserve " << weight_reserve.reserve
-                            << " -> " << next << " WU (largest coinbase "
-                            << (carried ? "last seen " : "in window ") << floor_cb << " WU)");
-                weight_reserve.reserve = next;
+                            << " -> " << needed << " WU (reported downstream need)");
+                weight_reserve.reserve = needed;
             }
+            return weight_reserve.reserve;
         };
         templateClient.setBlockReservedWeight(reserve_snapshot());
         kj::Own<const kj::Executor> my_t_exec;
@@ -889,7 +896,7 @@ int main(int argc, char* argv[]) {
                         }
 
                         handle_new_template(*job_opt, "initial", /*policy_already_applied=*/true);
-                        note_template_built(templateClient.getTemplateReserve(), /*allow_decay=*/false);
+                        clear_raise_pending();
                     } else {
                         std::this_thread::sleep_for(std::chrono::milliseconds(200));
                         continue;
@@ -980,8 +987,8 @@ int main(int argc, char* argv[]) {
                 auto fresh_job = templateClient.createNewBlock();
                 if (fresh_job) {
                     handle_new_template(*fresh_job,
-                                        raised ? "Coinbase weight raise" : "Coinbase weight decay");
-                    note_template_built(reserve_used);
+                                        raised ? "Coinbase weight raise" : "Coinbase weight change");
+                    clear_raise_pending();
                 }
             } else {
                 double wait_timeout = active_solution_queue.empty() ? config.template_interval_s : 0.05;
@@ -989,7 +996,7 @@ int main(int argc, char* argv[]) {
                 if (next_job) {
                     last_watchdog = std::chrono::steady_clock::now();
                     handle_new_template(*next_job, "fee-increase");
-                    note_template_built(reserve_used);
+                    clear_raise_pending();
                 } else if (templateClient.isConnected()) {
                     // If template_interval_s elapsed without tip change or fee increase >= 50k sats:
                     // Pull a fresh block template to refresh timestamp and mempool, and broadcast.
@@ -997,11 +1004,11 @@ int main(int argc, char* argv[]) {
                     auto now = std::chrono::steady_clock::now();
                     if (now - last_watchdog >= std::chrono::duration<double>(config.template_interval_s)) {
                         last_watchdog = now;
-                        templateClient.setBlockReservedWeight(reserve_snapshot());
+                        templateClient.setBlockReservedWeight(adopt_needed_reserve());
                         auto fresh_job = templateClient.createNewBlock();
                         if (fresh_job) {
                             handle_new_template(*fresh_job, "Periodic watchdog refresh broadcasted");
-                            note_template_built(templateClient.getTemplateReserve());
+                            clear_raise_pending();
                         }
                     }
                 }

@@ -508,12 +508,16 @@ std::vector<uint8_t> PplnsLedger::buildTemplateVouts(
     uint32_t weight_budget_wu,
     uint16_t& out_vout_count,
     uint64_t& out_unallocated_sats,
-    uint64_t& out_full_vout_wu) const {
+    uint64_t& out_full_vout_wu,
+    uint64_t* out_full_vout_count) const {
 
     std::vector<uint8_t> out_vouts;
     out_vout_count = 0;
     out_unallocated_sats = 0;
     out_full_vout_wu = 0;
+    if (out_full_vout_count != nullptr) {
+        *out_full_vout_count = 0;
+    }
 
     uint64_t dust = 546;
     uint64_t finder_reserve = 546;
@@ -565,6 +569,9 @@ std::vector<uint8_t> PplnsLedger::buildTemplateVouts(
             uint64_t dropped_sats = 0;
             size_t dropped_count = 0;
             uint64_t used_wu = 0;
+            if (out_full_vout_count != nullptr) {
+                *out_full_vout_count = payouts.size();
+            }
 
             for (size_t i = 0; i < payouts.size(); ++i) {
                 size_t out_bytes = 8 + compact_size_len(payouts[i].script_pubkey.size()) +

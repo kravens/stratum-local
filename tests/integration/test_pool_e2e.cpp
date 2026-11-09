@@ -149,6 +149,7 @@ void test_pool_pplns_onchain_payouts_e2e() {
     node_server.setCurrentJob(makeJobBuffer(make_node_template_bytes(1, 312500000ULL))); // 3.125 BTC
     bool upstream_share_received = false;
     uint16_t upstream_received_vout_count = 0;
+    uint32_t upstream_received_need = 0;
     std::vector<uint8_t> upstream_received_extranonce;
     node_server.setShareCallback([&](
         const stratum::capnp::SubmitShare::Reader& up_share,
@@ -156,6 +157,7 @@ void test_pool_pplns_onchain_payouts_e2e() {
         if (up_share.getJobId() == 2) {
             upstream_share_received = true;
             upstream_received_vout_count = up_share.getMinerVoutCount();
+            upstream_received_need = up_share.getCoinbaseWeightNeed();
             if (up_share.hasMinerExtranonce()) {
                 auto en = up_share.getMinerExtranonce();
                 upstream_received_extranonce.assign(en.begin(), en.end());
@@ -330,6 +332,7 @@ void test_pool_pplns_onchain_payouts_e2e() {
         sub.setVersion(0x20000000U);
         sub.setMinerVoutCount(1);
         sub.setMinerVouts(capnp::Data::Reader(finder_vout, finder_vout_len));
+        sub.setCoinbaseWeightNeed(30000);
         writeFrame(*alice_miner, sub_msg).wait(waitScope);
 
         auto words = readFrame(*alice_miner).wait(waitScope);
@@ -339,6 +342,9 @@ void test_pool_pplns_onchain_payouts_e2e() {
         io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
         assert(upstream_share_received);
         assert(upstream_received_vout_count == 4); // 1 finder output + 3 pool PPLNS outputs (Bob, Alice, Pool fee)
+        // The pool forwards the largest absolute need any miner reported on the
+        // job; this job did not fold, so the miner's value passes through.
+        assert(upstream_received_need == 30000);
         assert(!upstream_received_extranonce.empty());
         std::cout << "  [PASS] Pool forwarded upstream-qualifying share with associative V_miner || V_pool ("
                   << upstream_received_vout_count << " outputs)!" << std::endl;

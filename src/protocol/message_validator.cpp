@@ -373,6 +373,13 @@ bool MessageValidator::validateSubmitShareWire(
         out.miner_vouts.clear();
     }
 
+    out.coinbase_weight_need = share.getCoinbaseWeightNeed();
+    if (out.coinbase_weight_need > MAX_BLOCK_RESERVED_WEIGHT) {
+        err = "Invalid coinbaseWeightNeed: " + std::to_string(out.coinbase_weight_need)
+            + " (exceeds maximum " + std::to_string(MAX_BLOCK_RESERVED_WEIGHT) + " WU)";
+        return false;
+    }
+
     return true;
 }
 

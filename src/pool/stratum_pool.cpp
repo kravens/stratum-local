@@ -238,11 +238,12 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
     uint16_t synthetic_vout_count = 0;
     uint64_t downstream_unallocated_sats = 0;
     uint64_t full_vout_wu = 0;
+    uint64_t full_pool_vout_count = 0;
     const uint32_t granted_budget_wu = job_data.coinbase_weight_budget;
     auto synthetic_vouts = m_ledger.buildTemplateVouts(
         unallocated_sats, job_data.template_vouts, base_vout_count,
         granted_budget_wu, synthetic_vout_count, downstream_unallocated_sats,
-        full_vout_wu);
+        full_vout_wu, &full_pool_vout_count);
 
     const size_t pool_vout_bytes = (synthetic_vouts.size() >= base_vouts_size)
         ? (synthetic_vouts.size() - base_vouts_size) : 0;
@@ -265,6 +266,37 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
 
     std::vector<uint8_t> pool_graffiti;
     append_open_mode_graffiti(job_data, m_config.graffiti, &pool_graffiti);
+
+    // Size the weight the job would need with every pool payout included. The
+    // published coinbase already carries the included payouts; add back the
+    // dropped outputs and any output-count CompactSize growth.
+    const std::array<uint8_t, 32> witness_reserved{};
+    auto published_cb = assemble_legacy_coinbase(
+        job_data.coinbase_version,
+        job_data.script_sig_head,
+        job_data.script_sig_tail,
+        {},
+        job_data.template_graffiti,
+        {},
+        {},
+        0,
+        job_data.template_vouts,
+        job_data.template_vout_count,
+        job_data.coinbase_sequence,
+        job_data.coinbase_lock_time);
+    const uint64_t published_wu =
+        compute_coinbase_weight(published_cb.size(), witness_reserved);
+    const uint64_t included_pool_wu = static_cast<uint64_t>(pool_vout_bytes) * 4;
+    const uint64_t dropped_wu = (full_vout_wu > included_pool_wu)
+        ? (full_vout_wu - included_pool_wu) : 0;
+    const uint64_t full_vout_count = static_cast<uint64_t>(base_vout_count) + full_pool_vout_count;
+    const size_t full_count_len = compact_size_len(full_vout_count);
+    const size_t published_count_len = compact_size_len(synthetic_vout_count);
+    const uint64_t count_prefix_wu = (full_count_len > published_count_len)
+        ? static_cast<uint64_t>(full_count_len - published_count_len) * 4 : 0;
+    const uint64_t pool_full_wu = published_wu + dropped_wu + count_prefix_wu;
+    const uint32_t fold_wu = static_cast<uint32_t>(
+        pool_full_wu > published_wu ? pool_full_wu - published_wu : 0);
 
     std::vector<uint8_t> payload = serialize_mining_job(job_data);
     if (payload.size() > MAX_FRAME_SIZE) {
@@ -294,6 +326,9 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
         .pool_vouts = std::move(pool_vouts),
         .pool_vout_count = pool_vout_count,
         .pool_graffiti = std::move(pool_graffiti),
+        .pool_full_wu = static_cast<uint32_t>(pool_full_wu),
+        .fold_wu = fold_wu,
+        .max_miner_need_wu = std::make_shared<std::atomic<uint32_t>>(0),
     });
     m_jobs.insert(job_id, std::move(cached));
 
@@ -447,12 +482,32 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
         return kj::Promise<StratumTcpServer::ShareResult>(res);
     }
 
+    // Keep the largest need any miner reported on this job, including miners
+    // whose shares are absorbed locally rather than forwarded.
+    const uint32_t reported_need = share.getCoinbaseWeightNeed();
+    if (reported_need > 0) {
+        uint32_t previous = cached.max_miner_need_wu->load(std::memory_order_relaxed);
+        while (reported_need > previous &&
+               !cached.max_miner_need_wu->compare_exchange_weak(
+                   previous, reported_need, std::memory_order_relaxed)) {
+        }
+    }
+
     if (eval.decision == IntermediaryShareDecision::ABSORB_LOCALLY) {
         double active_pool_diff = m_downstream_server ? m_downstream_server->totalActiveDifficulty() : 0.0;
         m_ledger.recordShareFromVouts(
             miner_vouts, miner_vout_count, eval.effective_target_diff, active_pool_diff);
         return kj::Promise<StratumTcpServer::ShareResult>(std::move(eval.immediate_result));
     }
+
+    // Ask the upstream for the full payout set plus the pool's miner-submission
+    // hole. A miner's absolute need already covers the shared job skeleton, so
+    // only the weight this pool had to fold is added to it.
+    const uint64_t forwarded_need_wu = std::max<uint64_t>(
+        static_cast<uint64_t>(cached.pool_full_wu) + kMinerSubmissionReserveWu,
+        static_cast<uint64_t>(cached.max_miner_need_wu->load(std::memory_order_relaxed)) + cached.fold_wu);
+    const uint32_t forwarded_need = static_cast<uint32_t>(std::min<uint64_t>(
+        forwarded_need_wu, MAX_BLOCK_RESERVED_WEIGHT));
 
     std::vector<uint8_t> miner_vouts_copy(miner_vouts.begin(), miner_vouts.end());
     std::string fallback_identity = session ? session->user_identity : std::string();
@@ -469,7 +524,8 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
                eval,
                cached.pool_vouts,
                cached.pool_vout_count,
-               cached.pool_graffiti)
+               cached.pool_graffiti,
+               forwarded_need)
         .then([this,
                miner_vouts_copy = std::move(miner_vouts_copy),
                miner_vout_count,

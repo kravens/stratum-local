@@ -252,7 +252,8 @@ void populate_forwarded_submit_share(
     std::span<const uint8_t> full_miner_extranonce,
     std::span<const uint8_t> extra_appended_vouts,
     uint16_t extra_appended_vout_count,
-    std::span<const uint8_t> extra_miner_graffiti) {
+    std::span<const uint8_t> extra_miner_graffiti,
+    uint32_t coinbase_weight_need) {
 
     std::vector<uint8_t> forwarded_extranonce;
     forwarded_extranonce.reserve(upstream_session_extranonce.size() + full_miner_extranonce.size());
@@ -302,6 +303,8 @@ void populate_forwarded_submit_share(
         forwarded.setMinerVoutCount(combined_count);
         forwarded.setMinerVouts(capnp::Data::Reader(combined_vouts.data(), combined_vouts.size()));
     }
+
+    forwarded.setCoinbaseWeightNeed(coinbase_weight_need);
 }
 
 kj::Promise<StratumServer::ShareResult> forward_intermediary_share_upstream(
@@ -314,7 +317,8 @@ kj::Promise<StratumServer::ShareResult> forward_intermediary_share_upstream(
     const IntermediaryShareEvaluation& eval,
     std::span<const uint8_t> extra_appended_vouts,
     uint16_t extra_appended_vout_count,
-    std::span<const uint8_t> extra_miner_graffiti) {
+    std::span<const uint8_t> extra_miner_graffiti,
+    uint32_t coinbase_weight_need) {
 
     auto tracked = share_tracker.trackShare(
         upstream_idx,
@@ -340,7 +344,8 @@ kj::Promise<StratumServer::ShareResult> forward_intermediary_share_upstream(
         eval.full_miner_extranonce,
         extra_appended_vouts,
         extra_appended_vout_count,
-        extra_miner_graffiti);
+        extra_miner_graffiti,
+        coinbase_weight_need);
 
     upstream_peer.connection->enqueueFrame(
         forward_msg,
