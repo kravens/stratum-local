@@ -134,6 +134,7 @@ class StratumLocalTcpClient:
         self.target: bytes = b""
         self.target_int: int = 0
         self.last_unallocated_sats: int = 0
+        self.last_job: Optional[Dict[str, Any]] = None
 
     def connect(self):
         raw_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -248,7 +249,7 @@ class StratumLocalTcpClient:
             tail = bytes(job.scriptSigTail)
             tmpl_graf = bytes(job.templateGraffiti)
             ntime_val = job.ntime
-            return {
+            job_info = {
                 "jobId": job.jobId,
                 "versionRollingMask": job.versionRollingMask,
                 "coinbaseVersion": job.coinbaseVersion,
@@ -274,6 +275,8 @@ class StratumLocalTcpClient:
                 "graffitiBudget": job.graffitiBudget,
                 "scriptSigLen": job.scriptSigLen,
             }
+            self.last_job = job_info
+            return job_info
 
     def submit_share(
         self,
@@ -290,6 +293,7 @@ class StratumLocalTcpClient:
         payout_outputs: Optional[List[bytes]] = None,
         miner_vouts: Optional[bytes] = None,
         miner_vout_count: Optional[int] = None,
+        coinbase_weight_need: Optional[int] = None,
     ) -> Dict[str, Any]:
         if miner_vouts is None:
             if payout_outputs is not None:
@@ -312,10 +316,23 @@ class StratumLocalTcpClient:
         if miner_graffiti is None:
             miner_graffiti = graffiti
 
+        if coinbase_weight_need is None:
+            job = self.last_job
+            if job is not None:
+                cb = assemble_legacy_coinbase(
+                    job["scriptSigHead"], job["scriptSigTail"], miner_extranonce,
+                    job["templateGraffiti"], miner_graffiti, miner_vouts,
+                    job["templateVouts"], miner_vout_count, job["templateVoutCount"],
+                    job["coinbaseVersion"], job["coinbaseSequence"], job["coinbaseLockTime"])
+                coinbase_weight_need = len(cb) * 4 + 36
+            else:
+                coinbase_weight_need = 2000
+
         msg = stratum_capnp.StratumMessage.new_message()
         sub = msg.init("submitShare")
         sub.shareId = share_id
         sub.jobId = job_id
+        sub.coinbaseWeightNeed = coinbase_weight_need
         sub.nonce = nonce
         sub.ntime = ntime
         sub.version = version

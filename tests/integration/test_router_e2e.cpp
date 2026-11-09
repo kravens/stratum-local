@@ -149,15 +149,13 @@ stratum::capnp::ShareStatus submit_share_status(
     kj::WaitScope& wait_scope, const uint8_t* extranonce = nullptr,
     size_t extranonce_size = 0, uint32_t nonce = 1,
     std::span<const uint8_t> graffiti = {},
-    uint32_t coinbase_weight_need = 0) {
+    uint32_t coinbase_weight_need = 2000) {
     ::capnp::MallocMessageBuilder sub_msg;
     auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
     auto sub = root.initSubmitShare();
     sub.setShareId(static_cast<uint8_t>(share_id));
     sub.setJobId(job_id);
-    if (coinbase_weight_need != 0) {
-        sub.setCoinbaseWeightNeed(coinbase_weight_need);
-    }
+    sub.setCoinbaseWeightNeed(coinbase_weight_need);
     if (extranonce != nullptr) {
         sub.setMinerExtranonce(capnp::Data::Reader(extranonce, extranonce_size));
     }
@@ -185,7 +183,7 @@ void submit_share(kj::AsyncIoStream& stream, uint32_t share_id, uint32_t job_id,
                   kj::WaitScope& wait_scope, const uint8_t* extranonce = nullptr,
                   size_t extranonce_size = 0, uint32_t nonce = 1,
                   std::span<const uint8_t> graffiti = {},
-                  uint32_t coinbase_weight_need = 0) {
+                  uint32_t coinbase_weight_need = 2000) {
     assert(submit_share_status(stream, share_id, job_id, wait_scope, extranonce,
                                extranonce_size, nonce, graffiti, coinbase_weight_need) ==
            stratum::capnp::ShareStatus::ACCEPTED);

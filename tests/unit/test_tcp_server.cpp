@@ -121,6 +121,7 @@ void test_tcp_server_lifecycle() {
         auto submit = share_root.initSubmitShare();
         submit.setShareId(42);
         submit.setJobId(101);
+        submit.setCoinbaseWeightNeed(2000);
         submit.setNonce(0x12345678);
         submit.setNtime(1700000000);
         submit.setVersion(0x20000000);

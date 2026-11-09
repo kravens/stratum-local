@@ -374,6 +374,10 @@ bool MessageValidator::validateSubmitShareWire(
     }
 
     out.coinbase_weight_need = share.getCoinbaseWeightNeed();
+    if (out.coinbase_weight_need == 0) {
+        err = "Invalid coinbaseWeightNeed: 0 (every share must report its absolute coinbase weight)";
+        return false;
+    }
     if (out.coinbase_weight_need > MAX_BLOCK_RESERVED_WEIGHT) {
         err = "Invalid coinbaseWeightNeed: " + std::to_string(out.coinbase_weight_need)
             + " (exceeds maximum " + std::to_string(MAX_BLOCK_RESERVED_WEIGHT) + " WU)";

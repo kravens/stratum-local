@@ -363,11 +363,22 @@ void test_validate_submit_share_wire() {
     {
         ::capnp::MallocMessageBuilder msg;
         auto share = msg.initRoot<stratum::capnp::SubmitShare>();
+        share.setCoinbaseWeightNeed(2000);
 
         ValidatedSubmitShareWire out;
         std::string err;
         assert(MessageValidator::validateSubmitShareWire(share, out, err));
         assert(out.miner_extranonce.empty());
+    }
+
+    // Zero coinbase weight need -> rejected (the field is mandatory)
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto share = msg.initRoot<stratum::capnp::SubmitShare>();
+
+        ValidatedSubmitShareWire out;
+        std::string err;
+        assert(!MessageValidator::validateSubmitShareWire(share, out, err));
     }
 
     // Oversized extranonce (>16 bytes) -> rejected

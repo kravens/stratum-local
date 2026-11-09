@@ -167,7 +167,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 
 ```hex
 00000058000000000a0000000000000001000100030000000000000000000000
-030003005300000065000000785634120af15365002000200000000009000000
+030003005300000065000000785634120af1536500200020cc01000009000000
 22000000000000000000000000000000000000000000020100000000
 ```
 
@@ -182,7 +182,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 | Word  3 |  24.. 31 | `0x0003000300000000` | `00 00 00 00 03 00 03 00` | **StratumMessage Struct Pointer**: points to `SubmitShare` struct (data=3, ptr=3, offset=0) |
 | Word  4 |  32.. 39 | `0x0000006500000053` | `53 00 00 00 65 00 00 00` | **SubmitShare Data Word 0**: `shareId = 83` (uint8, byte 0), padding (byte 1), `minerVoutCount = 0` (uint16, bytes 2..3), `jobId = 101` (uint32, bytes 4..7) |
 | Word  5 |  40.. 47 | `0x6553f10a12345678` | `78 56 34 12 0a f1 53 65` | **SubmitShare Data Word 1**: `nonce = 0x12345678` (bytes 0..3), `ntime = 1700000010` (bytes 4..7) |
-| Word  6 |  48.. 55 | `0x0000000020002000` | `00 20 00 20 00 00 00 00` | **SubmitShare Data Word 2**: `version = 0x20002000` (bytes 0..3), `coinbaseWeightNeed = 0` (bytes 4..7, no request) |
+| Word  6 |  48.. 55 | `0x000001cc20002000` | `00 20 00 20 cc 01 00 00` | **SubmitShare Data Word 2**: `version = 0x20002000` (bytes 0..3), `coinbaseWeightNeed = 460` (bytes 4..7, `0x000001cc`) |
 | Word  7 |  56.. 63 | `0x0000002200000009` | `09 00 00 00 22 00 00 00` | **minerExtranonce Pointer**: List(1-byte, Data, len=4), offset=2 (Word 10) |
 | Word  8 |  64.. 71 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **minerGraffiti Pointer**: null pointer (empty when minerGraffiti omitted) |
 | Word  9 |  72.. 79 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **minerVouts Pointer**: null pointer (omitted when `minerVoutCount == 0`) |

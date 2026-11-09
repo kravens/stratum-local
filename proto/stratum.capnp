@@ -119,7 +119,7 @@ struct SubmitShare {
     coinbaseWeightNeed @9 :UInt32;     # Total coinbase weight (WU) this submitter's job needs to fit every
                                        # intended payout output, including the received base coinbase and
                                        # every output this submitter or an upstream hop already added.
-                                       # Restated on each submission; 0 = no request.
+                                       # Restated on every submission; MUST be > 0.
 }
 
 # ==============================================================================

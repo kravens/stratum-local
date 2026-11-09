@@ -485,12 +485,10 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
     // Keep the largest need any miner reported on this job, including miners
     // whose shares are absorbed locally rather than forwarded.
     const uint32_t reported_need = share.getCoinbaseWeightNeed();
-    if (reported_need > 0) {
-        uint32_t previous = cached.max_miner_need_wu->load(std::memory_order_relaxed);
-        while (reported_need > previous &&
-               !cached.max_miner_need_wu->compare_exchange_weak(
-                   previous, reported_need, std::memory_order_relaxed)) {
-        }
+    uint32_t previous = cached.max_miner_need_wu->load(std::memory_order_relaxed);
+    while (reported_need > previous &&
+           !cached.max_miner_need_wu->compare_exchange_weak(
+               previous, reported_need, std::memory_order_relaxed)) {
     }
 
     if (eval.decision == IntermediaryShareDecision::ABSORB_LOCALLY) {
@@ -500,12 +498,11 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
         return kj::Promise<StratumTcpServer::ShareResult>(std::move(eval.immediate_result));
     }
 
-    // Ask the upstream for the full payout set plus the pool's miner-submission
-    // hole. A miner's absolute need already covers the shared job skeleton, so
-    // only the weight this pool had to fold is added to it.
-    const uint64_t forwarded_need_wu = std::max<uint64_t>(
-        static_cast<uint64_t>(cached.pool_full_wu) + kMinerSubmissionReserveWu,
-        static_cast<uint64_t>(cached.max_miner_need_wu->load(std::memory_order_relaxed)) + cached.fold_wu);
+    // A validated share always carries a positive absolute need that already
+    // covers the shared job skeleton and the miner's own additions, so only the
+    // weight this pool had to fold is added to it.
+    const uint64_t forwarded_need_wu =
+        static_cast<uint64_t>(cached.max_miner_need_wu->load(std::memory_order_relaxed)) + cached.fold_wu;
     const uint32_t forwarded_need = static_cast<uint32_t>(std::min<uint64_t>(
         forwarded_need_wu, MAX_BLOCK_RESERVED_WEIGHT));
 

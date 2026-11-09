@@ -464,6 +464,7 @@ void test_sv1_upstream_bridge_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(77);
         sub.setJobId(received_job_id);
+        sub.setCoinbaseWeightNeed(2000);
         uint8_t en2[4] = {0x12, 0x34, 0x56, 0x78};
         sub.setMinerExtranonce(capnp::Data::Reader(en2, 4));
         sub.setNonce(0xdeadbeef);
@@ -508,6 +509,7 @@ void test_sv1_upstream_bridge_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(78);
         sub.setJobId(received_job_id);
+        sub.setCoinbaseWeightNeed(2000);
         uint8_t en2[4] = {0x12, 0x34, 0x56, 0x78};
         sub.setMinerExtranonce(capnp::Data::Reader(en2, 4));
         sub.setNonce(0x11223344);
@@ -549,6 +551,7 @@ void test_sv1_upstream_bridge_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(79);
         sub.setJobId(received_job_id);
+        sub.setCoinbaseWeightNeed(2000);
         uint8_t en2[4] = {0x12, 0x34, 0x56, 0x78};
         sub.setMinerExtranonce(capnp::Data::Reader(en2, 4));
         sub.setNonce(0x55667788);

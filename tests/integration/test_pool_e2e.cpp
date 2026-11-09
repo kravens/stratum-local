@@ -243,6 +243,7 @@ void test_pool_pplns_onchain_payouts_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(1);
         sub.setJobId(1);
+        sub.setCoinbaseWeightNeed(2000);
         sub.setMinerVoutCount(1);
         sub.setMinerVouts(capnp::Data::Reader(alice_vout, alice_vout_len));
         writeFrame(*alice_miner, sub_msg).wait(waitScope);
@@ -261,6 +262,7 @@ void test_pool_pplns_onchain_payouts_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(static_cast<uint8_t>(2 + i));
         sub.setJobId(1);
+        sub.setCoinbaseWeightNeed(2000);
         sub.setMinerVoutCount(1);
         sub.setMinerVouts(capnp::Data::Reader(bob_vout, bob_vout_len));
         writeFrame(*bob_miner, sub_msg).wait(waitScope);
@@ -471,6 +473,7 @@ void test_pool_vardiff_e2e() {
         sub.setNonce(bad_nonce);
         sub.setNtime(high_job.ntime);
         sub.setVersion(high_job.version);
+        sub.setCoinbaseWeightNeed(2000);
         sub.setMinerVoutCount(1);
         sub.setMinerVouts(capnp::Data::Reader(vout, vout_len));
         writeFrame(*high_miner, sub_msg).wait(waitScope);
@@ -552,6 +555,7 @@ void test_pool_vardiff_e2e() {
         sub.setNonce(valid_nonce);
         sub.setNtime(job_data.ntime);
         sub.setVersion(job_data.version);
+        sub.setCoinbaseWeightNeed(2000);
         sub.setMinerVoutCount(1);
         sub.setMinerVouts(capnp::Data::Reader(vout, vout_len));
         writeFrame(*miner, sub_msg).wait(waitScope);
@@ -684,6 +688,7 @@ void test_pool_job_history_and_upstream_response_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(1);
         sub.setJobId(1);
+        sub.setCoinbaseWeightNeed(2000);
         sub.setNonce(0x11111111U);
         sub.setMinerVoutCount(1);
         sub.setMinerVouts(capnp::Data::Reader(vout, vout_len));
@@ -709,6 +714,7 @@ void test_pool_job_history_and_upstream_response_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(2);
         sub.setJobId(2);
+        sub.setCoinbaseWeightNeed(2000);
         sub.setNonce(0xdeadbeefU);
         sub.setMinerVoutCount(1);
         sub.setMinerVouts(capnp::Data::Reader(vout, vout_len));
@@ -744,6 +750,7 @@ void test_pool_job_history_and_upstream_response_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(3);
         sub.setJobId(1);
+        sub.setCoinbaseWeightNeed(2000);
         sub.setNonce(0x22222222U);
         sub.setMinerVoutCount(1);
         sub.setMinerVouts(capnp::Data::Reader(vout, vout_len));

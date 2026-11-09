@@ -86,6 +86,7 @@ void test_websocket_session_lifecycle() {
         auto share_req = share_root.initSubmitShare();
         share_req.setShareId(42);
         share_req.setJobId(88);
+        share_req.setCoinbaseWeightNeed(2000);
         share_req.setNonce(0x12345678);
         share_req.setNtime(1700000010);
         share_req.setVersion(0x20000000);

@@ -894,12 +894,10 @@ kj::Promise<StratumTcpServer::ShareResult> StratumRouter::handleDownstreamShare(
     // graffiti is already part of the published job), so it forwards the max
     // unchanged.
     const uint32_t reported_need = share.getCoinbaseWeightNeed();
-    if (reported_need > 0) {
-        uint32_t previous = mapping->max_need_wu->load(std::memory_order_relaxed);
-        while (reported_need > previous &&
-               !mapping->max_need_wu->compare_exchange_weak(
-                   previous, reported_need, std::memory_order_relaxed)) {
-        }
+    uint32_t previous = mapping->max_need_wu->load(std::memory_order_relaxed);
+    while (reported_need > previous &&
+           !mapping->max_need_wu->compare_exchange_weak(
+               previous, reported_need, std::memory_order_relaxed)) {
     }
 
     if (eval.decision == IntermediaryShareDecision::ABSORB_LOCALLY) {

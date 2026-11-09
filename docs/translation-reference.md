@@ -99,7 +99,7 @@ Translators between Stratum Local and Stratum V1 map these rules directly to the
 | `minerGraffiti` | `Data` | `extranonce2` suffix bytes | *None* | Miner custom coinbase graffiti up to `graffitiBudget`. |
 | `minerVoutCount` | `UInt16` | *None* | *None* | Number of outputs serialized in `minerVouts`. |
 | `minerVouts` | `Data` | *None* (closed coinbase) | *None* | Serialized Bitcoin `TxOut`s paying the miner (empty if `unallocatedSats == 0`). |
-| `coinbaseWeightNeed` | `UInt32` | *None* | *None* | Absolute coinbase weight needed by the submitter's full payout set. Bridges derive it from the assembled coinbase; `0` means no request. |
+| `coinbaseWeightNeed` | `UInt32` | *None* | *None* | Absolute coinbase weight needed by the submitter's full payout set. Bridges derive it from the assembled coinbase and always send a positive value; the receiver drops a share that reports `0`. |
 
 ---
 

@@ -172,8 +172,9 @@ int main(int argc, char* argv[]) {
     // restates on its shares. The reservation is max(reported need) + the 332 WU
     // block-header and transaction-count envelope, clamped to the node floor and
     // the configured ceiling. A raise rebuilds the template immediately; a drop
-    // is adopted at the next scheduled build. With no live report the reservation
-    // holds the default so silent submitters keep a working budget.
+    // is adopted at the next scheduled build. Before the first report, or with
+    // no downstream connected, the reservation holds the default so the initial
+    // template still has room for miner additions.
     struct WeightReserveState {
         std::mutex mutex;
         uint32_t reserve{stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT};
@@ -229,27 +230,25 @@ int main(int argc, char* argv[]) {
     stratum_local::LruCache<std::string, stratum_local::ScriptValidationEntry> val_cache(config.val_cache_size);
     std::unordered_set<std::string> in_flight_keys;
 
-    // Records the need a downstream restates on each share. A zero clears the
-    // session's request. A reservation that has to grow is published right away
-    // by waking the template thread; a reservation that can shrink waits for the
-    // next scheduled template build.
+    // Records the need a downstream restates on each share. The validator rejects
+    // a zero need, so an accepted share always carries a positive weight and only
+    // a disconnect removes a session's report. A reservation that has to grow is
+    // published right away by waking the template thread; a reservation that can
+    // shrink waits for the next scheduled template build.
     auto note_reported_need = [&](uint32_t session_id, uint32_t need) {
+        if (need == 0) {
+            return;  // validated shares always report a positive need
+        }
         uint32_t max_need = 0;
         uint32_t next_reserve = 0;
         bool warn_cap = false;
         {
             std::lock_guard<std::mutex> lock(weight_reserve.mutex);
-            if (need == 0) {
-                if (weight_reserve.need_by_session.erase(session_id) == 0) {
-                    return;
-                }
-            } else {
-                auto [it, inserted] = weight_reserve.need_by_session.try_emplace(session_id, need);
-                if (!inserted && it->second == need) {
-                    return;
-                }
-                it->second = need;
+            auto [it, inserted] = weight_reserve.need_by_session.try_emplace(session_id, need);
+            if (!inserted && it->second == need) {
+                return;
             }
+            it->second = need;
             max_need = max_reported_need_locked();
             const uint32_t needed = reserve_for_need_locked(max_need);
             if (needed <= weight_reserve.reserve) {
