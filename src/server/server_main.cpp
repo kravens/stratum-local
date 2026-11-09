@@ -177,7 +177,7 @@ int main(int argc, char* argv[]) {
     struct WeightReserveState {
         std::mutex mutex;
         uint32_t reserve{stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT};
-        std::unordered_map<uint64_t, uint32_t> need_by_session;
+        std::unordered_map<uint32_t, uint32_t> need_by_session;
         bool raise_pending{false};
         bool cap_warned{false};
         std::chrono::steady_clock::time_point last_cap_warn{};
@@ -187,9 +187,8 @@ int main(int argc, char* argv[]) {
                                       std::max(stratum_local::MIN_BLOCK_RESERVED_WEIGHT,
                                                stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT));
 
-    auto reserve_session_key = [](uint32_t worker_id, uint32_t session_id) -> uint64_t {
-        return (static_cast<uint64_t>(worker_id) << 32) | session_id;
-    };
+    // Session IDs come from a process-wide counter, so they identify a report
+    // across worker reactors without a reactor dimension.
 
     // Computes the reservation implied by the current per-session reports. The
     // caller must hold weight_reserve.mutex.
@@ -239,20 +238,19 @@ int main(int argc, char* argv[]) {
     // session's request. A reservation that has to grow is published right away
     // by waking the template thread; a reservation that can shrink waits for the
     // next scheduled template build.
-    auto note_reported_need = [&](uint32_t worker_id, uint32_t session_id, uint32_t need) {
+    auto note_reported_need = [&](uint32_t session_id, uint32_t need) {
         uint32_t max_need = 0;
         uint32_t next_reserve = 0;
         bool raise = false;
         bool warn_cap = false;
-        const uint64_t key = reserve_session_key(worker_id, session_id);
         {
             std::lock_guard<std::mutex> lock(weight_reserve.mutex);
             if (need == 0) {
-                if (weight_reserve.need_by_session.erase(key) == 0) {
+                if (weight_reserve.need_by_session.erase(session_id) == 0) {
                     return;
                 }
             } else {
-                auto [it, inserted] = weight_reserve.need_by_session.try_emplace(key, need);
+                auto [it, inserted] = weight_reserve.need_by_session.try_emplace(session_id, need);
                 if (!inserted && it->second == need) {
                     return;
                 }
@@ -301,9 +299,9 @@ int main(int argc, char* argv[]) {
         }
     };
 
-    auto forget_session_need = [&](uint32_t worker_id, uint32_t session_id) {
+    auto forget_session_need = [&](uint32_t session_id) {
         std::lock_guard<std::mutex> lock(weight_reserve.mutex);
-        weight_reserve.need_by_session.erase(reserve_session_key(worker_id, session_id));
+        weight_reserve.need_by_session.erase(session_id);
     };
 
     // Node-specific consensus pre-validation cache & winning solution relay handler
@@ -311,13 +309,12 @@ int main(int argc, char* argv[]) {
     auto handle_validated_share = [&](
         const stratum::capnp::SubmitShare::Reader& share,
         std::shared_ptr<stratum_local::ClientSession> session,
-        const stratum_local::ValidatedShare& val,
-        uint32_t worker_id
+        const stratum_local::ValidatedShare& val
     ) -> stratum_local::StratumServer::ShareResult {
         const auto& user_identity = session->user_identity;
         const auto& job = val.job;
 
-        note_reported_need(worker_id, session->session_id, share.getCoinbaseWeightNeed());
+        note_reported_need(session->session_id, share.getCoinbaseWeightNeed());
 
         // 1. Consensus Pre-Validation Caching (ScriptPubKey Invariant Caching)
         auto miner_vouts_capnp = share.getMinerVouts();
@@ -462,17 +459,8 @@ int main(int argc, char* argv[]) {
             .enable_mining_ticker = false,
         });
 
-        worker->server->setValidatedShareCallback(
-            [&handle_validated_share, worker_id = i](
-                const stratum::capnp::SubmitShare::Reader& share,
-                std::shared_ptr<stratum_local::ClientSession> session,
-                const stratum_local::ValidatedShare& val) {
-                return handle_validated_share(share, std::move(session), val, worker_id);
-            });
-        worker->server->setDisconnectCallback(
-            [&forget_session_need, worker_id = i](uint32_t session_id) {
-                forget_session_need(worker_id, session_id);
-            });
+        worker->server->setValidatedShareCallback(handle_validated_share);
+        worker->server->setDisconnectCallback(forget_session_need);
         // Downstreams that report no hashrate (routers, pools) still need the
         // starting target, otherwise they forward shares the session rejects.
         worker->server->setInitialTargetForZeroNominal(true);

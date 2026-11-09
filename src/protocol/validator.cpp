@@ -270,7 +270,6 @@ ValidatedShare StratumValidator::validateShare(
         return reject(stratum::capnp::ShareStatus::REJECTED, "coinbase-weight-exceeded",
                       "weight=" + std::to_string(cb_weight) + " max=" + std::to_string(effective_max_cb_weight));
     }
-    out.coinbase_weight = static_cast<uint32_t>(cb_weight);
 
     // 5. Assemble 80-Byte Block Header and Verify SHA-256d Proof-of-Work
     out.header = pow.header;

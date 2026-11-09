@@ -1025,7 +1025,7 @@ static constexpr const char* SERVER_HELP_TEXT =
     "  --val-cache-size <count>     Maximum number of validated payout scripts to cache (default: 1000)\n"
     "  --graffiti <text>            Server graffiti text appended to scriptSig prefix\n"
     "  --workers <count>            Number of reactor worker threads (default: 1, 0 for auto)\n"
-    "  --block-reserved-weight-max <wu> Adaptive coinbase weight reservation ceiling in WU (default: 8000, min: 2000)\n"
+    "  --block-reserved-weight-max <wu> Coinbase weight reservation ceiling in WU (default: 8000, min: 2000)\n"
     "  --version-mask <mask>        Allowed nVersion rolling bits, hex or dec (default: 0x1fffffe0)\n"
     "  --template-interval <sec>    Cadence in seconds to refresh templates and reset miner watchdogs (default: 25.0s, expiry is 3x)\n"
     "  --fee-threshold <sats>       Mempool fee increase in sats to trigger template update (default: 50000, 0 to disable)\n"

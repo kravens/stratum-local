@@ -26,7 +26,7 @@ constexpr size_t MAX_MINER_EXTRANONCE_LEN = 16;
 // Coinbase weight reservation bounds accepted by the node's template request.
 constexpr uint32_t MIN_BLOCK_RESERVED_WEIGHT = 2000;
 constexpr uint32_t MAX_BLOCK_RESERVED_WEIGHT = 4000000;
-// Reservation requested at startup before the share-driven controller adapts it.
+// Reservation held while no downstream session reports a need.
 constexpr uint32_t DEFAULT_BLOCK_RESERVED_WEIGHT = 8000;
 
 // Bitcoin Core counts the reserved weight against the block header, the
@@ -38,8 +38,6 @@ constexpr uint32_t kCoinbaseEnvelopeWeightWu = kBlockHeaderWeightWu + kMaxTxCoun
 
 // Coinbase weight held back for a miner's submission additions.
 constexpr uint32_t kMinerSubmissionReserveWu = 400;
-// A dust-sized P2WPKH payout output, the smallest hole an upstream must leave.
-constexpr uint32_t kDustPayoutOutputWu = 124;
 
 constexpr size_t MAX_USER_IDENTITY_LEN = 64;
 constexpr size_t MAX_SERVER_IDENTITY_LEN = 64;

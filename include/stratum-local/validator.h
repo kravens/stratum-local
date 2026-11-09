@@ -28,7 +28,6 @@ struct ValidatedShare {
     std::array<uint8_t, 32> header_hash{};
     std::array<uint8_t, 32> net_target{};
     std::vector<uint8_t> extended_cb;
-    uint32_t coinbase_weight{0};
     bool meets_network{false};
     double share_diff{0.0};
     double target_diff{0.0};
