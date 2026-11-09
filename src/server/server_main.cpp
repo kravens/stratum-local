@@ -168,15 +168,17 @@ int main(int argc, char* argv[]) {
     std::vector<std::unique_ptr<WorkerReactor>> workers;
 
     // Adaptive coinbase weight reservation driven by accepted shares. A share that
-    // leaves less spare room than a miner submission can add doubles the reservation;
-    // a template window with no tight share decays it by 1/8 toward the node floor,
-    // never below the largest coinbase observed in that window.
+    // leaves less spare room than a miner submission can add raises the reservation
+    // to the room that coinbase needs; a template window with no tight share decays
+    // it by 1/8 toward the node floor, never below the largest coinbase observed,
+    // and holds the previous observation when a window receives no shares.
     struct WeightReserveState {
         std::mutex mutex;
         uint32_t reserve{stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT};
         bool raise_requested{false};
         bool tight_in_window{false};
         uint32_t max_cb_weight_in_window{0};
+        uint32_t last_observed_cb_weight{0};
         bool cap_warned{false};
         std::chrono::steady_clock::time_point last_cap_warn{};
     };
@@ -184,7 +186,7 @@ int main(int argc, char* argv[]) {
     weight_reserve.reserve = std::min(config.block_reserved_weight_max,
                                       std::max(stratum_local::MIN_BLOCK_RESERVED_WEIGHT,
                                                stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT));
-    // Spare coinbase weight below which the reservation doubles. It exceeds the
+    // Spare coinbase weight below which the reservation grows. It exceeds the
     // pool's 400 WU submission hole so a folded template does not read as tight.
     constexpr uint32_t kRaiseSpareWu = 512;
     // Decay stops at this much spare room, giving a hysteresis band above the
@@ -257,7 +259,9 @@ int main(int argc, char* argv[]) {
                 return;
             }
             next_reserve = std::min(config.block_reserved_weight_max,
-                                    weight_reserve.reserve * 2);
+                                    weight_reserve.max_cb_weight_in_window
+                                        + stratum_local::kCoinbaseEnvelopeWeightWu
+                                        + kDecayFloorSpareWu);
             weight_reserve.reserve = next_reserve;
             weight_reserve.raise_requested = true;
             weight_reserve.cap_warned = false;
@@ -670,8 +674,18 @@ int main(int argc, char* argv[]) {
             std::lock_guard<std::mutex> lock(weight_reserve.mutex);
             const bool tight = weight_reserve.tight_in_window;
             const uint32_t observed = weight_reserve.max_cb_weight_in_window;
+            bool carried = false;
+            uint32_t floor_cb = observed;
             weight_reserve.tight_in_window = false;
             weight_reserve.max_cb_weight_in_window = 0;
+            if (observed > 0) {
+                weight_reserve.last_observed_cb_weight = observed;
+            } else if (weight_reserve.last_observed_cb_weight > 0) {
+                // No share measured this window, so the previous coinbase still
+                // bounds the reservation; otherwise the floor would fall to 0.
+                floor_cb = weight_reserve.last_observed_cb_weight;
+                carried = true;
+            }
             if (weight_reserve.reserve == reserve_used) {
                 weight_reserve.raise_requested = false;
             }
@@ -685,14 +699,14 @@ int main(int argc, char* argv[]) {
             uint32_t decayed = (weight_reserve.reserve > step)
                 ? weight_reserve.reserve - step
                 : stratum_local::MIN_BLOCK_RESERVED_WEIGHT;
-            uint32_t needed = observed + stratum_local::kCoinbaseEnvelopeWeightWu + kDecayFloorSpareWu;
+            uint32_t needed = floor_cb + stratum_local::kCoinbaseEnvelopeWeightWu + kDecayFloorSpareWu;
             uint32_t next = std::max({stratum_local::MIN_BLOCK_RESERVED_WEIGHT, decayed, needed});
             next = std::min(next, config.block_reserved_weight_max);
             last_decay = now;
             if (next != weight_reserve.reserve) {
                 SL_LOG_INFO("[JOB] Coinbase weight reserve " << weight_reserve.reserve
-                            << " -> " << next << " WU (largest coinbase in window "
-                            << observed << " WU)");
+                            << " -> " << next << " WU (largest coinbase "
+                            << (carried ? "last seen " : "in window ") << floor_cb << " WU)");
                 weight_reserve.reserve = next;
             }
         };

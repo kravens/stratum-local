@@ -4,7 +4,7 @@ This glossary collects protocol-specific terms and field definitions introduced 
 
 ---
 
-* **`blockreservedweightmax`:** Server configuration ceiling for the adaptive coinbase weight reservation in WU (default: 8000). The reservation starts at 8000 WU, doubles when an accepted share leaves less than 512 WU of coinbase headroom, and decays 1/8 per quiet template toward the 2000 WU node floor.
+* **`blockreservedweightmax`:** Server configuration ceiling for the adaptive coinbase weight reservation in WU (default: 8000). The reservation starts at 8000 WU, grows to the observed coinbase plus 1100 WU when an accepted share leaves less than 512 WU of coinbase headroom, and decays 1/8 per quiet template toward the 2000 WU node floor, holding the last observation when a window receives no shares.
 * **`coinbaseWeightBudget`:** The remaining BIP 141 Weight Units (WU) allocated by the server for miner-supplied coinbase additions (the rolling `minerExtranonce`, `minerGraffiti`, and optional `minerVouts`), computed as the coinbase ceiling minus the base coinbase weight consumed by the server. The ceiling is the node reservation minus the block header and transaction-count weight (332 WU worst case).
 * **Consensus Pre-Validation:** Validating candidate block consensus integrity (via Bitcoin Core's `checkBlock(checkPow = false)` interface) on the first share introducing a new coinbase shape before a block is solved.
 * **`merklePath`:** Contiguous byte buffer of 32-byte intermediate SHA256d branch hashes in `MiningJob`, folded with candidate coinbase hash `hash_0` to derive the block header's `merkleRoot`.
