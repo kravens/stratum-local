@@ -15,11 +15,6 @@
 
 namespace stratum_local {
 
-// kMinerSubmissionReserveWu covers a claim output for a standard script
-// (<= 43 bytes), miner graffiti (<= 32 bytes) and the extranonce bytes. A
-// non-standard claim script can still exceed it.
-
-
 PplnsLedger::PplnsLedger(PplnsConfig config)
     : m_config(std::move(config)) {
     if (!m_config.state_file_path.empty()) {
@@ -555,15 +550,14 @@ std::vector<uint8_t> PplnsLedger::buildTemplateVouts(
         for (const auto& p : payouts) candidate_sum += p.amount_sats;
 
         if (available_sats >= candidate_sum + finder_reserve) {
+            // Every share reports an absolute coinbase weight that already
+            // includes the miner's own additions, so the upstream sized this
+            // budget for the full payout set and the miner. Fit payouts into
+            // all of it; the leftover stays as the miner's budget.
             // A zero budget means the upstream omitted the field; fall back to
             // the pre-cutoff behavior instead of dropping every payout.
             uint64_t budget_wu = (weight_budget_wu == 0)
                 ? UINT32_MAX : weight_budget_wu;
-            if (budget_wu > kMinerSubmissionReserveWu) {
-                budget_wu -= kMinerSubmissionReserveWu;
-            } else {
-                budget_wu = 0;
-            }
             std::vector<bool> included(payouts.size(), false);
             size_t fold_index = payouts.size();
             uint64_t dropped_sats = 0;

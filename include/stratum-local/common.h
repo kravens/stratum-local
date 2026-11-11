@@ -36,9 +36,6 @@ constexpr uint32_t kBlockHeaderWeightWu = 80 * 4;
 constexpr uint32_t kMaxTxCountWeightWu = 12; // 3-byte CompactSize: 253..65,535 txs
 constexpr uint32_t kCoinbaseEnvelopeWeightWu = kBlockHeaderWeightWu + kMaxTxCountWeightWu;
 
-// Coinbase weight held back for a miner's submission additions.
-constexpr uint32_t kMinerSubmissionReserveWu = 400;
-
 // Consensus block sigop cost limit (BIP 141) and default coinbase reservation
 // matching Bitcoin Core's defaultCoinbaseOutputMaxAdditionalSigops.
 constexpr uint32_t MAX_BLOCK_SIGOPS_COST = 80000;

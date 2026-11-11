@@ -47,7 +47,7 @@ A naive on-chain pool design might set `MiningJob.unallocatedSats = 0` so the po
    - By associativity of string concatenation, upstream `templateGraffiti_up || (poolGraffiti || minerGraffiti_down) == (templateGraffiti_up || poolGraffiti) || minerGraffiti_down`, ensuring that the candidate block template hashed by downstream miners is 100% hash-identical to the block solution validated by upstream Bitcoin Core.
 
 6. **Coinbase Weight Budget Cutoff**:
-   - Every job carries the remaining `coinbaseWeightBudget`. `sl-pool` keeps a 400 WU reserve for the miner's own submission (claim output, extranonce, graffiti) and only adds payout outputs while they fit.
+   - Every job carries the remaining `coinbaseWeightBudget`. Each share reports an absolute `coinbaseWeightNeed` that already covers the miner's own claim output, extranonce and graffiti, so `sl-pool` sizes the upstream reservation for the full payout set plus that need and adds payout outputs while they fit in the granted budget.
    - Payouts are considered largest-first. Outputs that no longer fit are omitted, and their sats are folded into the largest included payout so the distributable reward stays allocated and `unallocatedSats` remains the finder reserve.
    - This degrades gracefully instead of exhausting the budget and rejecting every share with `coinbase-weight-exceeded`.
 

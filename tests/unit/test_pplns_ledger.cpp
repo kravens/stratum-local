@@ -629,12 +629,13 @@ void test_pplns_coinbase_budget_cutoff() {
     size_t base_len = build_coinbase_output(base_txout, sizeof(base_txout), 0, segwit_script.data(), segwit_script.size());
     std::vector<uint8_t> base_vouts(base_txout, base_txout + base_len);
 
-    // 400 WU miner reserve leaves 380 WU, less than the full payout set.
+    // The granted budget covers the full payout set plus the miner's own
+    // additions, so a 400 WU grant is less than the full payout set.
     const uint64_t available = 100000546ULL;   // 100,000,000 distributable + 546 finder reserve
     uint16_t out_vout_count = 0;
     uint64_t unallocated = 0;
     uint64_t full_wu = 0;
-    auto vouts = ledger.buildTemplateVouts(available, base_vouts, 1, 780, out_vout_count, unallocated, full_wu);
+    auto vouts = ledger.buildTemplateVouts(available, base_vouts, 1, 400, out_vout_count, unallocated, full_wu);
 
     assert(out_vout_count >= 2);
     assert(out_vout_count < 5);
@@ -657,7 +658,7 @@ void test_pplns_coinbase_budget_cutoff() {
     // fee are folded into the largest included contributor.
     assert(sum_sats == 100000000ULL);
     assert(max_sats > 24750000ULL); // omitted slices were folded, not dropped
-    assert(pool_bytes * 4 <= 780 - 400);
+    assert(pool_bytes * 4 <= 400);
     assert(std::memcmp(vouts.data() + vouts.size() - base_len, base_vouts.data(), base_len) == 0);
 
     // With a generous budget all four contributors and the fee fit.
@@ -672,8 +673,22 @@ void test_pplns_coinbase_budget_cutoff() {
 
     // The reported full weight covers every payout, not only the ones that fit,
     // and is identical whether or not the budget cut anything.
-    assert(full_wu > 780 - 400);
+    assert(full_wu > 400);
     assert(full_wu == full_wu_all);
+
+    // A grant equal to the full payout weight fits every payout: the miner's own
+    // additions are part of the reported need upstream, so the pool withholds
+    // no separate miner reserve from the budget.
+    uint16_t exact_count = 0;
+    uint64_t exact_unallocated = 0;
+    uint64_t exact_full_wu = 0;
+    auto exact_vouts = ledger.buildTemplateVouts(
+        available, base_vouts, 1, static_cast<uint32_t>(full_wu),
+        exact_count, exact_unallocated, exact_full_wu);
+    assert(exact_count == full_count);
+    assert(exact_vouts.size() == full_vouts.size());
+    assert(exact_unallocated == full_unallocated);
+    assert(exact_full_wu == full_wu);
 
     std::cout << "  [PASS] budget cutoff omitted outputs, folded sats, kept the reserve!" << std::endl;
 }
