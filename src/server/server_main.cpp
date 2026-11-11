@@ -189,7 +189,7 @@ int main(int argc, char* argv[]) {
     // across worker reactors without a reactor dimension.
 
     // Both helpers require weight_reserve.mutex.
-    auto max_reported_need_locked = [&]() -> uint32_t {
+    auto max_session_need_locked = [&]() -> uint32_t {
         uint32_t max_need = 0;
         for (const auto& entry : weight_reserve.need_by_session) {
             max_need = std::max(max_need, entry.second);
@@ -230,14 +230,14 @@ int main(int argc, char* argv[]) {
     stratum_local::LruCache<std::string, stratum_local::ScriptValidationEntry> val_cache(config.val_cache_size);
     std::unordered_set<std::string> in_flight_keys;
 
-    // Records the need a downstream restates on each share. The validator rejects
-    // a zero need, so an accepted share always carries a positive weight and only
-    // a disconnect removes a session's report. A reservation that has to grow is
-    // published right away by waking the template thread; a reservation that can
-    // shrink waits for the next scheduled template build.
-    auto note_reported_need = [&](uint32_t session_id, uint32_t need) {
+    // Records a session's coinbase need: the weight it restates on a share plus
+    // the weight the validator measures for the coinbase it actually built.
+    // Callers pass the larger of the two for an accepted share. A reservation
+    // that has to grow is published right away by waking the template thread; a
+    // reservation that can shrink waits for the next scheduled template build.
+    auto note_session_need = [&](uint32_t session_id, uint32_t need) {
         if (need == 0) {
-            return;  // validated shares always report a positive need
+            return;
         }
         uint32_t max_need = 0;
         uint32_t next_reserve = 0;
@@ -249,7 +249,7 @@ int main(int argc, char* argv[]) {
                 return;
             }
             it->second = need;
-            max_need = max_reported_need_locked();
+            max_need = max_session_need_locked();
             const uint32_t needed = reserve_for_need_locked(max_need);
             if (needed <= weight_reserve.reserve) {
                 return;
@@ -268,7 +268,7 @@ int main(int argc, char* argv[]) {
             }
         }
         if (warn_cap) {
-            SL_LOG_WARN("[JOB] Reported coinbase need " << max_need << " WU reaches blockreservedweightmax "
+            SL_LOG_WARN("[JOB] Session coinbase need " << max_need << " WU reaches blockreservedweightmax "
                         << config.block_reserved_weight_max
                         << " WU; downstream payouts beyond it will be folded.");
         }
@@ -290,6 +290,15 @@ int main(int argc, char* argv[]) {
         weight_reserve.need_by_session.erase(session_id);
     };
 
+    // Every share that reaches coinbase assembly reports its measured weight,
+    // including shares the current budget rejects. That measurement is a floor
+    // on the session's need, so an under-reported need cannot keep the
+    // reservation below the coinbase the session actually builds.
+    shared_validator->setObservedCoinbaseWeightCallback(
+        [&](uint32_t session_id, uint32_t coinbase_weight) {
+            note_session_need(session_id, coinbase_weight);
+        });
+
     // Node-specific consensus pre-validation cache & winning solution relay handler
     // (6-layer protocol share validation is performed by StratumServer::m_validator)
     auto handle_validated_share = [&](
@@ -300,7 +309,8 @@ int main(int argc, char* argv[]) {
         const auto& user_identity = session->user_identity;
         const auto& job = val.job;
 
-        note_reported_need(session->session_id, share.getCoinbaseWeightNeed());
+        note_session_need(session->session_id,
+                          std::max(share.getCoinbaseWeightNeed(), val.coinbase_weight));
 
         // 1. Consensus Pre-Validation Caching (ScriptPubKey Invariant Caching)
         auto miner_vouts_capnp = share.getMinerVouts();
@@ -679,14 +689,14 @@ int main(int argc, char* argv[]) {
             std::lock_guard<std::mutex> lock(weight_reserve.mutex);
             weight_reserve.raise_pending = false;
         };
-        // Adopts a smaller reported need at a scheduled build. Raises never wait
+        // Adopts a smaller session need at a scheduled build. Raises never wait
         // for this path; they wake the template thread as soon as they arrive.
         auto adopt_needed_reserve = [&]() -> uint32_t {
             std::lock_guard<std::mutex> lock(weight_reserve.mutex);
-            const uint32_t needed = reserve_for_need_locked(max_reported_need_locked());
+            const uint32_t needed = reserve_for_need_locked(max_session_need_locked());
             if (needed < weight_reserve.reserve) {
                 SL_LOG_INFO("[JOB] Coinbase weight reserve " << weight_reserve.reserve
-                            << " -> " << needed << " WU (reported downstream need)");
+                            << " -> " << needed << " WU (downstream coinbase need)");
                 weight_reserve.reserve = needed;
             }
             return weight_reserve.reserve;

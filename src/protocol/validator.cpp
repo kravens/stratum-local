@@ -254,6 +254,12 @@ ValidatedShare StratumValidator::validateShare(
         share.getNonce()
     );
 
+    size_t cb_weight = compute_coinbase_weight(pow.legacy_coinbase.size(), job.witness_reserved);
+    out.coinbase_weight = static_cast<uint32_t>(cb_weight);
+    if (session && m_observed_coinbase_weight_cb) {
+        m_observed_coinbase_weight_cb(session->session_id, out.coinbase_weight);
+    }
+
     size_t miner_additions_bytes = miner_extranonce.size() + miner_graffiti.size() + miner_vouts.size();
     size_t miner_additions_wu = miner_additions_bytes * 4;
     uint32_t effective_budget = job.coinbase_weight_budget;
@@ -265,7 +271,6 @@ ValidatedShare StratumValidator::validateShare(
     uint32_t effective_max_cb_weight = (job.max_coinbase_weight > 0)
         ? job.max_coinbase_weight
         : DEFAULT_BLOCK_RESERVED_WEIGHT - kCoinbaseEnvelopeWeightWu;
-    size_t cb_weight = compute_coinbase_weight(pow.legacy_coinbase.size(), job.witness_reserved);
     if (cb_weight > effective_max_cb_weight) {
         return reject(stratum::capnp::ShareStatus::REJECTED, "coinbase-weight-exceeded",
                       "weight=" + std::to_string(cb_weight) + " max=" + std::to_string(effective_max_cb_weight));

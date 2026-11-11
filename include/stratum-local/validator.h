@@ -14,6 +14,7 @@
 #include <memory>
 #include <optional>
 #include <chrono>
+#include <functional>
 
 namespace stratum_local {
 
@@ -32,6 +33,9 @@ struct ValidatedShare {
     double share_diff{0.0};
     double target_diff{0.0};
     uint64_t payout_total_sats{0};
+    // Absolute BIP 141 weight of the assembled coinbase, present on every share
+    // that reaches coinbase assembly, including weight or PoW rejections.
+    uint32_t coinbase_weight{0};
 };
 
 // Thread-safe 6-layer protocol share validator & active job registry (BIP Sections 3 & 5)
@@ -57,6 +61,16 @@ public:
 
     void setMaxHashrate(uint64_t max_hashrate) { m_max_hashrate = max_hashrate; }
     uint64_t getMaxHashrate() const { return m_max_hashrate; }
+
+    // Reports the measured coinbase weight of every share that reaches coinbase
+    // assembly. The server uses it as a per-session floor on the block
+    // reservation so an under-reported need cannot shrink the reservation below
+    // the coinbase a session actually builds.
+    using ObservedCoinbaseWeightCallback =
+        std::function<void(uint32_t session_id, uint32_t coinbase_weight)>;
+    void setObservedCoinbaseWeightCallback(ObservedCoinbaseWeightCallback cb) {
+        m_observed_coinbase_weight_cb = std::move(cb);
+    }
 
     // Register or update an active job and prune expired/old-tip jobs.
     // Clears the per-tip duplicate share set whenever prev_hash advances.
@@ -109,6 +123,7 @@ private:
 
     std::atomic<uint64_t> m_total_shares_accepted{0};
     std::atomic<uint64_t> m_total_shares_rejected{0};
+    ObservedCoinbaseWeightCallback m_observed_coinbase_weight_cb;
 };
 
 } // namespace stratum_local

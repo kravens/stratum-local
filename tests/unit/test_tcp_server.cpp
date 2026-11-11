@@ -313,6 +313,48 @@ void test_stratum_server_6_layer_validation() {
         assert(res.reason.empty());
     }
 
+    // Observed coinbase weight: the validator reports the measured weight for
+    // every share it assembles, accepted or rejected, so the server can keep
+    // the reservation at or above what a session actually builds.
+    {
+        stratum_local::ClientSession session;
+        session.session_id = 7;
+        std::vector<std::pair<uint32_t, uint32_t>> observed;
+        validator->setObservedCoinbaseWeightCallback(
+            [&](uint32_t session_id, uint32_t coinbase_weight) {
+                observed.emplace_back(session_id, coinbase_weight);
+            });
+
+        auto msg = make_share(500, valid_miner_en, job.version, job.ntime, 0x42424243U);
+        auto res = validator->validateShare(
+            msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
+            session_extranonce, easy_target, nullptr, nullptr, 0, &session);
+        assert(res.status == stratum::capnp::ShareStatus::ACCEPTED);
+        assert(res.coinbase_weight > 0);
+        assert(observed.size() == 1);
+        assert(observed[0].first == 7);
+        assert(observed[0].second == res.coinbase_weight);
+
+        // A coinbase above the published ceiling is rejected, and its measured
+        // weight still reaches the callback.
+        auto tight_job = job;
+        tight_job.job_id = 503;
+        tight_job.max_coinbase_weight = res.coinbase_weight - 1;
+        validator->upsertJob(tight_job);
+        auto over_msg = make_share(503, valid_miner_en, job.version, job.ntime, 0x43434343U);
+        auto over = validator->validateShare(
+            over_msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
+            session_extranonce, easy_target, nullptr, nullptr, 0, &session);
+        assert(over.status == stratum::capnp::ShareStatus::REJECTED);
+        assert(over.reason == "coinbase-weight-exceeded");
+        assert(observed.size() == 2);
+        assert(observed[1].first == 7);
+        assert(observed[1].second == over.coinbase_weight);
+        assert(over.coinbase_weight == res.coinbase_weight);
+
+        validator->setObservedCoinbaseWeightCallback(nullptr);
+    }
+
     // Layer 2d: Graffiti budget exceeded
     {
         auto msg = make_share(500, valid_miner_en, job.version, job.ntime, 2);
