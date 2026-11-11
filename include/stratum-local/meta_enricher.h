@@ -20,7 +20,7 @@ struct DecodedOutputInfo {
 /**
  * @brief Downstream JSON Metadata Enricher.
  * Inspects canonical Stratum messages and generates the non-normative _meta
- * object specified in BIP Stratum Local (Appendix C) and server-implementation.md.
+ * object specified in Stratum Local (Appendix C) and server-implementation.md.
  */
 class MetaEnricher {
 public:

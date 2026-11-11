@@ -46,6 +46,9 @@ ipcsocket=/run/bitcoind/mining.sock
 #
 # Supported rule specs:
 #   - Omitted or "10000bps": 100% full solo block reward to cold storage
+#     (server-managed payouts; miners need no wallet configuration)
+#   Omit every payout line to leave the reward in unallocatedSats for
+#   miners or sl-pool to claim (miner-managed payouts).
 #   - "<N>bps": Basis points (100 bps = 1.00%)
 #   - "<N>ppm": Parts per million (10000 ppm = 1.00%)
 #   - "<N>%": Floating percentage (e.g. 1.5% = 15000 ppm)
@@ -76,8 +79,8 @@ valcachesize=1000
 # Minimum mempool fee increase in satoshis to trigger template update before interval elapses (default: 50000, 0 to disable)
 # feethreshold=50000
 
-# Optional server/farm graffiti string appended to coinbase template graffiti (e.g. /MySovereignFarm/)
-# graffiti=/MySovereignFarm/
+# Optional operator graffiti string appended to coinbase template graffiti (e.g. /MyHomeNode/)
+# graffiti=/MyHomeNode/
 
 # Direct Framed TCP over TLS (stratum-local+tls://, BIP Appendix A.0)
 # sl-server operates with zero external crypto/SSL dependencies.
@@ -125,7 +128,7 @@ timeout=180
 
 # Logical node, pool, or proxy identifier for logging and handshake
 # (Populates serverIdentity downstream and userIdentity in upstream registrations; defaults to component name)
-# identity=farm-node-01
+# identity=home-node
 
 # Custom server software banner string
 # server_agent=sl-server/0.1.0
@@ -167,7 +170,7 @@ listen=0.0.0.0:3333
 # Extranonce2 byte size allocated to SV1 miners: 2 or 4 (default: 2)
 extranonce2size=4
 initial_diff=1.0
-# Optional gateway graffiti tag for open block templates (e.g. /BitaxeGateway/)
+# Optional bridge graffiti tag for open block templates (e.g. /BitaxeGateway/)
 # graffiti=/BitaxeGateway/
 # Fallback nVersion rolling mask advertised before the first upstream job arrives (default: 0x1fffffe0)
 # versionmask=0x1fffffe0

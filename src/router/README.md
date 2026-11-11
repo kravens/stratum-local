@@ -1,6 +1,6 @@
 # Multi-Upstream Stratum Router (`sl-router`)
 
-An upstream router for Bitcoin mining fleets implementing the **BIP Stratum Local** protocol.
+A multi-upstream router implementing the **Stratum Local** protocol. Typical home uses: keep miners hashing on a backup node or pool while your own node restarts or reindexes, or split time between solo mining and a pool.
 
 ---
 
@@ -30,13 +30,13 @@ Miners keep a single persistent downstream connection while the router maintains
 
 `--select reward` and weights cannot be combined.
 
-Weighted mode keeps a deficit ledger per upstream. An accepted share adds its difficulty to the upstream that issued the job, and each upstream is owed work in proportion to its weight. The router switches to an owed upstream right after that upstream delivers a new job, or when a share lands while an owed upstream holds a fresh job that has not been published yet. There is no rotation timer, and a quiet fleet does not rotate. Skipping already-published jobs means a switch never rebroadcasts work the fleet has seen.
+Weighted mode keeps a deficit ledger per upstream. An accepted share adds its difficulty to the upstream that issued the job, and each upstream is owed work in proportion to its weight. The router switches to an owed upstream right after that upstream delivers a new job, or when a share lands while an owed upstream holds a fresh job that has not been published yet. There is no rotation timer, and a quiet set of miners does not rotate. Skipping already-published jobs means a switch never rebroadcasts work the miners have seen.
 
 ### Mid-Session Failover
 
-All sessions share the active upstream's job. When that upstream disconnects, the router selects a healthy upstream, moves the whole fleet, and broadcasts its current job without reconnecting. When an inactive upstream disconnects, the active stream is unaffected.
+All sessions share the active upstream's job. When that upstream disconnects, the router selects a healthy upstream, moves all connected miners, and broadcasts its current job without reconnecting. When an inactive upstream disconnects, the active stream is unaffected.
 
-Each session's target difficulty is owned by the router's downstream vardiff. When the fleet moves between upstreams, the router does not forward the upstream target; vardiff adjusts each miner from its current difficulty.
+Each session's target difficulty is owned by the router's downstream vardiff. When the miners move between upstreams, the router does not forward the upstream target; vardiff adjusts each miner from its current difficulty.
 
 ---
 

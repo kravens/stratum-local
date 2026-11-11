@@ -1,17 +1,28 @@
 # Stratum Local: Deployment Topologies & Network Architectures
 
-This document details common network topologies, routing patterns, and deployment architectures for **Stratum Local** and its companion suite (`sl-server`, `sl-observer`, `sl-sv1-listener`, `sl-sv1-upstream`, `sl-router`, and `sl-pool`). For the complete INI/CLI option reference, see [Comprehensive Configuration Guide](configuration.md).
+This document shows how to deploy **Stratum Local** and its companion suite (`sl-server`, `sl-observer`, `sl-sv1-listener`, `sl-sv1-upstream`, `sl-router`, and `sl-pool`). For the complete INI/CLI option reference, see [Comprehensive Configuration Guide](configuration.md).
+
+The topologies are grouped by audience:
+
+* **Part A — Home & Small-Scale Setups (Topologies 1–6):** A personal Bitcoin Core node plus a handful of miners. Start with Topology 1 and add a companion only when you need what it does.
+* **Part B — Scale-Out & Advanced Architectures (Topologies 7–8):** Multi-site farms and auxiliary commitments. None of this is needed for home mining, and miner firmware behaves the same either way.
 
 ---
 
 ## Table of Contents
 1. [Core Design Principles](#1-core-design-principles)
-2. [Topology 1: Sovereign Solo Mining (Bitaxe / ESP32 / ASIC)](#topology-1-sovereign-solo-mining-bitaxe--esp32--asic)
-3. [Topology 2: Legacy SV1 ASIC Fleet Integration](#topology-2-legacy-sv1-asic-fleet-integration)
-4. [Topology 3: Multi-Node High-Availability Failover](#topology-3-multi-node-high-availability-failover)
-5. [Topology 4: Hybrid Failover (Local Node → External SV1 Mining Pools)](#topology-4-hybrid-failover-local-node--external-sv1-mining-pools)
-6. [Topology 5: Proportional Job-Stream Rotation](#topology-5-proportional-job-stream-rotation)
-7. [Topology 6: Accountless On-Chain PPLNS Micro-Pool](#topology-6-accountless-on-chain-pplns-micro-pool)
+
+**Part A — Home & Small-Scale Setups**
+
+2. [Topology 1: Sovereign Solo Mining (Bitaxe / ESP32 / ASIC)](#topology-1-sovereign-solo-mining-bitaxe--esp32--asic) — miners straight to your node.
+3. [Topology 2: Stock SV1 ASICs on Your Node](#topology-2-stock-sv1-asics-on-your-node) — add a stock SV1 ASIC (e.g. a space heater).
+4. [Topology 3: Multi-Node High-Availability Failover](#topology-3-multi-node-high-availability-failover) — keep mining while your node restarts or reindexes.
+5. [Topology 4: Hybrid Failover (Local Node → External SV1 Mining Pools)](#topology-4-hybrid-failover-local-node--external-sv1-mining-pools) — fall back to a public pool.
+6. [Topology 5: Proportional Job-Stream Rotation](#topology-5-proportional-job-stream-rotation) — split time between solo and a pool.
+7. [Topology 6: Accountless On-Chain PPLNS Micro-Pool](#topology-6-accountless-on-chain-pplns-micro-pool) — mine together with friends and family.
+
+**Part B — Scale-Out & Advanced Architectures**
+
 8. [Topology 7: Enterprise Farm Architecture (Full Suite Integration)](#topology-7-enterprise-farm-architecture-full-suite-integration)
 9. [Topology 8: Auxiliary Commitments & Non-Custodial Output Injection (RSK, OTS, BMM, Facility Fees)](#topology-8-auxiliary-commitments--non-custodial-output-injection-rsk-ots-bmm-facility-fees)
 
@@ -20,16 +31,18 @@ This document details common network topologies, routing patterns, and deploymen
 ## 1. Core Design Principles
 
 Stratum Local's companion suite is designed around modularity, zero-copy wire efficiency, and UNIX composition:
-* **Separation of Concerns**: The core mining loop (`sl-server`) is decoupled from WebSocket translation, dashboard traffic, failover logic, and fleet routing.
+* **Separation of Concerns**: The core mining loop (`sl-server`) is decoupled from WebSocket translation, dashboard traffic, failover logic, and multi-upstream routing.
 * **Low-Latency UNIX Sockets**: Co-located companion daemons communicate over local UNIX domain sockets (`unix:///run/sl/sl.sock`) with zero loopback TCP network stack overhead.
-* **Associative Concatenation**: Coinbase outputs compose deterministically across proxy tiers (`V_miner || V_pool || T_up`), allowing leaf miners to hash candidate coinbases that upstream nodes reconstruct without post-PoW modification.
-* **Identical Broadcasts**: Search space partitioning occurs via `PrefixSlicer` during registration (`RegisterResponse.sessionExtranonce`), ensuring downstream `MiningJob` broadcasts remain 100% byte-identical across multi-hop topologies.
+* **Associative Concatenation**: Coinbase outputs compose deterministically across intermediaries (`V_miner || V_pool || T_up`), allowing leaf miners to hash candidate coinbases that upstream nodes reconstruct without post-PoW modification.
+* **Identical Broadcasts**: Search space partitioning occurs via `PrefixSlicer` during registration (`RegisterResponse.sessionExtranonce`), ensuring every miner receives the same byte-identical `MiningJob`, even behind a router or micro-pool.
 
 ---
 
+# Part A — Home & Small-Scale Setups
+
 ## Topology 1: Sovereign Solo Mining (Bitaxe / ESP32 / ASIC)
 
-The canonical solo mining setup. Autonomous local miners connect directly to `sl-server`, which interfaces with Bitcoin Core's multiprocess IPC (`interfaces::Mining`). `sl-observer` provides browser dashboards and Prometheus metrics without touching the mining port.
+The canonical home solo setup. Local miners connect directly to `sl-server`, which interfaces with Bitcoin Core's multiprocess IPC (`interfaces::Mining`). `sl-observer` provides browser dashboards and Prometheus metrics without touching the mining port.
 
 ```
  ┌─────────────────────┐             ┌─────────────────────┐             ┌─────────────────────┐
@@ -46,6 +59,8 @@ The canonical solo mining setup. Autonomous local miners connect directly to `sl
                                      │  Port 8080          │ <────────── │ Scrapers            │
                                      └─────────────────────┘             └─────────────────────┘
 ```
+
+`payout=...:100%` selects **server-managed payouts** (`unallocatedSats = 0`): the whole block reward goes to your cold-storage address, and the miners need no wallet configuration. Omit `payout` to let each miner set its own payout address instead (miner-managed payouts).
 
 ### Configuration (`sl.conf`):
 ```ini
@@ -66,9 +81,9 @@ listen=tcp://0.0.0.0:8080
 
 ---
 
-## Topology 2: Legacy SV1 ASIC Fleet Integration
+## Topology 2: Stock SV1 ASICs on Your Node
 
-Integrate legacy Stratum V1 ASIC hardware (Antminer S19/S21, Whatsminer, Avalon) with a self-hosted Bitcoin Core node. `sl-sv1-listener` converts line-delimited JSON-RPC from ASICs into high-efficiency Stratum Local binary streams over a local UNIX socket.
+Run stock Stratum V1 ASIC hardware (Antminer S19/S21, Whatsminer, Avalon, or a home space-heater miner) against your self-hosted Bitcoin Core node. `sl-sv1-listener` converts line-delimited JSON-RPC from ASICs into high-efficiency Stratum Local binary streams over a local UNIX socket.
 
 ```
  ┌─────────────────────┐             ┌─────────────────────────┐             ┌────────────────────┐
@@ -200,7 +215,7 @@ upstream=unix:///run/sl/bridge-ckpool.sock
 
 ## Topology 5: Proportional Job-Stream Rotation
 
-Divide a single local mining farm across multiple targets without changing hardware configurations on individual mining devices.
+Split your miners' time across multiple targets (for example, solo on your node and a public pool) without reconfiguring any device.
 
 ### Proportional Weighted Rotation (e.g. 70% Solo, 30% Pool)
 `sl-router` connects to every upstream but makes only one active at a time. A deficit ledger tracks how far each upstream is behind its weighted share of delivered work. The router switches right after an owed upstream delivers a new job, or when a share lands while an owed upstream holds a fresh job; there is no rotation timer. The long-run share of delivered work matches the configured weights exactly, and every client receives the same job at any instant, keeping job delivery multicast-identical:
@@ -216,7 +231,7 @@ upstream=unix:///run/sl/bridge-braiins.sock weight=30
 Shares submitted against a job from the previous upstream still resolve correctly through the virtual job ID, so rotation does not discard work in flight.
 
 ### Per-Worker Targets
-Miners that need a specific target connect directly to it. A miner pointed at `sl-server` or a pool bridge avoids the router; the router remains useful for fleet-wide failover or proportional rotation.
+Miners that need a specific target connect directly to it. A miner pointed at `sl-server` or a pool bridge avoids the router; the router remains useful for shared failover or proportional rotation across all miners.
 
 ---
 
@@ -258,6 +273,11 @@ target_interval=10.0
 ```
 
 ---
+
+# Part B — Scale-Out & Advanced Architectures
+
+> [!NOTE]
+> The following topologies target multi-site operators and protocol developers. Home setups do not need them.
 
 ## Topology 7: Enterprise Farm Architecture (Full Suite Integration)
 

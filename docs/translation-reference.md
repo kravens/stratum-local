@@ -43,7 +43,7 @@ This document provides a translation reference for developers implementing proxy
 | Stratum Local Field | Type | Stratum V1 Equivalent | Stratum V2 Equivalent | Conversion / Semantic Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | `status` | `RegisterStatus` | JSON-RPC error response | `OpenStandardMiningChannelSuccess` / `Error` | Handshake outcome (`accepted`, `unauthorized`, `rejected`). |
-| `serverIdentity` | `Text` | *None* | *None* | Logical server, pool, or proxy identifier (e.g. `"ocean-primary"`, `"pool01"`). |
+| `serverIdentity` | `Text` | *None* | *None* | Logical server, node, or proxy identifier (e.g. `"home-node"`, `"pool01"`). |
 | `serverAgent` | `Text` | Server response string | `SetupConnectionSuccess.flags` | Server banner (e.g. `"sl-server/0.1.0"`). |
 | `networkMagic` | `UInt32` | *None* (out-of-band network config) | *None* | 4-byte Bitcoin P2P message start in consensus wire order (`0xD9B4BEF9` = mainnet). |
 | `sessionExtranonce` | `Data` | Base prefix in `extranonce1` | `extranonce_prefix` | Unique extranonce prefix assigned per session (e.g. 1 to 4 bytes in consensus order). |
@@ -66,11 +66,11 @@ Translators between Stratum Local and Stratum V1 map these rules directly to the
 | `coinbaseVersion` | `UInt32` | Transaction version in `coinb1` (4 bytes LE) | Prefix version | Coinbase transaction version (default `2`). |
 | `coinbaseSequence` | `UInt32` | Sequence in `coinb2` (4 bytes LE) | Suffix sequence | Consensus `nSequence` field of the coinbase input (default `0xFFFFFFFF`). |
 | `coinbaseLockTime` | `UInt32` | Locktime in `coinb2` (4 bytes LE) | Suffix locktime | Consensus `nLockTime` field of the coinbase transaction (default `0`). |
-| `scriptSigHead` | `Data` | Head of `coinb1` | Head of `coinbase_tx_prefix` | Mandatory BIP 34 block height push + optional server/fleet extranonce prefix (see [Section 4.3](#43-coinbase-splitting--reconstruction)). |
+| `scriptSigHead` | `Data` | Head of `coinb1` | Head of `coinbase_tx_prefix` | Mandatory BIP 34 block height push + optional upstream extranonce prefix (see [Section 4.3](#43-coinbase-splitting--reconstruction)). |
 | `scriptSigTail` | `Data` | Head of `coinb2` scriptSig suffix | Tail of `coinbase_tx_prefix` | Optional trailing `scriptSig` bytes following `minerExtranonce || templateGraffiti || minerGraffiti`. |
-| `templateGraffiti` | `Data` | Static upstream tag | Static tag | Upstream/pool graffiti tag (e.g. `"/Ocean/"`). |
+| `templateGraffiti` | `Data` | Static upstream tag | Static tag | Server, node, or upstream pool graffiti tag (e.g. `"/HomeNode/"`). |
 | `templateVoutCount` | `UInt16` | Output count in `coinb2` | Output count | Number of outputs serialized in `templateVouts`. |
-| `templateVouts` | `Data` | Serialized outputs in `coinb2` | Serialized outputs | Mandatory consensus outputs concatenated verbatim (SegWit commitment, pool PPLNS outputs, fee cut). |
+| `templateVouts` | `Data` | Serialized outputs in `coinb2` | Serialized outputs | Mandatory consensus outputs concatenated verbatim (SegWit commitment, server-configured payouts, or pool outputs). |
 | `merklePath` | `Data` | `params[4]` (`merkle_branch` hex array) | `merkle_path` | Contiguous 32 × N byte buffer of intermediate transaction hashes in internal SHA256d order. |
 | `version` | `UInt32` | `params[5]` (`version` hex) in `mining.notify` | `version` | Base block header version (4 bytes, little-endian). |
 | `prevHash` | `Data` (32B LE) | `params[1]` (`prevhash` hex) in `mining.notify` | `prev_hash` (32 bytes) | Consensus wire order (LE). In SV1, pools transmit 8 32-bit big-endian words (see [Section 4.1](#41-byte-ordering--hash-reversal)). Governs consensus work invalidation. |
@@ -180,7 +180,7 @@ Where:
 * `coinb1` contains the transaction version (`4 bytes`), input count (`1 byte`), null prevout (`36 bytes`), `scriptSig` varint length, and the initial `scriptSig` bytes (BIP 34 height push).
 * `coinb2` contains the input sequence (`4 bytes`), output count varint, all transaction outputs (`templateVouts`), and the locktime (`4 bytes`).
 
-#### Translating SV1 → Stratum Local (Mode B Upstream Bridge):
+#### Translating SV1 → Stratum Local (SV1 Upstream Bridge, Closed Mode):
 When an intermediary bridge consumes an SV1 pool job and serves Stratum Local miners:
 1. **`scriptSigHead` Extraction:** The bridge parses `coinb1`, extracting transaction version, input sequence, scriptSig length, and initial scriptSig bytes. Combined with the pool's `extranonce1`, this forms `MiningJob.scriptSigHead`.
 2. **Extranonce Allocation:** The bridge uses its upstream `extranonce2` budget to partition `sessionExtranonce` via `PrefixSlicer` to downstream workers, setting `scriptSigLen` to match the exact upstream scriptSig length.

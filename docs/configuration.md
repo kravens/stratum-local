@@ -68,7 +68,7 @@ Options specified under `[common]` apply as defaults across all companion servic
 | `initial_diff` | `--initial-diff <diff>` | Float | `1.0` | Initial difficulty assigned to new workers without declared nominal hashrate. |
 | `dampening` | *(INI only)* | Float | `0.15` | Vardiff adjustment dampening factor (limits sharp difficulty oscillations). |
 | `timeout` | `--timeout <sec>` | Uint32 | `180` | Downstream client/miner inactivity timeout in seconds. |
-| `identity` | `--identity <str>` | String | *(service default)* | Logical node, pool, or proxy name (populates downstream `serverIdentity` and upstream `userIdentity`; e.g. `sl-server`, `farm-node-01`). Aliases: `server_identity`, `--server-identity`. |
+| `identity` | `--identity <str>` | String | *(service default)* | Logical node, pool, or proxy name (populates downstream `serverIdentity` and upstream `userIdentity`; e.g. `sl-server`, `home-node`). Aliases: `server_identity`, `--server-identity`. |
 | `server_agent` | `--server-agent <str>` | String | *(service banner)* | Custom server software banner string (e.g. `sl-server/0.1.0`). |
 | `user_agent` | `--user-agent <str>` | String | *(service banner)* | Custom upstream client User-Agent string. |
 | `graffiti` | `--graffiti <text>` | String | *(none)* | Custom coinbase graffiti tag for open templates (`scriptSigLen == 0`). |
@@ -85,7 +85,7 @@ Every component writes one timestamped line with a bracketed event tag:
 ```
 
 Structured events use space-separated `key=value` fields, for example
-`[CLIENT REGISTER] conn=4 slot=2 en=02 user=farm-node ...`. Prose messages such as
+`[CLIENT REGISTER] conn=4 slot=2 en=02 user=axe01 ...`. Prose messages such as
 `[SHUTDOWN] Stopping sl-server...` remain plain text, and a few human-readable
 values (hashrate, difficulty, reject reasons) contain spaces. Peer-supplied fields
 (`user`, `agent`, `worker`) are escaped (`\n`, `\r`, `\xNN`) and truncated before logging.
@@ -114,7 +114,7 @@ values (hashrate, difficulty, reject reasons) contain spaces. Peer-supplied fiel
 Downstream registration shares one core field vocabulary across daemons:
 
 ```text
-[CLIENT REGISTER] conn=4 slot=2 en=02 user=farm-node agent=ESP-Miner/2.15.0 initial_diff=1.00
+[CLIENT REGISTER] conn=4 slot=2 en=02 user=axe01 agent=ESP-Miner/2.15.0 initial_diff=1.00
 ```
 
 `sl-server`, `sl-router`, and `sl-pool` also report `nominal=<hashrate>`
@@ -142,7 +142,7 @@ Section header: `[server]` (or top-level directives).
 * `ipcsocket=<path>` (CLI: `--ipcsocket`): Path to Bitcoin Core multiprocess IPC UNIX socket (default: `/run/bitcoind/mining.sock`).
 
 #### Payout Destination Rules & Autonomy
-* `payout=<address[:spec]>` (CLI: `--payout`): Payout destination rule, repeatable for multi-party splits. When `payout` is omitted entirely, `sl-server` leaves 100% of the block reward in `MiningJob.unallocatedSats` so autonomous miners or downstream pools (`sl-pool`) claim it via `SubmitShare.minerVouts`.
+* `payout=<address[:spec]>` (CLI: `--payout`): Payout destination rule, repeatable for multi-party splits. Payout rules totalling 100% select **server-managed payouts** (`unallocatedSats = 0`): the typical home solo setup, where the whole reward goes to your cold storage and miners need no wallet configuration. When `payout` is omitted entirely, `sl-server` uses **miner-managed payouts**, leaving 100% of the block reward in `MiningJob.unallocatedSats` so miners or a downstream micro-pool (`sl-pool`) claim it via `SubmitShare.minerVouts`.
   - `<spec>` omitted or `10000bps` / `100%`: 100% of the block reward to the specified address.
   - `<N>bps`: Basis points (`100bps` = 1.00%).
   - `<N>ppm`: Parts per million (`10000ppm` = 1.00%).
@@ -152,7 +152,7 @@ Section header: `[server]` (or top-level directives).
 * `allowunallocated=<0|1>` (CLI: `--allow-unallocated`): Policy guard against burning block rewards. When `0` (default), `SubmitShare.minerVouts` must claim all of `MiningJob.unallocatedSats` (`claimed == unallocatedSats`). When `1`, shares claiming fewer satoshis than `MiningJob.unallocatedSats` are also accepted.
 * `allownonstandardpayouts=<0|1>` (CLI: `--allow-non-standard-payouts`): Permit non-standard miner payout `scriptPubKey`s in `SubmitShare.minerVouts` (default: `0`, standard scripts only).
 * `valcachesize=<count>` (CLI: `--val-cache-size`): Maximum number of consensus pre-validated `scriptPubKey`s to retain in the LRU cache (default: `1000`).
-* `graffiti=<text>` (CLI: `--graffiti`): Farm/operator graffiti appended to the candidate coinbase template graffiti, after the extranonce space. Applies on open templates (`scriptSigLen == 0`). The full tag is kept even if it overflows the 100-byte scriptSig limit; the miner graffiti budget then clamps to zero and a warning is logged.
+* `graffiti=<text>` (CLI: `--graffiti`): Operator graffiti appended to the candidate coinbase template graffiti, after the extranonce space. Applies on open templates (`scriptSigLen == 0`). The full tag is kept even if it overflows the 100-byte scriptSig limit; the miner graffiti budget then clamps to zero and a warning is logged.
 
 #### Mining Performance & Concurrency
 * `workers=<count>` (CLI: `--workers`): Number of worker reactor threads (default: `1`, `0` or `auto` auto-detects hardware concurrency).
@@ -200,7 +200,7 @@ Section header: `[sv1-listener]`.
 | `extranonce2size` | `--extranonce2-size <bytes>` | `2` | Extranonce2 length in bytes allocated to SV1 miners (`2` or `4`). |
 | `versionmask` | `--version-mask <mask>` | `0x1fffffe0` | Fallback rolling mask advertised in `mining.configure` before the first upstream job arrives. Once a job is known, its `versionRollingMask` takes precedence. If a later job changes the mask, the listener pushes `mining.set_version_mask`, intersected with the client's requested mask. |
 | `initial_diff` | `--initial-diff <diff>` | `1024.0` | Initial share difficulty assigned to SV1 workers. |
-| `graffiti` | `--graffiti <text>` | *(none)* | Custom farm/miner tag injected into candidate coinbase scriptSig on open templates (`scriptSigLen == 0`). It occupies the miner graffiti slot, after any template graffiti. |
+| `graffiti` | `--graffiti <text>` | *(none)* | Custom operator/miner tag injected into candidate coinbase scriptSig on open templates (`scriptSigLen == 0`). It occupies the miner graffiti slot, after any template graffiti. |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
 ---
@@ -227,7 +227,7 @@ Section header: `[sv1-upstream]`.
 ### 3.5 Multi-Upstream Router (`sl-router`)
 Section header: `[router]`.
 
-`sl-router` maintains connections to multiple upstream nodes and picks one active upstream for the whole fleet according to a selectable mode.
+`sl-router` maintains connections to multiple upstreams (for example your home node, a backup node, and a pool bridge) and picks one active upstream for all connected miners according to a selectable mode.
 
 | INI Key | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -241,7 +241,7 @@ Section header: `[router]`.
 **Modes:**
 * `priority`: Maintains active connections with all upstreams. Routes to the highest-priority connected upstream and switches instantly on disconnect or higher-priority reconnect.
 * `reward`: Concurrently watches all upstreams, follows whichever node announces a new block height first, and selects the highest fee reward (`totalSats`) among templates matching the active tip (`prevHash`).
-* `weighted`: Selected automatically when any upstream carries a weight. Keeps all sessions on one active upstream and rotates the active job stream between connected upstreams as share work is delivered. A deficit ledger tracks how far each upstream is behind its weighted share of delivered work. The router switches right after an owed upstream delivers a new job, or when a share lands while an owed upstream holds a fresh job; there is no rotation timer. The long-run work ratio matches the weights, and every client always receives the same job, so job delivery stays multicast-identical. Deficits are capped at ten minutes of current fleet mean work, so an upstream returning from a long outage catches up in bounded time instead of claiming hours of backlog.
+* `weighted`: Selected automatically when any upstream carries a weight. Keeps all sessions on one active upstream and rotates the active job stream between connected upstreams as share work is delivered. A deficit ledger tracks how far each upstream is behind its weighted share of delivered work. The router switches right after an owed upstream delivers a new job, or when a share lands while an owed upstream holds a fresh job; there is no rotation timer. The long-run work ratio matches the weights, and every client always receives the same job, so job delivery stays multicast-identical. Deficits are capped at ten minutes of current mean work across all miners, so an upstream returning from a long outage catches up in bounded time instead of claiming hours of backlog.
 
 `select=reward` cannot be combined with weights.
 
@@ -250,7 +250,7 @@ Section header: `[router]`.
 * `upstream=unix:///run/sl/sl.sock`: Plain upstream with weight 1.0.
 * `upstream=stratum-local+tls://remote.mining.example.com:4332`: Outbound TLS upstream (requires building with `-DENABLE_TLS=ON`; builds without it accept `tls://` endpoints at parse time and fail connection with an explicit `"TLS disabled in this build"` error).
 
-When the active upstream disconnects, the whole fleet moves to a healthy upstream and receives its current job without reconnecting. The router's downstream vardiff owns each miner's target; targets are not forwarded when the fleet moves.
+When the active upstream disconnects, all connected miners move to a healthy upstream and receive its current job without reconnecting. The router's downstream vardiff owns each miner's target; targets are not forwarded when the miners move.
 
 ---
 

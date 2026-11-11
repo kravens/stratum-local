@@ -1,6 +1,6 @@
 # Stratum Local Observability & Telemetry Gateway (`sl-observer`)
 
-A lightweight, asynchronous WebSocket and HTTP observability gateway bridging web browsers, monitoring dashboards, and telemetry clients to upstream `sl-server` instances over the **BIP Stratum Local** protocol.
+A lightweight, asynchronous WebSocket and HTTP observability gateway bridging web browsers, monitoring dashboards, and telemetry clients to upstream `sl-server` instances over the **Stratum Local** protocol.
 
 ---
 

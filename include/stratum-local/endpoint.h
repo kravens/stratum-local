@@ -21,7 +21,7 @@ struct Endpoint {
     std::string ca_file;
 
     /**
-     * Parses URI strings into an Endpoint conforming to BIP Stratum Local (Appendix A.0).
+     * Parses URI strings into an Endpoint conforming to Stratum Local (Appendix A.0).
      * Supported formats:
      *   "stratum-local://[user@]host[:port]"       -> TCP host:3332
      *   "stratum-local+tcp://[user@]host[:port]"   -> TCP host:3332

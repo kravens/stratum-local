@@ -17,7 +17,7 @@ It bridges Bitcoin Core v32+ (and v31.1) multiprocess Cap'n Proto IPC (`interfac
  │  interfaces::Mining  │ <────────── │   Port 3332         │ <────────── │  ASIC Controllers)  │
  └──────────────────────┘             └──────────┬──────────┘             └─────────────────────┘
                                                  │
-                                                 ├──────────────────────> UDP Multicast Farm LAN
+                                                 ├──────────────────────> Optional UDP Multicast (LAN)
                                                  │                        (239.255.33.32:3332)
                                                  │
                                                  └──────────────────────> Local UNIX Domain Socket
@@ -39,7 +39,7 @@ For all `[server]` and `[common]` INI keys and CLI flags, see [Comprehensive Con
 ./build/sl-server
 ```
 
-### 2. Solo Mining Locked to a Server Payout Address
+### 2. Home Solo Mining Locked to Your Cold Storage (Server-Managed Payouts)
 ```bash
 ./build/sl-server \
   --ipcsocket /run/bitcoind/mining.sock \

@@ -157,7 +157,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 
 ---
 
-## 4. SubmitShare (Server-Allocated Payouts - Empty minerVouts and graffiti)
+## 4. SubmitShare (Server-Managed Payouts - Empty minerVouts and graffiti)
 
 - **Payload Size**: 88 bytes (11 words)
 - **4-Byte BE Length Prefix**: `0x00000058` (`00000058`)
@@ -189,7 +189,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 | Word 10 |  80.. 87 | `0x0000000001020000` | `00 00 02 01 00 00 00 00` | **minerExtranonce Data**: `0x00 0x00 0x02 0x01` padded to 8 bytes |
 
 ---
-## 5. SubmitShare (Decentralized / Solo Mode - With minerVouts and graffiti)
+## 5. SubmitShare (Miner-Managed Payouts - With minerVouts and graffiti)
 
 - **Payload Size**: 136 bytes (17 words)
 - **4-Byte BE Length Prefix**: `0x00000088` (`00000088`)
@@ -287,7 +287,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 ---
 ## 8. End-to-End Coinbase, Merkle Root & Block Header Derivation
 
-This section provides end-to-end cryptographic test vectors combining the session parameters from **Test Vector 2 (`RegisterResponse`)**, the template parameters from **Test Vector 3 (`MiningJob`)**, and the solved share parameters from **Test Vector 4 (Server-Allocated Payouts)** and **Test Vector 5 (Miner-Allocated / Solo Payouts)**.
+This section provides end-to-end cryptographic test vectors combining the session parameters from **Test Vector 2 (`RegisterResponse`)**, the template parameters from **Test Vector 3 (`MiningJob`)**, and the solved share parameters from **Test Vector 4 (Server-Managed Payouts)** and **Test Vector 5 (Miner-Managed Payouts)**.
 
 ### Common Session & Template Inputs
 - **`coinbaseVersion` (4 bytes LE, from TV3)**: `02000000` (`2`)
@@ -308,7 +308,7 @@ This section provides end-to-end cryptographic test vectors combining the sessio
 
 ---
 
-### 8.1 Server-Allocated Payout Derivation (TV2 + TV3 + TV4, Empty `graffiti` and `minerVouts`)
+### 8.1 Server-Managed Payout Derivation (TV2 + TV3 + TV4, Empty `graffiti` and `minerVouts`)
 
 When `minerGraffiti` is omitted, `minerVouts` is empty (`minerVoutCount = 0`, `voutCount = 0 + 1 = 1`), and `nonce = 0x12345678` (`78563412` LE):
 
@@ -355,7 +355,7 @@ Assembled `scriptSig` (15 bytes, `0x0f`, `0` legacy sigops):
 
 ---
 
-### 8.2 Autonomous / Solo Mode Derivation (TV2 + TV3 + TV5, With `minerVouts` & `minerGraffiti`)
+### 8.2 Miner-Managed Payout Derivation (TV2 + TV3 + TV5, With `minerVouts` & `minerGraffiti`)
 
 When `minerGraffiti` is populated (`"axe01"` = `0x6178653031`, 5 bytes), `minerVouts` is populated (`minerVoutCount = 1`, `voutCount = 1 + 1 = 2`, claiming `362,500,000 sats` to P2PKH `76a91411...1188ac`), and `nonce = 0x12345679` (`79563412` LE):
 

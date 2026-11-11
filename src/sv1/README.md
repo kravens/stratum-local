@@ -1,6 +1,6 @@
 # Stratum V1 Translation Tools: SV1 Listener & SV1 Upstream
 
-High-performance, asynchronous Stratum V1 translation tools for Bitcoin mining networks implementing the **BIP Stratum Local** specification.
+High-performance, asynchronous Stratum V1 translation tools for Bitcoin mining networks implementing the **Stratum Local** specification.
 
 The Stratum V1 integration is divided into two specialized standalone daemons:
 1. **`sl-sv1-listener` (SV1 Listener):** Bridges upstream `stratum-local` (Cap'n Proto framed TCP or UNIX domain sockets) to downstream legacy SV1 miner hardware (Antminer, Whatsminer, Avalon, Bitaxe, ESP32) using line-delimited JSON-RPC.
@@ -43,7 +43,7 @@ Bridges upstream `stratum-local` (Cap'n Proto framed TCP or UNIX socket) to down
   - On downstream `mining.submit`, the listener maps the share to upstream `SubmitShare` with `minerExtranonce = extranonce1 || extranonce2`.
 - **Coinbase Splicing (`CoinbaseSplitter`):**
   - Converts upstream `MiningJob` block templates into SV1 `coinb1` and `coinb2` chunks (`scriptSigHead || minerExtranonce || templateGraffiti || minerGraffiti || scriptSigTail`).
-  - Supports custom farm/miner `--graffiti` injection when upstream provides open templates (`scriptSigLen == 0`), bounded by the upstream template graffiti budget and transaction weight limits.
+  - Supports custom operator/miner `--graffiti` injection when upstream provides open templates (`scriptSigLen == 0`), bounded by the upstream template graffiti budget and transaction weight limits.
 - **Share Translation & Status Codes:**
   - Converts incoming JSON-RPC `mining.submit` (containing miner nonce, extranonce2, ntime, version) into framed `SubmitShare` messages with `minerExtranonce`.
   - Translates upstream `ShareResponse` status codes into SV1 JSON-RPC responses (`true` on accept, or error codes: stale = 21, duplicate = 22, low-difficulty = 23, other = 20).

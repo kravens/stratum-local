@@ -29,12 +29,12 @@ struct RegisterRequest {
     userIdentity       @0 :Text;     # Application-defined worker or account identifier (e.g. "axe01")
     userAgent          @1 :Text;     # Client, proxy, or server software/firmware/hardware identifier (BIP 14 format recommended,
                                      # e.g. "ESP-Miner/2.15.0 (Bitaxe Gamma 801; BM1370)", "sl-router/0.1.0")
-    nominalHashRate    @2 :UInt64;   # Declared physical device hashrate in Hashes/sec (0 for proxies/concentrators)
+    nominalHashRate    @2 :UInt64;   # Declared physical device hashrate in Hashes/sec (0 for proxies)
 }
 
 struct RegisterResponse {
     status             @0 :RegisterStatus;
-    serverIdentity     @1 :Text;     # Logical server, pool, or proxy identifier (e.g. "ocean-primary", "farm-node-01")
+    serverIdentity     @1 :Text;     # Logical server, node, or proxy identifier (e.g. "home-node", "umbrel")
     serverAgent        @2 :Text;     # Server software/version banner (BIP 14 format recommended, e.g. "sl-server/0.1.0")
     networkMagic       @3 :UInt32;   # 4-byte Bitcoin P2P message start in consensus wire order (LE: 0xD9B4BEF9 = mainnet)
     sessionExtranonce  @4 :Data;     # Unique extranonce prefix assigned per session (e.g. 1 to 4 bytes in consensus order)
@@ -63,17 +63,18 @@ struct MiningJob {
 
     # scriptSig Template
     scriptSigHead         @5 :Data;        # Mandatory BIP 34 block height push (+ upstream/session prefix)
-    templateGraffiti      @6 :Data;        # Upstream/pool graffiti tag (e.g. "/Ocean/")
+    templateGraffiti      @6 :Data;        # Server/node graffiti tag (e.g. "/HomeNode/")
     scriptSigTail         @7 :Data;        # Optional trailing scriptSig bytes (coinb2 in closed mode)
 
     # Outputs Template
     templateVoutCount     @8 :UInt16;      # Number of serialized TxOuts in templateVouts
     templateVouts         @9 :Data;        # Mandatory consensus outputs serialized verbatim as contiguous TxOuts
-                                           # (Contains SegWit commitment: OP_RETURN 0xaa21a9ed..., pool fees, server payouts)
+                                           # (Contains SegWit commitment: OP_RETURN 0xaa21a9ed..., server-configured payouts)
 
     # --- 3. Merkle Root Construction ---
     merklePath            @10 :Data;       # Contiguous concatenation of 32-byte intermediate transaction hashes in internal SHA256d order
-                                           # (Ordered from deepest leaf to Merkle root; branch count is len(merklePath) / 32)
+                                           # (Ordered from the sibling of the coinbase leaf upward toward the Merkle root;
+                                           #  branch count is len(merklePath) / 32)
 
     # --- 4. Block Header Consensus Fields (80-Byte Block Header) ---
     version               @11 :UInt32;     # Base block version (little-endian)
@@ -88,11 +89,11 @@ struct MiningJob {
                                            # (Invariant: unallocatedSats = totalSats - sum(templateVouts[i].nValue))
                                            # If 0: server manages payouts; miner submits empty minerVouts
                                            # If > 0: miner specifies minerVouts up to this budget
-    txCount               @18 :UInt16;     # Total transactions included in candidate block
+    txCount               @18 :UInt16;     # Total transactions in the candidate block, including the coinbase
     coinbaseWeightBudget  @19 :UInt32;     # Remaining BIP 141 Weight Units (WU) available for miner additions
-                                           # (Invariant: (len(minerExtranonce) + len(minerGraffiti) + len(minerVouts)) * 4 <= coinbaseWeightBudget)
-    graffitiBudget        @20 :UInt8;      # Byte headroom available for SubmitShare.minerGraffiti (0 = disabled)
-    scriptSigLen          @21 :UInt8;      # Max/exact scriptSig length (0 = dynamic open mode 2..100; >0 = exact closed mode)
+                                           # (Pre-check: (len(minerExtranonce) + len(minerGraffiti) + len(minerVouts)) * 4 <= budget)
+    graffitiBudget        @20 :UInt8;      # Global byte headroom for SubmitShare.minerGraffiti (0 = disabled)
+    scriptSigLen          @21 :UInt8;      # 0 = dynamic open mode (total length 2..100); 2..100 = exact closed mode
 }
 
 # ==============================================================================
