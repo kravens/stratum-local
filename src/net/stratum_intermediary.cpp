@@ -190,6 +190,25 @@ IntermediaryShareEvaluation evaluate_intermediary_share(
         downstream_job.nbits,
         share.getNonce());
 
+    auto cb_sigops_cost = compute_coinbase_sigop_cost(out.pow.legacy_coinbase);
+    if (!cb_sigops_cost.has_value()) {
+        out.decision = IntermediaryShareDecision::REJECT;
+        out.immediate_result.status = stratum::capnp::ShareStatus::REJECTED;
+        out.immediate_result.reason = "malformed-payout-output";
+        out.immediate_result.block_found = false;
+        return out;
+    }
+    uint32_t effective_max_sigops_cost = (downstream_job.max_coinbase_sigops_cost > 0)
+        ? downstream_job.max_coinbase_sigops_cost
+        : DEFAULT_COINBASE_SIGOPS_COST;
+    if (*cb_sigops_cost > effective_max_sigops_cost) {
+        out.decision = IntermediaryShareDecision::REJECT;
+        out.immediate_result.status = stratum::capnp::ShareStatus::REJECTED;
+        out.immediate_result.reason = "coinbase-sigops-exceeded";
+        out.immediate_result.block_found = false;
+        return out;
+    }
+
     bool meets_worker = false;
     double effective_target_diff = (session != nullptr && session->vardiff_state.current_difficulty > 0.0)
         ? session->vardiff_state.current_difficulty

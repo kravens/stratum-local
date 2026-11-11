@@ -205,10 +205,13 @@ std::optional<MiningJobData> MiningClient::createNewBlock() {
         auto opts = req.initOptions();
         opts.setUseMempool(true);
         opts.setBlockReservedWeight(m_block_reserved_weight);
+        uint32_t sigops_reserve = stratum_local::derive_coinbase_sigops_reserve(m_block_reserved_weight);
+        opts.setCoinbaseOutputMaxAdditionalSigops(sigops_reserve);
 
         auto resp = req.send().wait(ws);
         auto tpl = resp.getResult();
         m_template_reserve = m_block_reserved_weight;
+        m_template_sigops_reserve = sigops_reserve;
         uint32_t job_id = m_next_job_id.fetch_add(1);
         m_templates.insert_or_assign(job_id, tpl);
         m_latest_job_id = job_id;
@@ -397,6 +400,7 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
     job.max_coinbase_weight = (m_template_reserve > stratum_local::kCoinbaseEnvelopeWeightWu)
         ? m_template_reserve - stratum_local::kCoinbaseEnvelopeWeightWu
         : 0;
+    job.max_coinbase_sigops_cost = m_template_sigops_reserve;
 
     // 1. Extract block header parameters (80 bytes)
     {
@@ -451,7 +455,7 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
         job.total_sats = job.total_reward_sats;
         job.unallocated_sats = static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0);
 
-        // Decode BIP 34 height from scriptSigHead
+        // Decode BIP 34 height from scriptSigHead before appending push-wrapper
         if (!job.script_sig_head.empty()) {
             size_t len = job.script_sig_head[0];
             if (len >= 1 && len <= 4 && job.script_sig_head.size() >= 1 + len) {
@@ -460,7 +464,17 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
                     h |= static_cast<uint32_t>(job.script_sig_head[1 + i]) << (8 * i);
                 }
                 job.height = h;
+            } else if (len >= 0x51 && len <= 0x60) {
+                job.height = static_cast<uint32_t>(len - 0x50);
             }
+        }
+
+        // Append "SL\xff" (OP_3 + OP_PUSHDATA1 255) so Bitcoin's legacy coinbase
+        // sigop scanner (CScript::GetSigOpCount(false)) skips all downstream
+        // extranonce and graffiti bytes with 0 sigops while keeping non-printable
+        // termination so observers do not mistake the wrapper for a pool banner.
+        if (job.script_sig_head.size() + 3 <= 100) {
+            job.script_sig_head.insert(job.script_sig_head.end(), {0x53, 0x4c, 0xff});
         }
 
         // Compute base template coinbase weight and calculate remaining weight budget

@@ -599,6 +599,142 @@ std::array<uint8_t, 32> compute_payout_script_key(
     return out;
 }
 
+namespace {
+
+// Parses a single Bitcoin Script instruction (matching Bitcoin Core's GetScriptOp).
+bool read_script_op(std::span<const uint8_t> script, size_t& pc, uint8_t& opcode_out) {
+    opcode_out = 0xff; // OP_INVALIDOPCODE
+    if (pc >= script.size()) {
+        return false;
+    }
+
+    uint8_t opcode = script[pc++];
+    if (opcode <= 0x4e) { // OP_PUSHDATA4
+        uint32_t n_size = 0;
+        if (opcode < 0x4c) { // Direct push 0x00..0x4b
+            n_size = opcode;
+        } else if (opcode == 0x4c) { // OP_PUSHDATA1
+            if (script.size() - pc < 1) return false;
+            n_size = script[pc++];
+        } else if (opcode == 0x4d) { // OP_PUSHDATA2
+            if (script.size() - pc < 2) return false;
+            n_size = static_cast<uint32_t>(script[pc]) |
+                     (static_cast<uint32_t>(script[pc + 1]) << 8);
+            pc += 2;
+        } else { // OP_PUSHDATA4 (0x4e)
+            if (script.size() - pc < 4) return false;
+            n_size = static_cast<uint32_t>(script[pc]) |
+                     (static_cast<uint32_t>(script[pc + 1]) << 8) |
+                     (static_cast<uint32_t>(script[pc + 2]) << 16) |
+                     (static_cast<uint32_t>(script[pc + 3]) << 24);
+            pc += 4;
+        }
+        if (script.size() - pc < static_cast<size_t>(n_size)) {
+            return false;
+        }
+        pc += static_cast<size_t>(n_size);
+    }
+
+    opcode_out = opcode;
+    return true;
+}
+
+} // namespace
+
+bool is_push_only_script(std::span<const uint8_t> script) {
+    size_t pc = 0;
+    while (pc < script.size()) {
+        uint8_t opcode = 0xff;
+        if (!read_script_op(script, pc, opcode)) {
+            return false;
+        }
+        if (opcode > 0x60) { // OP_16
+            return false;
+        }
+    }
+    return true;
+}
+
+uint32_t count_legacy_sigops(std::span<const uint8_t> script) {
+    uint32_t n = 0;
+    size_t pc = 0;
+    while (pc < script.size()) {
+        uint8_t opcode = 0xff;
+        if (!read_script_op(script, pc, opcode)) {
+            break;
+        }
+        if (opcode == 0xac || opcode == 0xad) { // OP_CHECKSIG, OP_CHECKSIGVERIFY
+            n += 1;
+        } else if (opcode == 0xae || opcode == 0xaf) { // OP_CHECKMULTISIG, OP_CHECKMULTISIGVERIFY
+            n += 20; // MAX_PUBKEYS_PER_MULTISIG (fAccurate = false)
+        }
+    }
+    return n;
+}
+
+std::optional<uint32_t> compute_coinbase_sigop_cost(std::span<const uint8_t> legacy_coinbase) {
+    if (legacy_coinbase.size() < 10) {
+        return std::nullopt;
+    }
+
+    size_t ofs = 4; // nVersion
+    uint64_t vin_count = 0;
+    size_t cs_len = 0;
+    if (!read_compact_size(legacy_coinbase.subspan(ofs), vin_count, cs_len) || vin_count == 0) {
+        return std::nullopt;
+    }
+    ofs += cs_len;
+
+    uint64_t total_sigops = 0;
+    for (uint64_t i = 0; i < vin_count; ++i) {
+        if (legacy_coinbase.size() - ofs < 36) return std::nullopt;
+        ofs += 36; // prevout
+
+        uint64_t script_len = 0;
+        if (!read_compact_size(legacy_coinbase.subspan(ofs), script_len, cs_len)) {
+            return std::nullopt;
+        }
+        ofs += cs_len;
+        if (script_len > legacy_coinbase.size() - ofs) {
+            return std::nullopt;
+        }
+        total_sigops += count_legacy_sigops(legacy_coinbase.subspan(ofs, static_cast<size_t>(script_len)));
+        ofs += static_cast<size_t>(script_len);
+
+        if (legacy_coinbase.size() - ofs < 4) return std::nullopt;
+        ofs += 4; // nSequence
+    }
+
+    uint64_t vout_count = 0;
+    if (!read_compact_size(legacy_coinbase.subspan(ofs), vout_count, cs_len)) {
+        return std::nullopt;
+    }
+    ofs += cs_len;
+
+    for (uint64_t i = 0; i < vout_count; ++i) {
+        if (legacy_coinbase.size() - ofs < 8) return std::nullopt;
+        ofs += 8; // nValue
+
+        uint64_t spk_len = 0;
+        if (!read_compact_size(legacy_coinbase.subspan(ofs), spk_len, cs_len)) {
+            return std::nullopt;
+        }
+        ofs += cs_len;
+        if (spk_len > legacy_coinbase.size() - ofs) {
+            return std::nullopt;
+        }
+        total_sigops += count_legacy_sigops(legacy_coinbase.subspan(ofs, static_cast<size_t>(spk_len)));
+        ofs += static_cast<size_t>(spk_len);
+    }
+
+    if (legacy_coinbase.size() - ofs != 4) { // nLockTime
+        return std::nullopt;
+    }
+
+    uint64_t cost = total_sigops * 4ULL; // WITNESS_SCALE_FACTOR = 4
+    return (cost > UINT32_MAX) ? UINT32_MAX : static_cast<uint32_t>(cost);
+}
+
 bool is_standard_payout_script(
     std::span<const uint8_t> script,
     uint64_t sats_amount,
@@ -641,8 +777,8 @@ bool is_standard_payout_script(
         dust_limit = 546;
         is_standard = true;
     }
-    // 6. OP_RETURN: 0x6a ... <= 83 bytes, 0 sats
-    else if (script[0] == 0x6a && script.size() <= 83) {
+    // 6. OP_RETURN: 0x6a <push-only payload>, <= 83 bytes, 0 sats
+    else if (script[0] == 0x6a && script.size() <= 83 && is_push_only_script(script.subspan(1))) {
         if (sats_amount != 0) {
             reject_reason = "dust-output";
             return false;

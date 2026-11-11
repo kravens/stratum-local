@@ -163,6 +163,10 @@ protected:
     }
 
     kj::Promise<void> createNewBlock(CreateNewBlockContext context) override {
+        auto opts = context.getParams().getOptions();
+        uint64_t expected_sigops = stratum_local::derive_coinbase_sigops_reserve(
+            static_cast<uint32_t>(opts.getBlockReservedWeight()));
+        assert(opts.getCoinbaseOutputMaxAdditionalSigops() == expected_sigops);
         if (m_legacy) {
             context.getResults().setResult(kj::heap<MockBlockTemplateLegacyServer>());
         } else {
@@ -285,6 +289,13 @@ void test_mining_client_ipc_flow() {
 
     assert(job.job_id == 1);
     assert(job.height == 840000);
+    {
+        auto expected_head = stratum_local::encode_bip34_height(840000);
+        expected_head.insert(expected_head.end(), {0x53, 0x4c, 0xff});
+        assert(job.script_sig_head == expected_head);
+    }
+    assert(client.getTemplateSigopsReserve() == stratum_local::DEFAULT_COINBASE_SIGOPS_COST);
+    assert(job.max_coinbase_sigops_cost == stratum_local::DEFAULT_COINBASE_SIGOPS_COST);
     assert(job.version == 0x20000000);
     assert(job.block_reward_remaining == 312500000LL);
     assert(job.total_reward_sats == 312500000ULL);
@@ -359,6 +370,14 @@ void test_mining_client_ipc_flow() {
     assert(client.getTemplateReserve() == stratum_local::MIN_BLOCK_RESERVED_WEIGHT);
     assert(rebuilt->max_coinbase_weight ==
            stratum_local::MIN_BLOCK_RESERVED_WEIGHT - stratum_local::kCoinbaseEnvelopeWeightWu);
+
+    // Large reservation scales coinbaseOutputMaxAdditionalSigops smoothly
+    client.setBlockReservedWeight(100000);
+    auto scaled = client.createNewBlock();
+    assert(scaled.has_value());
+    assert(client.getTemplateSigopsReserve() == stratum_local::derive_coinbase_sigops_reserve(100000));
+    assert(scaled->max_coinbase_sigops_cost == stratum_local::derive_coinbase_sigops_reserve(100000));
+    assert(scaled->max_coinbase_sigops_cost > stratum_local::DEFAULT_COINBASE_SIGOPS_COST);
     std::cout << "  [PASS] Reservation changes take effect on the next createNewBlock only." << std::endl;
 
     client.disconnect();

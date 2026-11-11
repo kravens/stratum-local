@@ -239,7 +239,7 @@ void test_bip_canonical_vectors() {
 
     // --- Inputs from Test Vector 2 (RegisterResponse) & Test Vector 3 (MiningJob) ---
     uint32_t coinbase_version = 2;
-    std::vector<uint8_t> script_sig_head = from_hex("0320a107"); // BIP 34 height 840000 push
+    std::vector<uint8_t> script_sig_head = from_hex("0320a107534cff"); // BIP 34 height 840000 push + "SL\xff" sigop shield
     std::vector<uint8_t> miner_extranonce = {0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x02, 0x01}; // sessionExtranonce (4B) + counter (4B) from TV2 / TV4
     std::vector<uint8_t> script_sig_tail;                                // empty
     uint32_t coinbase_sequence = 0xFFFFFFFF;
@@ -279,34 +279,37 @@ void test_bip_canonical_vectors() {
             miner_vouts, miner_vout_count, template_vouts, template_vout_count,
             coinbase_sequence, coinbase_lock_time
         );
-        assert(legacy_cb.size() == 110);
+        assert(legacy_cb.size() == 113);
+        assert(compute_coinbase_weight(legacy_cb.size(), std::vector<uint8_t>(32, 0)) == 488);
+        auto sigop_cost_81 = compute_coinbase_sigop_cost(legacy_cb);
+        assert(sigop_cost_81.has_value() && *sigop_cost_81 == 0);
 
         std::string expected_cb_hex =
             "0200000001000000000000000000000000000000000000000000000000000000"
-            "0000000000ffffffff0c0320a1070102030400000201ffffffff010000000000"
-            "000000266a24aa21a9ed00000000000000000000000000000000000000000000"
-            "0000000000000000000000000000";
+            "0000000000ffffffff0f0320a107534cff0102030400000201ffffffff010000"
+            "000000000000266a24aa21a9ed00000000000000000000000000000000000000"
+            "0000000000000000000000000000000000";
         assert(to_hex(legacy_cb) == expected_cb_hex);
 
         // Leaf 0 = SHA256d(legacy_cb)
         auto leaf0 = sha256d(legacy_cb);
-        assert(to_hex(leaf0) == "641143571b664ca85bffad0dcfd3284e915c58ba2e5fbfd2952c323971da4a72");
+        assert(to_hex(leaf0) == "37316709c17a99fc354a2f4606b4ead5463fd80111112545f1ad7fff765bdcda");
 
         // Merkle root fold
         auto root = fold_merkle_root(leaf0, merkle_path);
-        assert(to_hex(root) == "ae80ac13ee0de483b2927262519c827b4b2acb45afddf2959e087cd133a47754");
+        assert(to_hex(root) == "97f120af58e61316b0c35cabb85602319693e0d0d1bd8d4d6c903068884bda0d");
 
         // Candidate 80-byte header
         auto header = assemble_block_header(version, prev_hash, root, ntime, nbits, nonce);
         std::string expected_header_hex =
             "00200020ab948491071265ad552351d0ad625745668da54b0172010000000000"
-            "00000000ae80ac13ee0de483b2927262519c827b4b2acb45afddf2959e087cd1"
-            "33a477540af15365978a051778563412";
+            "0000000097f120af58e61316b0c35cabb85602319693e0d0d1bd8d4d6c903068"
+            "884bda0d0af15365978a051778563412";
         assert(to_hex(header) == expected_header_hex);
 
         // Header PoW Hash
         auto pow_hash = sha256d(header);
-        assert(to_hex(pow_hash) == "c40b7dbe75184d84d651954f394b4e4d59536295fbebe7bc51566b8c0f383c35");
+        assert(to_hex(pow_hash) == "e769ea5d9145517d97eb0d2747babba246c67c3e13c1b3d60a10862d2bb588fb");
 
         std::cout << "  [PASS] Section 8.1 Delegated Mode Derivation verified exactly." << std::endl;
     }
@@ -328,35 +331,37 @@ void test_bip_canonical_vectors() {
             miner_vouts, miner_vout_count, template_vouts, template_vout_count,
             coinbase_sequence, coinbase_lock_time
         );
-        assert(legacy_cb.size() == 149);
+        assert(legacy_cb.size() == 152);
+        auto sigop_cost_82 = compute_coinbase_sigop_cost(legacy_cb);
+        assert(sigop_cost_82.has_value() && *sigop_cost_82 == 4); // 1 P2PKH output (OP_CHECKSIG = 1 * 4)
 
         std::string expected_cb_hex =
             "0200000001000000000000000000000000000000000000000000000000000000"
-            "0000000000ffffffff110320a10701020304000002016178653031ffffffff02"
-            "a04f9b15000000001976a9141111111111111111111111111111111111111111"
-            "88ac0000000000000000266a24aa21a9ed000000000000000000000000000000"
-            "000000000000000000000000000000000000000000";
+            "0000000000ffffffff140320a107534cff01020304000002016178653031ffff"
+            "ffff02a04f9b15000000001976a9141111111111111111111111111111111111"
+            "11111188ac0000000000000000266a24aa21a9ed000000000000000000000000"
+            "000000000000000000000000000000000000000000000000";
         assert(to_hex(legacy_cb) == expected_cb_hex);
 
         // Leaf 0 = SHA256d(legacy_cb)
         auto leaf0 = sha256d(legacy_cb);
-        assert(to_hex(leaf0) == "9393d245fb23be3cb99c74db5db814fb08e28b457dc3d0cb9527212e6172103e");
+        assert(to_hex(leaf0) == "0526441abfef694f9d6b0d161948bbe6f09b3c98a62d78267984cd4cc5036cd0");
 
         // Merkle root fold
         auto root = fold_merkle_root(leaf0, merkle_path);
-        assert(to_hex(root) == "d1785c1a68298016ad7ea625375ce40af52d0305d85fee6f15b51003652e2144");
+        assert(to_hex(root) == "a762197af5d22068056fcd2d885d3d57d9785c22d8a79808b357a4631b503724");
 
         // Candidate 80-byte header
         auto header = assemble_block_header(version, prev_hash, root, ntime, nbits, nonce);
         std::string expected_header_hex =
             "00200020ab948491071265ad552351d0ad625745668da54b0172010000000000"
-            "00000000d1785c1a68298016ad7ea625375ce40af52d0305d85fee6f15b51003"
-            "652e21440af15365978a051779563412";
+            "00000000a762197af5d22068056fcd2d885d3d57d9785c22d8a79808b357a463"
+            "1b5037240af15365978a051779563412";
         assert(to_hex(header) == expected_header_hex);
 
         // Header PoW Hash
         auto pow_hash = sha256d(header);
-        assert(to_hex(pow_hash) == "c229f10fbd5cf8cb78a03495a7051c74d624811946abf6df203a713f2a512be0");
+        assert(to_hex(pow_hash) == "20f9a0a5664ccc83d9498be69d46c1d4cc2235c43dff5541194156eab6e270fb");
 
         std::cout << "  [PASS] Section 8.2 Autonomous / Solo Mode Derivation verified exactly." << std::endl;
     }
@@ -406,6 +411,32 @@ void test_payout_script_validation() {
     assert(!is_standard_payout_script(non_std, 10000, err));
     assert(err == "malformed-payout-script");
 
+    // 5b. OP_RETURN push-only standardness & hidden-sigop prevention
+    std::vector<uint8_t> op_ret_empty = {0x6a};
+    assert(is_standard_payout_script(op_ret_empty, 0, err));
+    assert(!is_standard_payout_script(op_ret_empty, 1, err));
+    assert(err == "dust-output");
+
+    std::vector<uint8_t> op_ret_push = {0x6a, 0x04, 't', 'e', 's', 't'};
+    assert(is_standard_payout_script(op_ret_push, 0, err));
+
+    std::vector<uint8_t> op_ret_max = {0x6a, 0x4c, 0x50}; // OP_RETURN + OP_PUSHDATA1 80 (83 bytes total)
+    op_ret_max.insert(op_ret_max.end(), 80, 0xae); // 0xae inside pushed data is inert
+    assert(op_ret_max.size() == 83);
+    assert(is_standard_payout_script(op_ret_max, 0, err));
+    assert(count_legacy_sigops(op_ret_max) == 0);
+
+    // Unpushed OP_CHECKMULTISIG after OP_RETURN must be rejected as non-standard
+    std::vector<uint8_t> op_ret_sigops = {0x6a, 0xae, 0xae, 0xae};
+    assert(!is_standard_payout_script(op_ret_sigops, 0, err));
+    assert(err == "malformed-payout-script");
+    assert(count_legacy_sigops(op_ret_sigops) == 60);
+
+    // Truncated push after OP_RETURN must also be rejected
+    std::vector<uint8_t> op_ret_trunc = {0x6a, 0x10, 0x01, 0x02};
+    assert(!is_standard_payout_script(op_ret_trunc, 0, err));
+    assert(err == "malformed-payout-script");
+
     // 6. Multi-Payout Mini-Pool Guard
     // Construct minerVouts with 2 outputs: each 300 sats P2WPKH
     std::vector<uint8_t> multi_vouts_dust;
@@ -439,6 +470,51 @@ void test_payout_script_validation() {
     std::cout << "  [PASS] Standard Payout Script & Dust Validation verified successfully." << std::endl;
 }
 
+void test_coinbase_sigops_and_sl_wrapper() {
+    std::cout << "[TEST] Legacy Coinbase Sigop Counting & SL Push-Wrapper..." << std::endl;
+
+    std::vector<uint8_t> raw_head = encode_bip34_height(840000);
+    std::vector<uint8_t> wrapped_head = raw_head;
+    wrapped_head.insert(wrapped_head.end(), {0x53, 0x4c, 0xff}); // "SL\xff" = OP_3 + OP_PUSHDATA1 255
+
+    // Slot 0 extranonce (0x00 = OP_0) followed by six 0xae (OP_CHECKMULTISIG) bytes
+    std::vector<uint8_t> toxic_en = {0x00, 0xae, 0xae, 0xae, 0xae, 0xae, 0xae};
+    std::vector<uint8_t> toxic_graffiti(32, 0xaf); // 32 OP_CHECKMULTISIGVERIFY bytes
+
+    std::vector<uint8_t> p2pkh = {0x76, 0xa9, 0x14};
+    p2pkh.insert(p2pkh.end(), 20, 0x11);
+    p2pkh.push_back(0x88);
+    p2pkh.push_back(0xac); // 1 legacy sigop = 4 sigop cost
+    std::vector<uint8_t> p2pkh_txout(8, 0x00);
+    write_compact_size(p2pkh.size(), p2pkh_txout);
+    p2pkh_txout.insert(p2pkh_txout.end(), p2pkh.begin(), p2pkh.end());
+
+    // 1. Without wrapper: 38 unpushed multisig opcodes * 80 + 1 P2PKH * 4 = 3044 sigop cost
+    auto unwrapped_cb = assemble_legacy_coinbase(
+        2, raw_head, {}, toxic_en, {}, toxic_graffiti, p2pkh_txout, 1, {}, 0);
+    auto unwrapped_cost = compute_coinbase_sigop_cost(unwrapped_cb);
+    assert(unwrapped_cost.has_value());
+    assert(*unwrapped_cost == (6 + 32) * 80 + 4);
+
+    // 2. With "SL\xff" wrapper: scriptSig contributes 0 sigops; only P2PKH output (4 cost) remains
+    auto wrapped_cb = assemble_legacy_coinbase(
+        2, wrapped_head, {}, toxic_en, {}, toxic_graffiti, p2pkh_txout, 1, {}, 0);
+    auto wrapped_cost = compute_coinbase_sigop_cost(wrapped_cb);
+    assert(wrapped_cost.has_value());
+    assert(*wrapped_cost == 4);
+
+    // 3. Truncated / malformed coinbase fails closed (nullopt)
+    std::vector<uint8_t> truncated(unwrapped_cb.begin(), unwrapped_cb.end() - 2);
+    assert(!compute_coinbase_sigop_cost(truncated).has_value());
+
+    // 4. Sigops reservation scaling
+    assert(derive_coinbase_sigops_reserve(DEFAULT_BLOCK_RESERVED_WEIGHT) == DEFAULT_COINBASE_SIGOPS_COST);
+    assert(derive_coinbase_sigops_reserve(100000) > DEFAULT_COINBASE_SIGOPS_COST);
+    assert(derive_coinbase_sigops_reserve(MAX_BLOCK_RESERVED_WEIGHT) == MAX_BLOCK_SIGOPS_COST);
+
+    std::cout << "  [PASS] Legacy Coinbase Sigop Counting & SL Push-Wrapper verified." << std::endl;
+}
+
 int main() {
     std::cout << "==========================================" << std::endl;
     std::cout << " Running Coinbase & Consensus Unit Tests  " << std::endl;
@@ -452,6 +528,7 @@ int main() {
     test_coinbase_weight_calculation();
     test_bip_canonical_vectors();
     test_payout_script_validation();
+    test_coinbase_sigops_and_sl_wrapper();
 
     std::cout << "\nALL COINBASE & CONSENSUS TESTS PASSED! 🚀" << std::endl;
     return 0;

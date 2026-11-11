@@ -66,6 +66,7 @@ public:
     // Reservation the retained template was built with. waitNext() rebuilds with
     // the template's captured options, so a changed reservation needs createNewBlock().
     uint32_t getTemplateReserve() const { return m_template_reserve; }
+    uint32_t getTemplateSigopsReserve() const { return m_template_sigops_reserve; }
 
     // True once a Bitcoin Core 31.x node rejected submitSolution @10 and the client
     // switched to the legacy @7 method for this connection.
@@ -75,6 +76,7 @@ private:
     std::string m_socket_path;
     uint32_t m_block_reserved_weight{DEFAULT_BLOCK_RESERVED_WEIGHT};
     uint32_t m_template_reserve{DEFAULT_BLOCK_RESERVED_WEIGHT};
+    uint32_t m_template_sigops_reserve{DEFAULT_COINBASE_SIGOPS_COST};
     std::atomic<bool> m_connected{false};
     std::atomic<bool> m_have_mining{false};
     std::atomic<bool> m_has_template{false};

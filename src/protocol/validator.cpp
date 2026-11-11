@@ -271,6 +271,19 @@ ValidatedShare StratumValidator::validateShare(
                       "weight=" + std::to_string(cb_weight) + " max=" + std::to_string(effective_max_cb_weight));
     }
 
+    auto cb_sigops_cost = compute_coinbase_sigop_cost(pow.legacy_coinbase);
+    if (!cb_sigops_cost.has_value()) {
+        return reject(stratum::capnp::ShareStatus::REJECTED, "malformed-payout-output",
+                      "malformed candidate coinbase serialization");
+    }
+    uint32_t effective_max_sigops_cost = (job.max_coinbase_sigops_cost > 0)
+        ? job.max_coinbase_sigops_cost
+        : derive_coinbase_sigops_reserve(effective_max_cb_weight + kCoinbaseEnvelopeWeightWu);
+    if (*cb_sigops_cost > effective_max_sigops_cost) {
+        return reject(stratum::capnp::ShareStatus::REJECTED, "coinbase-sigops-exceeded",
+                      "sigops_cost=" + std::to_string(*cb_sigops_cost) + " max=" + std::to_string(effective_max_sigops_cost));
+    }
+
     // 5. Assemble 80-Byte Block Header and Verify SHA-256d Proof-of-Work
     out.header = pow.header;
     out.header_hash = pow.header_hash;

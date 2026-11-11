@@ -109,6 +109,23 @@ void test_enrich_mining_job() {
     assert(enriched.find("\"decodedOutputs\":[") != std::string::npos);
     assert(enriched.find("\"witnessCommitment\"") != std::string::npos);
 
+    // Verify "SL\xff" push-wrapper in scriptSigHead does NOT pollute poolGraffiti
+    // and allows templateGraffiti fallback to shine through untouched.
+    {
+        uint8_t sl_head[7] = {0x03, 0x00, 0xd1, 0x0c, 0x53, 0x4c, 0xff};
+        job.setScriptSigHead(capnp::Data::Reader(sl_head, sizeof(sl_head)));
+
+        kj::String j1 = transcoder.encodeMessage(root.asReader());
+        std::string e1 = enricher.enrichMiningJobJson(job.asReader(), j1.cStr());
+        assert(e1.find("\"poolGraffiti\"") == std::string::npos);
+
+        const char* tpl_tag = "/MyLocalNode/";
+        job.setTemplateGraffiti(capnp::Data::Reader(reinterpret_cast<const uint8_t*>(tpl_tag), strlen(tpl_tag)));
+        kj::String j2 = transcoder.encodeMessage(root.asReader());
+        std::string e2 = enricher.enrichMiningJobJson(job.asReader(), j2.cStr());
+        assert(e2.find("\"poolGraffiti\":\"/MyLocalNode/\"") != std::string::npos);
+    }
+
     std::cout << "[PASS] test_enrich_mining_job" << std::endl;
 }
 

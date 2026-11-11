@@ -349,6 +349,59 @@ void test_stratum_server_6_layer_validation() {
         assert(res_ok.status == stratum::capnp::ShareStatus::ACCEPTED);
     }
 
+    // Layer 4b: Coinbase sigops ceiling & "SL\xff" push-wrapper immunity
+    {
+        std::vector<uint8_t> slot0_session = {0x00}; // OP_0 does not skip following bytes
+        std::vector<uint8_t> toxic_en = {0x00, 0xae, 0xae, 0xae, 0xae, 0xae, 0xae}; // 6 * 80 = 480 > 400
+
+        // Unwrapped scriptSigHead: rejected by StratumValidator sigop guard
+        auto msg_bad = make_share(500, toxic_en, job.version, job.ntime, 5);
+        auto res_bad = validator->validateShare(
+            msg_bad->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
+            slot0_session, easy_target, nullptr, nullptr);
+        assert(res_bad.status == stratum::capnp::ShareStatus::REJECTED);
+        assert(res_bad.reason == "coinbase-sigops-exceeded");
+
+        // With "SL\xff" push-wrapper in scriptSigHead: 0 sigops even with 0xae extranonce + graffiti
+        auto wrapped_job = job;
+        wrapped_job.job_id = 502;
+        wrapped_job.script_sig_head.insert(wrapped_job.script_sig_head.end(), {0x53, 0x4c, 0xff});
+        validator->upsertJob(wrapped_job);
+
+        auto msg_wrapped = make_share(502, toxic_en, job.version, job.ntime, 6);
+        std::vector<uint8_t> toxic_graffiti(16, 0xaf);
+        msg_wrapped->getRoot<stratum::capnp::StratumMessage>().getSubmitShare().setMinerGraffiti(
+            capnp::Data::Reader(toxic_graffiti.data(), toxic_graffiti.size()));
+        auto res_wrapped = validator->validateShare(
+            msg_wrapped->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
+            slot0_session, easy_target, nullptr, nullptr);
+        assert(res_wrapped.status == stratum::capnp::ShareStatus::ACCEPTED);
+
+        // Non-standard payout mode: sigop-stuffed minerVouts still caught by sigop ceiling
+        auto nonstd_validator = std::make_shared<stratum_local::StratumValidator>();
+        nonstd_validator->setMinDifficulty(0.00001);
+        nonstd_validator->setAllowUnallocated(true);
+        nonstd_validator->setAllowNonStandardPayouts(true);
+        nonstd_validator->upsertJob(wrapped_job);
+
+        std::vector<uint8_t> multisig_spk(6, 0xae); // 6 * 80 = 480 > 400
+        std::vector<uint8_t> toxic_vouts;
+        uint64_t val_sats = 1000;
+        for (int b = 0; b < 8; ++b) toxic_vouts.push_back(static_cast<uint8_t>((val_sats >> (8 * b)) & 0xff));
+        stratum_local::write_compact_size(multisig_spk.size(), toxic_vouts);
+        toxic_vouts.insert(toxic_vouts.end(), multisig_spk.begin(), multisig_spk.end());
+
+        auto msg_vout = make_share(502, valid_miner_en, job.version, job.ntime, 7);
+        auto s_builder = msg_vout->getRoot<stratum::capnp::StratumMessage>().getSubmitShare();
+        s_builder.setMinerVoutCount(1);
+        s_builder.setMinerVouts(capnp::Data::Reader(toxic_vouts.data(), toxic_vouts.size()));
+        auto res_vout = nonstd_validator->validateShare(
+            msg_vout->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
+            session_extranonce, easy_target, nullptr, nullptr);
+        assert(res_vout.status == stratum::capnp::ShareStatus::REJECTED);
+        assert(res_vout.reason == "coinbase-sigops-exceeded");
+    }
+
     // Layer 2f: scriptSigLen = 1 is never a valid job declaration
     {
         auto bad_job = job;

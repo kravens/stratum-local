@@ -248,6 +248,28 @@ void unpack_mining_job(
             out_job.merkle_path.push_back(h);
         }
     }
+
+    auto base_cb = assemble_legacy_coinbase(
+        out_job.coinbase_version,
+        out_job.script_sig_head,
+        out_job.script_sig_tail,
+        {},
+        out_job.template_graffiti,
+        {},
+        {},
+        0,
+        out_job.template_vouts,
+        out_job.template_vout_count,
+        out_job.coinbase_sequence,
+        out_job.coinbase_lock_time);
+    uint64_t implied_reserve = static_cast<uint64_t>(base_cb.size()) * 4ULL
+                             + 36ULL
+                             + out_job.coinbase_weight_budget
+                             + kCoinbaseEnvelopeWeightWu;
+    uint32_t clamped_reserve = (implied_reserve > MAX_BLOCK_RESERVED_WEIGHT)
+        ? MAX_BLOCK_RESERVED_WEIGHT
+        : static_cast<uint32_t>(implied_reserve);
+    out_job.max_coinbase_sigops_cost = derive_coinbase_sigops_reserve(clamped_reserve);
 }
 
 void populate_mining_job_builder(

@@ -39,6 +39,28 @@ constexpr uint32_t kCoinbaseEnvelopeWeightWu = kBlockHeaderWeightWu + kMaxTxCoun
 // Coinbase weight held back for a miner's submission additions.
 constexpr uint32_t kMinerSubmissionReserveWu = 400;
 
+// Consensus block sigop cost limit (BIP 141) and default coinbase reservation
+// matching Bitcoin Core's defaultCoinbaseOutputMaxAdditionalSigops.
+constexpr uint32_t MAX_BLOCK_SIGOPS_COST = 80000;
+constexpr uint32_t DEFAULT_COINBASE_SIGOPS_COST = 400;
+
+// Scales coinbaseOutputMaxAdditionalSigops with blockReservedWeight so large
+// coinbase reservations (e.g. PPLNS multi-payouts with P2PKH outputs at 136 WU
+// and 4 sigop cost each) never exceed the template's reserved sigop allowance.
+inline uint32_t derive_coinbase_sigops_reserve(uint32_t block_reserved_weight) {
+    uint32_t max_cb_wu = (block_reserved_weight > kCoinbaseEnvelopeWeightWu)
+        ? (block_reserved_weight - kCoinbaseEnvelopeWeightWu)
+        : 0;
+    uint64_t p2pkh_bound = (static_cast<uint64_t>(max_cb_wu) / 136ULL + 1ULL) * 4ULL;
+    if (p2pkh_bound < DEFAULT_COINBASE_SIGOPS_COST) {
+        return DEFAULT_COINBASE_SIGOPS_COST;
+    }
+    if (p2pkh_bound > MAX_BLOCK_SIGOPS_COST) {
+        return MAX_BLOCK_SIGOPS_COST;
+    }
+    return static_cast<uint32_t>(p2pkh_bound);
+}
+
 constexpr size_t MAX_USER_IDENTITY_LEN = 64;
 constexpr size_t MAX_SERVER_IDENTITY_LEN = 64;
 constexpr size_t MAX_USER_AGENT_LEN = 128;
@@ -314,8 +336,27 @@ std::array<uint8_t, 32> compute_payout_script_key(
     std::span<const uint8_t> miner_vouts);
 
 /**
+ * Returns true if every instruction in `script` is a well-formed push opcode
+ * (`<= OP_16` / `0x60`), matching Bitcoin Core's `CScript::IsPushOnly`.
+ */
+bool is_push_only_script(std::span<const uint8_t> script);
+
+/**
+ * Counts legacy Bitcoin Script sigops (CScript::GetSigOpCount(false)),
+ * where OP_CHECKSIG[VERIFY] counts as 1 and OP_CHECKMULTISIG[VERIFY] counts as 20.
+ */
+uint32_t count_legacy_sigops(std::span<const uint8_t> script);
+
+/**
+ * Computes BIP 141 coinbase sigop cost (`GetLegacySigOpCount(coinbase) * 4`) over
+ * `vin[0].scriptSig` and all `vout[i].scriptPubKey`s of a serialized legacy coinbase.
+ * Returns `std::nullopt` if the serialized coinbase is truncated or malformed.
+ */
+std::optional<uint32_t> compute_coinbase_sigop_cost(std::span<const uint8_t> legacy_coinbase);
+
+/**
  * Evaluates whether a scriptPubKey conforms to standard Bitcoin address templates
- * (P2WPKH, P2TR, P2WSH, P2PKH, P2SH, or OP_RETURN) and satisfies consensus dust thresholds.
+ * (P2WPKH, P2TR, P2WSH, P2PKH, P2SH, or push-only OP_RETURN) and satisfies consensus dust thresholds.
  */
 bool is_standard_payout_script(
     std::span<const uint8_t> script,

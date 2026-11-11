@@ -103,8 +103,8 @@ Each message on the wire is transmitted as:
 0000012800000000240000000000000001000100020000000000000000000000
 0800060065000000e0ffff1f02000000ffffffff000000000100040000000020
 00f15365978a051740d10c00a04f9b1500000000a04f9b1500000000401f0000
-200000001500000022000000000000000000000000000000000000000d000000
-7a01000021000000020200003d000000020100000320a1070000000000000000
+20000000150000003a000000000000000000000000000000000000000d000000
+7a01000021000000020200003d000000020100000320a107534cff0000000000
 00000000266a24aa21a9ed000000000000000000000000000000000000000000
 000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 aaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -129,13 +129,13 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 | Word  9 |  72.. 79 | `0x00000000159b4fa0` | `a0 4f 9b 15 00 00 00 00` | **MiningJob Data Word 5**: `totalSats = 362500000` (uint64, 3.625 BTC = 3.125 BTC subsidy + 0.5 BTC fees) |
 | Word 10 |  80.. 87 | `0x00000000159b4fa0` | `a0 4f 9b 15 00 00 00 00` | **MiningJob Data Word 6**: `unallocatedSats = 362500000` (uint64, 3.625 BTC) |
 | Word 11 |  88.. 95 | `0x0000002000001f40` | `40 1f 00 00 20 00 00 00` | **MiningJob Data Word 7**: `coinbaseWeightBudget = 8000` (bytes 0..3), `graffitiBudget = 32` (byte 4), `scriptSigLen = 0` (byte 5), padding (bytes 6..7) |
-| Word 12 |  96..103 | `0x0000002200000015` | `15 00 00 00 22 00 00 00` | **scriptSigHead Pointer**: List(1-byte, Data, len=4), points to Word 18 |
+| Word 12 |  96..103 | `0x0000003a00000015` | `15 00 00 00 3a 00 00 00` | **scriptSigHead Pointer**: List(1-byte, Data, len=7), points to Word 18 |
 | Word 13 | 104..111 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **templateGraffiti Pointer**: null pointer (empty upstream graffiti) |
 | Word 14 | 112..119 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **scriptSigTail Pointer**: null pointer (empty suffix for standard pools) |
 | Word 15 | 120..127 | `0x0000017a0000000d` | `0d 00 00 00 7a 01 00 00` | **templateVouts Pointer**: List(1-byte, Data, len=47), points to Word 19 |
 | Word 16 | 128..135 | `0x0000020200000021` | `21 00 00 00 02 02 00 00` | **merklePath Pointer**: List(1-byte, Data, len=64), points to Word 25 (2 branches × 32 bytes) |
 | Word 17 | 136..143 | `0x000001020000003d` | `3d 00 00 00 02 01 00 00` | **prevHash Pointer**: List(1-byte, Data, len=32), points to Word 33 |
-| Word 18 | 144..151 | `0x0000000007a12003` | `03 20 a1 07 00 00 00 00` | **scriptSigHead Data**: `0x03 0x20 0xa1 0x07` (BIP 34 height 840000 push), padded to 8 bytes |
+| Word 18 | 144..151 | `0x00ff4c5307a12003` | `03 20 a1 07 53 4c ff 00` | **scriptSigHead Data**: `0x03 0x20 0xa1 0x07` (BIP 34 height 840000 push) + `0x53 0x4c 0xff` (`"SL\xff"` `OP_3` + `OP_PUSHDATA1 255` sigop shield), padded to 8 bytes |
 | Word 19 | 152..159 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **templateVouts TxOut (bytes 0..7)**: 0 satoshis |
 | Word 20 | 160..167 | `0x00eda921aa246a26` | `26 6a 24 aa 21 a9 ed 00` | **templateVouts TxOut (bytes 8..15)**: `0x26` (script len=38) + SegWit commitment header `OP_RETURN 0xaa21a9ed` |
 | Word 21 | 168..175 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **templateVouts TxOut (bytes 16..23)**: 32-byte witness commitment bytes (part 1) |
@@ -167,7 +167,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 
 ```hex
 00000058000000000a0000000000000001000100030000000000000000000000
-030003005300000065000000785634120af1536500200020cc01000009000000
+030003005300000065000000785634120af1536500200020e801000009000000
 22000000000000000000000000000000000000000000020100000000
 ```
 
@@ -182,7 +182,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 | Word  3 |  24.. 31 | `0x0003000300000000` | `00 00 00 00 03 00 03 00` | **StratumMessage Struct Pointer**: points to `SubmitShare` struct (data=3, ptr=3, offset=0) |
 | Word  4 |  32.. 39 | `0x0000006500000053` | `53 00 00 00 65 00 00 00` | **SubmitShare Data Word 0**: `shareId = 83` (uint8, byte 0), padding (byte 1), `minerVoutCount = 0` (uint16, bytes 2..3), `jobId = 101` (uint32, bytes 4..7) |
 | Word  5 |  40.. 47 | `0x6553f10a12345678` | `78 56 34 12 0a f1 53 65` | **SubmitShare Data Word 1**: `nonce = 0x12345678` (bytes 0..3), `ntime = 1700000010` (bytes 4..7) |
-| Word  6 |  48.. 55 | `0x000001cc20002000` | `00 20 00 20 cc 01 00 00` | **SubmitShare Data Word 2**: `version = 0x20002000` (bytes 0..3), `coinbaseWeightNeed = 460` (bytes 4..7, `0x000001cc`) |
+| Word  6 |  48.. 55 | `0x000001e820002000` | `00 20 00 20 e8 01 00 00` | **SubmitShare Data Word 2**: `version = 0x20002000` (bytes 0..3), `coinbaseWeightNeed = 488` (bytes 4..7, `0x000001e8`) |
 | Word  7 |  56.. 63 | `0x0000002200000009` | `09 00 00 00 22 00 00 00` | **minerExtranonce Pointer**: List(1-byte, Data, len=4), offset=2 (Word 10) |
 | Word  8 |  64.. 71 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **minerGraffiti Pointer**: null pointer (empty when minerGraffiti omitted) |
 | Word  9 |  72.. 79 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **minerVouts Pointer**: null pointer (omitted when `minerVoutCount == 0`) |
@@ -291,7 +291,7 @@ This section provides end-to-end cryptographic test vectors combining the sessio
 
 ### Common Session & Template Inputs
 - **`coinbaseVersion` (4 bytes LE, from TV3)**: `02000000` (`2`)
-- **`scriptSigHead` (4 bytes, from TV3)**: `0320a107` (BIP 34 height `840000`)
+- **`scriptSigHead` (7 bytes, from TV3)**: `0320a107534cff` (BIP 34 height `840000` + `"SL\xff"` push-wrapper)
 - **`sessionExtranonce` (4 bytes, from TV2)**: `01020304` (`RegisterResponse.sessionExtranonce`)
 - **`minerExtranonce` (8 bytes, from TV4 / TV5)**: `0102030400000201` (`sessionExtranonce || local counter`)
 - **`scriptSigTail` (0 bytes, from TV3)**: empty
@@ -312,15 +312,15 @@ This section provides end-to-end cryptographic test vectors combining the sessio
 
 When `minerGraffiti` is omitted, `minerVouts` is empty (`minerVoutCount = 0`, `voutCount = 0 + 1 = 1`), and `nonce = 0x12345678` (`78563412` LE):
 
-Assembled `scriptSig` (12 bytes, `0x0c`):
-`scriptSig = scriptSigHead || minerExtranonce || templateGraffiti || minerGraffiti || scriptSigTail = 0320a1070102030400000201`
+Assembled `scriptSig` (15 bytes, `0x0f`, `0` legacy sigops):
+`scriptSig = scriptSigHead || minerExtranonce || templateGraffiti || minerGraffiti || scriptSigTail = 0320a107534cff0102030400000201`
 
-#### 1. Candidate Legacy Coinbase Transaction (110 bytes)
+#### 1. Candidate Legacy Coinbase Transaction (113 bytes)
 ```hex
 0200000001000000000000000000000000000000000000000000000000000000
-0000000000ffffffff0c0320a1070102030400000201ffffffff010000000000
-000000266a24aa21a9ed00000000000000000000000000000000000000000000
-0000000000000000000000000000
+0000000000ffffffff0f0320a107534cff0102030400000201ffffffff010000
+000000000000266a24aa21a9ed00000000000000000000000000000000000000
+0000000000000000000000000000000000
 ```
 
 | Offset | Length | Hex Bytes | Field Description |
@@ -329,29 +329,29 @@ Assembled `scriptSig` (12 bytes, `0x0c`):
 | `4` | 1 | `01` | `vinCount = 1` |
 | `5..36` | 32 | `00...00` | Coinbase `prevout.hash` (32 zero bytes) |
 | `37..40` | 4 | `ffffffff` | Coinbase `prevout.n = 0xFFFFFFFF` |
-| `41` | 1 | `0c` | `scriptSig` CompactSize length (`12` bytes) |
-| `42..53` | 12 | `0320a1070102030400000201` | `scriptSigHead` (`0320a107`) \|\| `minerExtranonce` (`0102030400000201`) |
-| `54..57` | 4 | `ffffffff` | `coinbaseSequence = 0xFFFFFFFF` (LE) |
-| `58` | 1 | `01` | `voutCount = 1` (`minerVoutCount (0) + templateVoutCount (1)`) |
-| `59..105` | 47 | `0000000000000000266a24aa21a9ed00...00` | `templateVouts` (SegWit commitment `TxOut`) |
-| `106..109` | 4 | `00000000` | `coinbaseLockTime = 0` (LE) |
+| `41` | 1 | `0f` | `scriptSig` CompactSize length (`15` bytes) |
+| `42..56` | 15 | `0320a107534cff0102030400000201` | `scriptSigHead` (`0320a107534cff`) \|\| `minerExtranonce` (`0102030400000201`) |
+| `57..60` | 4 | `ffffffff` | `coinbaseSequence = 0xFFFFFFFF` (LE) |
+| `61` | 1 | `01` | `voutCount = 1` (`minerVoutCount (0) + templateVoutCount (1)`) |
+| `62..108` | 47 | `0000000000000000266a24aa21a9ed00...00` | `templateVouts` (SegWit commitment `TxOut`) |
+| `109..112` | 4 | `00000000` | `coinbaseLockTime = 0` (LE) |
 
 #### 2. Merkle Root Folding (Internal SHA256d Byte Order)
 - **Leaf 0 (`hash0 = SHA256d(legacyCoinbaseTx)`)**:
-  `641143571b664ca85bffad0dcfd3284e915c58ba2e5fbfd2952c323971da4a72`
+  `37316709c17a99fc354a2f4606b4ead5463fd80111112545f1ad7fff765bdcda`
 - **Branch 0 Fold (`hash1 = SHA256d(hash0 || merklePath[0])`)**:
-  `43cd51ed56e9062f624d6c055fdc9f5e3853f9f073fd47aa4986cbbb33303188`
+  `722a7be25f0f544691d14730a8f2bd8b50ffe2aed8a92c8f10bd6d6e24476495`
 - **Merkle Root (`merkleRoot = SHA256d(hash1 || merklePath[1])`)**:
-  `ae80ac13ee0de483b2927262519c827b4b2acb45afddf2959e087cd133a47754`
+  `97f120af58e61316b0c35cabb85602319693e0d0d1bd8d4d6c903068884bda0d`
 
 #### 3. 80-Byte Candidate Block Header & PoW Hash
 ```hex
 00200020ab948491071265ad552351d0ad625745668da54b0172010000000000
-00000000ae80ac13ee0de483b2927262519c827b4b2acb45afddf2959e087cd1
-33a477540af15365978a051778563412
+0000000097f120af58e61316b0c35cabb85602319693e0d0d1bd8d4d6c903068
+884bda0d0af15365978a051778563412
 ```
 - **`SHA256d(header)` (32 bytes, internal LE byte order)**:
-  `c40b7dbe75184d84d651954f394b4e4d59536295fbebe7bc51566b8c0f383c35`
+  `e769ea5d9145517d97eb0d2747babba246c67c3e13c1b3d60a10862d2bb588fb`
 
 ---
 
@@ -359,46 +359,46 @@ Assembled `scriptSig` (12 bytes, `0x0c`):
 
 When `minerGraffiti` is populated (`"axe01"` = `0x6178653031`, 5 bytes), `minerVouts` is populated (`minerVoutCount = 1`, `voutCount = 1 + 1 = 2`, claiming `362,500,000 sats` to P2PKH `76a91411...1188ac`), and `nonce = 0x12345679` (`79563412` LE):
 
-Assembled `scriptSig` (17 bytes, `0x11`):
-`scriptSig = scriptSigHead || minerExtranonce || templateGraffiti || minerGraffiti || scriptSigTail = 0320a10701020304000002016178653031`
+Assembled `scriptSig` (20 bytes, `0x14`, `0` legacy sigops):
+`scriptSig = scriptSigHead || minerExtranonce || templateGraffiti || minerGraffiti || scriptSigTail = 0320a107534cff01020304000002016178653031`
 
-#### 1. Candidate Legacy Coinbase Transaction (149 bytes)
+#### 1. Candidate Legacy Coinbase Transaction (152 bytes)
 ```hex
 0200000001000000000000000000000000000000000000000000000000000000
-0000000000ffffffff110320a10701020304000002016178653031ffffffff02
-a04f9b15000000001976a9141111111111111111111111111111111111111111
-88ac0000000000000000266a24aa21a9ed000000000000000000000000000000
-000000000000000000000000000000000000000000
+0000000000ffffffff140320a107534cff01020304000002016178653031ffff
+ffff02a04f9b15000000001976a9141111111111111111111111111111111111
+11111188ac0000000000000000266a24aa21a9ed000000000000000000000000
+000000000000000000000000000000000000000000000000
 ```
 
 | Offset | Length | Hex Bytes | Field Description |
 |:---:|:---:|:---|:---|
-| `0..36` | 37 | `02000000...00` | Identical version, vin, and `prevout` as Section 9.1 |
+| `0..36` | 37 | `02000000...00` | Identical version, vin, and `prevout` as Section 8.1 |
 | `37..40` | 4 | `ffffffff` | Coinbase `prevout.n = 0xFFFFFFFF` |
-| `41` | 1 | `11` | `scriptSig` CompactSize length (`17` bytes) |
-| `42..58` | 17 | `0320a10701020304000002016178653031` | `scriptSigHead` \|\| `minerExtranonce` \|\| `minerGraffiti` |
-| `59..62` | 4 | `ffffffff` | `coinbaseSequence = 0xFFFFFFFF` (LE) |
-| `63` | 1 | `02` | `voutCount = 2` (`minerVoutCount (1) + templateVoutCount (1)`) |
-| `64..97` | 34 | `a04f9b15000000001976a91411...1188ac` | `minerVouts` (362,500,000 sats to P2PKH script, placed before `templateVouts`) |
-| `98..144` | 47 | `0000000000000000266a24aa21a9ed00...00` | `templateVouts` (SegWit commitment `TxOut`) |
-| `145..148` | 4 | `00000000` | `coinbaseLockTime = 0` (LE) |
+| `41` | 1 | `14` | `scriptSig` CompactSize length (`20` bytes) |
+| `42..61` | 20 | `0320a107534cff01020304000002016178653031` | `scriptSigHead` \|\| `minerExtranonce` \|\| `minerGraffiti` |
+| `62..65` | 4 | `ffffffff` | `coinbaseSequence = 0xFFFFFFFF` (LE) |
+| `66` | 1 | `02` | `voutCount = 2` (`minerVoutCount (1) + templateVoutCount (1)`) |
+| `67..100` | 34 | `a04f9b15000000001976a91411...1188ac` | `minerVouts` (362,500,000 sats to P2PKH script, placed before `templateVouts`) |
+| `101..147` | 47 | `0000000000000000266a24aa21a9ed00...00` | `templateVouts` (SegWit commitment `TxOut`) |
+| `148..151` | 4 | `00000000` | `coinbaseLockTime = 0` (LE) |
 
 #### 2. Merkle Root Folding (Internal SHA256d Byte Order)
 - **Leaf 0 (`hash0 = SHA256d(legacyCoinbaseTx)`)**:
-  `9393d245fb23be3cb99c74db5db814fb08e28b457dc3d0cb9527212e6172103e`
+  `0526441abfef694f9d6b0d161948bbe6f09b3c98a62d78267984cd4cc5036cd0`
 - **Branch 0 Fold (`hash1 = SHA256d(hash0 || merklePath[0])`)**:
-  `001e66d9c485bd3e09d8584453be678f6e739bde4307f0fb804a18ec94ae0e2a`
+  `89db78e4e7f89bc43aef17d5c551d1375f1fe88e881450a3737262f75d901921`
 - **Merkle Root (`merkleRoot = SHA256d(hash1 || merklePath[1])`)**:
-  `d1785c1a68298016ad7ea625375ce40af52d0305d85fee6f15b51003652e2144`
+  `a762197af5d22068056fcd2d885d3d57d9785c22d8a79808b357a4631b503724`
 
 #### 3. 80-Byte Candidate Block Header & PoW Hash
 ```hex
 00200020ab948491071265ad552351d0ad625745668da54b0172010000000000
-00000000d1785c1a68298016ad7ea625375ce40af52d0305d85fee6f15b51003
-652e21440af15365978a051779563412
+00000000a762197af5d22068056fcd2d885d3d57d9785c22d8a79808b357a463
+1b5037240af15365978a051779563412
 ```
 - **`SHA256d(header)` (32 bytes, internal LE byte order)**:
-  `c229f10fbd5cf8cb78a03495a7051c74d624811946abf6df203a713f2a512be0`
+  `20f9a0a5664ccc83d9498be69d46c1d4cc2235c43dff5541194156eab6e270fb`
 
 ---
 

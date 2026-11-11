@@ -1,9 +1,11 @@
 #include "proto/stratum.capnp.h"
 #include "stratum-local/common.h"
+#include "stratum-local/message_validator.h"
 
 #include <capnp/message.h>
 #include <capnp/serialize.h>
 #include <cassert>
+#include <cstring>
 #include <iostream>
 #include <vector>
 
@@ -268,10 +270,104 @@ void test_register_response_defensive_bounds() {
     std::cout << "  -> RegisterResponse defensive bounds & truncation tests passed!" << std::endl;
 }
 
+static std::vector<uint8_t> decode_hex(std::string_view hex) {
+    std::vector<uint8_t> out;
+    out.reserve(hex.size() / 2);
+    auto nibble = [](char c) -> uint8_t {
+        if (c >= '0' && c <= '9') return static_cast<uint8_t>(c - '0');
+        if (c >= 'a' && c <= 'f') return static_cast<uint8_t>(c - 'a' + 10);
+        if (c >= 'A' && c <= 'F') return static_cast<uint8_t>(c - 'A' + 10);
+        assert(false && "invalid hex char");
+        return 0;
+    };
+    assert(hex.size() % 2 == 0);
+    for (size_t i = 0; i < hex.size(); i += 2) {
+        out.push_back(static_cast<uint8_t>((nibble(hex[i]) << 4) | nibble(hex[i + 1])));
+    }
+    return out;
+}
+
+void test_bip_canonical_wire_vectors() {
+    std::cout << "[RUN] test_bip_canonical_wire_vectors (TV3 & TV4)..." << std::endl;
+
+    // Test Vector 3: MiningJob (300 bytes framed = 4B BE prefix + 296B / 37 words)
+    auto tv3_framed = decode_hex(
+        "0000012800000000240000000000000001000100020000000000000000000000"
+        "0800060065000000e0ffff1f02000000ffffffff000000000100040000000020"
+        "00f15365978a051740d10c00a04f9b1500000000a04f9b1500000000401f0000"
+        "20000000150000003a000000000000000000000000000000000000000d000000"
+        "7a01000021000000020200003d000000020100000320a107534cff0000000000"
+        "00000000266a24aa21a9ed000000000000000000000000000000000000000000"
+        "000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "aaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        "bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b"
+        "017201000000000000000000"
+    );
+    assert(tv3_framed.size() == 300);
+    uint32_t tv3_len = (static_cast<uint32_t>(tv3_framed[0]) << 24) |
+                       (static_cast<uint32_t>(tv3_framed[1]) << 16) |
+                       (static_cast<uint32_t>(tv3_framed[2]) << 8) |
+                       static_cast<uint32_t>(tv3_framed[3]);
+    assert(tv3_len == 296);
+
+    std::vector<::capnp::word> tv3_words(tv3_len / sizeof(::capnp::word));
+    std::memcpy(tv3_words.data(), tv3_framed.data() + 4, tv3_len);
+    ::capnp::FlatArrayMessageReader tv3_reader(
+        kj::ArrayPtr<const ::capnp::word>(tv3_words.data(), tv3_words.size()));
+
+    stratum::capnp::StratumMessage::Reader tv3_msg;
+    std::string err;
+    assert(stratum_local::MessageValidator::validateReader(tv3_reader, tv3_msg, err));
+    assert(tv3_msg.isMiningJob());
+
+    stratum_local::MiningJobData unpacked_job;
+    assert(stratum_local::MessageValidator::validateMiningJob(tv3_msg.getMiningJob(), unpacked_job, err));
+    assert(unpacked_job.job_id == 101);
+    assert(unpacked_job.height == 840000);
+    assert(unpacked_job.coinbase_weight_budget == 8000);
+    assert(unpacked_job.max_coinbase_sigops_cost >= stratum_local::DEFAULT_COINBASE_SIGOPS_COST);
+    std::vector<uint8_t> expected_head = {0x03, 0x20, 0xa1, 0x07, 0x53, 0x4c, 0xff};
+    assert(unpacked_job.script_sig_head == expected_head);
+
+    // Test Vector 4: SubmitShare (92 bytes framed = 4B BE prefix + 88B / 11 words)
+    auto tv4_framed = decode_hex(
+        "00000058000000000a0000000000000001000100030000000000000000000000"
+        "030003005300000065000000785634120af1536500200020e801000009000000"
+        "22000000000000000000000000000000000000000000020100000000"
+    );
+    assert(tv4_framed.size() == 92);
+    uint32_t tv4_len = (static_cast<uint32_t>(tv4_framed[0]) << 24) |
+                       (static_cast<uint32_t>(tv4_framed[1]) << 16) |
+                       (static_cast<uint32_t>(tv4_framed[2]) << 8) |
+                       static_cast<uint32_t>(tv4_framed[3]);
+    assert(tv4_len == 88);
+
+    std::vector<::capnp::word> tv4_words(tv4_len / sizeof(::capnp::word));
+    std::memcpy(tv4_words.data(), tv4_framed.data() + 4, tv4_len);
+    ::capnp::FlatArrayMessageReader tv4_reader(
+        kj::ArrayPtr<const ::capnp::word>(tv4_words.data(), tv4_words.size()));
+
+    stratum::capnp::StratumMessage::Reader tv4_msg;
+    assert(stratum_local::MessageValidator::validateReader(tv4_reader, tv4_msg, err));
+    assert(tv4_msg.isSubmitShare());
+
+    stratum_local::ValidatedSubmitShareWire tv4_share;
+    assert(stratum_local::MessageValidator::validateSubmitShareWire(tv4_msg.getSubmitShare(), tv4_share, err));
+    assert(tv4_share.share_id == 83);
+    assert(tv4_share.job_id == 101);
+    assert(tv4_share.nonce == 0x12345678);
+    assert(tv4_share.ntime == 1700000010);
+    assert(tv4_share.version == 0x20002000);
+    assert(tv4_share.coinbase_weight_need == 488);
+
+    std::cout << "  -> BIP canonical TV3 & TV4 wire vectors verified!" << std::endl;
+}
+
 int main() {
     test_mining_job_wire_size_and_mtu();
     test_register_and_share_cycle();
     test_register_response_defensive_bounds();
+    test_bip_canonical_wire_vectors();
 
     std::cout << "[SUCCESS] test_capnp_wire completed successfully." << std::endl;
     return 0;
