@@ -71,7 +71,7 @@ Options specified under `[common]` apply as defaults across all companion servic
 | `identity` | `--identity <str>` | String | *(service default)* | Logical node, pool, or proxy name (populates downstream `serverIdentity` and upstream `userIdentity`; e.g. `sl-server`, `home-node`). Aliases: `server_identity`, `--server-identity`. |
 | `server_agent` | `--server-agent <str>` | String | *(service banner)* | Custom server software banner string (e.g. `sl-server/0.1.0`). |
 | `user_agent` | `--user-agent <str>` | String | *(service banner)* | Custom upstream client User-Agent string. |
-| `graffiti` | `--graffiti <text>` | String | *(none)* | Custom coinbase graffiti tag for open templates (`scriptSigLen == 0`). |
+| `graffiti` | `--graffiti <text>` | String | *(none)* | Custom coinbase graffiti tag for open templates (`scriptSigLen == 0`, max `98` bytes). |
 | `loglevel` | `--loglevel <level>` | String | `info` | Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`, `off`). |
 | `verbose` | `-v, --verbose` | Boolean | `false` | Verbose logging (alias for `--loglevel debug`). |
 | `quiet` | `-q, --quiet` | Boolean | `false` | Quiet logging (alias for `--loglevel warn`). |
@@ -152,7 +152,7 @@ Section header: `[server]` (or top-level directives).
 * `allowunallocated=<0|1>` (CLI: `--allow-unallocated`): Policy guard against burning block rewards. When `0` (default), `SubmitShare.minerVouts` must claim all of `MiningJob.unallocatedSats` (`claimed == unallocatedSats`). When `1`, shares claiming fewer satoshis than `MiningJob.unallocatedSats` are also accepted.
 * `allownonstandardpayouts=<0|1>` (CLI: `--allow-non-standard-payouts`): Permit non-standard miner payout `scriptPubKey`s in `SubmitShare.minerVouts` (default: `0`, standard scripts only).
 * `valcachesize=<count>` (CLI: `--val-cache-size`): Maximum number of consensus pre-validated `scriptPubKey`s to retain in the LRU cache (default: `1000`).
-* `graffiti=<text>` (CLI: `--graffiti`): Operator graffiti appended to the candidate coinbase template graffiti, after the extranonce space. Applies on open templates (`scriptSigLen == 0`). The full tag is kept even if it overflows the 100-byte scriptSig limit; the miner graffiti budget then clamps to zero and a warning is logged.
+* `graffiti=<text>` (CLI: `--graffiti`): Operator graffiti appended to the candidate coinbase template graffiti, after the extranonce space (at most `98` bytes; longer values are rejected at startup). Applies on open templates (`scriptSigLen == 0`). The full tag is never silently truncated; `MiningJob.graffitiBudget` clamps to the remaining worst-case 100-byte `scriptSig` headroom, and shares exceeding the resulting budget or `scriptSig` limit are rejected.
 
 #### Mining Performance & Concurrency
 * `workers=<count>` (CLI: `--workers`): Number of worker reactor threads (default: `1`, `0` or `auto` auto-detects hardware concurrency).

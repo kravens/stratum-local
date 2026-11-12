@@ -287,6 +287,9 @@ size_t append_open_mode_graffiti(
     std::string_view graffiti,
     std::vector<uint8_t>* appended) {
     if (graffiti.empty() || job.script_sig_len > 0) {
+        if (appended != nullptr) {
+            appended->clear();
+        }
         return 0;
     }
 
@@ -294,12 +297,7 @@ size_t append_open_mode_graffiti(
                          + MAX_MINER_EXTRANONCE_LEN
                          + job.template_graffiti.size()
                          + job.script_sig_tail.size();
-    size_t available = (current_fixed < 100) ? (100 - current_fixed) : 0;
-    if (graffiti.size() > available) {
-        SL_LOG_WARN("[JOB] Graffiti is " << graffiti.size()
-                    << " bytes with only " << available
-                    << " bytes of scriptSig headroom; full tag is kept");
-    }
+    size_t available = (current_fixed < MAX_SCRIPTSIG_LEN) ? (MAX_SCRIPTSIG_LEN - current_fixed) : 0;
 
     auto first = reinterpret_cast<const uint8_t*>(graffiti.data());
     job.template_graffiti.insert(job.template_graffiti.end(), first, first + graffiti.size());
@@ -309,12 +307,15 @@ size_t append_open_mode_graffiti(
 
     auto new_headroom = static_cast<uint16_t>(
         (available > graffiti.size()) ? (available - graffiti.size()) : 0);
-    if (new_headroom < job.graffiti_budget) {
-        job.graffiti_budget = static_cast<uint8_t>(new_headroom);
-    }
-    uint32_t graf_wu = static_cast<uint32_t>(graffiti.size() * 4);
+    uint16_t remaining_budget = (appended != nullptr)
+        ? static_cast<uint16_t>((job.graffiti_budget > graffiti.size())
+                                    ? (job.graffiti_budget - graffiti.size()) : 0)
+        : static_cast<uint16_t>(job.graffiti_budget);
+    job.graffiti_budget = static_cast<uint8_t>(std::min(remaining_budget, new_headroom));
+
+    uint64_t graf_wu = static_cast<uint64_t>(graffiti.size()) * 4;
     job.coinbase_weight_budget = (job.coinbase_weight_budget > graf_wu)
-        ? (job.coinbase_weight_budget - graf_wu) : 0;
+        ? static_cast<uint32_t>(job.coinbase_weight_budget - graf_wu) : 0;
     return graffiti.size();
 }
 

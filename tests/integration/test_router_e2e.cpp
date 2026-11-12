@@ -29,6 +29,7 @@ struct InitialJob {
     uint64_t total_sats{0};
     std::vector<uint8_t> template_graffiti;
     std::vector<uint8_t> session_extranonce;
+    uint8_t graffiti_budget{0};
 };
 
 std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats,
@@ -126,7 +127,8 @@ InitialJob register_miner(kj::AsyncIoStream& stream, const std::string& identity
     auto tg = job.getTemplateGraffiti();
     return InitialJob{job.getJobId(), job.getTotalSats(),
                       std::vector<uint8_t>(tg.begin(), tg.end()),
-                      std::move(session_extranonce)};
+                      std::move(session_extranonce),
+                      job.getGraffitiBudget()};
 }
 
 // Reads frames until a MiningJob arrives, skipping SetTarget frames the router
@@ -210,8 +212,9 @@ void test_router_priority_e2e() {
     primary_server.setVardiffEngine(make_easy_vardiff());
     int primary_share_count = 0;
     std::vector<uint8_t> primary_received_extranonce;
+    std::vector<uint8_t> primary_received_graffiti;
     uint32_t primary_received_need = 0;
-    primary_server.setAsyncShareCallback([&primary_share_count, &primary_received_extranonce, &primary_received_need](
+    primary_server.setAsyncShareCallback([&primary_share_count, &primary_received_extranonce, &primary_received_graffiti, &primary_received_need](
         const stratum::capnp::SubmitShare::Reader& share,
         std::shared_ptr<stratum_local::ClientSession>) -> kj::Promise<stratum_local::StratumTcpServer::ShareResult> {
         ++primary_share_count;
@@ -221,6 +224,9 @@ void test_router_priority_e2e() {
             auto extranonce = share.getMinerExtranonce();
             primary_received_extranonce.assign(extranonce.begin(), extranonce.end());
         }
+        auto graf = share.getMinerGraffiti();
+        assert(graf.size() <= 32);
+        primary_received_graffiti.assign(graf.begin(), graf.end());
         stratum_local::StratumTcpServer::ShareResult result;
         result.status = stratum::capnp::ShareStatus::ACCEPTED;
         return kj::Promise<stratum_local::StratumTcpServer::ShareResult>(result);
@@ -276,7 +282,25 @@ void test_router_priority_e2e() {
     InitialJob initial = register_miner(*client, "miner_01", 500000000000ULL, wait_scope);
     assert(std::string(initial.template_graffiti.begin(), initial.template_graffiti.end())
            == "/server//router/");
-    std::cout << "  [PASS] Router graffiti appended after upstream template graffiti" << std::endl;
+    assert(initial.graffiti_budget == 24); // upstream 32 minus 8-byte "/router/"
+    std::cout << "  [PASS] Router graffiti appended and deducted from downstream graffitiBudget" << std::endl;
+
+    // A downstream miner using all 24 advertised bytes stays within upstream's 32-byte cap;
+    // 25 bytes is rejected locally by the router before reaching upstream.
+    const std::vector<uint8_t> max_miner_graf(24, 'm');
+    submit_share(*client, 9, initial.job_id, wait_scope,
+                 reinterpret_cast<const uint8_t*>("\x11\x22\x33"), 3, 0x01, max_miner_graf, 2400);
+    assert(primary_share_count == 1);
+    assert(primary_received_graffiti.size() == 32);
+    assert(std::string(primary_received_graffiti.begin(), primary_received_graffiti.begin() + 8) == "/router/");
+
+    const std::vector<uint8_t> over_miner_graf(25, 'm');
+    assert(submit_share_status(*client, 8, initial.job_id, wait_scope,
+                               reinterpret_cast<const uint8_t*>("\x11\x22\x33"), 3, 0x06,
+                               over_miner_graf, 2400) == stratum::capnp::ShareStatus::REJECTED);
+    assert(primary_share_count == 1);
+
+    primary_share_count = 0;
 
     submit_share(*client, 10, initial.job_id, wait_scope,
                  reinterpret_cast<const uint8_t*>("\x11\x22\x33"), 3, 0x02, {}, 2400);

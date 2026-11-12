@@ -232,6 +232,11 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
         m_downstream_server->setNetworkTarget(target_from_nbits(job_data.nbits));
     }
 
+    append_upstream_extranonce_to_job(job_data, m_upstream.session_extranonce);
+
+    std::vector<uint8_t> pool_graffiti;
+    append_open_mode_graffiti(job_data, m_config.graffiti, &pool_graffiti);
+
     const size_t base_vouts_size = job_data.template_vouts.size();
     const uint16_t base_vout_count = job_data.template_vout_count;
 
@@ -254,7 +259,7 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
         synthetic_vouts.begin(),
         synthetic_vouts.begin() + static_cast<std::ptrdiff_t>(pool_vout_bytes));
 
-    // Deduct weight consumed by pool-injected outputs from coinbaseWeightBudget (BIP Section 2.5)
+    // Deduct weight consumed by pool-injected outputs from coinbaseWeightBudget (BIP Section 6.2)
     const uint32_t consumed_wu = static_cast<uint32_t>(pool_vout_bytes * 4);
     job_data.coinbase_weight_budget = (job_data.coinbase_weight_budget > consumed_wu)
         ? (job_data.coinbase_weight_budget - consumed_wu) : 0;
@@ -262,10 +267,6 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
     job_data.template_vouts = std::move(synthetic_vouts);
     job_data.template_vout_count = synthetic_vout_count;
     job_data.unallocated_sats = downstream_unallocated_sats;
-    append_upstream_extranonce_to_job(job_data, m_upstream.session_extranonce);
-
-    std::vector<uint8_t> pool_graffiti;
-    append_open_mode_graffiti(job_data, m_config.graffiti, &pool_graffiti);
 
     // Size the weight the job would need with every pool payout included. The
     // published coinbase already carries the included payouts; add back the

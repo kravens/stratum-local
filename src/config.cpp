@@ -288,7 +288,7 @@ void apply_server_policy(const ServerConfig& config, MiningJobData& job) {
                              + MAX_MINER_EXTRANONCE_LEN
                              + job.template_graffiti.size()
                              + job.script_sig_tail.size();
-        size_t max_headroom = (fixed_sig_len < 100) ? (100 - fixed_sig_len) : 0;
+        size_t max_headroom = (fixed_sig_len < MAX_SCRIPTSIG_LEN) ? (MAX_SCRIPTSIG_LEN - fixed_sig_len) : 0;
         if (max_headroom < job.graffiti_budget) {
             job.graffiti_budget = static_cast<uint8_t>(max_headroom);
         }
@@ -410,13 +410,20 @@ static bool apply_log_level_alias(const std::string& key, const std::string& val
     return false;
 }
 
-bool handle_common_param(
+enum class CommonParamResult {
+    UNHANDLED,
+    OK,
+    ERROR,
+};
+
+CommonParamResult handle_common_param(
     VardiffConfig& vardiff,
     uint32_t& timeout_sec,
     std::string& user_agent,
     uint32_t& magic,
     LogLevel& log_level,
     const ConfigEntry& entry,
+    std::string& err_msg,
     std::string* identity = nullptr,
     std::string* server_agent = nullptr,
     std::string* graffiti = nullptr) {
@@ -426,59 +433,66 @@ bool handle_common_param(
 
     if (key == "magic") {
         parse_magic(val, magic);
-        return true;
+        return CommonParamResult::OK;
     } else if (key == "serveridentity" || key == "identity") {
         if (identity) {
             *identity = val;
-            return true;
+            return CommonParamResult::OK;
         }
     } else if (key == "serveragent") {
         if (server_agent) {
             *server_agent = val;
-            return true;
+            return CommonParamResult::OK;
         }
     } else if (key == "graffiti") {
         if (graffiti) {
+            if (val.size() > MAX_GRAFFITI_LEN) {
+                err_msg = "graffiti (" + std::to_string(val.size())
+                    + " bytes) exceeds maximum " + std::to_string(MAX_GRAFFITI_LEN)
+                    + "-byte coinbase scriptSig capacity";
+                if (entry.lineno > 0) {
+                    err_msg = "config file line " + std::to_string(entry.lineno) + ": " + err_msg;
+                }
+                return CommonParamResult::ERROR;
+            }
             *graffiti = val;
-            return true;
+            return CommonParamResult::OK;
         }
     } else if (key == "targetinterval") {
         try { vardiff.target_share_interval_s = std::stod(val); } catch (...) {}
-        return true;
+        return CommonParamResult::OK;
     } else if (key == "retargetinterval") {
         try { vardiff.retarget_interval_s = std::stod(val); } catch (...) {}
-        return true;
+        return CommonParamResult::OK;
     } else if (key == "vardifftrigger") {
         try { vardiff.vardiff_trigger_interval_s = std::stod(val); } catch (...) {}
-        return true;
+        return CommonParamResult::OK;
     } else if (key == "mindiff") {
         try { vardiff.min_difficulty = std::stod(val); } catch (...) {}
-        return true;
+        return CommonParamResult::OK;
     } else if (key == "maxdiff") {
         try { vardiff.max_difficulty = std::stod(val); } catch (...) {}
-        return true;
+        return CommonParamResult::OK;
     } else if (key == "initialdiff") {
         try { vardiff.initial_difficulty = std::stod(val); } catch (...) {}
-        return true;
+        return CommonParamResult::OK;
     } else if (key == "dampening") {
         try { vardiff.dampening_factor = std::stod(val); } catch (...) {}
-        return true;
+        return CommonParamResult::OK;
     } else if (key == "timeout") {
         try { timeout_sec = static_cast<uint32_t>(std::stoul(val)); } catch (...) {}
-        return true;
+        return CommonParamResult::OK;
     } else if (key == "useragent") {
         user_agent = val;
-        return true;
+        return CommonParamResult::OK;
     } else if (key == "loglevel") {
         log_level = parse_log_level(val);
-        return true;
+        return CommonParamResult::OK;
     } else if (apply_log_level_alias(key, val, log_level)) {
-        return true;
+        return CommonParamResult::OK;
     }
-    return false;
+    return CommonParamResult::UNHANDLED;
 }
-
-namespace {
 
 bool parse_version_mask(const std::string& val, uint32_t& out_mask, std::string& err_msg) {
     if (trim(val).empty()) {
@@ -505,8 +519,6 @@ bool parse_version_mask(const std::string& val, uint32_t& out_mask, std::string&
     return true;
 }
 
-} // anonymous namespace
-
 bool handle_server_param(
     ServerConfig& config,
     const ConfigEntry& entry,
@@ -524,11 +536,13 @@ bool handle_server_param(
         return true;
     }
 
-    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds,
-                            config.user_agent, config.magic,
-                            config.log_level, entry, &config.identity,
-                            &config.server_agent, &config.graffiti)) {
-        return true;
+    auto common_res = handle_common_param(
+        config.vardiff, config.inactivity_timeout_seconds,
+        config.user_agent, config.magic,
+        config.log_level, entry, err_msg, &config.identity,
+        &config.server_agent, &config.graffiti);
+    if (common_res != CommonParamResult::UNHANDLED) {
+        return common_res == CommonParamResult::OK;
     }
 
     if (key == "listen" || key == "l") {
@@ -669,8 +683,12 @@ bool handle_router_param(
 
     if (!section_matches(entry.section, {"router"}, is_dedicated)) return true;
 
-    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.user_agent, config.magic, config.log_level, entry, &config.identity, &config.server_agent, &config.graffiti)) {
-        return true;
+    auto common_res = handle_common_param(
+        config.vardiff, config.inactivity_timeout_seconds, config.user_agent,
+        config.magic, config.log_level, entry, err_msg, &config.identity,
+        &config.server_agent, &config.graffiti);
+    if (common_res != CommonParamResult::UNHANDLED) {
+        return common_res == CommonParamResult::OK;
     }
 
     const auto& key = entry.key;
@@ -759,12 +777,18 @@ bool handle_pool_param(
     bool is_dedicated,
     std::string& err_msg) {
 
-    (void)err_msg;
     if (!section_matches(entry.section, {"pool"}, is_dedicated)) return true;
 
-    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.user_agent, config.magic, config.log_level, entry, &config.identity, &config.server_agent, &config.graffiti)) {
-        config.vardiff_min_diff = config.vardiff.min_difficulty;
-        return true;
+    auto common_res = handle_common_param(
+        config.vardiff, config.inactivity_timeout_seconds, config.user_agent,
+        config.magic, config.log_level, entry, err_msg, &config.identity,
+        &config.server_agent, &config.graffiti);
+    if (common_res != CommonParamResult::UNHANDLED) {
+        if (common_res == CommonParamResult::OK) {
+            config.vardiff_min_diff = config.vardiff.min_difficulty;
+            return true;
+        }
+        return false;
     }
 
     const auto& key = entry.key;
@@ -823,9 +847,16 @@ bool handle_sv1_listener_param(
 
     if (!section_matches(entry.section, {"sv1listener", "sv1-listener"}, is_dedicated)) return true;
 
-    if (handle_common_param(config.vardiff, config.inactivity_timeout_seconds, config.user_agent, config.magic, config.log_level, entry, &config.identity, nullptr, &config.graffiti)) {
-        config.initial_difficulty = config.vardiff.initial_difficulty;
-        return true;
+    auto common_res = handle_common_param(
+        config.vardiff, config.inactivity_timeout_seconds, config.user_agent,
+        config.magic, config.log_level, entry, err_msg, &config.identity,
+        nullptr, &config.graffiti);
+    if (common_res != CommonParamResult::UNHANDLED) {
+        if (common_res == CommonParamResult::OK) {
+            config.initial_difficulty = config.vardiff.initial_difficulty;
+            return true;
+        }
+        return false;
     }
 
     const auto& key = entry.key;
@@ -868,8 +899,11 @@ bool handle_sv1_upstream_param(
 
     uint32_t dummy_inactivity = 0;
     uint32_t dummy_magic = 0;
-    if (handle_common_param(config.vardiff, dummy_inactivity, config.user, dummy_magic, config.log_level, entry, &config.identity, &config.server_agent)) {
-        return true;
+    auto common_res = handle_common_param(
+        config.vardiff, dummy_inactivity, config.user, dummy_magic,
+        config.log_level, entry, err_msg, &config.identity, &config.server_agent);
+    if (common_res != CommonParamResult::UNHANDLED) {
+        return common_res == CommonParamResult::OK;
     }
 
     const auto& key = entry.key;
@@ -902,7 +936,6 @@ bool handle_observer_param(
     bool is_dedicated,
     std::string& err_msg) {
 
-    (void)err_msg;
     if (!section_matches(entry.section, {"observer"}, is_dedicated)) return true;
 
     const auto& key = entry.key;
@@ -912,10 +945,12 @@ bool handle_observer_param(
     uint32_t dummy_timeout = 0;
     std::string dummy_user_agent;
     std::string dummy_server_agent;
-    if (handle_common_param(dummy_vardiff, dummy_timeout, dummy_user_agent,
-                            config.magic, config.log_level, entry, &config.identity,
-                            &dummy_server_agent, nullptr)) {
-        return true;
+    auto common_res = handle_common_param(
+        dummy_vardiff, dummy_timeout, dummy_user_agent,
+        config.magic, config.log_level, entry, err_msg, &config.identity,
+        &dummy_server_agent, nullptr);
+    if (common_res != CommonParamResult::UNHANDLED) {
+        return common_res == CommonParamResult::OK;
     }
 
     if (key == "upstream" || key == "u") {

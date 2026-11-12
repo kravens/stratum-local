@@ -1136,44 +1136,169 @@ void test_append_open_mode_graffiti() {
         return job;
     };
 
-    // 1. Appends the full tag, reports it, and deducts both budgets.
+    // 1. Intermediary (`appended != nullptr`): appends the tag, reports it, and
+    //    deducts from both upstream `graffiti_budget` and `coinbase_weight_budget`.
     {
         auto job = make_job();
         std::vector<uint8_t> appended;
-        size_t n = stratum_local::append_open_mode_graffiti(job, "/farm/", &appended);
-        assert(n == 6);
-        assert(appended.size() == 6);
-        assert(std::string(job.template_graffiti.begin(), job.template_graffiti.end()) == "/farm/");
-        assert(job.graffiti_budget == 32);
-        assert(job.coinbase_weight_budget == 976);
+        size_t n = stratum_local::append_open_mode_graffiti(job, "/router/", &appended);
+        assert(n == 8);
+        assert(appended.size() == 8);
+        assert(std::string(job.template_graffiti.begin(), job.template_graffiti.end()) == "/router/");
+        assert(job.graffiti_budget == 24);
+        assert(job.coinbase_weight_budget == 968);
+
+        // Chaining a second intermediary deducts again from the remaining budget.
+        std::vector<uint8_t> appended_pool;
+        size_t n2 = stratum_local::append_open_mode_graffiti(job, "/pool/", &appended_pool);
+        assert(n2 == 6);
+        assert(appended_pool.size() == 6);
+        assert(std::string(job.template_graffiti.begin(), job.template_graffiti.end()) == "/router//pool/");
+        assert(job.graffiti_budget == 18);
+        assert(job.coinbase_weight_budget == 944);
     }
 
-    // 2. Keeps an oversized tag whole and clamps the budgets to zero.
+    // 2. Intermediary clamps to physical scriptSig headroom when tighter than `graffiti_budget - len`.
     {
         auto job = make_job();
-        std::string long_tag(200, 'x');
+        job.script_sig_head.assign(68, 0x01); // available = 100 - 68 - 16 = 16
+        std::vector<uint8_t> appended;
+        size_t n = stratum_local::append_open_mode_graffiti(job, "/router/", &appended);
+        assert(n == 8);
+        assert(job.graffiti_budget == 8); // min(32 - 8, 16 - 8) == 8
+    }
+
+    // 3. Intermediary keeps an over-budget tag whole and clamps downstream budgets
+    //    to zero so any budget violation surfaces as an upstream share rejection.
+    {
+        auto job = make_job();
+        job.graffiti_budget = 4;
+        std::vector<uint8_t> appended;
+        assert(stratum_local::append_open_mode_graffiti(job, "/router/", &appended) == 8);
+        assert(appended.size() == 8);
+        assert(std::string(job.template_graffiti.begin(), job.template_graffiti.end()) == "/router/");
+        assert(job.graffiti_budget == 0);
+        assert(job.coinbase_weight_budget == 968);
+    }
+
+    // 4. Root server (`appended == nullptr`): keeps a tag exceeding 16-byte extranonce
+    //    headroom whole and clamps `graffiti_budget` to zero.
+    {
+        auto job = make_job();
+        std::string long_tag(85, 'x'); // > 80B headroom (100 - 4B head - 16B extranonce), <= MAX_GRAFFITI_LEN
         size_t n = stratum_local::append_open_mode_graffiti(job, long_tag);
         assert(n == long_tag.size());
         assert(job.template_graffiti.size() == long_tag.size());
         assert(job.graffiti_budget == 0);
-        assert(job.coinbase_weight_budget == 200);
+        assert(job.coinbase_weight_budget == 660);
     }
 
-    // 3. Closed templates are no-ops; an exhausted budget still takes the tag.
+    // 5. Closed templates are no-ops; on a root server (`appended == nullptr`), a zero
+    //    miner graffiti budget still accepts the server's own template graffiti.
     {
         auto job = make_job();
         job.script_sig_len = 40;
-        assert(stratum_local::append_open_mode_graffiti(job, "/farm/") == 0);
+        std::vector<uint8_t> appended = {0xbb};
+        assert(stratum_local::append_open_mode_graffiti(job, "/router/", &appended) == 0);
+        assert(appended.empty());
         assert(job.template_graffiti.empty());
     }
     {
         auto job = make_job();
         job.graffiti_budget = 0;
-        assert(stratum_local::append_open_mode_graffiti(job, "/farm/") == 6);
+        assert(stratum_local::append_open_mode_graffiti(job, "/home/") == 6);
         assert(job.template_graffiti.size() == 6);
+        assert(job.graffiti_budget == 0);
     }
 
-    std::cout << "  [✓] append_open_mode_graffiti (append, overflow, closed mode, exhausted budget) verified" << std::endl;
+    std::cout << "  [✓] append_open_mode_graffiti (intermediary deduction, headroom clamp, closed mode) verified" << std::endl;
+}
+
+void test_graffiti_length_config() {
+    std::cout << "[TEST] Running test_graffiti_length_config..." << std::endl;
+    std::string err;
+
+    const std::string max_ok(stratum_local::MAX_GRAFFITI_LEN, 'g');
+    const std::string too_long(stratum_local::MAX_GRAFFITI_LEN + 1, 'g');
+
+    // 1. Exact boundary (MAX_GRAFFITI_LEN == 98) is accepted across all graffiti-capable services
+    {
+        stratum_local::ServerConfig scfg;
+        std::string flag = "--graffiti=" + max_ok;
+        const char* argv[] = {"sl-server", flag.c_str()};
+        assert(stratum_local::load_server_config(2, const_cast<char**>(argv), scfg, err));
+        assert(scfg.graffiti == max_ok);
+    }
+    {
+        stratum_local::RouterConfig rcfg;
+        std::string flag = "--graffiti=" + max_ok;
+        const char* argv[] = {"sl-router", "-l", "tcp://0.0.0.0:3332", "-u", "tcp://127.0.0.1:3332", flag.c_str()};
+        assert(stratum_local::load_router_config(6, const_cast<char**>(argv), rcfg, err));
+        assert(rcfg.graffiti == max_ok);
+    }
+    {
+        stratum_local::PoolConfig pcfg;
+        std::string flag = "--graffiti=" + max_ok;
+        const char* argv[] = {"sl-pool", "-l", "tcp://0.0.0.0:3333", "-u", "tcp://127.0.0.1:3332", flag.c_str()};
+        assert(stratum_local::load_pool_config(6, const_cast<char**>(argv), pcfg, err));
+        assert(pcfg.graffiti == max_ok);
+    }
+    {
+        stratum_local::Sv1DownstreamConfig lcfg;
+        std::string flag = "--graffiti=" + max_ok;
+        const char* argv[] = {"sl-sv1-listener", "-u", "tcp://127.0.0.1:3332", flag.c_str()};
+        assert(stratum_local::load_sv1_listener_config(4, const_cast<char**>(argv), lcfg, err));
+        assert(lcfg.graffiti == max_ok);
+    }
+
+    // 2. MAX_GRAFFITI_LEN + 1 (99 bytes) is rejected at startup on CLI
+    {
+        stratum_local::ServerConfig scfg;
+        std::string flag = "--graffiti=" + too_long;
+        const char* argv[] = {"sl-server", flag.c_str()};
+        assert(!stratum_local::load_server_config(2, const_cast<char**>(argv), scfg, err));
+        assert(err.find("99 bytes") != std::string::npos);
+        assert(err.find("98-byte") != std::string::npos);
+    }
+    {
+        stratum_local::RouterConfig rcfg;
+        std::string flag = "--graffiti=" + too_long;
+        const char* argv[] = {"sl-router", "-l", "tcp://0.0.0.0:3332", "-u", "tcp://127.0.0.1:3332", flag.c_str()};
+        assert(!stratum_local::load_router_config(6, const_cast<char**>(argv), rcfg, err));
+        assert(err.find("99 bytes") != std::string::npos);
+    }
+    {
+        stratum_local::PoolConfig pcfg;
+        std::string flag = "--graffiti=" + too_long;
+        const char* argv[] = {"sl-pool", "-l", "tcp://0.0.0.0:3333", "-u", "tcp://127.0.0.1:3332", flag.c_str()};
+        assert(!stratum_local::load_pool_config(6, const_cast<char**>(argv), pcfg, err));
+        assert(err.find("99 bytes") != std::string::npos);
+    }
+    {
+        stratum_local::Sv1DownstreamConfig lcfg;
+        std::string flag = "--graffiti=" + too_long;
+        const char* argv[] = {"sl-sv1-listener", "-u", "tcp://127.0.0.1:3332", flag.c_str()};
+        assert(!stratum_local::load_sv1_listener_config(4, const_cast<char**>(argv), lcfg, err));
+        assert(err.find("99 bytes") != std::string::npos);
+    }
+
+    // 3. INI file failure includes line number
+    {
+        std::string conf_file = "/tmp/test_graffiti_bounds_sl.conf";
+        {
+            std::ofstream out(conf_file);
+            out << "[common]\n"
+                << "graffiti = " << too_long << "\n";
+        }
+        stratum_local::ServerConfig scfg;
+        const char* argv[] = {"sl-server", "-c", conf_file.c_str()};
+        assert(!stratum_local::load_server_config(3, const_cast<char**>(argv), scfg, err));
+        assert(err.find("config file line 2:") != std::string::npos);
+        assert(err.find("99 bytes") != std::string::npos);
+        std::filesystem::remove(conf_file);
+    }
+
+    std::cout << "  [✓] Startup graffiti length bounds (<= 98B accepted, >= 99B rejected) verified" << std::endl;
 }
 
 void test_network_magic_config() {
@@ -1820,6 +1945,7 @@ int main() {
     test_common_service_config();
     test_apply_server_policy_on_job();
     test_append_open_mode_graffiti();
+    test_graffiti_length_config();
     test_boolean_parsing();
     test_required_endpoints_config();
     test_unix_socket_config();

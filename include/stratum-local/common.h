@@ -23,6 +23,12 @@ constexpr size_t MAX_FRAME_SIZE = 16 * 1024; // 16 KiB maximum frame and message
 // Worst-case miner extranonce width (session prefix + ASIC counter). The job's
 // graffitiBudget is a global, broadcast-identical bound computed from this width.
 constexpr size_t MAX_MINER_EXTRANONCE_LEN = 16;
+
+// Consensus coinbase scriptSig ceiling (2..100 bytes) and maximum operator
+// graffiti length: every valid Open Mode coinbase scriptSig requires at least
+// 1 byte of scriptSigHead (BIP 34 height push) and 1 byte of minerExtranonce.
+constexpr size_t MAX_SCRIPTSIG_LEN = 100;
+constexpr size_t MAX_GRAFFITI_LEN = MAX_SCRIPTSIG_LEN - 2;
 // Coinbase weight reservation bounds accepted by the node's template request.
 constexpr uint32_t MIN_BLOCK_RESERVED_WEIGHT = 2000;
 constexpr uint32_t MAX_BLOCK_RESERVED_WEIGHT = 4000000;
@@ -193,11 +199,16 @@ std::vector<uint8_t> assemble_legacy_coinbase(
     uint32_t coinbase_lock_time = 0);
 
 /**
- * Appends operator graffiti to a job's template graffiti on Open Mode jobs. The
- * full tag is kept even when it overflows the 100-byte scriptSig limit; the
- * budgets clamp to zero instead. Appended bytes are deducted from
- * graffitiBudget and coinbaseWeightBudget. `appended` (optional) receives the
- * exact bytes added, for callers that must re-announce them upstream.
+ * Appends operator graffiti to a job's template graffiti on Open Mode jobs.
+ *
+ * The full tag is always kept rather than silently truncated or dropped; any
+ * budget or scriptSig violation surfaces as a rejected share. `graffitiBudget`
+ * clamps to the remaining worst-case 100-byte scriptSig headroom, and when
+ * `appended` is non-null (intermediaries that fold the tag into upstream
+ * `SubmitShare.minerGraffiti`), the tag length is also deducted from the
+ * upstream `graffitiBudget` and copied into `*appended`. `coinbaseWeightBudget`
+ * is reduced by `len(graffiti) * 4` WU.
+ *
  * Returns the number of bytes appended.
  */
 size_t append_open_mode_graffiti(
