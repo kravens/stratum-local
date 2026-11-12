@@ -2,6 +2,12 @@
 
 This document provides a complete reference for configuring **Stratum Local** (`sl-server`) and all companion daemons (`sl-observer`, `sl-sv1-listener`, `sl-sv1-upstream`, `sl-router`, and `sl-pool`). For end-to-end network diagrams and multi-daemon `sl.conf` examples, see [Deployment Topologies & Network Architectures](topologies.md).
 
+> [!TIP]
+> **Which sections do I need?**
+> * **Home / Solo Miners:** Configure [`[server]`](#31-core-server-sl-server) (`ipcsocket` + `payout=...:100%`), plus [`[observer]`](#32-observability-gateway-sl-observer) for web dashboards or [`[sv1-listener]`](#33-sv1-listener-sl-sv1-listener) for stock SV1 ASICs. You can ignore the rest.
+> * **Micro-Pool Operators:** Configure [`[server]`](#31-core-server-sl-server) (omitting `payout`) + [`[pool]`](#36-pplns-micro-pool-sl-pool).
+> * **Farm / Warehouse Operators:** Add [`[router]`](#35-multi-upstream-router-sl-router), [`[sv1-upstream]`](#34-sv1-upstream-sl-sv1-upstream), multi-thread `workers`, and [UDP multicast](#udp-multicast-job-distribution-bip-appendix-a2) as needed.
+
 ---
 
 ## Table of Contents
@@ -163,6 +169,7 @@ Section header: `[server]` (or top-level directives).
 * `maxhashrate=<rate>` (CLI: `--max-hashrate <rate>`): Maximum allowed worker hashrate cap (e.g. `5TH`, `500GH`; default: `0` = unlimited).
 
 #### UDP Multicast Job Distribution (BIP Appendix A.2)
+*Audience: Warehouse or large-LAN deployments fanning out templates to many miners on one subnet; home setups with a few miners can leave multicast disabled.*
 * `mcast=<0|1>` (CLI: `--mcast`, `--no-mcast`): Enable UDP multicast job broadcasts (default: `0`).
 * `mcastgroup=<ip[:port]>` (CLI: `--mcast-group`): Multicast group IP and port (default: `239.255.33.32:3332`).
 * `mcastttl=<ttl>` (CLI: `--mcast-ttl`): Multicast time-to-live datagram hop count (default: `1`).
@@ -225,7 +232,7 @@ Section header: `[sv1-upstream]`.
 ---
 
 ### 3.5 Multi-Upstream Router (`sl-router`)
-Section header: `[router]`.
+Section header: `[router]`. *Audience: Home miners adding backup-node or pool failover, and farm/warehouse operators running multi-node HA or weighted job-stream rotation.*
 
 `sl-router` maintains connections to multiple upstreams (for example your home node, a backup node, and a pool bridge) and picks one active upstream for all connected miners according to a selectable mode.
 
@@ -255,7 +262,7 @@ When the active upstream disconnects, all connected miners move to a healthy ups
 ---
 
 ### 3.6 PPLNS Micro-Pool (`sl-pool`)
-Section header: `[pool]`.
+Section header: `[pool]`. *Audience: Community / micro-pool operators pooling hashrate across multiple contributors; solo miners do not need `sl-pool`.*
 
 `sl-pool` is an accountless, non-custodial PPLNS micro-pool coordinator settling payouts directly on-chain within candidate block coinbase outputs.
 

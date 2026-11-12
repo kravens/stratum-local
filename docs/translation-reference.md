@@ -2,6 +2,8 @@
 
 This document provides a translation reference for developers implementing proxy bridges, protocol translators, and migration shims between **Stratum Local** ([BIP Stratum Local](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md)), legacy **Stratum V1** (JSON-RPC), and **Stratum V2** (SV2).
 
+> **Audience:** Pool, proxy, and bridge software developers integrating Stratum Local with existing SV1/SV2 stacks. If you are deploying the built-in `sl-sv1-listener` or `sl-sv1-upstream` binaries, see [Topologies](topologies.md) and [Configuration](configuration.md) instead.
+
 ---
 
 ## 1. Architectural Model Comparison

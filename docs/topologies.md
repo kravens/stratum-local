@@ -4,8 +4,10 @@ This document shows how to deploy **Stratum Local** and its companion suite (`sl
 
 The topologies are grouped by audience:
 
-* **Part A — Home & Small-Scale Setups (Topologies 1–6):** A personal Bitcoin Core node plus a handful of miners. Start with Topology 1 and add a companion only when you need what it does.
-* **Part B — Scale-Out & Advanced Architectures (Topologies 7–8):** Multi-site farms and auxiliary commitments. None of this is needed for home mining, and miner firmware behaves the same either way.
+* **Home / Solo Miners ([Part A, Topologies 1–5](#part-a--home--small-scale-setups)):** Start with **Topology 1** (`sl-server` straight to your personal Bitcoin Core node), add **Topology 2** if you have a stock SV1 space-heater/ASIC, and add **Topologies 3–5** only if you want backup-node failover or public-pool rotation. You can skip everything else.
+* **Micro-Pool / Community Pool Operators ([Topology 6](#topology-6-accountless-on-chain-pplns-micro-pool)):** Non-custodial, accountless on-chain PPLNS pooling (`sl-pool`) for friends, family, or co-ops.
+* **Farm / Warehouse / Hosting Operators ([Topologies 3–5](#topology-3-multi-node-high-availability-failover) & [Part B, Topologies 7–8](#part-b--scale-out--advanced-architectures)):** Mixed SV1 + Stratum Local fleets, multi-node HA, proportional job-stream rotation, non-custodial facility/hosting fee splits, and auxiliary coinbase commitments.
+* **Firmware / Hardware Developers:** Miner wire behavior is identical across every topology below—intermediaries compose transparently. See [Minimal Embedded Profile](embedded-profile.md) and [Translation Reference](translation-reference.md) instead.
 
 ---
 
@@ -237,6 +239,8 @@ Miners that need a specific target connect directly to it. A miner pointed at `s
 
 ## Topology 6: Accountless On-Chain PPLNS Micro-Pool
 
+*Audience: Community / micro-pool operators pooling hashrate with friends, family, or co-op members. Solo home miners do not need `sl-pool`.*
+
 Coordinate a non-custodial local micro-pool with friends, family, or hosting clients using native Stratum Local primitives. Payouts are calculated on a sliding difficulty window (`window_diff`) and settled directly inside candidate block coinbase outputs.
 
 ```
@@ -277,7 +281,7 @@ target_interval=10.0
 # Part B — Scale-Out & Advanced Architectures
 
 > [!NOTE]
-> The following topologies target multi-site operators and protocol developers. Home setups do not need them.
+> **Audience:** Multi-rack farm/warehouse operators, colocation hosts, and pool/bridge developers. Home setups do not need Part B, and miner firmware requires zero changes when placed behind these topologies.
 
 ## Topology 7: Enterprise Farm Architecture (Full Suite Integration)
 

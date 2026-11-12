@@ -2,6 +2,8 @@
 
 This document provides non-normative implementation guidance for constrained microcontrollers (such as ESP32, ARM Cortex-M, and bare-metal ASIC control boards) with limited SRAM (≤ 64 KiB) and no dynamic heap allocator implementing the **Stratum Local** protocol ([BIP Stratum Local](../spec/bip-stratum-local.md)).
 
+> **Audience:** Firmware and hardware developers implementing Stratum Local on microcontrollers or ASIC control boards. Home, pool, and farm node operators do not need this document.
+
 ---
 
 ## 1. Static Buffer Sizing Guidelines
