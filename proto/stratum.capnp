@@ -91,7 +91,8 @@ struct MiningJob {
                                            # If > 0: miner specifies minerVouts up to this budget
     txCount               @18 :UInt16;     # Total transactions in the candidate block, including the coinbase
     coinbaseWeightBudget  @19 :UInt32;     # Remaining BIP 141 Weight Units (WU) available for miner additions
-                                           # (Pre-check: (len(minerExtranonce) + len(minerGraffiti) + len(minerVouts)) * 4 <= budget)
+                                           # (Pre-check: (len(minerExtranonce) + len(minerGraffiti) + len(minerVouts)
+                                           #  + compactSizeDelta(templateVoutCount, minerVoutCount)) * 4 <= budget)
     graffitiBudget        @20 :UInt8;      # Global byte headroom for SubmitShare.minerGraffiti (0 = disabled)
     scriptSigLen          @21 :UInt8;      # 0 = dynamic open mode (total length 2..100); 2..100 = exact closed mode
 }

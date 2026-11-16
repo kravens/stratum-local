@@ -687,7 +687,7 @@ kj::Promise<void> StratumServer::handleSubmitShare(
 
 void StratumServer::setCurrentJob(JobBuffer job) {
     if (job->size() > MAX_FRAME_SIZE) {
-        SL_LOG_ERROR("[JOB] Refusing to set MiningJob: payload exceeds 16 KiB ceiling (" << job->size() << " bytes)");
+        SL_LOG_ERROR("[JOB] Refusing to set MiningJob: payload exceeds 1 MiB ceiling (" << job->size() << " bytes)");
         return;
     }
     try {
@@ -711,7 +711,7 @@ void StratumServer::setCurrentJob(JobBuffer job) {
 
 void StratumServer::queueBroadcast(JobBuffer job) {
     if (job->size() > MAX_FRAME_SIZE) {
-        SL_LOG_ERROR("[JOB] Refusing to broadcast MiningJob: payload exceeds 16 KiB ceiling (" << job->size() << " bytes)");
+        SL_LOG_ERROR("[JOB] Refusing to broadcast MiningJob: payload exceeds 1 MiB ceiling (" << job->size() << " bytes)");
         return;
     }
     try {

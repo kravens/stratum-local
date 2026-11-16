@@ -8,7 +8,7 @@ namespace stratum_local {
 
 namespace {
 
-constexpr size_t kMaxPoolReadBufferBytes = 262144;
+constexpr size_t kMaxPoolReadBufferBytes = 4 * 1024 * 1024;
 
 } // anonymous namespace
 
@@ -424,52 +424,21 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                 }
             }
 
-            // Build Cap'n Proto MiningJob frame
-            ::capnp::MallocMessageBuilder builder;
-            auto root = builder.initRoot<stratum::capnp::StratumMessage>();
-            auto mj = root.initMiningJob();
-            mj.setJobId(job.job_id);
-            mj.setVersionRollingMask(m_version_rolling_mask);
-            mj.setCoinbaseVersion(job.coinbase_version);
-            mj.setCoinbaseSequence(job.coinbase_sequence);
-            mj.setCoinbaseLockTime(job.coinbase_lock_time);
-            mj.setVersion(job.version);
-            mj.setPrevHash(capnp::Data::Reader(job.prev_hash.data(), 32));
-            mj.setNbits(job.nbits);
-            mj.setNtime(job.ntime);
-            mj.setHeight(job.height);
-            mj.setScriptSigHead(capnp::Data::Reader(job.script_sig_head.data(), job.script_sig_head.size()));
-            mj.setScriptSigTail(capnp::Data::Reader(job.script_sig_tail.data(), job.script_sig_tail.size()));
-            if (!job.template_graffiti.empty()) {
-                mj.setTemplateGraffiti(capnp::Data::Reader(job.template_graffiti.data(), job.template_graffiti.size()));
-            }
-            mj.setTemplateVouts(capnp::Data::Reader(job.template_vouts.data(), job.template_vouts.size()));
-            mj.setTemplateVoutCount(job.template_vout_count);
-            mj.setTotalSats(job.total_sats);
-            mj.setUnallocatedSats(0);
-            mj.setGraffitiBudget(job.graffiti_budget);
-            mj.setScriptSigLen(job.script_sig_len);
+            // Build canonical single-segment Cap'n Proto MiningJob frame
+            job.version_rolling_mask = m_version_rolling_mask;
+            job.unallocated_sats = 0;
             // Headroom below the 8000 WU coinbase limit. The miner extranonce
             // replaces a reserved pool slot, but validators charge it against
             // this budget, so it must be included.
             size_t cb_bytes = coinb1.size() + m_extranonce1.size() + m_extranonce2_size + coinb2.size();
             uint32_t cb_weight = static_cast<uint32_t>(compute_coinbase_weight(cb_bytes, {}));
-            mj.setCoinbaseWeightBudget(cb_weight < job.max_coinbase_weight ? job.max_coinbase_weight - cb_weight : 0);
-            uint16_t tx_count = job.merkle_path.empty()
+            job.coinbase_weight_budget = cb_weight < job.max_coinbase_weight
+                ? job.max_coinbase_weight - cb_weight : 0;
+            job.tx_count = job.merkle_path.empty()
                 ? 1
                 : (job.merkle_path.size() >= 15 ? 0x7fff : static_cast<uint16_t>(1U << job.merkle_path.size()));
-            mj.setTxCount(tx_count);
 
-            std::vector<uint8_t> mp_bytes;
-            mp_bytes.reserve(job.merkle_path.size() * 32);
-            for (const auto& branch : job.merkle_path) {
-                mp_bytes.insert(mp_bytes.end(), branch.begin(), branch.end());
-            }
-            mj.setMerklePath(capnp::Data::Reader(mp_bytes.data(), mp_bytes.size()));
-
-            auto words = capnp::messageToFlatArray(builder);
-            auto bytes = words.asBytes();
-            std::vector<uint8_t> frame_bytes(bytes.begin(), bytes.end());
+            std::vector<uint8_t> frame_bytes = serialize_mining_job(job);
 
             m_tcp_server->queueBroadcast(makeJobBuffer(std::move(frame_bytes)));
             m_tcp_server->processPendingBroadcasts();

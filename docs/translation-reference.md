@@ -82,7 +82,7 @@ Translators between Stratum Local and Stratum V1 map these rules directly to the
 | `totalSats` | `UInt64` | `coinbasevalue` in GBT RPC | `total_reward` | Total candidate block reward (subsidy + fees). |
 | `unallocatedSats` | `UInt64` | *None* (SV1 templates are closed) | *None* (SV2 JDP allocates separately) | Satoshi budget available for miner's `minerVouts`. If `0`, server manages all payouts in `templateVouts`. |
 | `txCount` | `UInt16` | *None* | `tx_count` (in JDP) | Total transaction count included in candidate block. |
-| `coinbaseWeightBudget` | `UInt32` | *None* | *None* | Remaining BIP 141 Weight Units (WU) available for miner additions (`(len(minerExtranonce) + len(minerGraffiti) + len(minerVouts)) * 4 <= coinbaseWeightBudget`). |
+| `coinbaseWeightBudget` | `UInt32` | *None* | *None* | Remaining BIP 141 Weight Units (WU) available for miner additions (`(len(minerExtranonce) + len(minerGraffiti) + len(minerVouts) + ΔCompactSize(voutCount)) * 4 <= coinbaseWeightBudget`). |
 | `graffitiBudget` | `UInt8` | *None* | *None* | Byte headroom available for `SubmitShare.minerGraffiti` (`0` = disabled). |
 | `scriptSigLen` | `UInt8` | Length of full scriptSig | *None* | Max/exact scriptSig byte length (`0` = dynamic Open Mode, `>0` = exact Closed Mode). |
 

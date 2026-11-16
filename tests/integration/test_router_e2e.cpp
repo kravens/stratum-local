@@ -58,6 +58,9 @@ std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats,
     auto head = stratum_local::encode_bip34_height(height);
     head.push_back(0x42);
     job.setScriptSigHead(capnp::Data::Reader(head.data(), head.size()));
+    if (!template_graffiti.empty()) {
+        job.setTemplateGraffiti(capnp::Data::Reader(template_graffiti.data(), template_graffiti.size()));
+    }
 
     std::vector<uint8_t> tvouts = {
         0x00, 0xF2, 0x05, 0x2A, 0x01, 0x00, 0x00, 0x00,
@@ -69,9 +72,6 @@ std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats,
     };
     job.setTemplateVouts(capnp::Data::Reader(tvouts.data(), tvouts.size()));
     job.setTemplateVoutCount(1);
-    if (!template_graffiti.empty()) {
-        job.setTemplateGraffiti(capnp::Data::Reader(template_graffiti.data(), template_graffiti.size()));
-    }
     job.setGraffitiBudget(graffiti_budget);
     if (script_sig_len > 0) {
         job.setScriptSigLen(static_cast<uint8_t>(script_sig_len));

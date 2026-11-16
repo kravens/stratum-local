@@ -405,7 +405,7 @@ kj::Promise<void> StratumWsServer::handleConnection(kj::Own<kj::WebSocket> ws, u
         StratumWsServer* server;
 
         kj::Promise<void> loop() {
-            return ws->receive(65536).then([this](kj::WebSocket::Message msg) mutable -> kj::Promise<void> {
+            return ws->receive(MAX_WS_JSON_FRAME_SIZE).then([this](kj::WebSocket::Message msg) mutable -> kj::Promise<void> {
                 if (session->is_closed) return kj::READY_NOW;
                 if (msg.is<kj::Array<kj::byte>>()) {
                     if (session->type == SessionType::CAPNP) {
@@ -467,6 +467,9 @@ kj::Promise<void> StratumWsServer::dispatchBinaryMessage(
     std::shared_ptr<WsClientSession> session,
     kj::ArrayPtr<const kj::byte> bytes) {
 
+    if (bytes.size() == 0 || bytes.size() > MAX_FRAME_SIZE) {
+        return ws.close(1009, "Binary frame exceeds 1 MiB ceiling");
+    }
     if (bytes.size() % sizeof(capnp::word) != 0) {
         return ws.close(1002, "Message size must be a multiple of 8 bytes");
     }
@@ -496,7 +499,9 @@ kj::Promise<void> StratumWsServer::dispatchJsonMessage(
     std::shared_ptr<WsClientSession> session,
     kj::StringPtr text) {
 
-    ::capnp::MallocMessageBuilder msgBuilder;
+    const uint32_t initial_words = static_cast<uint32_t>(
+        std::max<size_t>(1024, (text.size() / 16) + 64));
+    ::capnp::MallocMessageBuilder msgBuilder(initial_words);
     auto root = msgBuilder.initRoot<stratum::capnp::StratumMessage>();
 
     try {
@@ -719,12 +724,11 @@ kj::Promise<void> StratumWsServer::handleSubmitShareJson(
 
 void StratumWsServer::setCurrentJob(JobBuffer job) {
     if (job->size() > MAX_FRAME_SIZE) {
-        SL_LOG_ERROR("[JOB] Refusing to set MiningJob over WebSocket: payload exceeds 16 KiB ceiling (" << job->size() << " bytes)");
+        SL_LOG_ERROR("[JOB] Refusing to set MiningJob over WebSocket: payload exceeds 1 MiB ceiling (" << job->size() << " bytes)");
         return;
     }
-    std::lock_guard<std::mutex> lock(m_mutex);
-    m_current_job = job;
 
+    std::shared_ptr<const std::string> enriched_ptr;
     if (job->size() % sizeof(capnp::word) == 0 && !job->empty()) {
         kj::ArrayPtr<const capnp::word> words(
             reinterpret_cast<const capnp::word*>(job->data()),
@@ -735,13 +739,20 @@ void StratumWsServer::setCurrentJob(JobBuffer job) {
             auto stratum_msg = reader.getRoot<stratum::capnp::StratumMessage>();
             if (stratum_msg.isMiningJob()) {
                 kj::String base_json = m_json_transcoder.encodeMessage(stratum_msg);
-                m_current_job_json = m_meta_enricher.enrichMiningJobJson(
+                std::string enriched = m_meta_enricher.enrichMiningJobJson(
                     stratum_msg.getMiningJob(),
                     std::string(base_json.cStr(), base_json.size())
                 );
-                m_current_job_json_ptr = std::make_shared<const std::string>(m_current_job_json);
+                enriched_ptr = std::make_shared<const std::string>(std::move(enriched));
             }
         } catch (...) {}
+    }
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_current_job = std::move(job);
+    if (enriched_ptr) {
+        m_current_job_json = *enriched_ptr;
+        m_current_job_json_ptr = std::move(enriched_ptr);
     }
 }
 
@@ -758,13 +769,11 @@ std::string StratumWsServer::getCurrentJobJson() const {
 
 void StratumWsServer::queueBroadcast(JobBuffer capnp_shared) {
     if (capnp_shared->size() > MAX_FRAME_SIZE) {
-        SL_LOG_ERROR("[JOB] Refusing to broadcast MiningJob over WebSocket: payload exceeds 16 KiB ceiling (" << capnp_shared->size() << " bytes)");
+        SL_LOG_ERROR("[JOB] Refusing to broadcast MiningJob over WebSocket: payload exceeds 1 MiB ceiling (" << capnp_shared->size() << " bytes)");
         return;
     }
-    std::lock_guard<std::mutex> lock(m_mutex);
-    m_current_job = capnp_shared;
-    m_pending_broadcasts.push_back(capnp_shared);
 
+    std::shared_ptr<const std::string> enriched_ptr;
     if (capnp_shared->size() % sizeof(capnp::word) == 0 && !capnp_shared->empty()) {
         kj::ArrayPtr<const capnp::word> words(
             reinterpret_cast<const capnp::word*>(capnp_shared->data()),
@@ -775,14 +784,22 @@ void StratumWsServer::queueBroadcast(JobBuffer capnp_shared) {
             auto stratum_msg = reader.getRoot<stratum::capnp::StratumMessage>();
             if (stratum_msg.isMiningJob()) {
                 kj::String base_json = m_json_transcoder.encodeMessage(stratum_msg);
-                m_current_job_json = m_meta_enricher.enrichMiningJobJson(
+                std::string enriched = m_meta_enricher.enrichMiningJobJson(
                     stratum_msg.getMiningJob(),
                     std::string(base_json.cStr(), base_json.size())
                 );
-                m_current_job_json_ptr = std::make_shared<const std::string>(m_current_job_json);
-                m_pending_json_broadcasts.push_back(m_current_job_json_ptr);
+                enriched_ptr = std::make_shared<const std::string>(std::move(enriched));
             }
         } catch (...) {}
+    }
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_current_job = capnp_shared;
+    m_pending_broadcasts.push_back(std::move(capnp_shared));
+    if (enriched_ptr) {
+        m_current_job_json = *enriched_ptr;
+        m_current_job_json_ptr = enriched_ptr;
+        m_pending_json_broadcasts.push_back(std::move(enriched_ptr));
     }
 }
 

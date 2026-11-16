@@ -558,10 +558,30 @@ std::vector<uint8_t> PplnsLedger::buildTemplateVouts(
             // the pre-cutoff behavior instead of dropping every payout.
             uint64_t budget_wu = (weight_budget_wu == 0)
                 ? UINT32_MAX : weight_budget_wu;
+            uint64_t used_sigops_cost = 0;
+            {
+                size_t off = 0;
+                std::span<const uint8_t> base_span(base_template_vouts);
+                for (uint16_t b = 0; b < base_vout_count && off + 8 < base_span.size(); ++b) {
+                    off += 8;
+                    uint64_t slen = 0;
+                    size_t cslen = 0;
+                    if (!read_compact_size(base_span.subspan(off), slen, cslen)) break;
+                    off += cslen;
+                    if (slen > base_span.size() - off) break;
+                    used_sigops_cost += static_cast<uint64_t>(
+                        count_legacy_sigops(base_span.subspan(off, static_cast<size_t>(slen)))) * 4ULL;
+                    off += static_cast<size_t>(slen);
+                }
+            }
+            // Leave 4 sigop cost headroom for a downstream miner P2PKH claim output.
+            const uint64_t max_pool_sigops_cost = MAX_BLOCK_SIGOPS_COST - 4;
+
             std::vector<bool> included(payouts.size(), false);
             size_t fold_index = payouts.size();
             uint64_t dropped_sats = 0;
             size_t dropped_count = 0;
+            size_t included_count = 0;
             uint64_t used_wu = 0;
             if (out_full_vout_count != nullptr) {
                 *out_full_vout_count = payouts.size();
@@ -571,14 +591,26 @@ std::vector<uint8_t> PplnsLedger::buildTemplateVouts(
                 size_t out_bytes = 8 + compact_size_len(payouts[i].script_pubkey.size()) +
                     payouts[i].script_pubkey.size();
                 uint64_t need_wu = static_cast<uint64_t>(out_bytes) * 4;
+                uint64_t need_sigops_cost = static_cast<uint64_t>(
+                    count_legacy_sigops(payouts[i].script_pubkey)) * 4ULL;
                 out_full_vout_wu += need_wu;
-                if (used_wu + need_wu > budget_wu) {
+
+                uint64_t varint_wu = static_cast<uint64_t>(
+                    vout_count_varint_delta_bytes(base_vout_count, included_count + 1)) * 4ULL;
+                // Keep at least one UInt16 slot free for the downstream miner's claim output.
+                const bool count_overflow =
+                    (static_cast<uint64_t>(base_vout_count) + included_count + 1 >= UINT16_MAX);
+                const bool sigops_overflow =
+                    (used_sigops_cost + need_sigops_cost > max_pool_sigops_cost);
+                if (count_overflow || sigops_overflow || used_wu + need_wu + varint_wu > budget_wu) {
                     dropped_sats += payouts[i].amount_sats;
                     ++dropped_count;
                     continue;
                 }
                 included[i] = true;
+                ++included_count;
                 used_wu += need_wu;
+                used_sigops_cost += need_sigops_cost;
                 // Payouts are sorted largest-first, so the first included entry
                 // (the largest contributor, or the fee if nothing else fits)
                 // absorbs the shares that did not fit.
@@ -598,6 +630,7 @@ std::vector<uint8_t> PplnsLedger::buildTemplateVouts(
                 }
             }
 
+            out_vouts.reserve(static_cast<size_t>(used_wu / 4) + base_template_vouts.size());
             for (size_t i = 0; i < payouts.size(); ++i) {
                 if (!included[i]) continue;
                 const auto& p = payouts[i];

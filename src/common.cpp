@@ -576,7 +576,7 @@ std::array<uint8_t, 32> compute_validation_key(
 std::array<uint8_t, 32> compute_payout_script_key(
     std::span<const uint8_t> miner_vouts) {
 
-    std::vector<uint8_t> scripts_data;
+    CSHA256 sha;
     size_t offset = 0;
     while (offset + 8 < miner_vouts.size()) {
         offset += 8; // skip nValue
@@ -586,17 +586,15 @@ std::array<uint8_t, 32> compute_payout_script_key(
             break;
         }
         offset += cs_len;
-        if (offset + spk_len > miner_vouts.size()) {
+        if (spk_len > miner_vouts.size() - offset) {
             break;
         }
-        scripts_data.insert(scripts_data.end(),
-                            miner_vouts.begin() + static_cast<std::ptrdiff_t>(offset),
-                            miner_vouts.begin() + static_cast<std::ptrdiff_t>(offset + spk_len));
+        sha.Write(miner_vouts.data() + offset, static_cast<size_t>(spk_len));
         offset += static_cast<size_t>(spk_len);
     }
 
     std::array<uint8_t, 32> out{};
-    CSHA256().Write(scripts_data.data(), scripts_data.size()).Finalize(out.data());
+    sha.Finalize(out.data());
     return out;
 }
 

@@ -188,6 +188,18 @@ int main(int argc, char* argv[]) {
     // Session IDs come from a process-wide counter, so they identify a report
     // across worker reactors without a reactor dimension.
 
+    // Floor reservation from server-configured --payout rules so large static
+    // payout plans (up to a full block) fit on the initial template before any
+    // downstream session submits a share.
+    uint64_t configured_payout_bytes = 0;
+    for (const auto& r : config.payouts) {
+        configured_payout_bytes += 8 + stratum_local::compact_size_len(r.script_pubkey.size()) + r.script_pubkey.size();
+    }
+    const uint64_t configured_payout_floor_need = config.payouts.empty() ? 0 :
+        (120ULL + config.graffiti.size() + configured_payout_bytes
+         + stratum_local::compact_size_len(config.payouts.size() + 2)) * 4ULL
+        + 36ULL + 244ULL;
+
     // Both helpers require weight_reserve.mutex.
     auto max_session_need_locked = [&]() -> uint32_t {
         uint32_t max_need = 0;
@@ -197,9 +209,14 @@ int main(int argc, char* argv[]) {
         return max_need;
     };
     auto reserve_for_need_locked = [&](uint32_t max_need) -> uint32_t {
+        const uint64_t default_floor = std::max<uint64_t>(
+            stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT,
+            configured_payout_floor_need > 0
+                ? configured_payout_floor_need + stratum_local::kCoinbaseEnvelopeWeightWu
+                : 0);
         const uint64_t needed = (max_need == 0)
-            ? stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT
-            : static_cast<uint64_t>(max_need) + stratum_local::kCoinbaseEnvelopeWeightWu;
+            ? default_floor
+            : std::max<uint64_t>(configured_payout_floor_need, max_need) + stratum_local::kCoinbaseEnvelopeWeightWu;
         return static_cast<uint32_t>(std::min<uint64_t>(
             std::max<uint64_t>(needed, stratum_local::MIN_BLOCK_RESERVED_WEIGHT),
             config.block_reserved_weight_max));
@@ -713,7 +730,7 @@ int main(int argc, char* argv[]) {
 
         auto broadcast_job = [&](const std::vector<uint8_t>& job_bytes) {
             if (job_bytes.size() > stratum_local::MAX_FRAME_SIZE) {
-                SL_LOG_ERROR("[JOB] Refusing to broadcast MiningJob: payload exceeds 16 KiB ceiling (" << job_bytes.size() << " bytes)");
+                SL_LOG_ERROR("[JOB] Refusing to broadcast MiningJob: payload exceeds 1 MiB ceiling (" << job_bytes.size() << " bytes)");
                 return;
             }
             auto shared_job = stratum_local::makeJobBuffer(job_bytes);

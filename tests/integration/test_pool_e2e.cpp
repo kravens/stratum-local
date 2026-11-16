@@ -1,5 +1,6 @@
 #include "stratum-local/pool/stratum_pool.h"
 #include "stratum-local/tcp_server.h"
+#include "stratum-local/validator.h"
 #include "stratum-local/framing.h"
 #include "stratum-local/message_validator.h"
 #include "stratum-local/common.h"
@@ -769,10 +770,232 @@ void test_pool_job_history_and_upstream_response_e2e() {
     pool->stop();
 }
 
+void test_pool_full_block_payouts_e2e() {
+    std::cout << "[RUN] test_pool_full_block_payouts_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    const uint16_t node_port = 29826;
+    const uint16_t pool_port = 29827;
+
+    // 1. Upstream server backed by real StratumValidator at MAX_BLOCK_RESERVED_WEIGHT (4,000,000 WU)
+    stratum_local::StratumTcpServer node_server(node_port);
+    std::array<uint8_t, 32> easy_target;
+    easy_target.fill(0xff);
+    node_server.setNetworkTarget(easy_target);
+    stratum_local::VardiffConfig easy_vcfg;
+    easy_vcfg.min_difficulty = 1e-12;
+    easy_vcfg.initial_difficulty = 1e-12;
+    easy_vcfg.target_share_interval_s = 0.0;
+    easy_vcfg.min_shares_for_retarget = 100;
+    auto node_vardiff = std::make_shared<stratum_local::VardiffEngine>(easy_vcfg);
+    node_server.setVardiffEngine(node_vardiff);
+
+    auto validator = std::make_shared<stratum_local::StratumValidator>();
+    validator->setEnabled(true);
+    validator->setAllowUnallocated(false);
+    validator->setAllowNonStandardPayouts(false);
+    validator->setMinDifficulty(1e-12);
+    node_server.setValidator(validator);
+
+    // Construct a realistic 4,000,000 WU reserved coinbase-only template
+    stratum_local::MiningJobData upstream_job;
+    upstream_job.job_id = 1;
+    upstream_job.height = 840010;
+    upstream_job.version = 0x20000000;
+    upstream_job.prev_hash.fill(0x55);
+    upstream_job.nbits = 0x207fffff; // regtest easy nbits so share meets network target too
+    upstream_job.ntime = static_cast<uint32_t>(std::time(nullptr));
+    upstream_job.tx_count = 1;
+    upstream_job.coinbase_version = 2;
+    upstream_job.coinbase_sequence = 0xfffffffe;
+    upstream_job.coinbase_lock_time = 840009;
+    upstream_job.script_sig_head = stratum_local::encode_bip34_height(840010);
+    upstream_job.script_sig_head.insert(upstream_job.script_sig_head.end(), {0x53, 0x4c, 0xff});
+    upstream_job.witness_reserved.assign(32, 0x00);
+
+    std::vector<uint8_t> segwit_script = {0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed};
+    segwit_script.resize(38, 0xaa);
+    uint8_t seg_buf[64];
+    size_t seg_len = build_coinbase_output(seg_buf, sizeof(seg_buf), 0, segwit_script.data(), segwit_script.size());
+    upstream_job.template_vouts.assign(seg_buf, seg_buf + seg_len);
+    upstream_job.template_vout_count = 1;
+    upstream_job.total_sats = 312500000ULL;
+    upstream_job.total_reward_sats = 312500000ULL;
+    upstream_job.unallocated_sats = 312500000ULL;
+    upstream_job.block_reward_remaining = 312500000LL;
+    upstream_job.max_coinbase_weight =
+        stratum_local::MAX_BLOCK_RESERVED_WEIGHT - stratum_local::kCoinbaseEnvelopeWeightWu;
+    upstream_job.max_coinbase_sigops_cost =
+        stratum_local::derive_coinbase_sigops_reserve(stratum_local::MAX_BLOCK_RESERVED_WEIGHT);
+
+    auto base_cb = stratum_local::assemble_legacy_coinbase(
+        upstream_job.coinbase_version,
+        upstream_job.script_sig_head,
+        upstream_job.script_sig_tail,
+        {},
+        upstream_job.template_graffiti,
+        {},
+        {},
+        0,
+        upstream_job.template_vouts,
+        upstream_job.template_vout_count,
+        upstream_job.coinbase_sequence,
+        upstream_job.coinbase_lock_time);
+    size_t base_wu = stratum_local::compute_coinbase_weight(base_cb.size(), upstream_job.witness_reserved);
+    upstream_job.coinbase_weight_budget = upstream_job.max_coinbase_weight - static_cast<uint32_t>(base_wu);
+    upstream_job.graffiti_budget = 32;
+
+    uint32_t validated_cb_weight = 0;
+    uint16_t validated_miner_vout_count = 0;
+    node_server.setValidatedShareCallback([&](
+        const stratum::capnp::SubmitShare::Reader& share,
+        std::shared_ptr<stratum_local::ClientSession>,
+        const stratum_local::ValidatedShare& val) -> stratum_local::StratumTcpServer::ShareResult {
+        validated_cb_weight = val.coinbase_weight;
+        validated_miner_vout_count = share.getMinerVoutCount();
+        return {stratum::capnp::ShareStatus::ACCEPTED, "", val.meets_network, std::nullopt, val.target_diff};
+    });
+
+    auto node_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", node_port).wait(waitScope);
+    auto node_rx = node_addr->listen();
+    runServerAcceptLoop(*node_rx, node_server).detach([](kj::Exception&&) {});
+
+    // 2. Start StratumPool pre-loaded with 32,300 P2WPKH contributors (exceeding 4,000,000 WU!)
+    stratum_local::PoolConfig pool_cfg;
+    pool_cfg.upstream_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(node_port));
+    pool_cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(pool_port));
+    pool_cfg.pplns.mode = stratum_local::AccountingMode::PROPORTIONAL;
+    pool_cfg.vardiff.min_difficulty = 1e-12;
+    pool_cfg.vardiff.initial_difficulty = 1e-12;
+    pool_cfg.vardiff.target_share_interval_s = 0.0;
+    pool_cfg.vardiff.min_shares_for_retarget = 100;
+
+    auto pool = std::make_unique<stratum_local::StratumPool>(io_context, pool_cfg);
+    for (uint32_t i = 0; i < 32300; ++i) {
+        std::vector<uint8_t> spk(22, 0x00);
+        spk[0] = 0x00;
+        spk[1] = 0x14;
+        spk[2] = static_cast<uint8_t>(i & 0xff);
+        spk[3] = static_cast<uint8_t>((i >> 8) & 0xff);
+        spk[4] = static_cast<uint8_t>((i >> 16) & 0xff);
+        assert(pool->ledger().recordShareScript(spk, 10.0));
+    }
+
+    validator->upsertJob(upstream_job);
+    node_server.setCurrentJob(makeJobBuffer(stratum_local::serialize_mining_job(upstream_job)));
+
+    pool->start().detach([](kj::Exception&&) {});
+    for (int attempt = 0; attempt < 100 && !pool->isUpstreamConnected(); ++attempt) {
+        io_context.provider->getTimer().afterDelay(10 * kj::MILLISECONDS).wait(waitScope);
+    }
+    assert(pool->isUpstreamConnected());
+
+    // 3. Connect downstream miner with a 43-byte P2TR payout output (worst-case standard script size)
+    std::string p2tr_clean;
+    std::vector<uint8_t> p2tr_script;
+    assert(stratum_local::PplnsLedger::parseAddress(
+        "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr", p2tr_clean, p2tr_script));
+
+    auto client_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", pool_port).wait(waitScope);
+    auto miner = client_addr->connect().wait(waitScope);
+    {
+        ::capnp::MallocMessageBuilder reg_msg;
+        auto root = reg_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto req = root.initRegisterRequest();
+        req.setUserIdentity("full_block_miner");
+        req.setNominalHashRate(1000000ULL);
+        writeFrame(*miner, reg_msg).wait(waitScope);
+    }
+
+    std::vector<uint8_t> session_en;
+    {
+        auto words = readFrame(*miner).wait(waitScope); // RegisterResponse
+        capnp::FlatArrayMessageReader reader(words);
+        auto en = reader.getRoot<stratum::capnp::StratumMessage>().getRegisterResponse().getSessionExtranonce();
+        session_en.assign(en.begin(), en.end());
+    }
+    std::array<uint8_t, 32> worker_target{};
+    {
+        auto words = readFrame(*miner).wait(waitScope); // SetTarget
+        capnp::FlatArrayMessageReader reader(words);
+        auto tgt = reader.getRoot<stratum::capnp::StratumMessage>().getSetTarget().getTarget();
+        std::memcpy(worker_target.data(), tgt.begin(), 32);
+    }
+
+    stratum_local::MiningJobData down_job;
+    size_t received_job_bytes = 0;
+    {
+        auto words = readFrame(*miner).wait(waitScope); // ~1 MiB MiningJob
+        received_job_bytes = words.asBytes().size();
+        assert(received_job_bytes > 990000 && received_job_bytes <= stratum_local::MAX_FRAME_SIZE);
+        // Verify single-segment header
+        uint32_t seg_hdr = 0;
+        std::memcpy(&seg_hdr, words.asBytes().begin(), 4);
+        assert(seg_hdr == 0);
+
+        capnp::FlatArrayMessageReader reader(words);
+        stratum_local::unpack_mining_job(
+            reader.getRoot<stratum::capnp::StratumMessage>().getMiningJob(), down_job);
+    }
+    assert(down_job.template_vout_count > 32240);
+    assert(down_job.coinbase_weight_budget >= 244);
+    assert(down_job.unallocated_sats == pool_cfg.pplns.finder_reward_sats);
+
+    // 4. Miner solves & submits share with its 43-byte P2TR claim output
+    uint8_t claim_vout[64];
+    size_t claim_vout_len = build_coinbase_output(
+        claim_vout, sizeof(claim_vout), down_job.unallocated_sats, p2tr_script.data(), p2tr_script.size());
+    std::vector<uint8_t> full_en = session_en;
+    full_en.push_back(0x01);
+
+    uint32_t valid_nonce = mine_nonce_matching(
+        down_job, full_en, std::span<const uint8_t>(claim_vout, claim_vout_len), 1, worker_target, 0, true);
+
+    {
+        ::capnp::MallocMessageBuilder sub_msg;
+        auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
+        auto sub = root.initSubmitShare();
+        sub.setShareId(1);
+        sub.setJobId(down_job.job_id);
+        sub.setMinerExtranonce(capnp::Data::Reader(full_en.data(), full_en.size()));
+        sub.setNonce(valid_nonce);
+        sub.setNtime(down_job.ntime);
+        sub.setVersion(down_job.version);
+        sub.setCoinbaseWeightNeed(stratum_local::MAX_BLOCK_RESERVED_WEIGHT - stratum_local::kCoinbaseEnvelopeWeightWu);
+        sub.setMinerVoutCount(1);
+        sub.setMinerVouts(capnp::Data::Reader(claim_vout, claim_vout_len));
+        writeFrame(*miner, sub_msg).wait(waitScope);
+    }
+
+    {
+        auto words = readFrame(*miner).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(words);
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        if (msg.isSetTarget()) {
+            words = readFrame(*miner).wait(waitScope);
+        }
+        capnp::FlatArrayMessageReader ack_reader(words);
+        auto sr = ack_reader.getRoot<stratum::capnp::StratumMessage>().getShareResponse();
+        assert(sr.getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
+        assert(sr.getBlockFound());
+    }
+
+    assert(validated_miner_vout_count == down_job.template_vout_count); // 1 miner + (template_vout_count - 1) pool
+    assert(validated_cb_weight > 3999000 && validated_cb_weight <= upstream_job.max_coinbase_weight);
+    std::cout << "  [PASS] Full-block payout E2E verified: frame=" << received_job_bytes
+              << " bytes, vouts=" << (validated_miner_vout_count + 1)
+              << ", cb_weight=" << validated_cb_weight << "/" << upstream_job.max_coinbase_weight << " WU!" << std::endl;
+
+    pool->stop();
+}
+
 int main() {
     test_pool_pplns_onchain_payouts_e2e();
     test_pool_vardiff_e2e();
     test_pool_job_history_and_upstream_response_e2e();
+    test_pool_full_block_payouts_e2e();
     std::cout << "\n>>> ALL STRATUM POOL TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }

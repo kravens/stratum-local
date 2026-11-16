@@ -17,8 +17,9 @@
 
 namespace stratum_local {
 
-// 4-byte big-endian framing constants (BIP Section 1.2, Appendix A.1, & Security Considerations)
-constexpr size_t MAX_FRAME_SIZE = 16 * 1024; // 16 KiB maximum frame and message ceiling
+// 4-byte big-endian framing constants (BIP Section 1.1, Appendix A.1, & Security Considerations)
+constexpr size_t MAX_FRAME_SIZE = 1024 * 1024; // 1 MiB maximum binary frame and message ceiling
+constexpr size_t MAX_WS_JSON_FRAME_SIZE = 4 * 1024 * 1024; // 4 MiB ceiling for hex-encoded JSON WebSocket frames
 
 // Worst-case miner extranonce width (session prefix + ASIC counter). The job's
 // graffitiBudget is a global, broadcast-identical bound computed from this width.
@@ -143,6 +144,14 @@ inline size_t compact_size_len(uint64_t val) {
     if (val <= 0xFFFF) return 3;
     if (val <= 0xFFFFFFFF) return 5;
     return 9;
+}
+
+/**
+ * Returns the extra CompactSize byte length incurred when adding `added_vout_count`
+ * outputs on top of `base_vout_count` outputs (e.g. +2 bytes / +8 WU when crossing 253).
+ */
+inline size_t vout_count_varint_delta_bytes(uint64_t base_vout_count, uint64_t added_vout_count) {
+    return compact_size_len(base_vout_count + added_vout_count) - compact_size_len(base_vout_count);
 }
 
 /**

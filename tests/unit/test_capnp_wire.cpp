@@ -363,11 +363,78 @@ void test_bip_canonical_wire_vectors() {
     std::cout << "  -> BIP canonical TV3 & TV4 wire vectors verified!" << std::endl;
 }
 
+void test_full_block_single_segment_mining_job() {
+    std::cout << "[RUN] test_full_block_single_segment_mining_job..." << std::endl;
+
+    stratum_local::MiningJobData job;
+    job.job_id = 9001;
+    job.height = 840000;
+    job.version = 0x20000000;
+    job.prev_hash.fill(0x42);
+    job.nbits = 0x17058a97;
+    job.ntime = 1700000000;
+    job.tx_count = 1;
+    job.coinbase_version = 2;
+    job.coinbase_sequence = 0xFFFFFFFF;
+    job.script_sig_head = stratum_local::encode_bip34_height(840000);
+
+    // 32,250 P2WPKH outputs (31B each) + 1 SegWit commitment (47B) = 999,797B
+    constexpr uint16_t kPayoutCount = 32250;
+    job.template_vouts.reserve(static_cast<size_t>(kPayoutCount) * 31 + 47);
+    uint64_t total_sats = 0;
+    for (uint16_t i = 0; i < kPayoutCount; ++i) {
+        uint64_t sats = 1000;
+        total_sats += sats;
+        for (int b = 0; b < 8; ++b) {
+            job.template_vouts.push_back(static_cast<uint8_t>((sats >> (8 * b)) & 0xff));
+        }
+        job.template_vouts.push_back(22);
+        job.template_vouts.push_back(0x00);
+        job.template_vouts.push_back(0x14);
+        job.template_vouts.push_back(static_cast<uint8_t>(i & 0xff));
+        job.template_vouts.push_back(static_cast<uint8_t>((i >> 8) & 0xff));
+        for (int k = 2; k < 20; ++k) job.template_vouts.push_back(0xaa);
+    }
+    // Append 0-sat SegWit commitment
+    for (int b = 0; b < 8; ++b) job.template_vouts.push_back(0);
+    job.template_vouts.push_back(38);
+    job.template_vouts.insert(job.template_vouts.end(), {0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed});
+    job.template_vouts.insert(job.template_vouts.end(), 32, 0x00);
+
+    job.template_vout_count = kPayoutCount + 1;
+    job.total_sats = total_sats;
+    job.unallocated_sats = 0;
+
+    auto wire_bytes = stratum_local::serialize_mining_job(job);
+    assert(!wire_bytes.empty());
+    assert(wire_bytes.size() <= stratum_local::MAX_FRAME_SIZE);
+    assert(wire_bytes.size() > 999000);
+
+    // BIP Section 1.1: Word 0 bytes 0..3 MUST be 0x00000000 (segment count - 1 == 0 -> single segment!)
+    uint32_t seg_count_minus_one = 0;
+    std::memcpy(&seg_count_minus_one, wire_bytes.data(), 4);
+    assert(seg_count_minus_one == 0);
+
+    std::vector<::capnp::word> aligned(wire_bytes.size() / sizeof(::capnp::word));
+    std::memcpy(aligned.data(), wire_bytes.data(), wire_bytes.size());
+    ::capnp::FlatArrayMessageReader reader(
+        kj::ArrayPtr<const ::capnp::word>(aligned.data(), aligned.size()));
+    stratum::capnp::StratumMessage::Reader parsed;
+    std::string err;
+    assert(stratum_local::MessageValidator::validateReader(reader, parsed, err));
+    assert(parsed.getMiningJob().getTemplateVoutCount() == kPayoutCount + 1);
+    assert(parsed.getMiningJob().getTemplateVouts().size() == job.template_vouts.size());
+
+    std::cout << "  -> Full-block MiningJob (" << wire_bytes.size()
+              << " bytes, " << (kPayoutCount + 1) << " vouts) serialized in 1 segment!" << std::endl;
+}
+
 int main() {
     test_mining_job_wire_size_and_mtu();
     test_register_and_share_cycle();
     test_register_response_defensive_bounds();
     test_bip_canonical_wire_vectors();
+    test_full_block_single_segment_mining_job();
 
     std::cout << "[SUCCESS] test_capnp_wire completed successfully." << std::endl;
     return 0;

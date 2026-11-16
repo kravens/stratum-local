@@ -174,8 +174,10 @@ bool load_job(SessionState& state, const stratum::capnp::MiningJob::Reader& job)
         state.miner_en2 = state.extranonce;
     }
 
-    // (len(miner_extranonce) + len(miner_graffiti) + len(minerVouts)) * 4 <= cb_weight_budget
-    size_t additions_wu = (state.miner_en2.size() + state.graffiti_len + state.miner_vouts.size()) * 4;
+    // (len(miner_extranonce) + len(miner_graffiti) + len(minerVouts) + ΔCompactSize(voutCount)) * 4 <= cb_weight_budget
+    size_t vout_varint_delta = stratum_local::vout_count_varint_delta_bytes(
+        j.template_vout_count, state.miner_vout_count);
+    size_t additions_wu = (state.miner_en2.size() + state.graffiti_len + state.miner_vouts.size() + vout_varint_delta) * 4;
     if (additions_wu > j.cb_weight_budget) {
         std::cerr << "[MINER ERROR] Candidate additions weight " << additions_wu
                   << " WU exceeds coinbaseWeightBudget " << j.cb_weight_budget << " WU" << std::endl;
@@ -428,6 +430,29 @@ int main(int argc, char* argv[]) {
                 std::cout << "[MINER] Warning: that is far above what a CPU reaches in the timeout;"
                              " use a low-difficulty upstream for this test" << std::endl;
             }
+            auto candidate_cb = stratum_local::assemble_legacy_coinbase(
+                state.job.coinbase_version,
+                state.job.script_sig_head,
+                state.job.script_sig_tail,
+                state.miner_en2,
+                state.job.template_graffiti,
+                miner_graffiti,
+                state.miner_vouts,
+                state.miner_vout_count,
+                state.job.template_vouts,
+                state.job.template_vout_count,
+                state.job.coinbase_sequence,
+                state.job.coinbase_lock_time);
+            auto cb_txid = stratum_local::sha256d(candidate_cb);
+            auto merkle_root = stratum_local::fold_merkle_root(cb_txid, state.job.merkle_path);
+            auto header = stratum_local::assemble_block_header(
+                state.job.version,
+                state.job.prev_hash,
+                merkle_root,
+                state.job.ntime,
+                state.job.nbits,
+                nonce);
+
             auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(solve_timeout_s);
             for (;; ++attempts) {
                 if ((attempts & 0xFFF) == 0) {
@@ -444,28 +469,14 @@ int main(int argc, char* argv[]) {
                     }
                 }
                 chosen = nonce++;
-                auto pow = stratum_local::evaluate_share_pow(
-                    state.job.coinbase_version,
-                    state.job.script_sig_head,
-                    state.job.script_sig_tail,
-                    state.miner_en2,
-                    state.job.template_graffiti,
-                    miner_graffiti,
-                    state.miner_vouts,
-                    state.miner_vout_count,
-                    state.job.template_vouts,
-                    state.job.template_vout_count,
-                    state.job.coinbase_sequence,
-                    state.job.coinbase_lock_time,
-                    state.job.merkle_path,
-                    state.job.version,
-                    state.job.prev_hash,
-                    state.job.ntime,
-                    state.job.nbits,
-                    chosen);
-                if (stratum_local::check_target(pow.header_hash, state.target)) {
+                header[76] = static_cast<uint8_t>(chosen & 0xff);
+                header[77] = static_cast<uint8_t>((chosen >> 8) & 0xff);
+                header[78] = static_cast<uint8_t>((chosen >> 16) & 0xff);
+                header[79] = static_cast<uint8_t>((chosen >> 24) & 0xff);
+                auto header_hash = stratum_local::sha256d(header);
+                if (stratum_local::check_target(header_hash, state.target)) {
                     met = true;
-                    found_diff = pow.share_diff;
+                    found_diff = stratum_local::difficulty_from_target(header_hash);
                     break;
                 }
             }
@@ -482,7 +493,9 @@ int main(int argc, char* argv[]) {
                           << " at target_diff=" << state.job.target_difficulty << std::endl;
             }
 
-            ::capnp::MallocMessageBuilder share_msg;
+            const uint32_t share_words = static_cast<uint32_t>(
+                std::max<size_t>(1024, (state.miner_vouts.size() + 256) / sizeof(::capnp::word)));
+            ::capnp::MallocMessageBuilder share_msg(share_words);
             auto root = share_msg.initRoot<stratum::capnp::StratumMessage>();
             auto submit = root.initSubmitShare();
             submit.setShareId(share_id);
@@ -497,22 +510,9 @@ int main(int argc, char* argv[]) {
                 submit.setMinerVouts(capnp::Data::Reader(state.miner_vouts.data(), state.miner_vouts.size()));
             }
             {
-                auto cb = stratum_local::assemble_legacy_coinbase(
-                    state.job.coinbase_version,
-                    state.job.script_sig_head,
-                    state.job.script_sig_tail,
-                    state.miner_en2,
-                    state.job.template_graffiti,
-                    miner_graffiti,
-                    state.miner_vouts,
-                    state.miner_vout_count,
-                    state.job.template_vouts,
-                    state.job.template_vout_count,
-                    state.job.coinbase_sequence,
-                    state.job.coinbase_lock_time);
                 const std::array<uint8_t, 32> witness_reserved{};
                 submit.setCoinbaseWeightNeed(static_cast<uint32_t>(
-                    stratum_local::compute_coinbase_weight(cb.size(), witness_reserved)));
+                    stratum_local::compute_coinbase_weight(candidate_cb.size(), witness_reserved)));
             }
 
             stratum_local::writeFrame(*stream, share_msg).wait(waitScope);

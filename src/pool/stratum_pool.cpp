@@ -240,27 +240,75 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
     const size_t base_vouts_size = job_data.template_vouts.size();
     const uint16_t base_vout_count = job_data.template_vout_count;
 
+    // Bound pool-injected outputs so neither the downstream MiningJob nor an
+    // upstream forwarded SubmitShare can exceed MAX_FRAME_SIZE (1 MiB).
+    auto align8 = [](size_t n) -> size_t { return (n + 7) & ~static_cast<size_t>(7); };
+    const size_t base_frame_overhead =
+        144 +
+        align8(job_data.script_sig_head.size()) +
+        align8(job_data.template_graffiti.size()) +
+        align8(job_data.script_sig_tail.size()) +
+        job_data.merkle_path.size() * 32 +
+        32 +
+        base_vouts_size +
+        256; // Covers word padding and upstream SubmitShare header + miner claim output
+    const size_t max_frame_pool_bytes = (MAX_FRAME_SIZE > base_frame_overhead)
+        ? (MAX_FRAME_SIZE - base_frame_overhead) : 0;
+    const uint32_t max_frame_wu = static_cast<uint32_t>(
+        std::min<uint64_t>(static_cast<uint64_t>(max_frame_pool_bytes) * 4ULL, UINT32_MAX));
+
     uint16_t synthetic_vout_count = 0;
     uint64_t downstream_unallocated_sats = 0;
     uint64_t full_vout_wu = 0;
     uint64_t full_pool_vout_count = 0;
     const uint32_t granted_budget_wu = job_data.coinbase_weight_budget;
+    const uint32_t initial_pool_budget_wu = (granted_budget_wu == 0)
+        ? max_frame_wu
+        : std::min(granted_budget_wu, max_frame_wu);
     auto synthetic_vouts = m_ledger.buildTemplateVouts(
         unallocated_sats, job_data.template_vouts, base_vout_count,
-        granted_budget_wu, synthetic_vout_count, downstream_unallocated_sats,
+        initial_pool_budget_wu, synthetic_vout_count, downstream_unallocated_sats,
         full_vout_wu, &full_pool_vout_count);
 
-    const size_t pool_vout_bytes = (synthetic_vouts.size() >= base_vouts_size)
+    size_t pool_vout_bytes = (synthetic_vouts.size() >= base_vouts_size)
         ? (synthetic_vouts.size() - base_vouts_size) : 0;
-    const uint16_t pool_vout_count = (synthetic_vout_count >= base_vout_count)
+    uint16_t pool_vout_count = (synthetic_vout_count >= base_vout_count)
         ? static_cast<uint16_t>(synthetic_vout_count - base_vout_count) : 0;
+    size_t varint_delta = vout_count_varint_delta_bytes(base_vout_count, pool_vout_count);
+    uint64_t consumed_wu_u64 = static_cast<uint64_t>(pool_vout_bytes + varint_delta) * 4ULL;
+
+    // When upstream clamped the coinbase budget (e.g. at blockreservedweightmax or
+    // the 4,000,000 WU full-block ceiling), preserve enough downstream headroom
+    // (244 WU = 43B P2TR + 16B extranonce + 2B varint) for the miner's claim output.
+    constexpr uint32_t kClampedMinerReserveWu = 244;
+    constexpr uint32_t kMinStandardMinerClaimWu = 132;
+    if (granted_budget_wu > 0 && downstream_unallocated_sats > 0 && pool_vout_count > 0) {
+        const bool was_folded = (full_vout_wu > static_cast<uint64_t>(pool_vout_bytes) * 4ULL);
+        const uint64_t rem_wu = (granted_budget_wu > consumed_wu_u64)
+            ? (granted_budget_wu - consumed_wu_u64) : 0;
+        if ((was_folded && rem_wu < kClampedMinerReserveWu) || rem_wu < kMinStandardMinerClaimWu) {
+            const uint32_t clamped_pool_budget = (granted_budget_wu > kClampedMinerReserveWu)
+                ? std::min(granted_budget_wu - kClampedMinerReserveWu, max_frame_wu)
+                : 0;
+            synthetic_vouts = m_ledger.buildTemplateVouts(
+                unallocated_sats, job_data.template_vouts, base_vout_count,
+                clamped_pool_budget, synthetic_vout_count, downstream_unallocated_sats,
+                full_vout_wu, &full_pool_vout_count);
+            pool_vout_bytes = (synthetic_vouts.size() >= base_vouts_size)
+                ? (synthetic_vouts.size() - base_vouts_size) : 0;
+            pool_vout_count = (synthetic_vout_count >= base_vout_count)
+                ? static_cast<uint16_t>(synthetic_vout_count - base_vout_count) : 0;
+            varint_delta = vout_count_varint_delta_bytes(base_vout_count, pool_vout_count);
+            consumed_wu_u64 = static_cast<uint64_t>(pool_vout_bytes + varint_delta) * 4ULL;
+        }
+    }
 
     std::vector<uint8_t> pool_vouts(
         synthetic_vouts.begin(),
         synthetic_vouts.begin() + static_cast<std::ptrdiff_t>(pool_vout_bytes));
 
-    // Deduct weight consumed by pool-injected outputs from coinbaseWeightBudget (BIP Section 6.2)
-    const uint32_t consumed_wu = static_cast<uint32_t>(pool_vout_bytes * 4);
+    // Deduct weight consumed by pool-injected outputs (including CompactSize growth) from coinbaseWeightBudget
+    const uint32_t consumed_wu = static_cast<uint32_t>(std::min<uint64_t>(consumed_wu_u64, UINT32_MAX));
     job_data.coinbase_weight_budget = (job_data.coinbase_weight_budget > consumed_wu)
         ? (job_data.coinbase_weight_budget - consumed_wu) : 0;
 
@@ -301,7 +349,7 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
 
     std::vector<uint8_t> payload = serialize_mining_job(job_data);
     if (payload.size() > MAX_FRAME_SIZE) {
-        SL_LOG_ERROR("[JOB] Refusing to broadcast PPLNS job: payload exceeds 16 KiB ceiling ("
+        SL_LOG_ERROR("[JOB] Refusing to broadcast PPLNS job: payload exceeds 1 MiB ceiling ("
                      << payload.size() << " bytes)");
         return;
     }

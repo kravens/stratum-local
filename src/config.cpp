@@ -225,8 +225,11 @@ bool calculate_server_payouts(
             }
         }
 
-        // Dust threshold check (546 for P2PKH/P2WPKH, 330 for P2TR)
-        uint64_t dust_limit = (r.script_pubkey.size() == 34 && r.script_pubkey[0] == 0x51) ? 330 : 546;
+        // Dust threshold check matching is_standard_payout_script (330 for P2WPKH/P2WSH/P2TR, 546 for P2PKH/P2SH)
+        const bool is_witness_v0_or_v1 =
+            (r.script_pubkey.size() == 22 && r.script_pubkey[0] == 0x00 && r.script_pubkey[1] == 0x14) ||
+            (r.script_pubkey.size() == 34 && (r.script_pubkey[0] == 0x00 || r.script_pubkey[0] == 0x51) && r.script_pubkey[1] == 0x20);
+        uint64_t dust_limit = is_witness_v0_or_v1 ? 330 : 546;
         if (sats < dust_limit) {
             err_msg = "payout for address " + r.address + " (" + std::to_string(sats) + " sats) is below dust limit (" + std::to_string(dust_limit) + " sats)";
             return false;
@@ -265,15 +268,20 @@ void apply_server_policy(const ServerConfig& config, MiningJobData& job) {
             ? job.total_reward_sats
             : static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0);
         if (calculate_server_payouts(total_sats, config.payouts, plan, err)) {
-            std::vector<uint8_t> combined_vouts;
-            for (const auto& txout : plan.server_txouts) {
-                combined_vouts.insert(combined_vouts.end(), txout.begin(), txout.end());
+            if (static_cast<uint64_t>(job.template_vout_count) + plan.server_txouts.size() > UINT16_MAX) {
+                SL_LOG_ERROR("[PAYOUT] server payout count (" << plan.server_txouts.size()
+                             << ") overflows UInt16 templateVoutCount");
+            } else {
+                std::vector<uint8_t> combined_vouts;
+                for (const auto& txout : plan.server_txouts) {
+                    combined_vouts.insert(combined_vouts.end(), txout.begin(), txout.end());
+                }
+                combined_vouts.insert(combined_vouts.end(), job.template_vouts.begin(), job.template_vouts.end());
+                job.template_vouts = std::move(combined_vouts);
+                job.template_vout_count += static_cast<uint16_t>(plan.server_txouts.size());
+                job.block_reward_remaining = static_cast<int64_t>(plan.miner_remaining_sats);
+                job.unallocated_sats = plan.miner_remaining_sats;
             }
-            combined_vouts.insert(combined_vouts.end(), job.template_vouts.begin(), job.template_vouts.end());
-            job.template_vouts = std::move(combined_vouts);
-            job.template_vout_count += static_cast<uint16_t>(plan.server_txouts.size());
-            job.block_reward_remaining = static_cast<int64_t>(plan.miner_remaining_sats);
-            job.unallocated_sats = plan.miner_remaining_sats;
         } else {
             SL_LOG_ERROR("[PAYOUT] " << err);
         }

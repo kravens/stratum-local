@@ -201,8 +201,7 @@ ValidatedShare StratumValidator::validateShare(
     std::array<uint8_t, 32> current_payout_hash{};
     if (session) {
         current_payout_hash = sha256(miner_vouts);
-        if (session->has_payout_hash && session->last_payout_count == miner_vout_count && session->last_payout_hash == current_payout_hash) {
-            payout_total_sats = session->last_payout_total_sats;
+        if (session->lookupCachedPayout(current_payout_hash, miner_vout_count, payout_total_sats)) {
             if (payout_total_sats > unallocated_reward) {
                 return reject(stratum::capnp::ShareStatus::REJECTED, "reward-overclaim",
                               "claimed=" + std::to_string(payout_total_sats) + " available=" + std::to_string(unallocated_reward) + " sats");
@@ -224,10 +223,7 @@ ValidatedShare StratumValidator::validateShare(
             return reject(stratum::capnp::ShareStatus::REJECTED, err_reason, err_detail);
         }
         if (session) {
-            session->last_payout_hash = current_payout_hash;
-            session->last_payout_count = miner_vout_count;
-            session->last_payout_total_sats = payout_total_sats;
-            session->has_payout_hash = true;
+            session->recordCachedPayout(current_payout_hash, miner_vout_count, payout_total_sats);
         }
     }
     out.payout_total_sats = payout_total_sats;
@@ -260,7 +256,8 @@ ValidatedShare StratumValidator::validateShare(
         m_observed_coinbase_weight_cb(session->session_id, out.coinbase_weight);
     }
 
-    size_t miner_additions_bytes = miner_extranonce.size() + miner_graffiti.size() + miner_vouts.size();
+    size_t vout_varint_delta = vout_count_varint_delta_bytes(job.template_vout_count, miner_vout_count);
+    size_t miner_additions_bytes = miner_extranonce.size() + miner_graffiti.size() + miner_vouts.size() + vout_varint_delta;
     size_t miner_additions_wu = miner_additions_bytes * 4;
     uint32_t effective_budget = job.coinbase_weight_budget;
     if (miner_additions_wu > effective_budget) {

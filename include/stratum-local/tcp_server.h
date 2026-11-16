@@ -46,11 +46,38 @@ struct ClientSession {
     VardiffSessionState vardiff_state;
     kj::AsyncIoStream* stream{nullptr};
 
-    // Ingress connection payout validation cache
-    std::array<uint8_t, 32> last_payout_hash{};
-    uint16_t last_payout_count{0};
-    uint64_t last_payout_total_sats{0};
-    bool has_payout_hash{false};
+    // Ingress connection payout validation ring cache (avoids re-scanning large
+    // multi-payout buffers when an intermediary multiplexes several miners).
+    struct PayoutCacheEntry {
+        std::array<uint8_t, 32> hash{};
+        uint16_t count{0};
+        uint64_t total_sats{0};
+        bool occupied{false};
+    };
+    static constexpr size_t kPayoutCacheSlots = 16;
+    std::array<PayoutCacheEntry, kPayoutCacheSlots> payout_cache{};
+    size_t payout_cache_next{0};
+
+    bool lookupCachedPayout(const std::array<uint8_t, 32>& hash, uint16_t count, uint64_t& out_sats) const {
+        for (const auto& entry : payout_cache) {
+            if (entry.occupied && entry.count == count && entry.hash == hash) {
+                out_sats = entry.total_sats;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void recordCachedPayout(const std::array<uint8_t, 32>& hash, uint16_t count, uint64_t total_sats) {
+        for (auto& entry : payout_cache) {
+            if (entry.occupied && entry.count == count && entry.hash == hash) {
+                entry.total_sats = total_sats;
+                return;
+            }
+        }
+        payout_cache[payout_cache_next] = PayoutCacheEntry{hash, count, total_sats, true};
+        payout_cache_next = (payout_cache_next + 1) % kPayoutCacheSlots;
+    }
 };
 
 class StratumServer {

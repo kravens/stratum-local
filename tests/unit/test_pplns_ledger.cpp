@@ -693,6 +693,78 @@ void test_pplns_coinbase_budget_cutoff() {
     std::cout << "  [PASS] budget cutoff omitted outputs, folded sats, kept the reserve!" << std::endl;
 }
 
+void test_pplns_compact_size_253_and_sigops_ceiling() {
+    std::cout << "[RUN] test_pplns_compact_size_253_and_sigops_ceiling..." << std::endl;
+
+    std::vector<uint8_t> segwit_script = {0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed};
+    segwit_script.resize(38, 0xee);
+    uint8_t base_txout[128];
+    size_t base_len = build_coinbase_output(base_txout, sizeof(base_txout), 0, segwit_script.data(), segwit_script.size());
+    std::vector<uint8_t> base_vouts(base_txout, base_txout + base_len);
+
+    // 1. Verify CompactSize 253 boundary (+8 WU when base(1) + included(252) == 253)
+    {
+        stratum_local::PplnsConfig cfg;
+        cfg.mode = stratum_local::AccountingMode::PROPORTIONAL;
+        stratum_local::PplnsLedger ledger(cfg);
+
+        // Add 252 distinct P2WPKH contributors (31B = 124 WU each)
+        for (uint32_t i = 0; i < 252; ++i) {
+            std::vector<uint8_t> spk(22, 0x00);
+            spk[0] = 0x00;
+            spk[1] = 0x14;
+            spk[2] = static_cast<uint8_t>(i & 0xff);
+            spk[3] = static_cast<uint8_t>((i >> 8) & 0xff);
+            assert(ledger.recordShareScript(spk, 10.0));
+        }
+
+        // Exact weight of 252 P2WPKH outputs without the +8 WU varint step is 252 * 124 = 31,248 WU.
+        // Because base(1) + 252 == 253 crosses 253, fitting all 252 requires 31,248 + 8 = 31,256 WU.
+        const uint64_t available = 312500000ULL;
+        uint16_t count_tight = 0;
+        uint64_t unalloc_tight = 0;
+        uint64_t full_wu = 0;
+        auto vouts_tight = ledger.buildTemplateVouts(
+            available, base_vouts, 1, 252 * 124, count_tight, unalloc_tight, full_wu);
+        assert(count_tight == 252); // 251 pool + 1 base = 252 (< 253, 252nd folded due to +8 WU varint step!)
+
+        uint16_t count_exact = 0;
+        uint64_t unalloc_exact = 0;
+        auto vouts_exact = ledger.buildTemplateVouts(
+            available, base_vouts, 1, 252 * 124 + 8, count_exact, unalloc_exact, full_wu);
+        assert(count_exact == 253); // All 252 pool + 1 base = 253 fit cleanly with +8 WU!
+        (void)vouts_tight;
+        (void)vouts_exact;
+    }
+
+    // 2. Verify P2PKH sigop cap (MAX_BLOCK_SIGOPS_COST - 4 = 79,996 -> max 19,999 P2PKH pool outputs)
+    {
+        stratum_local::PplnsConfig cfg;
+        cfg.mode = stratum_local::AccountingMode::PROPORTIONAL;
+        stratum_local::PplnsLedger ledger(cfg);
+
+        for (uint32_t i = 0; i < 20050; ++i) {
+            std::vector<uint8_t> spk(25, 0x00);
+            spk[0] = 0x76; spk[1] = 0xa9; spk[2] = 0x14;
+            spk[3] = static_cast<uint8_t>(i & 0xff);
+            spk[4] = static_cast<uint8_t>((i >> 8) & 0xff);
+            spk[23] = 0x88; spk[24] = 0xac;
+            assert(ledger.recordShareScript(spk, 10.0));
+        }
+
+        uint16_t out_count = 0;
+        uint64_t unalloc = 0;
+        uint64_t full_wu = 0;
+        auto vouts = ledger.buildTemplateVouts(
+            312500000ULL, base_vouts, 1, 4000000, out_count, unalloc, full_wu);
+        // 19,999 P2PKH pool outputs + 1 SegWit commitment = 20,000 outputs
+        assert(out_count == 20000);
+        assert(!vouts.empty());
+    }
+
+    std::cout << "  [PASS] 253-output CompactSize +8 WU step and 80k sigop folding verified!" << std::endl;
+}
+
 int main() {
     test_pplns_address_parsing();
     test_pplns_share_accounting_and_trimming();
@@ -703,6 +775,7 @@ int main() {
     test_pplns_template_vout_synthesis();
     test_pplns_upstream_fee_and_zero_unallocated();
     test_pplns_coinbase_budget_cutoff();
+    test_pplns_compact_size_253_and_sigops_ceiling();
     std::cout << "\n>>> ALL PPLNS LEDGER TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }

@@ -97,10 +97,7 @@ IntermediaryShareEvaluation evaluate_intermediary_share(
     std::array<uint8_t, 32> current_payout_hash{};
     if (session != nullptr) {
         current_payout_hash = sha256(miner_vouts);
-        if (session->has_payout_hash &&
-            session->last_payout_count == miner_vout_count &&
-            session->last_payout_hash == current_payout_hash) {
-            miner_total_sats = session->last_payout_total_sats;
+        if (session->lookupCachedPayout(current_payout_hash, miner_vout_count, miner_total_sats)) {
             payout_cached = (miner_total_sats <= downstream_job.unallocated_sats) &&
                             (opts.allow_unallocated || miner_total_sats == downstream_job.unallocated_sats);
         }
@@ -119,10 +116,7 @@ IntermediaryShareEvaluation evaluate_intermediary_share(
             return out;
         }
         if (session != nullptr) {
-            session->last_payout_hash = current_payout_hash;
-            session->last_payout_count = miner_vout_count;
-            session->last_payout_total_sats = miner_total_sats;
-            session->has_payout_hash = true;
+            session->recordCachedPayout(current_payout_hash, miner_vout_count, miner_total_sats);
         }
     }
 
@@ -339,6 +333,15 @@ kj::Promise<StratumServer::ShareResult> forward_intermediary_share_upstream(
     std::span<const uint8_t> extra_miner_graffiti,
     uint32_t coinbase_weight_need) {
 
+    const uint32_t combined_vout_count =
+        static_cast<uint32_t>(downstream_share.getMinerVoutCount()) + extra_appended_vout_count;
+    if (combined_vout_count > UINT16_MAX) {
+        StratumServer::ShareResult result;
+        result.status = stratum::capnp::ShareStatus::REJECTED;
+        result.reason = "payout-output-size-mismatch";
+        return kj::Promise<StratumServer::ShareResult>(result);
+    }
+
     auto tracked = share_tracker.trackShare(
         upstream_idx,
         downstream_share.getShareId(),
@@ -351,7 +354,18 @@ kj::Promise<StratumServer::ShareResult> forward_intermediary_share_upstream(
     }
     uint8_t upstream_share_id = tracked->upstream_share_id;
 
-    ::capnp::MallocMessageBuilder forward_msg;
+    // Pre-size Segment 0 so forwarded multi-payout SubmitShare frames stay single-segment.
+    const size_t downstream_vout_bytes = downstream_share.hasMinerVouts()
+        ? downstream_share.getMinerVouts().size() : 0;
+    const size_t payload_bytes = downstream_vout_bytes
+                               + extra_appended_vouts.size()
+                               + upstream_peer.session_extranonce.size()
+                               + eval.full_miner_extranonce.size()
+                               + extra_miner_graffiti.size()
+                               + 256;
+    const uint32_t initial_words = static_cast<uint32_t>(
+        std::max<size_t>(1024, (payload_bytes / sizeof(::capnp::word)) + 64));
+    ::capnp::MallocMessageBuilder forward_msg(initial_words);
     populate_forwarded_submit_share(
         forward_msg,
         upstream_share_id,

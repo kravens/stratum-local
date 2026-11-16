@@ -295,6 +295,22 @@ void test_validate_mining_job() {
         assert(!MessageValidator::validateMiningJob(job, err));
     }
 
+    // 9. Out-of-order Segment 0 allocation (templateVouts before scriptSigTail) -> rejected
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto job = msg.initRoot<stratum::capnp::MiningJob>();
+        job.setPrevHash(::capnp::Data::Reader(valid_hash.data(), valid_hash.size()));
+        job.setTxCount(1);
+        job.setScriptSigHead(::capnp::Data::Reader(dummy_head, sizeof(dummy_head)));
+        job.setTemplateVouts(::capnp::Data::Reader(dummy_vouts, sizeof(dummy_vouts)));
+        const uint8_t tail_bytes[2] = {0xaa, 0xbb};
+        job.setScriptSigTail(::capnp::Data::Reader(tail_bytes, sizeof(tail_bytes)));
+
+        std::string err;
+        assert(!MessageValidator::validateMiningJob(job, err));
+        assert(err.find("precede templateVouts") != std::string::npos);
+    }
+
     std::cout << "  -> test_validate_mining_job passed!" << std::endl;
 }
 

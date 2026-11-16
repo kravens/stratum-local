@@ -179,6 +179,26 @@ bool MessageValidator::validateMiningJob(
         }
     }
 
+    // 7. Segment 0 streaming order (BIP Section 1.1): non-empty scriptSig slices
+    // MUST precede templateVouts so constrained clients can stream templateVouts
+    // directly into SHA-256 without buffering it.
+    const auto vouts_addr = reinterpret_cast<uintptr_t>(job.getTemplateVouts().begin());
+    if (head_len > 0 &&
+        reinterpret_cast<uintptr_t>(job.getScriptSigHead().begin()) > vouts_addr) {
+        err = "MiningJob scriptSigHead must precede templateVouts in Segment 0";
+        return false;
+    }
+    if (tg_len > 0 &&
+        reinterpret_cast<uintptr_t>(job.getTemplateGraffiti().begin()) > vouts_addr) {
+        err = "MiningJob templateGraffiti must precede templateVouts in Segment 0";
+        return false;
+    }
+    if (tail_len > 0 &&
+        reinterpret_cast<uintptr_t>(job.getScriptSigTail().begin()) > vouts_addr) {
+        err = "MiningJob scriptSigTail must precede templateVouts in Segment 0";
+        return false;
+    }
+
     return true;
 }
 
@@ -312,7 +332,17 @@ void populate_mining_job_builder(
 }
 
 std::vector<uint8_t> serialize_mining_job(const MiningJobData& job) {
-    ::capnp::MallocMessageBuilder msg;
+    // Size Segment 0 upfront so large payout sets (> 8 KiB) remain strictly
+    // single-segment per BIP Section 1.1.
+    const size_t payload_bytes = job.script_sig_head.size()
+                               + job.script_sig_tail.size()
+                               + job.template_graffiti.size()
+                               + job.template_vouts.size()
+                               + job.merkle_path.size() * sizeof(std::array<uint8_t, 32>)
+                               + job.prev_hash.size();
+    const uint32_t initial_words = static_cast<uint32_t>(
+        std::max<size_t>(1024, (payload_bytes / sizeof(::capnp::word)) + 128));
+    ::capnp::MallocMessageBuilder msg(initial_words);
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
     auto mjob = root.initMiningJob();
     populate_mining_job_builder(mjob, job);

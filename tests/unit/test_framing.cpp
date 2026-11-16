@@ -48,8 +48,8 @@ void test_read_frame_invalid_length() {
 
     auto pipe = io.provider->newOneWayPipe();
 
-    // Oversized frame (> 16 KiB)
-    uint32_t bad_len = htonl(64 * 1024);
+    // Oversized frame (> MAX_FRAME_SIZE = 1 MiB)
+    uint32_t bad_len = htonl(static_cast<uint32_t>(MAX_FRAME_SIZE + 8));
     pipe.out->write(&bad_len, 4).wait(ws);
 
     bool threw = false;

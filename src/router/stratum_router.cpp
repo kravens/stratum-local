@@ -721,7 +721,7 @@ void StratumRouter::publishJob(size_t idx) {
 
     JobBuffer payload = makeJobBuffer(serialize_mining_job(downstream_job));
     if (payload->size() > MAX_FRAME_SIZE) {
-        SL_LOG_ERROR("[JOB] Refusing to broadcast MiningJob: payload exceeds 16 KiB ceiling ("
+        SL_LOG_ERROR("[JOB] Refusing to broadcast MiningJob: payload exceeds 1 MiB ceiling ("
                      << payload->size() << " bytes)");
         return;
     }

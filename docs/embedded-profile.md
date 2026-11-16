@@ -6,16 +6,23 @@ This document provides non-normative implementation guidance for constrained mic
 
 ---
 
-## 1. Static Buffer Sizing Guidelines
+## 1. Static Buffer & Streaming Sizing Guidelines
 
-Because Stratum Local frames are self-delimiting and bounded in size, embedded firmware can eliminate dynamic memory allocation (`malloc`) entirely in favor of static, compile-time buffers:
+Because Stratum Local frames are self-delimiting and place `MiningJob` scalars and `scriptSig` slices ahead of `templateVouts` ([BIP Section 1.1](../spec/bip-stratum-local.md#11-framing-byte-order--null-semantics)), embedded firmware can eliminate dynamic memory allocation (`malloc`) entirely using compile-time static buffers:
 
-| Buffer | Recommended Size (constrained profile) | Profile Maximum | Description |
+| Buffer | Minimum | Recommended | Description |
 | :--- | :--- | :--- | :--- |
-| **Receive (RX)** | **2 KiB** (`2,048 bytes`) | **16 KiB** (`16,384 bytes`) | 2 KiB holds typical production `MiningJob` messages (SegWit commitment, pool fee outputs, 12–14 Merkle branches). A device with a 2–4 KiB buffer MUST read the 4-byte length prefix first and close the connection on a larger frame; it cannot receive every legal job. A device claiming full interoperability MUST provide a 16 KiB receive buffer or stream the payload into external memory. |
-| **Transmit (TX)** | **256 bytes** | **512 bytes** | Holds serialized `RegisterRequest` and `SubmitShare` payloads. |
+| **Receive (RX)** | **1–2 KiB** (streaming) / **2 KiB** (whole-frame) | **4 KiB** (`4,096 bytes`) | A 2–4 KiB buffer holds whole `MiningJob` frames for typical solo/home templates (SegWit commitment, fee outputs, 12–14 Merkle branches), or acts as a chunked streaming window able to ingest `MiningJob` frames all the way up to `MAX_FRAME_SIZE` (`1 MiB`). |
+| **Transmit (TX)** | **256 bytes** | **512 bytes** | Holds serialized `RegisterRequest` and `SubmitShare` payloads (miners never echo `templateVouts` back on share submission). |
 
-The protocol ceiling and the recommended embedded buffer serve different purposes. `MAX_FRAME_SIZE` (16 KiB) is the largest frame a conforming peer may send; a constrained device MAY enforce a smaller local maximum, but it then relies on the server keeping jobs under that limit. Servers SHOULD keep production jobs below 4 KiB so a 4 KiB embedded profile can participate without reconnecting. A server that emits a job above the client's local limit causes the client to close and retry; this is a supported failure mode, not a protocol violation. See [BIP Section 1.1](../spec/bip-stratum-local.md#11-framing-byte-order--null-semantics) for the normative frame bound.
+### Single-Pass Streaming into Coinbase & Header Hash
+
+Downstream miners always receive the complete `MiningJob`—including every payout output injected upstream—because the leaf miner hashes the candidate coinbase `txid`. Middleware cannot strip `templateVouts`. Even so, a microcontroller (e.g., ESP32 / `esp-miner`) never needs to retain `templateVouts` in SRAM:
+
+1. **Fixed `minerExtranonce` per Job:** Rolling 32-bit `nonce` alongside `versionRollingMask` (`16` bits under BIP 320 = $2^{48} \approx 281.5\text{ TH}$, or `24` bits under BIP 323 = $2^{56} \approx 72\text{ PH}$ per `ntime` second) gives hours of search space at multi-TH/s ASIC speeds without ever mutating `minerExtranonce` mid-job. Firmware fixes `minerExtranonce = sessionExtranonce` (or zero-padded to `scriptSigLen` in Closed Mode) once when the job arrives.
+2. **Prefix Read (`≤ 300 bytes`):** Bytes `0..143` of the frame carry the stream header, union envelope, all 64 bytes of `MiningJob` scalars, and all 6 blob pointers (offsets and lengths), followed immediately in Segment 0 by `scriptSigHead`, `templateGraffiti`, and `scriptSigTail` (`≤ 100` bytes combined). Firmware reads up to the start offset of `templateVouts`, constructs its own `minerVouts` (if `unallocatedSats > 0`), and feeds `version || vin=1 || prevout || scriptSig || nSequence || voutCount || minerVouts` into an incremental `SHA-256` context.
+3. **Chunked `templateVouts` Streaming (Zero Retention):** Firmware reads `templateVouts` off the TCP socket in small fixed chunks (e.g., `256–512` bytes), feeding each chunk directly into `SHA-256` while a tiny cursor sums each `TxOut`'s 8-byte `nValue` to verify `unallocatedSats + ∑ nValue == totalSats` ([BIP Section 4.3](../spec/bip-stratum-local.md#43-resource-budgets)), and immediately discards each chunk.
+4. **Finalize `txid` → `merkleRoot` → 80-Byte Header:** After `templateVouts`, firmware hashes the 4-byte `coinbaseLockTime` to finish `cb_txid = SHA256d`, reads the trailing `merklePath` (`≤ 512` bytes, foldable 32 bytes at a time) and `prevHash` (`32` bytes), and loads the resulting 80-byte block header into the ASIC. Only the 80-byte header, `minerExtranonce`, `minerGraffiti`, `minerVouts`, and `coinbaseWeightNeed` are kept in RAM—handling everything from an 800-byte solo template to a `1 MiB`, `32,250`-output full-block payout template in `< 2 KiB` of SRAM.
 
 ### Message Size Breakdown (`MiningJob`)
 A canonical `MiningJob` with 12 to 14 Merkle branches and 1 to 3 required outputs serializes to approximately 790 to 850 bytes:
