@@ -288,7 +288,7 @@ static std::vector<uint8_t> decode_hex(std::string_view hex) {
 }
 
 void test_bip_canonical_wire_vectors() {
-    std::cout << "[RUN] test_bip_canonical_wire_vectors (TV3 & TV4)..." << std::endl;
+    std::cout << "[RUN] test_bip_canonical_wire_vectors (TV3, TV4 & TV5)..." << std::endl;
 
     // Test Vector 3: MiningJob (300 bytes framed = 4B BE prefix + 296B / 37 words)
     auto tv3_framed = decode_hex(
@@ -329,11 +329,13 @@ void test_bip_canonical_wire_vectors() {
     std::vector<uint8_t> expected_head = {0x03, 0x20, 0xa1, 0x07, 0x53, 0x4c, 0xff};
     assert(unpacked_job.script_sig_head == expected_head);
 
+    const std::vector<uint8_t> expected_extranonce = {0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x02, 0x01};
+
     // Test Vector 4: SubmitShare (92 bytes framed = 4B BE prefix + 88B / 11 words)
     auto tv4_framed = decode_hex(
         "00000058000000000a0000000000000001000100030000000000000000000000"
         "030003005300000065000000785634120af1536500200020e801000009000000"
-        "22000000000000000000000000000000000000000000020100000000"
+        "42000000000000000000000000000000000000000102030400000201"
     );
     assert(tv4_framed.size() == 92);
     uint32_t tv4_len = (static_cast<uint32_t>(tv4_framed[0]) << 24) |
@@ -359,8 +361,46 @@ void test_bip_canonical_wire_vectors() {
     assert(tv4_share.ntime == 1700000010);
     assert(tv4_share.version == 0x20002000);
     assert(tv4_share.coinbase_weight_need == 488);
+    assert(tv4_share.miner_extranonce == expected_extranonce);
 
-    std::cout << "  -> BIP canonical TV3 & TV4 wire vectors verified!" << std::endl;
+    // Test Vector 5: SubmitShare with minerVouts and minerGraffiti (140B framed = 4B + 136B / 17 words)
+    auto tv5_framed = decode_hex(
+        "0000008800000000100000000000000001000100030000000000000000000000"
+        "030003005400010065000000795634120af15365002000208402000009000000"
+        "42000000090000002a0000000900000012010000010203040000020161786530"
+        "31000000a04f9b15000000001976a91411111111111111111111111111111111"
+        "1111111188ac000000000000"
+    );
+    assert(tv5_framed.size() == 140);
+    uint32_t tv5_len = (static_cast<uint32_t>(tv5_framed[0]) << 24) |
+                       (static_cast<uint32_t>(tv5_framed[1]) << 16) |
+                       (static_cast<uint32_t>(tv5_framed[2]) << 8) |
+                       static_cast<uint32_t>(tv5_framed[3]);
+    assert(tv5_len == 136);
+
+    std::vector<::capnp::word> tv5_words(tv5_len / sizeof(::capnp::word));
+    std::memcpy(tv5_words.data(), tv5_framed.data() + 4, tv5_len);
+    ::capnp::FlatArrayMessageReader tv5_reader(
+        kj::ArrayPtr<const ::capnp::word>(tv5_words.data(), tv5_words.size()));
+
+    stratum::capnp::StratumMessage::Reader tv5_msg;
+    assert(stratum_local::MessageValidator::validateReader(tv5_reader, tv5_msg, err));
+    assert(tv5_msg.isSubmitShare());
+
+    stratum_local::ValidatedSubmitShareWire tv5_share;
+    assert(stratum_local::MessageValidator::validateSubmitShareWire(tv5_msg.getSubmitShare(), tv5_share, err));
+    assert(tv5_share.share_id == 84);
+    assert(tv5_share.job_id == 101);
+    assert(tv5_share.nonce == 0x12345679);
+    assert(tv5_share.ntime == 1700000010);
+    assert(tv5_share.version == 0x20002000);
+    assert(tv5_share.coinbase_weight_need == 644);
+    assert(tv5_share.miner_extranonce == expected_extranonce);
+    assert(tv5_share.miner_graffiti == std::vector<uint8_t>({'a', 'x', 'e', '0', '1'}));
+    assert(tv5_share.miner_vout_count == 1);
+    assert(tv5_share.miner_vouts.size() == 34);
+
+    std::cout << "  -> BIP canonical TV3, TV4 & TV5 wire vectors verified!" << std::endl;
 }
 
 void test_full_block_single_segment_mining_job() {

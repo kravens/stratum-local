@@ -168,7 +168,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 ```hex
 00000058000000000a0000000000000001000100030000000000000000000000
 030003005300000065000000785634120af1536500200020e801000009000000
-22000000000000000000000000000000000000000000020100000000
+42000000000000000000000000000000000000000102030400000201
 ```
 
 ### Deconstructed Word-by-Word Breakdown
@@ -182,11 +182,11 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 | Word  3 |  24.. 31 | `0x0003000300000000` | `00 00 00 00 03 00 03 00` | **StratumMessage Struct Pointer**: points to `SubmitShare` struct (data=3, ptr=3, offset=0) |
 | Word  4 |  32.. 39 | `0x0000006500000053` | `53 00 00 00 65 00 00 00` | **SubmitShare Data Word 0**: `shareId = 83` (uint8, byte 0), padding (byte 1), `minerVoutCount = 0` (uint16, bytes 2..3), `jobId = 101` (uint32, bytes 4..7) |
 | Word  5 |  40.. 47 | `0x6553f10a12345678` | `78 56 34 12 0a f1 53 65` | **SubmitShare Data Word 1**: `nonce = 0x12345678` (bytes 0..3), `ntime = 1700000010` (bytes 4..7) |
-| Word  6 |  48.. 55 | `0x000001e820002000` | `00 20 00 20 e8 01 00 00` | **SubmitShare Data Word 2**: `version = 0x20002000` (bytes 0..3), `coinbaseWeightNeed = 488` (bytes 4..7, `0x000001e8`) |
-| Word  7 |  56.. 63 | `0x0000002200000009` | `09 00 00 00 22 00 00 00` | **minerExtranonce Pointer**: List(1-byte, Data, len=4), offset=2 (Word 10) |
+| Word  6 |  48.. 55 | `0x000001e820002000` | `00 20 00 20 e8 01 00 00` | **SubmitShare Data Word 2**: `version = 0x20002000` (bytes 0..3), `coinbaseWeightNeed = 488` (bytes 4..7, `0x000001e8` = 113B legacy × 4 + 36 WU witness) |
+| Word  7 |  56.. 63 | `0x0000004200000009` | `09 00 00 00 42 00 00 00` | **minerExtranonce Pointer**: List(1-byte, Data, len=8), offset=2 (Word 10) |
 | Word  8 |  64.. 71 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **minerGraffiti Pointer**: null pointer (empty when minerGraffiti omitted) |
 | Word  9 |  72.. 79 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **minerVouts Pointer**: null pointer (omitted when `minerVoutCount == 0`) |
-| Word 10 |  80.. 87 | `0x0000000001020000` | `00 00 02 01 00 00 00 00` | **minerExtranonce Data**: `0x00 0x00 0x02 0x01` padded to 8 bytes |
+| Word 10 |  80.. 87 | `0x0102000004030201` | `01 02 03 04 00 00 02 01` | **minerExtranonce Data**: `sessionExtranonce` (`01 02 03 04`) \|\| local counter (`00 00 02 01`) |
 
 ---
 ## 5. SubmitShare (Miner-Managed Payouts - With minerVouts and graffiti)
@@ -199,8 +199,8 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 
 ```hex
 0000008800000000100000000000000001000100030000000000000000000000
-030003005400010065000000795634120af15365002000208409000009000000
-22000000090000002a0000000900000012010000000002010000000061786530
+030003005400010065000000795634120af15365002000208402000009000000
+42000000090000002a0000000900000012010000010203040000020161786530
 31000000a04f9b15000000001976a91411111111111111111111111111111111
 1111111188ac000000000000
 ```
@@ -216,11 +216,11 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 | Word  3 |  24.. 31 | `0x0003000300000000` | `00 00 00 00 03 00 03 00` | **StratumMessage Struct Pointer**: points to `SubmitShare` struct (data=3, ptr=3, offset=0) |
 | Word  4 |  32.. 39 | `0x0000006500010054` | `54 00 01 00 65 00 00 00` | **SubmitShare Data Word 0**: `shareId = 84` (uint8, byte 0), padding (byte 1), `minerVoutCount = 1` (uint16, bytes 2..3), `jobId = 101` (uint32, bytes 4..7) |
 | Word  5 |  40.. 47 | `0x6553f10a12345679` | `79 56 34 12 0a f1 53 65` | **SubmitShare Data Word 1**: `nonce = 0x12345679` (bytes 0..3), `ntime = 1700000010` (bytes 4..7) |
-| Word  6 |  48.. 55 | `0x0000098420002000` | `00 20 00 20 84 09 00 00` | **SubmitShare Data Word 2**: `version = 0x20002000` (bytes 0..3), `coinbaseWeightNeed = 2436` (bytes 4..7, `0x00000984`) |
-| Word  7 |  56.. 63 | `0x0000002200000009` | `09 00 00 00 22 00 00 00` | **minerExtranonce Pointer**: List(1-byte, Data, len=4), offset=2 (Word 10) |
+| Word  6 |  48.. 55 | `0x0000028420002000` | `00 20 00 20 84 02 00 00` | **SubmitShare Data Word 2**: `version = 0x20002000` (bytes 0..3), `coinbaseWeightNeed = 644` (bytes 4..7, `0x00000284` = 152B legacy × 4 + 36 WU witness) |
+| Word  7 |  56.. 63 | `0x0000004200000009` | `09 00 00 00 42 00 00 00` | **minerExtranonce Pointer**: List(1-byte, Data, len=8), offset=2 (Word 10) |
 | Word  8 |  64.. 71 | `0x0000002a00000009` | `09 00 00 00 2a 00 00 00` | **minerGraffiti Pointer**: List(1-byte, Data, len=5), offset=2 (Word 11) |
 | Word  9 |  72.. 79 | `0x0000011200000009` | `09 00 00 00 12 01 00 00` | **minerVouts Pointer**: List(1-byte, Data, len=34), offset=2 (Word 12) |
-| Word 10 |  80.. 87 | `0x0000000001020000` | `00 00 02 01 00 00 00 00` | **minerExtranonce Data**: `0x00 0x00 0x02 0x01` padded to 8 bytes |
+| Word 10 |  80.. 87 | `0x0102000004030201` | `01 02 03 04 00 00 02 01` | **minerExtranonce Data**: `sessionExtranonce` (`01 02 03 04`) \|\| local counter (`00 00 02 01`) |
 | Word 11 |  88.. 95 | `0x0000003130657861` | `61 78 65 30 31 00 00 00` | **minerGraffiti Data**: `"axe01"` (`0x61 0x78 0x65 0x30 0x31`) padded to 8 bytes |
 | Word 12 |  96..103 | `0x00000000159b4fa0` | `a0 4f 9b 15 00 00 00 00` | **minerVouts TxOut (bytes 0..7)**: `362500000 sats` (3.625 BTC = 3.125 BTC subsidy + 0.5 BTC fees, `0x159b4fa0` in LE) |
 | Word 13 | 104..111 | `0x1111111114a97619` | `19 76 a9 14 11 11 11 11` | **minerVouts TxOut (bytes 8..15)**: `0x19` (script len=25) + `0x76a914` (OP_DUP OP_HASH160 20B) |
@@ -315,6 +315,11 @@ When `minerGraffiti` is omitted, `minerVouts` is empty (`minerVoutCount = 0`, `v
 Assembled `scriptSig` (15 bytes, `0x0f`, `0` legacy sigops):
 `scriptSig = scriptSigHead || minerExtranonce || templateGraffiti || minerGraffiti || scriptSigTail = 0320a107534cff0102030400000201`
 
+Weight budget & demand check (`MiningJob.coinbaseWeightBudget = 8000` WU, `templateVoutCount = 1`):
+- `ΔCompactSize`: `0` (`vout` count CompactSize remains 1 byte)
+- Miner addition weight: `(len(minerExtranonce) + len(minerGraffiti) + len(minerVouts) + ΔCompactSize) × 4 = (8 + 0 + 0 + 0) × 4 = 32 WU ≤ 8000 WU`
+- Total extended coinbase weight (`coinbaseWeightNeed` in TV4): `113 × 4 + 36 = 488 WU` (`0x000001e8`)
+
 #### 1. Candidate Legacy Coinbase Transaction (113 bytes)
 ```hex
 0200000001000000000000000000000000000000000000000000000000000000
@@ -361,6 +366,11 @@ When `minerGraffiti` is populated (`"axe01"` = `0x6178653031`, 5 bytes), `minerV
 
 Assembled `scriptSig` (20 bytes, `0x14`, `0` legacy sigops):
 `scriptSig = scriptSigHead || minerExtranonce || templateGraffiti || minerGraffiti || scriptSigTail = 0320a107534cff01020304000002016178653031`
+
+Weight budget & demand check (`MiningJob.coinbaseWeightBudget = 8000` WU, `templateVoutCount = 1`, `minerVoutCount = 1`):
+- `ΔCompactSize`: `0` (`vout` count CompactSize remains 1 byte)
+- Miner addition weight: `(len(minerExtranonce) + len(minerGraffiti) + len(minerVouts) + ΔCompactSize) × 4 = (8 + 5 + 34 + 0) × 4 = 188 WU ≤ 8000 WU`
+- Total extended coinbase weight (`coinbaseWeightNeed` in TV5): `152 × 4 + 36 = 644 WU` (`0x00000284`)
 
 #### 1. Candidate Legacy Coinbase Transaction (152 bytes)
 ```hex
