@@ -5,7 +5,7 @@
   Authors: mutatrum <mutatrum@gmail.com>
   Status: Draft
   Type: Specification
-  Assigned: ?
+  Created: 2026-10-01
   License: BSD-2-Clause OR CC0-1.0
   Requires: 34, 141
 ```
