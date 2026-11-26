@@ -60,11 +60,61 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ## Specification
 
+Sections 1–5 specify the baseline deployment: miners connected directly to a local mining server beside the operator's Bitcoin Core node (`bitcoin-node`). Miner firmware speaks this exact protocol regardless of topology; additional rules for optional intermediaries are in [Section 6](#6-intermediary-proxies--chaining).
+
+Each miner receives a unique `sessionExtranonce` prefix at registration and appends its rolling counter, keeping `MiningJob` broadcasts free of per-miner state:
+
+```
+Miner (Client)                Mining Daemon (Server)           Bitcoin Core (Node)
+      |                                 |--- createNewBlock() --------->| [initial template]
+      |                                 |<-- BlockTemplate -------------|
+      |                                 |                               |
+      |--- RegisterRequest ------------>|                               | [connect]
+      |<-- RegisterResponse ------------|                               | [assign sessionExtranonce]
+      |<-- SetTarget -------------------|                               | [if nominalHashRate > 0]
+      |<-- MiningJob -------------------|                               | [active cached job]
+      |                                 |                               |
+      |    [Hash candidate header]      |                               |
+      |--- SubmitShare ---------------->|                               | [hash <= target]
+      |                                 |--- checkBlock(no-PoW) ------->| [if new coinbase shape]
+      |                                 |--- submitSolution() --------->| [if hash <= nbits]
+      |<-- ShareResponse ---------------|                               | [accepted / stale / rejected]
+      |                                 |                               |
+      |                                 |--- waitNext() --------------->|
+      |                                 |<-- BlockTemplate -------------| [new tip or higher fees]
+      |<-- MiningJob -------------------|                               | [broadcast update]
+      |<-- SetTarget -------------------|                               | [if vardiff retargets]
+```
+
 ### 1. Transport Framing & Wire Schema
 
 Direct Framed TCP (`stratum-local://` on port `3332`, or TLS-encapsulated `stratum-local+tls://` on port `4332`) is the normative baseline transport for mining hardware and local servers ([Section 1.1](#11-framing-byte-order--null-semantics)). Optional transport bindings (UDP multicast, local Unix IPC, WebSockets) and canonical URI schemes are specified in [Appendix A](#appendix-a-optional-transport-bindings--uri-schemes). Static buffer sizing and zero-allocation parsing guidelines for embedded microcontrollers (e.g., ESP32 / Bitaxe) are provided in [`embedded-profile.md`](../docs/embedded-profile.md), which assumes a hand-rolled single-segment reader and static scratch space sized for default-reserve jobs rather than a full Cap'n Proto library or a 1 MiB RX buffer.
 
-Across all transports, messages MUST be serialized as single-segment, unpacked Cap'n Proto binary streams. The canonical schema is defined below (mirrored in [`proto/stratum.capnp`](../proto/stratum.capnp)):
+#### 1.1 Framing, Byte Order & Null Semantics
+
+* **Direct Framed TCP (Normative Baseline):** Direct Framed TCP (`stratum-local://`, default port `3332`; TLS-encapsulated `stratum-local+tls://`, default port `4332`) is the only transport a miner MUST implement. Every message is framed with a **4-byte big-endian unsigned length prefix** denoting the byte length `L` of the unpacked Cap'n Proto `StratumMessage` payload:
+  ```
+  [4 bytes: Message Length L (Big-Endian UInt32)] [L bytes: Unpacked Cap'n Proto StratumMessage]
+  ```
+  Following an `accepted` `RegisterResponse`, the server MAY coalesce the initial `SetTarget` and active `MiningJob` frames into a single TCP write. Implementations SHOULD enable TCP keepalives (`SO_KEEPALIVE`; on embedded lwIP stacks, `TCP_KEEPIDLE = 60`, `TCP_KEEPINTVL = 10`, `TCP_KEEPCNT = 3` are RECOMMENDED).
+* **Single-Segment Unpacked Stream, Blob Ordering & Frame Bound (`MAX_FRAME_SIZE`):** Every `StratumMessage` MUST be serialized as a single-segment, unpacked Cap'n Proto stream (Segment 0 only, prefixed by the 8-byte stream header `[0x00000000, seg0_words LE]`); packed serialization (`capnp::writePackedMessage`) and multi-segment tables MUST NOT be used.
+  * *Frame ceiling vs. production sizing:* Protocol `MAX_FRAME_SIZE` is **1 MiB** (1,048,576 bytes), accommodating elevated coinbase reservations up to the full `4,000,000 WU` block weight ceiling. Under default `blockReservedWeight` (~8,000 WU), `MiningJob` frames are expected to stay on the order of **~1 KiB** (~800–1,000 bytes). Servers SHOULD keep ordinary jobs well below common path MTUs when UDP multicast is used ([Appendix A.1](#a1-optional-lan-broadcast-udp-multicast-stratum-localmcast)).
+  * *Constrained receivers & fail-closed framing:* Constrained clients MUST NOT be required to allocate 1 MiB. They MAY enforce a smaller local receive cap `RX_MAX` and disconnect if `L > RX_MAX`, or hand-parse and stream large `Data` blobs directly from the transport. Implementations reading length-prefixed streams (Direct Framed TCP and Unix IPC) MUST reject frames and close the connection if the 4-byte length prefix `L` exceeds `MAX_FRAME_SIZE` (or exceeds a non-streaming client's local `RX_MAX`) before reading or allocating the frame.
+  * *Segment 0 blob ordering:* In `MiningJob`, senders MUST allocate any non-empty `scriptSigHead`, `templateGraffiti`, and `scriptSigTail` slices in Segment 0 at lower word offsets than `templateVouts` (and SHOULD allocate `merklePath` after `templateVouts`), so hand-rolled parsers can stream `templateVouts` into the coinbase `SHA-256` digest without buffering the whole frame ([Section 2.2](#candidate-preparation-pre-hashing)). Receivers MAY stream `templateVouts` during a single pass over Segment 0; senders MUST NOT place those bytes behind fields the client needs only after the digest.
+* **Zero Defaults & Null Pointers:** Because Cap'n Proto XORs scalar fields with their schema defaults on the wire (`stored = value ⊕ schemaDefault`), the schema defines only zero defaults so field bytes match logical consensus values verbatim, enabling zero-copy fixed-offset reads. Senders serialize omitted or empty optional fields (`scriptSigTail`, `templateGraffiti`, `minerGraffiti`, `minerVouts`, `rejectReason`, `reason`) as 64-bit zero NULL pointers (`0x0000000000000000`). Receivers MUST treat NULL pointers and explicit zero-length `Data`/`Text` buffers identically as an empty byte slice (`[]`, length 0).
+* **Byte Order & Cryptographic Digests:** All scalar integers (`UInt8`, `UInt16`, `UInt32`, `UInt64`), 80-byte block header fields (`version`, `nbits`, `ntime`, `nonce`), `prevHash` (32 bytes), and `SetTarget.target` (32 bytes) are serialized in little-endian byte order. A proof-of-work share satisfies difficulty if and only if `SHA256d(header) ≤ target`, where both values are evaluated as 256-bit little-endian unsigned integers. Variable-length `Data` fields (`scriptSig` slices, serialized `TxOut`s, and the concatenated 32-byte branch digests in `merklePath`) are transmitted in raw consensus / internal `SHA256d` byte order without byte reversal. Mandatory field presence and byte-length bounds are specified in [Appendix B.1](#b1-field-length-and-structural-bounds).
+
+#### 1.2 Schema Evolution & Extensibility
+The Cap'n Proto schema is the normative wire contract. Implementations MUST preserve all existing field ordinals, types, and union tags. Future revisions MAY add fields only by appending new ordinals with zero defaults; readers that do not know a new field MUST ignore its data word or pointer and continue processing the message. The following rules apply:
+
+* **Unknown data words and pointers:** A reader MUST ignore extra data words beyond the fields it knows and MUST ignore unknown pointers in a struct pointer section. It MUST NOT reinterpret them as known fields.
+* **Unknown union tags:** A `StratumMessage` discriminant outside the defined range MUST be ignored by clients (inbound server messages) and rejected by servers with a protocol error, because the server cannot know whether the client understood the message.
+* **Required extensions:** A revision that cannot be expressed as additive fields MUST use a new URI scheme (for example, `stratum-local2://`) and a new schema ID. There is no in-band version negotiation in this revision; `userAgent`/`serverAgent` are descriptive banners, not capability negotiation.
+* **Schema identity:** The schema ID `@0xbf812c39e2a4a701` identifies this contract. Implementations SHOULD verify that a peer's encoded struct pointer does not exceed the 1 MiB frame bound before reading fields.
+
+#### 1.3 Wire Schema
+
+Across all transports, messages MUST be serialized as single-segment, unpacked Cap'n Proto binary streams conforming to the canonical schema below (mirrored in [`proto/stratum.capnp`](../proto/stratum.capnp)):
 
 ```capnp
 # Copyright (c) 2026 The Stratum Local Authors
@@ -199,57 +249,9 @@ struct SetTarget {
 }
 ```
 
-#### 1.1 Framing, Byte Order & Null Semantics
-
-* **Direct Framed TCP (Normative Baseline):** Direct Framed TCP (`stratum-local://`, default port `3332`; TLS-encapsulated `stratum-local+tls://`, default port `4332`) is the only transport a miner MUST implement. Every message is framed with a **4-byte big-endian unsigned length prefix** denoting the byte length `L` of the unpacked Cap'n Proto `StratumMessage` payload:
-  ```
-  [4 bytes: Message Length L (Big-Endian UInt32)] [L bytes: Unpacked Cap'n Proto StratumMessage]
-  ```
-  Following an `accepted` `RegisterResponse`, the server MAY coalesce the initial `SetTarget` and active `MiningJob` frames into a single TCP write. Implementations SHOULD enable TCP keepalives (`SO_KEEPALIVE`; on embedded lwIP stacks, `TCP_KEEPIDLE = 60`, `TCP_KEEPINTVL = 10`, `TCP_KEEPCNT = 3` are RECOMMENDED).
-* **Single-Segment Unpacked Stream, Blob Ordering & Frame Bound (`MAX_FRAME_SIZE`):** Every `StratumMessage` MUST be serialized as a single-segment, unpacked Cap'n Proto stream (Segment 0 only, prefixed by the 8-byte stream header `[0x00000000, seg0_words LE]`); packed serialization (`capnp::writePackedMessage`) and multi-segment tables MUST NOT be used.
-  * *Frame ceiling vs. production sizing:* Protocol `MAX_FRAME_SIZE` is **1 MiB** (1,048,576 bytes), accommodating elevated coinbase reservations up to the full `4,000,000 WU` block weight ceiling. Under default `blockReservedWeight` (~8,000 WU), `MiningJob` frames are expected to stay on the order of **~1 KiB** (~800–1,000 bytes). Servers SHOULD keep ordinary jobs well below common path MTUs when UDP multicast is used ([Appendix A.1](#a1-optional-lan-broadcast-udp-multicast-stratum-localmcast)).
-  * *Constrained receivers & fail-closed framing:* Constrained clients MUST NOT be required to allocate 1 MiB. They MAY enforce a smaller local receive cap `RX_MAX` and disconnect if `L > RX_MAX`, or hand-parse and stream large `Data` blobs directly from the transport. Implementations reading length-prefixed streams (Direct Framed TCP and Unix IPC) MUST reject frames and close the connection if the 4-byte length prefix `L` exceeds `MAX_FRAME_SIZE` (or exceeds a non-streaming client's local `RX_MAX`) before reading or allocating the frame.
-  * *Segment 0 blob ordering:* In `MiningJob`, senders MUST allocate any non-empty `scriptSigHead`, `templateGraffiti`, and `scriptSigTail` slices in Segment 0 at lower word offsets than `templateVouts` (and SHOULD allocate `merklePath` after `templateVouts`), so hand-rolled parsers can stream `templateVouts` into the coinbase `SHA-256` digest without buffering the whole frame ([Section 2.2](#candidate-preparation-pre-hashing)). Receivers MAY stream `templateVouts` during a single pass over Segment 0; senders MUST NOT place those bytes behind fields the client needs only after the digest.
-* **Zero Defaults & Null Pointers:** Because Cap'n Proto XORs scalar fields with their schema defaults on the wire (`stored = value ⊕ schemaDefault`), the schema defines only zero defaults so field bytes match logical consensus values verbatim, enabling zero-copy fixed-offset reads. Senders serialize omitted or empty optional fields (`scriptSigTail`, `templateGraffiti`, `minerGraffiti`, `minerVouts`, `rejectReason`, `reason`) as 64-bit zero NULL pointers (`0x0000000000000000`). Receivers MUST treat NULL pointers and explicit zero-length `Data`/`Text` buffers identically as an empty byte slice (`[]`, length 0).
-* **Byte Order & Cryptographic Digests:** All scalar integers (`UInt8`, `UInt16`, `UInt32`, `UInt64`), 80-byte block header fields (`version`, `nbits`, `ntime`, `nonce`), `prevHash` (32 bytes), and `SetTarget.target` (32 bytes) are serialized in little-endian byte order. A proof-of-work share satisfies difficulty if and only if `SHA256d(header) ≤ target`, where both values are evaluated as 256-bit little-endian unsigned integers. Variable-length `Data` fields (`scriptSig` slices, serialized `TxOut`s, and the concatenated 32-byte branch digests in `merklePath`) are transmitted in raw consensus / internal `SHA256d` byte order without byte reversal. Mandatory field presence and byte-length bounds are specified in [Appendix B.1](#b1-field-length-and-structural-bounds).
-
-#### 1.2 Schema Evolution & Extensibility
-The Cap'n Proto schema is the normative wire contract. Implementations MUST preserve all existing field ordinals, types, and union tags. Future revisions MAY add fields only by appending new ordinals with zero defaults; readers that do not know a new field MUST ignore its data word or pointer and continue processing the message. The following rules apply:
-
-* **Unknown data words and pointers:** A reader MUST ignore extra data words beyond the fields it knows and MUST ignore unknown pointers in a struct pointer section. It MUST NOT reinterpret them as known fields.
-* **Unknown union tags:** A `StratumMessage` discriminant outside the defined range MUST be ignored by clients (inbound server messages) and rejected by servers with a protocol error, because the server cannot know whether the client understood the message.
-* **Required extensions:** A revision that cannot be expressed as additive fields MUST use a new URI scheme (for example, `stratum-local2://`) and a new schema ID. There is no in-band version negotiation in this revision; `userAgent`/`serverAgent` are descriptive banners, not capability negotiation.
-* **Schema identity:** The schema ID `@0xbf812c39e2a4a701` identifies this contract. Implementations SHOULD verify that a peer's encoded struct pointer does not exceed the 1 MiB frame bound before reading fields.
-
 ---
 
 ### 2. Protocol Operations & Lifecycle
-
-Sections 2–5 specify the baseline deployment: miners connected directly to a local server beside the operator's Bitcoin Core node (`sl-server` + `bitcoin-node`). Miner firmware speaks this exact protocol regardless of topology; additional rules for optional intermediaries are in [Section 6](#6-intermediary-proxies--chaining).
-
-Each miner receives a unique `sessionExtranonce` prefix at registration and appends its rolling counter, keeping `MiningJob` broadcasts free of per-miner state.
-
-```
-Miner (Client)                Mining Daemon (Server)           Bitcoin Core (Node)
-      |                                 |--- createNewBlock() --------->| [initial template]
-      |                                 |<-- BlockTemplate -------------|
-      |                                 |                               |
-      |--- RegisterRequest ------------>|                               | [connect]
-      |<-- RegisterResponse ------------|                               | [assign sessionExtranonce]
-      |<-- SetTarget -------------------|                               | [if nominalHashRate > 0]
-      |<-- MiningJob -------------------|                               | [active cached job]
-      |                                 |                               |
-      |    [Hash candidate header]      |                               |
-      |--- SubmitShare ---------------->|                               | [hash <= target]
-      |                                 |--- checkBlock(no-PoW) ------->| [if new coinbase shape]
-      |                                 |--- submitSolution() --------->| [if hash <= nbits]
-      |<-- ShareResponse ---------------|                               | [accepted / stale / rejected]
-      |                                 |                               |
-      |                                 |--- waitNext() --------------->|
-      |                                 |<-- BlockTemplate -------------| [new tip or higher fees]
-      |<-- MiningJob -------------------|                               | [broadcast update]
-      |<-- SetTarget -------------------|                               | [if vardiff retargets]
-```
 
 #### 2.1 Registration Handshake
 1. **Client Registration Request:** Upon connecting, the client MUST transmit `RegisterRequest` with device metadata (`userIdentity`, `userAgent`, `nominalHashRate`). Physical mining devices SHOULD transmit their hardware `nominalHashRate > 0` (in Hashes/sec, H/s) as an initial difficulty hint; intermediaries and observers set `nominalHashRate = 0` ([Section 6.1](#61-intermediary-registration--targets)).
