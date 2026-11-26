@@ -527,12 +527,12 @@ Share difficulty uses the 32-byte little-endian `target` boundary from [Section 
 Miner firmware does not need this section. An **intermediary** (such as a node-maintenance failover router, a Stratum V1 bridge for stock ASICs or external pools, or a friends-and-family micro-pool; see [`topologies.md`](../docs/topologies.md)) connects upstream as a Stratum Local client while serving downstream miners over the same `StratumMessage` schema:
 
 ```
-Bitcoin Core ──(IPC)──> sl-server ──(Stratum Local)──> Intermediary ──(Stratum Local)──> Miner
+Bitcoin Core ──(IPC)──> Mining Server ──(Stratum Local)──> Intermediary ──(Stratum Local)──> Miner
 ```
 
 #### 6.1 Intermediary Registration & Targets
 * **Zero-Hashrate Upstream Registration (`nominalHashRate == 0`):** Intermediaries (and passive observers) SHOULD register upstream with `nominalHashRate = 0`. For `nominalHashRate == 0`, the upstream server MUST still assign a non-empty `sessionExtranonce`, MUST NOT send an initial `SetTarget`, and MUST initialize and validate the session against its configured default target (RECOMMENDED: difficulty 1.0, clamped per [Section 5](#5-share-difficulty-management-vardiff) rule 1) until dynamic vardiff emits a `SetTarget`. The client MAY operate under its matching default target as soon as a `MiningJob` arrives; its first forwarded shares drive the dynamic retarget.
-* **Hierarchical Prefix Chaining:** The intermediary subdivides its upstream prefix across downstream sessions via `PrefixSlicer`: $\text{sessionExtranonce}_{\text{down}} = \text{sessionExtranonce}_{\text{up}} \parallel \text{PrefixSlicer::encode\_slot}(\text{slot})$.
+* **Hierarchical Prefix Chaining:** The intermediary subdivides its upstream prefix across downstream sessions by appending a unique, prefix-free suffix (RECOMMENDED: High-Bit slot encoding per [Section 4.2](#42-variable-length-extranonce-partitioning--high-bit-prefix-slicing)): $\text{sessionExtranonce}_{\text{down}} = \text{sessionExtranonce}_{\text{up}} \parallel \text{encodeSlot}(\text{slot})$.
 * **Share Concentration & Clamp:** The intermediary validates downstream shares against `T_down`, clamps targets per Section 5 rule 1 (`T_block ≤ T_up ≤ T_down` so any block solution propagates to the root node), and forwards upstream only shares satisfying `T_up` (or the default target prior to the first upstream `SetTarget`).
 * **Share Correlation:** An intermediary multiplexing downstream workers onto one upstream session MUST allocate and correlate its own upstream `shareId` values within the 256-share window ([Section 2.3](#23-share-submission--server-validation)).
 
@@ -544,7 +544,7 @@ Bitcoin Core ──(IPC)──> sl-server ──(Stratum Local)──> Intermedi
 #### 6.3 Legacy Stratum V1 Bridging (Closed Mode)
 The five-part `scriptSig` layout and explicit coinbase `nVersion`/`nSequence`/`nLockTime` fields support bidirectional translation ([`translation-reference.md`](../docs/translation-reference.md)):
 * **Stratum Local → SV1 miners:** Maps `sessionExtranonce` to `extranonce1` and splits the Open Mode coinbase into `coinb1`/`coinb2`.
-* **SV1 pool → Stratum Local miners:** The bridge MUST emit Closed Mode jobs (`scriptSigLen` = exact pool `scriptSig` length, `graffitiBudget = 0`, `unallocatedSats = 0`). Across an 8-byte SV1 extranonce allocation, `PrefixSlicer` Tier 3 consumes at most 4 bytes (268M sessions), preserving the 4-byte rolling counter floor required by stock SV1 ASIC firmware.
+* **SV1 pool → Stratum Local miners:** The bridge MUST emit Closed Mode jobs (`scriptSigLen` = exact pool `scriptSig` length, `graffitiBudget = 0`, `unallocatedSats = 0`). Across an 8-byte SV1 extranonce allocation, High-Bit Tier 3 encoding ([Section 4.2](#42-variable-length-extranonce-partitioning--high-bit-prefix-slicing)) consumes at most 4 bytes (268M sessions), preserving the 4-byte rolling counter floor required by stock SV1 ASIC firmware.
 
 #### 6.4 Collocated Components
 Collocated intermediaries MAY connect over Unix domain stream sockets (`stratum-local+unix://`; [Appendix A.2](#a2-optional-local-inter-process-communication-unix-domain-sockets-stratum-localunix)) to avoid loopback TCP overhead and port exposure.
@@ -645,7 +645,7 @@ Where intermediaries, dashboards, or test runners execute on the same host or co
 * **Framing & Serialization:** Byte-stream IPC connections use the exact same 4-byte big-endian length prefix and unpacked Cap'n Proto `StratumMessage` serialization specified for Direct Framed TCP ([Section 1.1](#11-framing-byte-order--null-semantics)). Senders and receivers require no translation logic or dual parsers between TCP and IPC streams.
 * **Connection Lifecycle & Multiplexing:** Handshake registration (`RegisterRequest` / `RegisterResponse`), template dispatch (`MiningJob`), share submission (`SubmitShare`), feedback (`ShareResponse`), and difficulty updates (`SetTarget`) are multiplexed bidirectionally over the socket identically to a framed TCP session.
 * **Access Control & Resource Efficiency:** IPC endpoints avoid loopback TCP stack overhead (checksums, window management, ephemeral port exhaustion) and SHOULD utilize standard POSIX filesystem permissions (e.g., `chmod 0660` restricted to a dedicated mining service group) or container volume boundaries to restrict socket access without requiring TLS.
-* **Architectural Boundary:** Local IPC transports Stratum Local messages between local components (e.g., a router or SV1 bridge to `sl-server`). It is strictly distinct from, and does not replace, Bitcoin Core's internal multiprocess Mining IPC (`interfaces::Mining`).
+* **Architectural Boundary:** Local IPC transports Stratum Local messages between local components (e.g., a router or SV1 bridge to the local mining server). It is strictly distinct from, and does not replace, Bitcoin Core's internal multiprocess Mining IPC (`interfaces::Mining`).
 
 ### A.3 Optional Web & Gateway Distribution: WebSocket Transport (`stratum-local+ws://`, `stratum-local+wss://`)
 
