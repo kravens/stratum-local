@@ -462,9 +462,9 @@ The candidate 80-byte Bitcoin block header is assembled by direct copy of fields
 
 #### 4.2 Variable-Length Extranonce Partitioning & High-Bit Prefix Slicing
 
-Stratum Local partitions search space across connected workers by allocating unique, prefix-free 1–8 byte extranonce prefixes (`sessionExtranonce`) at registration. **Opaque wire contract:** `sessionExtranonce` is strictly opaque on the wire; receivers MUST NOT decode it, and miner firmware simply prepends it verbatim to its rolling counter. (More generally, no received field in Stratum Local requires bit-level decoding—every budget or parameter a client needs is transmitted explicitly.)
+Miner firmware does not need the server-side allocation or slot-encoding tables below: `sessionExtranonce` is strictly opaque on the wire, receivers MUST NOT decode it, and miners simply prepend the 1–8 byte slice verbatim to their rolling counter. (More generally, no received field in Stratum Local requires bit-level decoding—every budget or parameter a client needs is transmitted explicitly.)
 
-The **High-Bit Self-Describing Slot Encoding** below is the RECOMMENDED server and intermediary allocation scheme (on a server with fewer than 128 sessions, every prefix is 1 byte); servers MAY use any other allocation scheme that preserves uniqueness and prefix-freedom.
+Servers and intermediaries partition search space across connected workers by allocating unique, prefix-free 1–8 byte `sessionExtranonce` prefixes at registration. The **High-Bit Self-Describing Slot Encoding** below is the RECOMMENDED allocation scheme (on a server with fewer than 128 sessions, every prefix is 1 byte); servers MAY use any other allocation scheme that preserves uniqueness and prefix-freedom.
 
 ##### Prefix Lifecycle, Exhaustion and Reuse
 * **Uniqueness:** A server MUST NOT assign the same prefix—or one that is a prefix of another—to two live sessions.
