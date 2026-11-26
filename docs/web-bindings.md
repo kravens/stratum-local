@@ -19,7 +19,7 @@ For web browsers, monitoring dashboards, proxy gateways, and environments where 
 
 * **Default URI Ports:** The default ports above match [BIP Appendix A.0](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md#a0-uri-schemes--transport-identification) and apply when a URI omits the port.
 * **Gateway Listener Ports:** The standalone dashboard gateway (`sl-observer`) listens on port `8080` by default, so local URIs normally name the port explicitly (for example `stratum-local+ws://umbrel.local:8080/ws/capnp`). Secure WebSocket connections are typically terminated by a reverse proxy on port `443` that forwards to the gateway.
-* **Subprotocol Negotiation:** Clients MUST initiate an HTTP/1.1 Upgrade handshake requesting subprotocol `stratum-local` ([BIP Appendix A.4](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md#a4-optional-web--gateway-distribution-websocket-transport-stratum-localws-stratum-localwss)). Servers MUST verify and echo this subprotocol token:
+* **Subprotocol Negotiation:** Clients MUST initiate an HTTP/1.1 Upgrade handshake requesting subprotocol `stratum-local` ([BIP Appendix A.3](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md#a3-optional-web--gateway-distribution-websocket-transport-stratum-localws-stratum-localwss)). Servers MUST verify and echo this subprotocol token:
   ```http
   Sec-WebSocket-Protocol: stratum-local
   ```
