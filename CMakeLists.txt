@@ -323,10 +323,11 @@ target_link_libraries(stratum_pool_lib PUBLIC
     stratum_core
 )
 
-# 3f. Routing & Translation Services (Router, SV1 Bridge, Unified Config)
+# 3f. Routing & Translation Services (Router, Tag, SV1 Bridge, Unified Config)
 add_library(stratum_routing STATIC
     src/config.cpp
     src/router/stratum_router.cpp
+    src/tag/stratum_tag.cpp
     src/sv1/sv1_protocol.cpp
     src/sv1/sv1_downstream.cpp
     src/sv1/sv1_upstream.cpp
@@ -422,6 +423,15 @@ target_link_libraries(sl-pool PRIVATE
     stratum_proto
 )
 
+# Stratum Coinbase OP_RETURN Injector (sl-tag)
+add_executable(sl-tag
+    src/tag/tag_main.cpp
+)
+target_link_libraries(sl-tag PRIVATE
+    stratum_common
+    stratum_proto
+)
+
 # ------------------------------------------------------------------------------
 # 4. Testing (CTest)
 # ------------------------------------------------------------------------------
@@ -441,6 +451,7 @@ install(TARGETS
     sl-sv1-upstream
     sl-router
     sl-pool
+    sl-tag
     sl-miner-sim
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )

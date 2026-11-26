@@ -1,4 +1,5 @@
 #include "stratum-local/config.h"
+#include "stratum-local/tag/stratum_tag.h"
 #include "stratum-local/config_parser.h"
 #include "stratum-local/common.h"
 #include "stratum-local/job.h"
@@ -847,6 +848,81 @@ bool handle_pool_param(
     return true;
 }
 
+bool handle_tag_param(
+    TagConfig& config,
+    const ConfigEntry& entry,
+    bool is_dedicated,
+    std::string& err_msg) {
+
+    if (!section_matches(entry.section, {"tag"}, is_dedicated)) return true;
+
+    auto common_res = handle_common_param(
+        config.vardiff, config.inactivity_timeout_seconds, config.user_agent,
+        config.magic, config.log_level, entry, err_msg, &config.identity,
+        &config.server_agent, &config.graffiti);
+    if (common_res != CommonParamResult::UNHANDLED) {
+        return common_res == CommonParamResult::OK;
+    }
+
+    const auto& key = entry.key;
+    const auto& val = entry.val;
+    const int lineno = entry.lineno;
+
+    auto maybe_clear_ini_payloads = [&]() {
+        if (lineno == 0 && !config.payloads_cli_set) {
+            config.payloads.clear();
+            config.payloads_cli_set = true;
+        }
+    };
+
+    if (key == "upstream" || key == "u") {
+        config.upstream_endpoint = Endpoint::parse(val, 3332, "127.0.0.1");
+        config.upstream_set = true;
+    } else if (key == "listen" || key == "l") {
+        config.listen_endpoint = Endpoint::parse(val, 3334, "0.0.0.0");
+        config.listen_set = true;
+    } else if (key == "text" || key == "t") {
+        maybe_clear_ini_payloads();
+        config.payloads.emplace_back(val.begin(), val.end());
+    } else if (key == "hex" || key == "x") {
+        maybe_clear_ini_payloads();
+        std::string h = trim(val);
+        if (h.size() >= 2 && h[0] == '0' && (h[1] == 'x' || h[1] == 'X')) {
+            h.erase(0, 2);
+        }
+        if ((h.size() % 2) != 0) {
+            err_msg = "hex payload must have an even number of hex digits: " + val;
+            if (lineno > 0) err_msg = "config file line " + std::to_string(lineno) + ": " + err_msg;
+            return false;
+        }
+        for (char c : h) {
+            if (!std::isxdigit(static_cast<unsigned char>(c))) {
+                err_msg = "invalid hex payload: " + val;
+                if (lineno > 0) err_msg = "config file line " + std::to_string(lineno) + ": " + err_msg;
+                return false;
+            }
+        }
+        config.payloads.push_back(h.empty() ? std::vector<uint8_t>{} : from_hex(h));
+    } else if (key == "file" || key == "f" || key == "payloadfile") {
+        config.payload_file = val;
+    } else if (key == "pollinterval" || key == "pollintervalms" || key == "pollms") {
+        try {
+            uint64_t ms = std::stoull(val);
+            if (ms < 50 || ms > 3600000) {
+                err_msg = "poll-interval-ms must be between 50 and 3600000: " + val;
+                return false;
+            }
+            config.poll_interval_ms = static_cast<uint32_t>(ms);
+        } catch (...) {
+            err_msg = "invalid poll-interval-ms: " + val;
+            return false;
+        }
+    } else if (key == "allownonstandardpayouts" || key == "allownonstandard" || key == "allowcustompayouts") {
+        parse_bool_val(val, config.allow_non_standard_payouts);
+    }
+    return true;
+}
+
 bool handle_sv1_listener_param(
     Sv1DownstreamConfig& config,
     const ConfigEntry& entry,
@@ -1226,6 +1302,58 @@ bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& e
     if (!config.upstream_set) {
         err_msg = "pool requires an --upstream endpoint";
         return false;
+    }
+    return true;
+}
+
+static constexpr const char* TAG_HELP_TEXT =
+    "Usage: sl-tag [options]\n\n"
+    "Stratum Local Coinbase OP_RETURN Injector\n\n"
+    "Configuration File (Bitcoin Core INI style):\n"
+    "  -c, -conf, --config <path>   Path to configuration file\n"
+    "                               (default search: ./sl-tag.conf,\n"
+    "                                ~/.sl/sl-tag.conf,\n"
+    "                                /etc/sl/sl-tag.conf,\n"
+    "                                /etc/sl-tag.conf)\n\n"
+    "Options:\n"
+    "  -l, --listen <endpoint>      Downstream listener endpoint (required; e.g. tcp://0.0.0.0:3334)\n"
+    "  -u, --upstream <endpoint>    Upstream template provider endpoint (required)\n"
+    "  -t, --text <utf8>            UTF-8 OP_RETURN payload to inject (repeatable)\n"
+    "  -x, --hex <hex>              Raw hex OP_RETURN payload to inject (repeatable)\n"
+    "  -f, --file <path>            Watched file with dynamic payloads (one per line; prefix hex: for binary)\n"
+    "  --poll-interval-ms <ms>      Poll interval for --file in milliseconds (default: 1000)\n"
+    "  --allow-non-standard-payouts Permit OP_RETURN scripts larger than 83 bytes (default: false)\n"
+    "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
+    "  --identity, --server-identity <name> Logical identity for registration and logging (default: sl-tag)\n"
+    "  --server-agent <string>      Server software banner string (default: sl-tag/0.1.0)\n"
+    "  --user-agent <string>        Upstream client user agent (default: sl-tag/0.1.0)\n"
+    "  --graffiti <text>            Optional coinbase scriptSig graffiti tag for open templates\n"
+    "  --loglevel <level>           Log level: trace, debug, info, warn, error (default: info)\n"
+    "  -v, --verbose                Verbose logging (alias for --loglevel debug)\n"
+    "  -q, --quiet                  Quiet logging (alias for --loglevel warn)\n"
+    "  -h, --help                   Display this help message\n";
+
+bool load_tag_config(int argc, char* argv[], TagConfig& config, std::string& err_msg) {
+    const bool loaded = load_component_config_impl(
+        argc, argv, "sl-tag.conf", TAG_HELP_TEXT,
+        config.config_file_path, err_msg,
+        [&](const ConfigEntry& entry, bool is_dedicated, std::string& err) {
+            return handle_tag_param(config, entry, is_dedicated, err);
+        });
+    if (!loaded) return false;
+    if (!config.listen_set) {
+        err_msg = "tag requires a --listen endpoint";
+        return false;
+    }
+    if (!config.upstream_set) {
+        err_msg = "tag requires an --upstream endpoint";
+        return false;
+    }
+    for (const auto& payload : config.payloads) {
+        std::vector<uint8_t> script;
+        if (!build_op_return_script(payload, config.allow_non_standard_payouts, script, err_msg)) {
+            return false;
+        }
     }
     return true;
 }

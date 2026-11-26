@@ -2,7 +2,7 @@
 ## sl.conf - Bitcoin Core INI-style configuration for Stratum Local
 ##
 ## Search order: CLI args > -c <path> > ./sl.conf > ~/.sl/sl.conf > /etc/sl/sl.conf > /etc/sl.conf
-## Sections: [server] (or top-level), [common], [observer], [sv1-listener], [sv1-upstream], [router], [pool]
+## Sections: [server] (or top-level), [common], [observer], [sv1-listener], [sv1-upstream], [router], [pool], [tag]
 ## Full reference: docs/configuration.md | Deployment topologies: docs/topologies.md
 ##
 
@@ -233,4 +233,21 @@ window_diff=10000.0
 # state_file=/var/lib/sl-pool/state.json
 # Optional pool graffiti tag appended in open block templates (e.g. /MyPPLNSPool/)
 # graffiti=/MyPPLNSPool/
+loglevel=info
+
+[tag]
+# Stratum Coinbase OP_RETURN Injector (sl-tag)
+# Local listener endpoint for downstream miners/proxies (required; TCP or unix:///...)
+listen=tcp://0.0.0.0:3334
+# Upstream Stratum Local template provider (required; TCP or unix:///...)
+upstream=tcp://127.0.0.1:3332
+# upstream=unix:///run/sl/sl.sock
+# Static UTF-8 text OP_RETURN payload (repeatable; <= 80 bytes standard)
+# text=Mined with Stratum Local
+# Static raw hex OP_RETURN payload (repeatable; optional 0x prefix)
+# hex=0xdeadbeef
+# Optional watched file with dynamic payloads (one per line; prefix hex: for binary)
+# file=/run/sl/tags.txt
+# File watch poll interval in milliseconds (default: 1000)
+# poll_interval_ms=1000
 loglevel=info

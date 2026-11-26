@@ -125,6 +125,11 @@ add_executable(test_framing unit/test_framing.cpp)
 target_link_libraries(test_framing PRIVATE stratum_common stratum_proto)
 add_test(NAME test_framing COMMAND test_framing)
 
+# 21b. OP_RETURN Tag Injector Unit Tests
+add_executable(test_tag unit/test_tag.cpp)
+target_link_libraries(test_tag PRIVATE stratum_common stratum_proto)
+add_test(NAME test_tag COMMAND test_tag)
+
 # ==============================================================================
 # 2. Integration Tests (End-to-End Multi-Socket Asynchronous Topologies)
 # ==============================================================================
@@ -143,3 +148,8 @@ add_test(NAME test_router_e2e COMMAND test_router_e2e)
 add_executable(test_pool_e2e integration/test_pool_e2e.cpp)
 target_link_libraries(test_pool_e2e PRIVATE stratum_common stratum_proto)
 add_test(NAME test_pool_e2e COMMAND test_pool_e2e)
+
+# 24. Coinbase OP_RETURN Tag Injector End-to-End Tests
+add_executable(test_tag_e2e integration/test_tag_e2e.cpp)
+target_link_libraries(test_tag_e2e PRIVATE stratum_common stratum_proto)
+add_test(NAME test_tag_e2e COMMAND test_tag_e2e)

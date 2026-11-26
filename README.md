@@ -33,6 +33,7 @@ Building this repository (`cmake --build build`) produces the following componen
 | **`sl-sv1-upstream`** | [`src/sv1/`](src/sv1/README.md) | SV1 Upstream | SV1 upstream client for legacy pools. Connects native Stratum Local miners to external legacy SV1 mining pools. |
 | **`sl-router`** | [`src/router/`](src/router/README.md) | Traffic Management | Unified multi-upstream router. Selects an active upstream by priority or highest reward, or rotates one shared job stream by weight, with mid-session failover and virtual job IDs. |
 | **`sl-pool`** | [`src/pool/`](src/pool/README.md) | Micro-Pool | Accountless on-chain PPLNS pool coordinator. Reserves an `unallocatedSats` finder slot so miners self-declare PoW-committed `scriptPubKey`s via `SubmitShare.minerVouts` from share #1 while keeping `MiningJob` broadcasts byte-identical. |
+| **`sl-tag`** | [`src/tag/`](src/tag/README.md) | `OP_RETURN` Injector | Lightweight demonstration intermediary that prepends static or file-watched 0-satoshi `OP_RETURN` outputs to `templateVouts` (`V_miner \|\| V_tag \|\| T_up`) with zero Merkle recalculation. |
 | **`sl-miner-sim`** | [`tools/sl-miner-sim.cpp`](tools/sl-miner-sim.cpp) | Test Harness | Headless simulated miner client for benchmarking, automated testing, and network verification. It searches a real nonce range against the delivered target, so point it at an upstream with a low `mindiff` when a share would otherwise need more hashes than a CPU can do. |
 
 ---
@@ -81,6 +82,7 @@ stratum-local/
 │   ├── pool/                  # sl-pool (accountless PPLNS micro-pool coordinator)
 │   ├── observer/              # sl-observer (observability, Prometheus metrics, REST, WS)
 │   ├── router/                # sl-router (multi-upstream failover & weighted job rotation)
+│   ├── tag/                   # sl-tag (coinbase OP_RETURN output injector)
 │   ├── sv1/                   # sl-sv1-listener & sl-sv1-upstream (SV1 listener & upstream)
 │   ├── protocol/              # Wire & validation logic (validator, prefix slicer, vardiff, codecs)
 │   ├── net/                   # Direct Framed TCP server, endpoints, UDP multicast, HTTP/WS

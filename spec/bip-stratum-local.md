@@ -147,7 +147,7 @@ struct MiningJob {
     totalSats             @16 :UInt64;     # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
     unallocatedSats       @17 :UInt64;     # Remaining satoshis available for miner's minerVouts
                                            # (Invariant: unallocatedSats = totalSats - sum(templateVouts[i].nValue))
-                                           # If 0: server manages payouts; miner submits empty minerVouts
+                                           # If 0: server manages payouts; miner submits no value-bearing minerVouts (0-sat OP_RETURN permitted within coinbaseWeightBudget)
                                            # If > 0: miner specifies minerVouts up to this budget
     txCount               @18 :UInt16;     # Total transactions in the candidate block, including the coinbase
     coinbaseWeightBudget  @19 :UInt32;     # Remaining BIP 141 Weight Units (WU) available for miner additions (Section 4.3)
@@ -170,7 +170,7 @@ struct SubmitShare {
     minerGraffiti     @6 :Data;        # Miner's optional vanity text (length <= graffitiBudget)
     minerVoutCount    @7 :UInt16;      # Number of serialized TxOuts in minerVouts (0 if minerVouts is empty)
     minerVouts        @8 :Data;        # Serialized Bitcoin TxOuts paying the miner
-                                       # (Sum of values must be <= unallocatedSats; empty if unallocatedSats == 0)
+                                       # (Sum of values must be <= unallocatedSats; no value-bearing outputs if unallocatedSats == 0)
 
     # --- Submitter's Coinbase Requirement ---
     coinbaseWeightNeed @9 :UInt32;     # Total coinbase weight (WU) the submitter's intended payout set needs,
@@ -306,7 +306,7 @@ Block header timestamps are measured in seconds since Unix epoch (1970-01-01T00:
 Prior to loading work into the hashing engine, the miner validates the job's budgets ([Section 4.3](#43-resource-budgets)) and prepares its candidate coinbase additions ([Section 3.1](#31-candidate-legacy-coinbase-miner-hashing--merkle-root-derivation)):
 * **Search Space Partitioning:** Prepend the assigned `sessionExtranonce` ahead of any local rolling counter in `SubmitShare.minerExtranonce` ([Section 4.1](#41-wire-invariants)).
 * **Vanity Graffiti:** Leave `minerGraffiti` empty when `graffitiBudget == 0`; otherwise attach optional vanity text within `graffitiBudget`.
-* **Custom Payout Outputs:** Leave `minerVouts` empty (`minerVoutCount = 0`) when `unallocatedSats == 0` (server-managed payouts); when `unallocatedSats > 0` (miner-managed payouts), verify `unallocatedSats + ∑ templateVouts[i].nValue == totalSats` and construct `minerVouts` within `unallocatedSats`.
+* **Custom Payout Outputs:** Omit value-bearing outputs (`∑ minerVouts[j].nValue == 0`; 0-sat `OP_RETURN` outputs remain permitted within `coinbaseWeightBudget`) when `unallocatedSats == 0` (server-managed payouts); when `unallocatedSats > 0` (miner-managed payouts), verify `unallocatedSats + ∑ templateVouts[i].nValue == totalSats` and construct `minerVouts` within `unallocatedSats`.
 * **Coinbase Weight Budget & Need:** Verify miner additions fit within `coinbaseWeightBudget` and compute the positive absolute `coinbaseWeightNeed` to report on `SubmitShare` ([Section 4.3](#43-resource-budgets)).
 
 The miner then serializes the candidate legacy coinbase transaction, computes its `txid`, folds it with `merklePath` to derive the Merkle root, and loads the 80-byte block header into the hashing engine.
@@ -496,7 +496,7 @@ Because the lead bits (`0`, `10`, `110`, `1110`) fix the byte length, for any tw
 
 #### 4.3 Resource Budgets
 Every `MiningJob` specifies resource budgets bounding downstream miner additions:
-1. **Reward Balance (`unallocatedSats`, `UInt64`):** The server MUST ensure `unallocatedSats = totalSats - ∑ templateVouts[i].nValue`. Miners supporting custom payouts MUST parse `templateVouts` (via `templateVoutCount`), verify `unallocatedSats ≤ totalSats` and `unallocatedSats + ∑ templateVouts[i].nValue == totalSats`, and MUST NOT hash the job on mismatch. When `unallocatedSats = 0` (**server-managed payouts**, e.g., a home server paying cold storage), `minerVouts` MUST be empty (`minerVoutCount = 0`). When `unallocatedSats > 0` (**miner-managed payouts**), the miner claims up to `unallocatedSats`.
+1. **Reward Balance (`unallocatedSats`, `UInt64`):** The server MUST ensure `unallocatedSats = totalSats - ∑ templateVouts[i].nValue`. Miners supporting custom payouts MUST parse `templateVouts` (via `templateVoutCount`), verify `unallocatedSats ≤ totalSats` and `unallocatedSats + ∑ templateVouts[i].nValue == totalSats`, and MUST NOT hash the job on mismatch. When `unallocatedSats = 0` (**server-managed payouts**, e.g., a home server paying cold storage), `minerVouts` MUST carry zero value (`∑ minerVouts[j].nValue == 0`; miners without 0-sat `OP_RETURN` additions leave `minerVoutCount = 0`). When `unallocatedSats > 0` (**miner-managed payouts**), the miner claims up to `unallocatedSats`.
 2. **Coinbase Weight Budget (`coinbaseWeightBudget`, `UInt32`):** Remaining BIP 141 Weight Units (WU) for miner coinbase additions, computed as `coinbaseWeightBudget = blockReservedWeight - Weight(BlockHeader) - Weight(TxCount) - Weight(BaseCoinbaseTx)` (covering the 320 WU header and 4–12 WU `txCount` CompactSize, so the coinbase ceiling is at most `blockReservedWeight - 332 WU`). Define the CompactSize byte-length delta on the coinbase `vout` count as:
    * `compactSizeLen(n) = 1` for `n < 253`, `3` for `253 ≤ n ≤ 65,535`, and `5` for `65,536 ≤ n ≤ 2^32 - 1`;
    * `compactSizeDelta(base, added) = compactSizeLen(base + added) - compactSizeLen(base)` (e.g., `+2` bytes / `+8 WU` when `templateVoutCount < 253` and `templateVoutCount + minerVoutCount ≥ 253`).

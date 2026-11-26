@@ -281,4 +281,24 @@ Section header: `[pool]`. *Audience: Community / micro-pool operators pooling ha
 | `graffiti` | `--graffiti <text>` | *(none)* | Pool-level tag appended to template graffiti on open templates (`scriptSigLen == 0`). |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
+---
+
+### 3.7 Coinbase `OP_RETURN` Injector (`sl-tag`)
+Section header: `[tag]`.
+
+`sl-tag` is a lightweight demonstration intermediary that prepends 0-satoshi `OP_RETURN` outputs to `templateVouts` (`V_miner || V_tag || T_up`) with zero Merkle recalculation.
+
+| INI Key | CLI Flag | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `upstream` | `-u, --upstream <uri>` | *(required)* | Upstream template provider endpoint (`tcp://` or `unix://`). |
+| `listen` | `-l, --listen <uri>` | *(required)* | Downstream listener endpoint for miners and proxies. |
+| `text` | `-t, --text <utf8>` | *(none)* | Static UTF-8 `OP_RETURN` payload (repeatable; ≤ 80 bytes standard). |
+| `hex` | `-x, --hex <hex>` | *(none)* | Static raw hex `OP_RETURN` payload (repeatable; optional `0x` prefix). |
+| `file` | `-f, --file <path>` | *(none)* | Watched file with dynamic payloads (one per line; prefix `hex:` for binary; `#` comments ignored). |
+| `poll_interval_ms` | `--poll-interval-ms <ms>` | `1000` | Poll interval in milliseconds for `file` updates (`50`–`3600000`). |
+| `allow_non_standard_payouts` | `--allow-non-standard-payouts` | `false` | Permit `OP_RETURN` scripts larger than 83 bytes. |
+| `graffiti` | `--graffiti <text>` | *(none)* | Optional coinbase `scriptSig` graffiti tag on open templates (`scriptSigLen == 0`). |
+| `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
+
+
 

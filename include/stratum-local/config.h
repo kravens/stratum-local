@@ -142,6 +142,27 @@ struct PoolConfig {
 };
 
 
+struct TagConfig {
+    Endpoint upstream_endpoint{Endpoint::parse("tcp://127.0.0.1:3332")};
+    Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3334")};
+    bool listen_set{false};
+    bool upstream_set{false};
+    bool payloads_cli_set{false};
+    std::vector<std::vector<uint8_t>> payloads; // Static OP_RETURN data payloads (--text / --hex)
+    std::string payload_file;                   // Optional watched file with dynamic payloads
+    uint32_t poll_interval_ms{1000};            // Watch interval for payload_file (ms)
+    VardiffConfig vardiff;
+    uint32_t inactivity_timeout_seconds{180};
+    std::string identity{"sl-tag"};
+    std::string server_agent{"sl-tag/0.1.0"};
+    std::string user_agent{"sl-tag/0.1.0"};
+    uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet
+    bool allow_non_standard_payouts{false};
+    std::string graffiti;
+    std::string config_file_path;
+    LogLevel log_level{LogLevel::INFO};
+};
+
 struct ObserverConfig {
     std::string upstream_host = "127.0.0.1";
     uint16_t upstream_port = 3332;
@@ -182,6 +203,7 @@ const char* router_mode_name(RouterMode mode);
 bool load_server_config(int argc, char* argv[], ServerConfig& config, std::string& err_msg);
 bool load_router_config(int argc, char* argv[], RouterConfig& config, std::string& err_msg);
 bool load_pool_config(int argc, char* argv[], PoolConfig& config, std::string& err_msg);
+bool load_tag_config(int argc, char* argv[], TagConfig& config, std::string& err_msg);
 bool load_sv1_listener_config(int argc, char* argv[], Sv1DownstreamConfig& config, std::string& err_msg);
 bool load_sv1_upstream_config(int argc, char* argv[], Sv1UpstreamConfig& config, std::string& err_msg);
 bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::string& err_msg);
