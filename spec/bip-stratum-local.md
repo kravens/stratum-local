@@ -313,7 +313,7 @@ Prior to loading work into the hashing engine, the miner validates the job's bud
 
 The miner then serializes the candidate legacy coinbase transaction, computes its `txid`, folds it with `merklePath` to derive the Merkle root, and loads the 80-byte block header into the hashing engine.
 
-* **Single-Pass Streaming Preparation (Constrained Devices):** Because 32-bit `nonce` rolling combined with `versionRollingMask` (16 bits under BIP 320, 24 bits under BIP 323) and wall-clock `ntime` provides $2^{48}$–$2^{56}$ hashes per second of `ntime` without mutating `minerExtranonce`, a memory-constrained miner MAY hold `minerExtranonce` fixed for the lifetime of a job (`sessionExtranonce` in Open Mode, or padded to `scriptSigLen` in Closed Mode). Because `MiningJob` places all scalar fields and `scriptSig` slices ahead of `templateVouts` in Segment 0 ([Section 1.1](#11-framing-byte-order--null-semantics)), the device can initialize incremental `SHA-256` over the coinbase prefix and its own `minerVouts`, stream `templateVouts` off the transport in small chunks directly into `SHA-256` (summing `nValue` on the fly to verify the reward balance in [Section 4.3](#43-resource-budgets)) without retaining `templateVouts`, finalize `txid` with `coinbaseLockTime`, fold `merklePath` into `merkleRoot`, and retain only the 80-byte candidate header and its own `SubmitShare` fields.
+* **Single-Pass Streaming Preparation (Constrained Devices):** Because 32-bit `nonce` rolling plus `versionRollingMask` and wall-clock `ntime` provide $2^{48}$–$2^{56}$ hashes per second without mutating `minerExtranonce`, a constrained miner MAY hold `minerExtranonce` fixed for a job (`sessionExtranonce` in Open Mode, or padded to `scriptSigLen` in Closed Mode) and stream `templateVouts` directly into incremental `SHA-256` in a single pass over Segment 0 ([Section 1.1](#11-framing-byte-order--null-semantics)), retaining only the 80-byte candidate header and its own `SubmitShare` fields (see [`embedded-profile.md`](../docs/embedded-profile.md)).
 
 #### 2.3 Share Submission & Server Validation
 When the ASIC discovers a header meeting the session difficulty target (`SHA256d(header) ≤ target`):
@@ -554,7 +554,7 @@ Collocated intermediaries MAY connect over Unix domain stream sockets (`stratum-
 ## Rationale
 
 ### 1. Direct Framed TCP with Unpacked Serialization
-Direct Framed TCP (`stratum-local://`) avoids the framing overhead of HTTP handshakes and WebSocket masks. Unpacked Cap'n Proto serialization provides fixed 64-bit word alignments and places `MiningJob` header scalars and `scriptSig` slices ahead of `templateVouts`, enabling both zero-copy static buffer reads and single-pass streaming directly into the coinbase `SHA-256` / 80-byte header state on SRAM-constrained microcontrollers.
+Direct Framed TCP (`stratum-local://`) avoids the framing overhead of HTTP handshakes and WebSocket masks. Unpacked single-segment Cap'n Proto serialization preserves 64-bit word alignment and the Segment 0 blob order ([Section 1.1](#11-framing-byte-order--null-semantics)), enabling zero-copy static reads and single-pass `templateVouts` hashing on SRAM-constrained microcontrollers.
 
 ### 2. Cap'n Proto Encoding and Node Decoupling
 Stratum Local defines its own schema (`stratum.capnp`) rather than exposing Bitcoin Core's internal `mining.capnp` directly. This decouples hardware firmware from internal node IPC revisions across Bitcoin Core releases, while avoiding the transfer of full mempool transaction vectors over mining links.
