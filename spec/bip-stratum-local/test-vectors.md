@@ -95,7 +95,7 @@ Each message on the wire is transmitted as:
 - **Total Framed Wire Size**: 300 bytes
 
 > [!NOTE]
-> This vector exercises the `MiningJob` envelope. Its `nbits`, `ntime`, `prevHash`, and `merklePath` values are illustrative and do not describe a consensus-valid block.
+> This vector exercises the `MiningJob` envelope and the Segment 0 blob ordering rule ([BIP Section 1.1](../bip-stratum-local.md#11-framing-byte-order--null-semantics)): `scriptSigHead` (Word 18) precedes `templateVouts` (Words 19..24), which in turn precedes `merklePath` (Words 25..32) and `prevHash` (Words 33..36). Its `nbits`, `ntime`, `prevHash`, and `merklePath` values are illustrative and do not describe a consensus-valid block.
 
 ### Full Framed Wire Hex
 
@@ -316,8 +316,8 @@ Assembled `scriptSig` (15 bytes, `0x0f`, `0` legacy sigops):
 `scriptSig = scriptSigHead || minerExtranonce || templateGraffiti || minerGraffiti || scriptSigTail = 0320a107534cff0102030400000201`
 
 Weight budget & demand check (`MiningJob.coinbaseWeightBudget = 8000` WU, `templateVoutCount = 1`):
-- `ΔCompactSize`: `0` (`vout` count CompactSize remains 1 byte)
-- Miner addition weight: `(len(minerExtranonce) + len(minerGraffiti) + len(minerVouts) + ΔCompactSize) × 4 = (8 + 0 + 0 + 0) × 4 = 32 WU ≤ 8000 WU`
+- `compactSizeDelta(1, 0) = 0` (`vout` count CompactSize remains 1 byte)
+- Miner addition weight: `(len(minerExtranonce) + len(minerGraffiti) + len(minerVouts) + compactSizeDelta(1, 0)) × 4 = (8 + 0 + 0 + 0) × 4 = 32 WU ≤ 8000 WU`
 - Total extended coinbase weight (`coinbaseWeightNeed` in TV4): `113 × 4 + 36 = 488 WU` (`0x000001e8`)
 
 #### 1. Candidate Legacy Coinbase Transaction (113 bytes)
@@ -368,8 +368,8 @@ Assembled `scriptSig` (20 bytes, `0x14`, `0` legacy sigops):
 `scriptSig = scriptSigHead || minerExtranonce || templateGraffiti || minerGraffiti || scriptSigTail = 0320a107534cff01020304000002016178653031`
 
 Weight budget & demand check (`MiningJob.coinbaseWeightBudget = 8000` WU, `templateVoutCount = 1`, `minerVoutCount = 1`):
-- `ΔCompactSize`: `0` (`vout` count CompactSize remains 1 byte)
-- Miner addition weight: `(len(minerExtranonce) + len(minerGraffiti) + len(minerVouts) + ΔCompactSize) × 4 = (8 + 5 + 34 + 0) × 4 = 188 WU ≤ 8000 WU`
+- `compactSizeDelta(1, 1) = 0` (`vout` count CompactSize remains 1 byte)
+- Miner addition weight: `(len(minerExtranonce) + len(minerGraffiti) + len(minerVouts) + compactSizeDelta(1, 1)) × 4 = (8 + 5 + 34 + 0) × 4 = 188 WU ≤ 8000 WU`
 - Total extended coinbase weight (`coinbaseWeightNeed` in TV5): `152 × 4 + 36 = 644 WU` (`0x00000284`)
 
 #### 1. Candidate Legacy Coinbase Transaction (152 bytes)
