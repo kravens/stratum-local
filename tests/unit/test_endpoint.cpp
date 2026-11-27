@@ -213,11 +213,11 @@ void test_endpoint_unix_socket_roundtrip() {
     auto server_ep = Endpoint::parse("unix://" + sock_path);
     auto receiver = server_ep.listen(io_context).wait(waitScope);
 
-    // Parent directories are created and the socket is world-accessible.
+    // Parent directories are created and the socket is restricted to owner/group (0660, BIP Appendix A.2).
     assert(std::filesystem::is_directory(sock_dir + "/sub"));
     struct stat st {};
     assert(stat(sock_path.c_str(), &st) == 0);
-    assert((st.st_mode & 0777) == 0666);
+    assert((st.st_mode & 0777) == 0660);
 
     auto client_ep = Endpoint::parse(sock_path);
     auto client_stream = client_ep.connect(io_context).wait(waitScope);
@@ -235,6 +235,30 @@ void test_endpoint_unix_socket_roundtrip() {
     unlink(sock_path.c_str());
     std::filesystem::remove_all(sock_dir);
     std::cout << "  [PASS] Endpoint UNIX domain socket roundtrip passed!" << std::endl;
+
+#ifdef __linux__
+    // Abstract namespace socket (@name) must resolve via unix-abstract: without creating a file on disk.
+    {
+        const std::string abs_name = "@test-sl-abstract-" + std::to_string(::getpid());
+        auto abs_ep = Endpoint::parse("stratum-local+unix://" + abs_name);
+        assert(abs_ep.type == EndpointType::UNIX_SOCKET);
+        assert(abs_ep.host_or_path == abs_name);
+
+        auto abs_receiver = abs_ep.listen(io_context).wait(waitScope);
+        assert(!std::filesystem::exists(abs_name));
+
+        auto abs_client = abs_ep.connect(io_context).wait(waitScope);
+        auto abs_server = abs_receiver->accept().wait(waitScope);
+
+        const char ping[] = "ping_abstract";
+        abs_client->write(ping, sizeof(ping)).wait(waitScope);
+        char rx[32]{};
+        abs_server->read(rx, 1, sizeof(ping)).wait(waitScope);
+        assert(std::strcmp(rx, ping) == 0);
+        assert(!std::filesystem::exists(abs_name));
+        std::cout << "  [PASS] Endpoint Linux abstract UNIX socket roundtrip passed!" << std::endl;
+    }
+#endif
 }
 
 #ifdef STRATUM_LOCAL_ENABLE_TLS

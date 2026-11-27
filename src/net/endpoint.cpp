@@ -278,7 +278,9 @@ std::string Endpoint::to_string() const {
 
 kj::Promise<kj::Own<kj::NetworkAddress>> Endpoint::resolve(kj::AsyncIoContext& context) const {
     if (type == EndpointType::UNIX_SOCKET) {
-        std::string addr_str = "unix:" + host_or_path;
+        std::string addr_str = (!host_or_path.empty() && host_or_path.front() == '@')
+            ? ("unix-abstract:" + host_or_path.substr(1))
+            : ("unix:" + host_or_path);
         return context.provider->getNetwork().parseAddress(addr_str.c_str());
     } else {
         return context.provider->getNetwork().parseAddress(host_or_path.c_str(), port);
@@ -330,7 +332,8 @@ kj::Promise<kj::Own<kj::ConnectionReceiver>> Endpoint::listen(kj::AsyncIoContext
     return resolve(context).then([sock_path, filesystem_socket](kj::Own<kj::NetworkAddress> addr) {
         auto receiver = addr->listen();
         if (filesystem_socket) {
-            chmod(sock_path.c_str(), 0666);
+            // BIP Appendix A.2: restrict filesystem Unix sockets to owner/group (0660).
+            chmod(sock_path.c_str(), 0660);
         }
         return receiver;
     });
