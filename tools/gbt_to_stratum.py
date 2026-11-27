@@ -33,10 +33,14 @@ def compact_size(n: int) -> bytes:
     else:
         return b"\xff" + struct.pack("<Q", n)
 
-def bip34_height_script(h: int) -> str:
+def bip34_height_script(h: int) -> bytes:
     """Encode block height into minimal CScriptNum push for scriptSigHead."""
+    if h == 0:
+        return b"\x00"
+    if 1 <= h <= 16:
+        return bytes([0x50 + h])
     b = h.to_bytes((h.bit_length() + 8) // 8, "little")
-    return (bytes([len(b)]) + b).hex()
+    return bytes([len(b)]) + b
 
 def load_gbt():
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
@@ -90,13 +94,43 @@ def main():
     version = gbt["version"]
     version_mask = 0x1FFFFFE0  # BIP 323 version rolling
 
+    # BIP §2.1: scriptSigHead = minimal BIP 34 height push + "SL\xff" push-wrapper
+    script_sig_head = bip34_height_script(gbt["height"])
+    if len(script_sig_head) + 3 <= 100:
+        script_sig_head += b"SL\xff"
+
+    # Compute coinbaseWeightBudget and graffitiBudget from actual template geometry
+    template_vouts_bytes = bytes.fromhex(template_vouts_hex) if template_vouts_hex else b""
+    base_legacy_bytes = (
+        4  # version
+        + 1  # vin count = 1
+        + 36  # prevout
+        + len(compact_size(len(script_sig_head)))
+        + len(script_sig_head)
+        + 4  # sequence
+        + len(compact_size(template_vout_count))
+        + len(template_vouts_bytes)
+        + 4  # locktime
+    )
+    witness_wu = 36 if wc_hex else 0  # marker(1) + flag(1) + stack_count(1) + push32(1) + 32B
+    base_cb_wu = base_legacy_bytes * 4 + witness_wu
+    tx_weight_sum = sum(tx.get("weight", 0) for tx in gbt.get("transactions", []))
+    weight_limit = gbt.get("weightlimit", 4_000_000)
+    envelope_wu = 80 * 4 + 12  # block header + 3-byte tx count CompactSize
+    remaining_block_wu = max(0, weight_limit - envelope_wu - tx_weight_sum)
+    max_cb_wu = min(remaining_block_wu, 8000 - envelope_wu)
+    coinbase_weight_budget = max(0, max_cb_wu - base_cb_wu)
+    graffiti_budget = max(0, 100 - len(script_sig_head) - 16)
+
+    ntime = max(gbt["mintime"], gbt.get("curtime", gbt["mintime"]))
+
     job_body = {
         "jobId": 1,
         "versionRollingMask": version_mask,
         "coinbaseVersion": 2,
         "coinbaseSequence": 4294967295,
         "coinbaseLockTime": 0,
-        "scriptSigHead": bip34_height_script(gbt["height"]),
+        "scriptSigHead": script_sig_head.hex(),
         "scriptSigTail": "",
         "templateGraffiti": "",
         "templateVoutCount": template_vout_count,
@@ -104,14 +138,14 @@ def main():
         "merklePath": "".join(merkle_path),
         "version": version,
         "prevHash": prev_hash_wire,
-        "ntime": gbt.get("curtime", gbt["mintime"]),
+        "ntime": ntime,
         "nbits": nbits,
         "height": gbt["height"],
         "totalSats": str(gbt["coinbasevalue"]),
         "unallocatedSats": str(gbt["coinbasevalue"]),
         "txCount": 1 + len(gbt.get("transactions", [])),
-        "coinbaseWeightBudget": 3600,
-        "graffitiBudget": 16,
+        "coinbaseWeightBudget": coinbase_weight_budget,
+        "graffitiBudget": graffiti_budget,
         "scriptSigLen": 0
     }
 

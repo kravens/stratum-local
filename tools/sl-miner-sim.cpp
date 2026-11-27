@@ -26,6 +26,7 @@ struct JobState {
     uint32_t coinbase_sequence{0};
     uint32_t coinbase_lock_time{0};
     uint8_t script_sig_len{0};
+    uint8_t graffiti_budget{0};
     uint64_t unallocated_reward{0};
     uint32_t cb_weight_budget{0};
     std::array<uint8_t, 32> prev_hash{};
@@ -43,8 +44,9 @@ struct SessionState {
     std::vector<uint8_t> extranonce;
     // Number of extranonce2 bytes the closed-mode scriptSig leaves for this miner.
     uint8_t en2_len{0};
-    // Graffiti bytes submitted with every share; they occupy scriptSig space.
-    size_t graffiti_len{0};
+    // Configured graffiti vs active graffiti permitted by the current job's mode & budget.
+    std::vector<uint8_t> configured_graffiti;
+    std::vector<uint8_t> active_graffiti;
     std::vector<uint8_t> miner_en2;
     std::vector<uint8_t> miner_vouts;
     uint16_t miner_vout_count{0};
@@ -65,65 +67,56 @@ bool set_target(SessionState& state, const stratum::capnp::SetTarget::Reader& st
 }
 
 bool load_job(SessionState& state, const stratum::capnp::MiningJob::Reader& job) {
-    auto& j = state.job;
-    j.job_id = job.getJobId();
-    j.version = job.getVersion();
-    j.ntime = job.getNtime();
-    j.nbits = job.getNbits();
-    j.coinbase_version = job.getCoinbaseVersion();
-    j.coinbase_sequence = job.getCoinbaseSequence();
-    j.coinbase_lock_time = job.getCoinbaseLockTime();
-    j.script_sig_len = job.getScriptSigLen();
-
-    if (job.getPrevHash().size() != j.prev_hash.size()) {
-        std::cerr << "[MINER ERROR] Invalid prevHash length" << std::endl;
+    stratum_local::MiningJobData validated;
+    std::string val_err;
+    if (!stratum_local::MessageValidator::validateMiningJob(job, validated, val_err)) {
+        std::cerr << "[MINER ERROR] Invalid MiningJob: " << val_err << std::endl;
         return false;
     }
-    std::memcpy(j.prev_hash.data(), job.getPrevHash().begin(), j.prev_hash.size());
 
-    auto copy = [](auto reader, std::vector<uint8_t>& out) {
-        out.assign(reader.begin(), reader.end());
-    };
-    copy(job.getScriptSigHead(), j.script_sig_head);
-    copy(job.getScriptSigTail(), j.script_sig_tail);
-    copy(job.getTemplateGraffiti(), j.template_graffiti);
-    copy(job.getTemplateVouts(), j.template_vouts);
-    copy(job.getMerklePath(), j.merkle_path_bytes);
-    j.template_vout_count = job.getTemplateVoutCount();
-    j.merkle_path = stratum_local::parse_merkle_branches(j.merkle_path_bytes);
+    auto& j = state.job;
+    j.job_id = validated.job_id;
+    j.version = validated.version;
+    j.ntime = validated.ntime;
+    j.nbits = validated.nbits;
+    j.coinbase_version = validated.coinbase_version;
+    j.coinbase_sequence = validated.coinbase_sequence;
+    j.coinbase_lock_time = validated.coinbase_lock_time;
+    j.script_sig_len = validated.script_sig_len;
+    j.graffiti_budget = validated.graffiti_budget;
+    j.prev_hash = validated.prev_hash;
+    j.script_sig_head = std::move(validated.script_sig_head);
+    j.script_sig_tail = std::move(validated.script_sig_tail);
+    j.template_graffiti = std::move(validated.template_graffiti);
+    j.template_vouts = std::move(validated.template_vouts);
+    j.template_vout_count = validated.template_vout_count;
+    j.merkle_path = std::move(validated.merkle_path);
+    j.unallocated_reward = validated.unallocated_sats;
+    j.cb_weight_budget = validated.coinbase_weight_budget;
 
-    j.unallocated_reward = job.getUnallocatedSats();
-    j.cb_weight_budget = job.getCoinbaseWeightBudget();
-
-    // A miner that builds custom payouts must verify the reward split before hashing.
-    uint64_t total_sats = job.getTotalSats();
-    auto template_vouts = job.getTemplateVouts();
+    // Verify exact reward split (unallocatedSats + sum(templateVouts) == totalSats) before hashing.
+    uint64_t total_sats = validated.total_sats;
     uint64_t template_sum = 0;
     size_t offset = 0;
-    bool parse_ok = true;
     for (uint16_t i = 0; i < j.template_vout_count; ++i) {
-        if (offset + 8 > template_vouts.size()) { parse_ok = false; break; }
         uint64_t value = 0;
         for (size_t b = 0; b < 8; ++b) {
-            value |= static_cast<uint64_t>(template_vouts[offset + b]) << (8 * b);
+            value |= static_cast<uint64_t>(j.template_vouts[offset + b]) << (8 * b);
         }
         offset += 8;
-
         uint64_t spk_len = 0;
         size_t cs_len = 0;
-        std::span<const uint8_t> remaining(
-            reinterpret_cast<const uint8_t*>(template_vouts.begin()) + offset,
-            template_vouts.size() - offset);
-        if (!stratum_local::read_compact_size(remaining, spk_len, cs_len)) {
-            parse_ok = false;
-            break;
+        if (!stratum_local::read_compact_size(
+                std::span<const uint8_t>(j.template_vouts).subspan(offset), spk_len, cs_len) ||
+            spk_len > j.template_vouts.size() - (offset + cs_len) ||
+            value > UINT64_MAX - template_sum) {
+            std::cerr << "[MINER ERROR] Malformed templateVouts in MiningJob" << std::endl;
+            return false;
         }
-        offset += cs_len;
-        if (offset + spk_len > template_vouts.size()) { parse_ok = false; break; }
-        offset += spk_len;
+        offset += cs_len + static_cast<size_t>(spk_len);
         template_sum += value;
     }
-    if (!parse_ok || offset != template_vouts.size() ||
+    if (offset != j.template_vouts.size() ||
         j.unallocated_reward > total_sats ||
         j.unallocated_reward + template_sum != total_sats) {
         std::cerr << "[MINER ERROR] MiningJob reward invariant violated "
@@ -149,11 +142,25 @@ bool load_job(SessionState& state, const stratum::capnp::MiningJob::Reader& job)
         }
     }
 
-    // Closed mode fixes the scriptSig length: whatever is left after head, tail and
-    // this miner's graffiti belongs to the miner's extranonce2. The submitted bytes
-    // must fill exactly that space, otherwise the hashed header differs from the
-    // pool's reconstruction.
-    size_t fixed_len = state.job.script_sig_head.size() + state.job.script_sig_tail.size() + state.graffiti_len;
+    // Enforce Closed Mode (scriptSigLen > 0) and graffitiBudget:
+    // Never send minerGraffiti in Closed Mode or when graffitiBudget == 0.
+    state.active_graffiti.clear();
+    if (j.script_sig_len == 0 && j.graffiti_budget > 0 && !state.configured_graffiti.empty()) {
+        size_t max_graf = std::min<size_t>(state.configured_graffiti.size(), j.graffiti_budget);
+        size_t base_script = j.script_sig_head.size() + j.script_sig_tail.size() +
+                             j.template_graffiti.size() + state.extranonce.size();
+        if (base_script < stratum_local::MAX_SCRIPTSIG_LEN) {
+            max_graf = std::min(max_graf, stratum_local::MAX_SCRIPTSIG_LEN - base_script);
+            state.active_graffiti.assign(
+                state.configured_graffiti.begin(),
+                state.configured_graffiti.begin() + static_cast<std::ptrdiff_t>(max_graf));
+        }
+    }
+
+    // Closed mode fixes the scriptSig length: whatever is left after head, tail,
+    // templateGraffiti, and active graffiti belongs to the miner's extranonce2.
+    size_t fixed_len = j.script_sig_head.size() + j.script_sig_tail.size() +
+                       j.template_graffiti.size() + state.active_graffiti.size();
     if (j.script_sig_len > 0) {
         if (j.script_sig_len <= fixed_len) {
             std::cerr << "[MINER ERROR] scriptSigLen " << static_cast<int>(j.script_sig_len)
@@ -162,11 +169,11 @@ bool load_job(SessionState& state, const stratum::capnp::MiningJob::Reader& job)
         }
         state.en2_len = static_cast<uint8_t>(j.script_sig_len - fixed_len);
         if (state.en2_len < state.extranonce.size()) {
-            std::cerr << "[MINER ERROR] graffiti of " << state.graffiti_len
-                      << " bytes leaves too little extranonce2 space" << std::endl;
+            std::cerr << "[MINER ERROR] scriptSigLen " << static_cast<int>(j.script_sig_len)
+                      << " leaves less space (" << static_cast<int>(state.en2_len)
+                      << "B) than sessionExtranonce (" << state.extranonce.size() << "B)" << std::endl;
             return false;
         }
-        // Open mode keeps the bare session prefix.
         state.miner_en2 = state.extranonce;
         state.miner_en2.resize(state.en2_len, 0x00);
     } else {
@@ -177,7 +184,8 @@ bool load_job(SessionState& state, const stratum::capnp::MiningJob::Reader& job)
     // (len(miner_extranonce) + len(miner_graffiti) + len(minerVouts) + ΔCompactSize(voutCount)) * 4 <= cb_weight_budget
     size_t vout_varint_delta = stratum_local::vout_count_varint_delta_bytes(
         j.template_vout_count, state.miner_vout_count);
-    size_t additions_wu = (state.miner_en2.size() + state.graffiti_len + state.miner_vouts.size() + vout_varint_delta) * 4;
+    size_t additions_wu =
+        (state.miner_en2.size() + state.active_graffiti.size() + state.miner_vouts.size() + vout_varint_delta) * 4;
     if (additions_wu > j.cb_weight_budget) {
         std::cerr << "[MINER ERROR] Candidate additions weight " << additions_wu
                   << " WU exceeds coinbaseWeightBudget " << j.cb_weight_budget << " WU" << std::endl;
@@ -365,7 +373,7 @@ int main(int argc, char* argv[]) {
     std::cout << "[MINER] Connection established!" << std::endl;
 
     SessionState state;
-    state.graffiti_len = worker_graffiti.size();
+    state.configured_graffiti.assign(worker_graffiti.begin(), worker_graffiti.end());
     {
         std::vector<uint8_t> ex;
         try {
@@ -393,7 +401,12 @@ int main(int argc, char* argv[]) {
         for (int i = 0; i < 6 && !(got_target && got_job); ++i) {
             auto words = stratum_local::readFrame(*stream).wait(waitScope);
             capnp::FlatArrayMessageReader reader(words);
-            auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+            stratum::capnp::StratumMessage::Reader msg;
+            std::string val_err;
+            if (!stratum_local::MessageValidator::validateReader(reader, msg, val_err)) {
+                std::cerr << "[MINER ERROR] Invalid handshake message: " << val_err << std::endl;
+                return 1;
+            }
             if (msg.isSetTarget()) {
                 if (!set_target(state, msg.getSetTarget())) return 1;
                 got_target = true;
@@ -412,7 +425,6 @@ int main(int argc, char* argv[]) {
     uint32_t nonce = start_nonce;
     uint32_t accepted = 0;
     uint32_t rejected = 0;
-    std::vector<uint8_t> miner_graffiti(worker_graffiti.begin(), worker_graffiti.end());
 
     for (uint32_t n = 0; n < shares; ++n) {
         bool submitted = false;
@@ -436,7 +448,7 @@ int main(int argc, char* argv[]) {
                 state.job.script_sig_tail,
                 state.miner_en2,
                 state.job.template_graffiti,
-                miner_graffiti,
+                state.active_graffiti,
                 state.miner_vouts,
                 state.miner_vout_count,
                 state.job.template_vouts,
@@ -504,7 +516,9 @@ int main(int argc, char* argv[]) {
             submit.setNtime(state.job.ntime);
             submit.setVersion(state.job.version);
             submit.setMinerExtranonce(capnp::Data::Reader(state.miner_en2.data(), state.miner_en2.size()));
-            submit.setMinerGraffiti(capnp::Data::Reader(miner_graffiti.data(), miner_graffiti.size()));
+            if (!state.active_graffiti.empty()) {
+                submit.setMinerGraffiti(capnp::Data::Reader(state.active_graffiti.data(), state.active_graffiti.size()));
+            }
             submit.setMinerVoutCount(state.miner_vout_count);
             if (!state.miner_vouts.empty()) {
                 submit.setMinerVouts(capnp::Data::Reader(state.miner_vouts.data(), state.miner_vouts.size()));
