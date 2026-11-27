@@ -553,11 +553,9 @@ std::vector<uint8_t> PplnsLedger::buildTemplateVouts(
             // Every share reports an absolute coinbase weight that already
             // includes the miner's own additions, so the upstream sized this
             // budget for the full payout set and the miner. Fit payouts into
-            // all of it; the leftover stays as the miner's budget.
-            // A zero budget means the upstream omitted the field; fall back to
-            // the pre-cutoff behavior instead of dropping every payout.
-            uint64_t budget_wu = (weight_budget_wu == 0)
-                ? UINT32_MAX : weight_budget_wu;
+            // weight_budget_wu verbatim (0 means no pool outputs fit; callers
+            // that want an unbounded build pass UINT32_MAX explicitly).
+            const uint64_t budget_wu = weight_budget_wu;
             uint64_t used_sigops_cost = 0;
             {
                 size_t off = 0;

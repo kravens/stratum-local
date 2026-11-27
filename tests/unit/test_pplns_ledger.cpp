@@ -690,6 +690,18 @@ void test_pplns_coinbase_budget_cutoff() {
     assert(exact_unallocated == full_unallocated);
     assert(exact_full_wu == full_wu);
 
+    // A zero budget must inject 0 pool outputs (never treated as unlimited),
+    // leaving only base_vouts while still reporting the full desired weight.
+    uint16_t zero_count = 0;
+    uint64_t zero_unallocated = 0;
+    uint64_t zero_full_wu = 0;
+    auto zero_vouts = ledger.buildTemplateVouts(
+        available, base_vouts, 1, 0, zero_count, zero_unallocated, zero_full_wu);
+    assert(zero_count == 1);
+    assert(zero_vouts == base_vouts);
+    assert(zero_unallocated == available);
+    assert(zero_full_wu == full_wu);
+
     std::cout << "  [PASS] budget cutoff omitted outputs, folded sats, kept the reserve!" << std::endl;
 }
 

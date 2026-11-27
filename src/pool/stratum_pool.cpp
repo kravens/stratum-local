@@ -262,9 +262,7 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
     uint64_t full_vout_wu = 0;
     uint64_t full_pool_vout_count = 0;
     const uint32_t granted_budget_wu = job_data.coinbase_weight_budget;
-    const uint32_t initial_pool_budget_wu = (granted_budget_wu == 0)
-        ? max_frame_wu
-        : std::min(granted_budget_wu, max_frame_wu);
+    const uint32_t initial_pool_budget_wu = std::min(granted_budget_wu, max_frame_wu);
     auto synthetic_vouts = m_ledger.buildTemplateVouts(
         unallocated_sats, job_data.template_vouts, base_vout_count,
         initial_pool_budget_wu, synthetic_vout_count, downstream_unallocated_sats,
