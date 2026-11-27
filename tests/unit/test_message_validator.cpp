@@ -80,13 +80,13 @@ void test_validate_register_response() {
         assert(!err.empty());
     }
 
-    // 3. Oversized sessionExtranonce (e.g. 21 bytes from schema shift) -> rejected
+    // 3. Oversized sessionExtranonce (> 8 bytes per BIP §4.2 / Appendix B.1) -> rejected
     {
         ::capnp::MallocMessageBuilder msg;
         auto resp = msg.initRoot<stratum::capnp::RegisterResponse>();
         resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
-        const char* bad_session_en = "sl-server/0.1.0\0";
-        resp.setSessionExtranonce(::capnp::Data::Reader(reinterpret_cast<const uint8_t*>(bad_session_en), 21));
+        uint8_t nine_bytes[9] = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+        resp.setSessionExtranonce(::capnp::Data::Reader(nine_bytes, sizeof(nine_bytes)));
 
         ValidatedRegisterResponse out;
         std::string err;
@@ -301,6 +301,7 @@ void test_validate_mining_job() {
         auto job = msg.initRoot<stratum::capnp::MiningJob>();
         job.setPrevHash(::capnp::Data::Reader(valid_hash.data(), valid_hash.size()));
         job.setTxCount(1);
+        job.setTemplateVoutCount(1);
         job.setScriptSigHead(::capnp::Data::Reader(dummy_head, sizeof(dummy_head)));
         job.setTemplateVouts(::capnp::Data::Reader(dummy_vouts, sizeof(dummy_vouts)));
         const uint8_t tail_bytes[2] = {0xaa, 0xbb};
@@ -309,6 +310,63 @@ void test_validate_mining_job() {
         std::string err;
         assert(!MessageValidator::validateMiningJob(job, err));
         assert(err.find("precede templateVouts") != std::string::npos);
+    }
+
+    // 10. merklePath > 512 bytes or branch count mismatch with txCount -> rejected
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto job = msg.initRoot<stratum::capnp::MiningJob>();
+        job.setPrevHash(::capnp::Data::Reader(valid_hash.data(), valid_hash.size()));
+        job.setScriptSigHead(::capnp::Data::Reader(dummy_head, sizeof(dummy_head)));
+        job.setTemplateVouts(::capnp::Data::Reader(dummy_vouts, sizeof(dummy_vouts)));
+        job.setTemplateVoutCount(1);
+        job.setTxCount(5); // ceil(log2(5)) == 3 branches, but we provide 1
+        std::array<uint8_t, 32> mp_branch{};
+        job.setMerklePath(::capnp::Data::Reader(mp_branch.data(), mp_branch.size()));
+
+        std::string err;
+        assert(!MessageValidator::validateMiningJob(job, err));
+        assert(err.find("inconsistent with txCount") != std::string::npos);
+
+        std::vector<uint8_t> huge_mp(544, 0x11); // 17 * 32 > 512
+        job.setMerklePath(::capnp::Data::Reader(huge_mp.data(), huge_mp.size()));
+        assert(!MessageValidator::validateMiningJob(job, err));
+        assert(err.find("512") != std::string::npos);
+    }
+
+    // 11. templateVoutCount == 0 or mismatch with templateVouts bytes / value sum -> rejected
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto job = msg.initRoot<stratum::capnp::MiningJob>();
+        job.setPrevHash(::capnp::Data::Reader(valid_hash.data(), valid_hash.size()));
+        job.setScriptSigHead(::capnp::Data::Reader(dummy_head, sizeof(dummy_head)));
+        job.setTemplateVouts(::capnp::Data::Reader(dummy_vouts, sizeof(dummy_vouts)));
+        job.setTxCount(1);
+        job.setTemplateVoutCount(0);
+
+        std::string err;
+        assert(!MessageValidator::validateMiningJob(job, err));
+        assert(err.find("templateVoutCount") != std::string::npos);
+
+        job.setTemplateVoutCount(2); // only 1 TxOut in buffer
+        assert(!MessageValidator::validateMiningJob(job, err));
+    }
+
+    // 12. Closed Mode with graffitiBudget > 0 -> rejected
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto job = msg.initRoot<stratum::capnp::MiningJob>();
+        job.setPrevHash(::capnp::Data::Reader(valid_hash.data(), valid_hash.size()));
+        job.setScriptSigHead(::capnp::Data::Reader(dummy_head, sizeof(dummy_head)));
+        job.setTemplateVouts(::capnp::Data::Reader(dummy_vouts, sizeof(dummy_vouts)));
+        job.setTemplateVoutCount(1);
+        job.setTxCount(1);
+        job.setScriptSigLen(12);
+        job.setGraffitiBudget(4);
+
+        std::string err;
+        assert(!MessageValidator::validateMiningJob(job, err));
+        assert(err.find("graffitiBudget must be 0") != std::string::npos);
     }
 
     std::cout << "  -> test_validate_mining_job passed!" << std::endl;
@@ -397,16 +455,19 @@ void test_validate_submit_share_wire() {
         assert(!MessageValidator::validateSubmitShareWire(share, out, err));
     }
 
-    // Oversized extranonce (>16 bytes) -> rejected
+    // Oversized extranonce (>16 bytes) with valid coinbaseWeightNeed passes wire decode
+    // so share validation can return ShareResponse(REJECTED, "invalid-extranonce-prefix") (BIP Appendix B.1).
     {
         ::capnp::MallocMessageBuilder msg;
         auto share = msg.initRoot<stratum::capnp::SubmitShare>();
+        share.setCoinbaseWeightNeed(2000);
         uint8_t huge_en[20] = {0};
         share.setMinerExtranonce(::capnp::Data::Reader(huge_en, 20));
 
         ValidatedSubmitShareWire out;
         std::string err;
-        assert(!MessageValidator::validateSubmitShareWire(share, out, err));
+        assert(MessageValidator::validateSubmitShareWire(share, out, err));
+        assert(out.miner_extranonce.size() == 20);
     }
 
     // Oversized coinbase weight need (> block reserve maximum) -> rejected

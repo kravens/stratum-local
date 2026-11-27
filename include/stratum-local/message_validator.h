@@ -72,8 +72,11 @@ public:
     /**
      * Validates and sanitizes a RegisterResponse.
      * Enforces MAX_SERVER_IDENTITY_LEN (64), MAX_SERVER_AGENT_LEN (128), and MAX_REJECT_REASON_LEN (128) truncation.
-     * Enforces sessionExtranonce bounds (1..16 bytes, mandatory when status == ACCEPTED).
+     * Enforces sessionExtranonce bounds (1..8 bytes per BIP §4.2 / Appendix B.1, mandatory when status == ACCEPTED).
      */
+    static constexpr size_t MAX_SESSION_EXTRANONCE_LEN = 8;
+    static constexpr size_t MAX_MERKLE_PATH_BYTES = 512;
+
     static bool validateRegisterResponse(
         const stratum::capnp::RegisterResponse::Reader& resp,
         ValidatedRegisterResponse& out,

@@ -106,8 +106,9 @@ std::vector<uint8_t> make_dummy_job_bytes(
     };
     job.setTemplateVouts(capnp::Data::Reader(tvouts.data(), tvouts.size()));
     job.setTemplateVoutCount(1);
+    job.setTotalSats(5000000000ULL);
     job.setTxCount(1);
-    job.setGraffitiBudget(graffiti_budget);
+    job.setGraffitiBudget(script_sig_len > 0 ? 0 : graffiti_budget);
     job.setScriptSigLen(script_sig_len);
 
     auto words = capnp::messageToFlatArray(msg);

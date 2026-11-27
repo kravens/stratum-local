@@ -59,16 +59,16 @@ bool MessageValidator::validateRegisterResponse(
     }
 
     if (out.status == stratum::capnp::RegisterStatus::ACCEPTED) {
-        if (out.session_extranonce.empty() || out.session_extranonce.size() > MAX_MINER_EXTRANONCE_LEN) {
+        if (out.session_extranonce.empty() || out.session_extranonce.size() > MAX_SESSION_EXTRANONCE_LEN) {
             err = "Invalid sessionExtranonce length: " + std::to_string(out.session_extranonce.size())
-                + " (expected 1.." + std::to_string(MAX_MINER_EXTRANONCE_LEN) + ")";
+                + " (expected 1.." + std::to_string(MAX_SESSION_EXTRANONCE_LEN) + ")";
             return false;
         }
     } else {
-        if (out.session_extranonce.size() > MAX_MINER_EXTRANONCE_LEN) {
+        if (out.session_extranonce.size() > MAX_SESSION_EXTRANONCE_LEN) {
             err = "Oversized sessionExtranonce in non-accepted RegisterResponse: "
                 + std::to_string(out.session_extranonce.size())
-                + " (max " + std::to_string(MAX_MINER_EXTRANONCE_LEN) + ")";
+                + " (max " + std::to_string(MAX_SESSION_EXTRANONCE_LEN) + ")";
             return false;
         }
     }
@@ -126,7 +126,8 @@ bool MessageValidator::validateMiningJob(
         return false;
     }
 
-    // 3. Merkle path length MUST be a multiple of 32 bytes
+    // 3. Merkle path length MUST be a multiple of 32 bytes and <= 512 bytes (0..16 branches)
+    size_t merkle_branches = 0;
     if (job.hasMerklePath()) {
         auto mp = job.getMerklePath();
         if (mp.size() % 32 != 0) {
@@ -134,17 +135,34 @@ bool MessageValidator::validateMiningJob(
                 + std::to_string(mp.size()) + ")";
             return false;
         }
+        if (mp.size() > MAX_MERKLE_PATH_BYTES) {
+            err = "MiningJob merklePath exceeds maximum " + std::to_string(MAX_MERKLE_PATH_BYTES)
+                + " bytes (got " + std::to_string(mp.size()) + ")";
+            return false;
+        }
+        merkle_branches = mp.size() / 32;
     }
 
-    // 4. txCount consistency
-    if (job.getTxCount() == 0) {
+    // 4. txCount consistency: txCount >= 1 and merklePath branches == ceil(log2(txCount))
+    const uint16_t tx_count = job.getTxCount();
+    if (tx_count == 0) {
         err = "MiningJob txCount must be at least 1";
         return false;
     }
 
-    if (job.getTxCount() == 1 && job.hasMerklePath() && job.getMerklePath().size() > 0) {
-        err = "MiningJob merklePath must be empty for coinbase-only blocks (txCount == 1)";
-        return false;
+    {
+        size_t expected_branches = 0;
+        uint32_t n = tx_count;
+        while (n > 1) {
+            n = (n + 1) / 2;
+            ++expected_branches;
+        }
+        if (merkle_branches != expected_branches) {
+            err = "MiningJob merklePath branch count (" + std::to_string(merkle_branches)
+                + ") inconsistent with txCount=" + std::to_string(tx_count)
+                + " (expected " + std::to_string(expected_branches) + ")";
+            return false;
+        }
     }
 
     // 5. Reward balance: unallocatedSats <= totalSats
@@ -152,6 +170,59 @@ bool MessageValidator::validateMiningJob(
         err = "MiningJob unallocatedSats (" + std::to_string(job.getUnallocatedSats())
             + ") exceeds totalSats (" + std::to_string(job.getTotalSats()) + ")";
         return false;
+    }
+
+    // 5b. templateVoutCount > 0 and serialized templateVouts match declared count & value balance
+    const uint16_t template_vout_count = job.getTemplateVoutCount();
+    if (template_vout_count == 0) {
+        err = "MiningJob templateVoutCount must be at least 1";
+        return false;
+    }
+    {
+        auto tv = job.getTemplateVouts();
+        std::span<const uint8_t> tv_span(reinterpret_cast<const uint8_t*>(tv.begin()), tv.size());
+        size_t ofs = 0;
+        uint64_t template_sats = 0;
+        for (uint16_t i = 0; i < template_vout_count; ++i) {
+            if (ofs + 8 > tv_span.size()) {
+                err = "MiningJob templateVouts truncated at output " + std::to_string(i);
+                return false;
+            }
+            uint64_t val = 0;
+            for (int b = 0; b < 8; ++b) {
+                val |= static_cast<uint64_t>(tv_span[ofs + static_cast<size_t>(b)]) << (8 * b);
+            }
+            if (val > UINT64_MAX - template_sats) {
+                err = "MiningJob templateVouts value sum overflow";
+                return false;
+            }
+            template_sats += val;
+            ofs += 8;
+
+            uint64_t spk_len = 0;
+            size_t consumed = 0;
+            if (!read_compact_size(tv_span.subspan(ofs), spk_len, consumed)) {
+                err = "MiningJob templateVouts malformed scriptPubKey length at output " + std::to_string(i);
+                return false;
+            }
+            ofs += consumed;
+            if (spk_len > tv_span.size() - ofs) {
+                err = "MiningJob templateVouts truncated scriptPubKey at output " + std::to_string(i);
+                return false;
+            }
+            ofs += static_cast<size_t>(spk_len);
+        }
+        if (ofs != tv_span.size()) {
+            err = "MiningJob templateVouts byte length (" + std::to_string(tv_span.size())
+                + ") does not match templateVoutCount=" + std::to_string(template_vout_count);
+            return false;
+        }
+        if (template_sats > job.getTotalSats() - job.getUnallocatedSats()) {
+            err = "MiningJob templateVouts value sum (" + std::to_string(template_sats)
+                + ") exceeds totalSats - unallocatedSats ("
+                + std::to_string(job.getTotalSats() - job.getUnallocatedSats()) + ")";
+            return false;
+        }
     }
 
     // 6. scriptSig length bounds
@@ -166,15 +237,20 @@ bool MessageValidator::validateMiningJob(
         return false;
     }
 
-    // Closed mode checks
+    // Closed mode checks (BIP §4.1 rule 3)
     if (job.getScriptSigLen() > 0) {
         if (job.getScriptSigLen() < 2 || job.getScriptSigLen() > 100) {
             err = "MiningJob closed-mode scriptSigLen out of range [2, 100] (got "
-                + std::to_string(static_script_sig_len) + ")";
+                + std::to_string(job.getScriptSigLen()) + ")";
             return false;
         }
-        if (static_script_sig_len + job.getGraffitiBudget() > job.getScriptSigLen()) {
-            err = "MiningJob scriptSig static parts + graffitiBudget exceed scriptSigLen";
+        if (job.getGraffitiBudget() != 0) {
+            err = "MiningJob closed-mode graffitiBudget must be 0 (got "
+                + std::to_string(job.getGraffitiBudget()) + ")";
+            return false;
+        }
+        if (static_script_sig_len >= job.getScriptSigLen()) {
+            err = "MiningJob closed-mode scriptSig static parts leave no room for minerExtranonce";
             return false;
         }
     }
@@ -390,13 +466,9 @@ bool MessageValidator::validateSubmitShareWire(
     ValidatedSubmitShareWire& out,
     std::string& err) {
 
-    if (share.hasMinerExtranonce() && share.getMinerExtranonce().size() > MAX_MINER_EXTRANONCE_LEN) {
-        size_t sz = share.getMinerExtranonce().size();
-        err = "Invalid minerExtranonce length: " + std::to_string(sz)
-            + " (exceeds maximum " + std::to_string(MAX_MINER_EXTRANONCE_LEN) + " bytes)";
-        return false;
-    }
-
+    // Note: minerExtranonce length > 16 is rejected at the share-validation layer
+    // with ShareResponse(REJECTED, "invalid-extranonce-prefix") per BIP Appendix B.1,
+    // rather than closing the connection at the frame layer.
     out.share_id = share.getShareId();
     out.job_id = share.getJobId();
     out.nonce = share.getNonce();

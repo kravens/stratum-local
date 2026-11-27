@@ -457,7 +457,7 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             job.coinbase_weight_budget = static_cast<uint32_t>(m_extranonce2_size) * 4U;
             job.tx_count = job.merkle_path.empty()
                 ? 1
-                : (job.merkle_path.size() >= 15 ? 0x7fff : static_cast<uint16_t>(1U << job.merkle_path.size()));
+                : (job.merkle_path.size() >= 16 ? 0xffff : static_cast<uint16_t>(1U << job.merkle_path.size()));
 
             {
                 std::lock_guard<std::mutex> lock(m_jobs_mutex);
