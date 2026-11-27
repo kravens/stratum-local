@@ -239,8 +239,8 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
     }
 
     double new_diff = state.current_difficulty * factor;
-    if (new_diff > m_config.max_difficulty) new_diff = m_config.max_difficulty;
     if (new_diff < effective_min_diff) new_diff = effective_min_diff;
+    if (new_diff > m_config.max_difficulty) new_diff = m_config.max_difficulty;
 
     // A declared hardware rate is a trusted prior. A connection-start burst (e.g. a
     // device flushing queued shares or a duplicate probe connect) can otherwise look

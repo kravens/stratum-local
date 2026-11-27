@@ -864,6 +864,47 @@ void StratumServer::setTargetForAll(
     }
 }
 
+void StratumServer::clampTargetCeilingForAll(
+    double max_diff, const std::array<uint8_t, 32>& min_target) {
+    if (max_diff <= 0.0) {
+        return;
+    }
+
+    ::capnp::MallocMessageBuilder msg;
+    auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+    auto set_target = root.initSetTarget();
+    set_target.setTarget(capnp::Data::Reader(min_target.data(), min_target.size()));
+    auto frame = frameCapnpMessage(msg);
+
+    std::vector<std::shared_ptr<ClientSession>> clamped_sessions;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto now = std::chrono::steady_clock::now();
+        const double threshold = max_diff * (1.0 + 1e-6);
+        for (auto& [sid, session] : m_sessions) {
+            (void)sid;
+            if (!session->registered) {
+                continue;
+            }
+            if (session->vardiff_state.current_difficulty <= threshold) {
+                continue;
+            }
+            session->vardiff_state.current_difficulty = max_diff;
+            session->vardiff_state.current_target = min_target;
+            session->vardiff_state.window_shares = 0;
+            session->vardiff_state.window_start = now;
+            session->target = min_target;
+            if (session->stream != nullptr) {
+                clamped_sessions.push_back(session);
+            }
+        }
+    }
+
+    for (const auto& session : clamped_sessions) {
+        enqueueSessionFrame(session, frame);
+    }
+}
+
 void StratumServer::processPendingBroadcasts() {
     std::vector<JobBuffer> pending;
     std::vector<std::vector<uint8_t>> pending_frames;

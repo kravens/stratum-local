@@ -195,6 +195,12 @@ public:
     // Set every session to new_diff and push a SetTarget to all of them.
     void setTargetForAll(double new_diff, const std::array<uint8_t, 32>& new_target);
 
+    // One-way difficulty ceiling (D_down <= max_diff): clamps any registered
+    // session whose current_difficulty > max_diff down to max_diff and sends
+    // SetTarget(min_target) only to those clamped sessions. Easier sessions
+    // (current_difficulty <= max_diff) are left untouched.
+    void clampTargetCeilingForAll(double max_diff, const std::array<uint8_t, 32>& min_target);
+
     size_t activeClientCount() const;
     double totalActiveDifficulty() const;
     struct MiningStats {

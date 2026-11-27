@@ -398,12 +398,17 @@ void test_sv1_upstream_bridge_e2e() {
     }
 
     // B. Read RegisterResponse
+    std::vector<uint8_t> session_en;
     {
         auto words = readFrame(*local_client).wait(waitScope);
         capnp::FlatArrayMessageReader reader(words);
         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
         assert(msg.isRegisterResponse());
-        assert(msg.getRegisterResponse().getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
+        auto resp = msg.getRegisterResponse();
+        assert(resp.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
+        auto en = resp.getSessionExtranonce();
+        session_en.assign(en.begin(), en.end());
+        assert(!session_en.empty() && session_en.size() < 4);
         std::cout << "  [PASS] Bridge downstream client registered!" << std::endl;
     }
 
@@ -441,10 +446,10 @@ void test_sv1_upstream_bridge_e2e() {
         std::cout << "  [PASS] Bridge suggested pool difficulty: " << suggest_line << std::endl;
     }
 
-    // D3. A raised pool difficulty is pushed downstream immediately, without
-    // waiting for the next vardiff retarget.
+    // D3. A lowered pool difficulty clamps harder sessions down immediately
+    //     (one-way D_up ceiling, BIP §6.1).
     {
-        writeLine(*pool_stream, R"({"id": null, "method": "mining.set_difficulty", "params": [4.0]})").wait(waitScope);
+        writeLine(*pool_stream, R"({"id": null, "method": "mining.set_difficulty", "params": [1e-12]})").wait(waitScope);
         auto words = readFrame(*local_client).wait(waitScope);
         capnp::FlatArrayMessageReader reader(words);
         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
@@ -453,8 +458,13 @@ void test_sv1_upstream_bridge_e2e() {
         assert(target.size() == 32);
         std::array<uint8_t, 32> target_arr{};
         std::memcpy(target_arr.data(), target.begin(), 32);
-        assert(stratum_local::difficulty_from_target(target_arr) >= 4.0);
-        std::cout << "  [PASS] Raised pool difficulty pushed downstream immediately" << std::endl;
+        assert(stratum_local::difficulty_from_target(target_arr) <= 1e-9);
+        std::cout << "  [PASS] Lowered pool difficulty clamped downstream target immediately" << std::endl;
+    }
+
+    std::vector<uint8_t> en2 = session_en;
+    while (en2.size() < 4) {
+        en2.push_back(static_cast<uint8_t>(0x30 + en2.size()));
     }
 
     // E. Downstream client submits share
@@ -465,8 +475,7 @@ void test_sv1_upstream_bridge_e2e() {
         sub.setShareId(77);
         sub.setJobId(received_job_id);
         sub.setCoinbaseWeightNeed(2000);
-        uint8_t en2[4] = {0x12, 0x34, 0x56, 0x78};
-        sub.setMinerExtranonce(capnp::Data::Reader(en2, 4));
+        sub.setMinerExtranonce(capnp::Data::Reader(en2.data(), en2.size()));
         sub.setNonce(0xdeadbeef);
         sub.setNtime(0x4f4e70e6);
         sub.setVersion(0x20000000);
@@ -510,8 +519,7 @@ void test_sv1_upstream_bridge_e2e() {
         sub.setShareId(78);
         sub.setJobId(received_job_id);
         sub.setCoinbaseWeightNeed(2000);
-        uint8_t en2[4] = {0x12, 0x34, 0x56, 0x78};
-        sub.setMinerExtranonce(capnp::Data::Reader(en2, 4));
+        sub.setMinerExtranonce(capnp::Data::Reader(en2.data(), en2.size()));
         sub.setNonce(0x11223344);
         sub.setNtime(0x4f4e70e6);
         sub.setVersion(0x20012000);
@@ -617,7 +625,8 @@ void test_sv1_chained_bridge_and_gateway_e2e() {
     assert(cfg_line.find("mining.configure") != std::string::npos);
     writeLine(*pool_stream, R"({"id": 3, "result": {"version-rolling": true, "version-rolling.mask": "1fffffe0"}, "error": null})").wait(waitScope);
 
-    // Pool broadcasts notify
+    // Pool sets easy target and broadcasts notify
+    writeLine(*pool_stream, R"({"id": null, "method": "mining.set_difficulty", "params": [1e-12]})").wait(waitScope);
     std::string notify_msg = R"({"id": null, "method": "mining.notify", "params": ["65", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1502522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1c2ac4af", "4f4e70e6", true]})";
     writeLine(*pool_stream, notify_msg).wait(waitScope);
     io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
@@ -725,6 +734,7 @@ void test_sv1_chained_8byte_mode_a_e2e() {
     assert(cfg_line.find("mining.configure") != std::string::npos);
     writeLine(*pool_stream, R"({"id": 3, "result": {"version-rolling": true, "version-rolling.mask": "1fffffe0"}, "error": null})").wait(waitScope);
 
+    writeLine(*pool_stream, R"({"id": null, "method": "mining.set_difficulty", "params": [1e-12]})").wait(waitScope);
     std::string notify_msg = R"({"id": null, "method": "mining.notify", "params": ["65", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1902522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1c2ac4af", "4f4e70e6", true]})";
     writeLine(*pool_stream, notify_msg).wait(waitScope);
     io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
@@ -1735,6 +1745,172 @@ void test_sv1_upstream_closed_mode_invariants_e2e() {
     bridge->stop();
 }
 
+void test_sv1_upstream_mixed_fleet_absorption_e2e() {
+    std::cout << "[RUN] test_sv1_upstream_mixed_fleet_absorption_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    const uint16_t pool_port = 29592;
+    const uint16_t bridge_port = 29593;
+
+    auto pool_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", pool_port).wait(waitScope);
+    auto pool_receiver = pool_addr->listen();
+
+    stratum_local::Sv1UpstreamConfig cfg;
+    cfg.upstream_host = "127.0.0.1";
+    cfg.upstream_port = pool_port;
+    cfg.user = "mixed_user";
+    cfg.pass = "x";
+    cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(bridge_port));
+    cfg.vardiff.min_difficulty = 1e-12;
+    cfg.vardiff.initial_difficulty = 1e-12;
+    cfg.vardiff.target_share_interval_s = 10.0;
+
+    auto bridge = std::make_unique<stratum_local::Sv1UpstreamBridge>(io_context, cfg);
+    bridge->start().detach([](kj::Exception&& e) {
+        std::cerr << "Bridge start error: " << e.getDescription().cStr() << std::endl;
+    });
+
+    auto pool_stream = pool_receiver->accept().wait(waitScope);
+    std::string pool_buf;
+
+    assert(readLine(*pool_stream, pool_buf).wait(waitScope).find("mining.subscribe") != std::string::npos);
+    writeLine(*pool_stream, R"({"id": 1, "result": [[["mining.set_difficulty", "1"], ["mining.notify", "2"]], "01020304", 4], "error": null})").wait(waitScope);
+    assert(readLine(*pool_stream, pool_buf).wait(waitScope).find("mining.authorize") != std::string::npos);
+    writeLine(*pool_stream, R"({"id": 2, "result": true, "error": null})").wait(waitScope);
+    assert(readLine(*pool_stream, pool_buf).wait(waitScope).find("mining.configure") != std::string::npos);
+    writeLine(*pool_stream, R"({"id": 3, "result": {"version-rolling": true, "version-rolling.mask": "1fffe000"}, "error": null})").wait(waitScope);
+
+    // Start with D_up = 1000 so nominal=0 small_rig receives initial_diff=1e-12 (0xff..ff)
+    // and large_rig (1 TH/s -> ~2328) is clamped to 1000 at registration.
+    writeLine(*pool_stream, R"({"id": null, "method": "mining.set_difficulty", "params": [1000.0]})").wait(waitScope);
+    const std::string notify_1 = R"({"id": null, "method": "mining.notify", "params": ["job_1", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1502522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1c2ac4af", "4f4e70e6", true]})";
+    writeLine(*pool_stream, notify_1).wait(waitScope);
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
+
+    auto client_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", bridge_port).wait(waitScope);
+
+    auto register_client = [&](kj::AsyncIoStream& stream, const std::string& id, uint64_t hr) -> std::vector<uint8_t> {
+        ::capnp::MallocMessageBuilder reg_msg;
+        auto req = reg_msg.initRoot<stratum::capnp::StratumMessage>().initRegisterRequest();
+        req.setUserIdentity(id);
+        req.setNominalHashRate(hr);
+        writeFrame(stream, reg_msg).wait(waitScope);
+
+        auto r1 = readFrame(stream).wait(waitScope);
+        capnp::FlatArrayMessageReader rd1(r1);
+        auto m1 = rd1.getRoot<stratum::capnp::StratumMessage>();
+        assert(m1.isRegisterResponse());
+        auto en = m1.getRegisterResponse().getSessionExtranonce();
+        std::vector<uint8_t> out(en.begin(), en.end());
+
+        auto r2 = readFrame(stream).wait(waitScope);
+        capnp::FlatArrayMessageReader rd2(r2);
+        assert(rd2.getRoot<stratum::capnp::StratumMessage>().isSetTarget());
+
+        auto r3 = readFrame(stream).wait(waitScope);
+        capnp::FlatArrayMessageReader rd3(r3);
+        assert(rd3.getRoot<stratum::capnp::StratumMessage>().isMiningJob());
+        return out;
+    };
+
+    // Connect a small rig (nominal=0 -> initial_diff=1e-12) and a large rig (1 TH/s -> clamped to 1000)
+    auto small_rig = client_addr->connect().wait(waitScope);
+    auto small_en = register_client(*small_rig, "small_rig", 0ULL);
+    auto large_rig = client_addr->connect().wait(waitScope);
+    (void)register_client(*large_rig, "large_rig", 1000000000000ULL);
+
+    // 1. Pool sets D_up = 500: large_rig (> 500) is clamped down to 500;
+    //    small_rig (1e-9 <= 500) is NOT forced upward.
+    writeLine(*pool_stream, R"({"id": null, "method": "mining.set_difficulty", "params": [500.0]})").wait(waitScope);
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
+
+    const std::string notify_2 = R"({"id": null, "method": "mining.notify", "params": ["job_2", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1502522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1c2ac4af", "4f4e70e7", false]})";
+    writeLine(*pool_stream, notify_2).wait(waitScope);
+
+    {
+        auto w_target = readFrame(*large_rig).wait(waitScope);
+        capnp::FlatArrayMessageReader rd_t(w_target);
+        auto mt = rd_t.getRoot<stratum::capnp::StratumMessage>();
+        assert(mt.isSetTarget());
+        std::array<uint8_t, 32> t{};
+        std::memcpy(t.data(), mt.getSetTarget().getTarget().begin(), 32);
+        assert(std::fabs(stratum_local::difficulty_from_target(t) - 500.0) / 500.0 < 0.01);
+
+        auto w_job = readFrame(*large_rig).wait(waitScope);
+        capnp::FlatArrayMessageReader rd_j(w_job);
+        assert(rd_j.getRoot<stratum::capnp::StratumMessage>().isMiningJob());
+    }
+    uint32_t job2_id = 0;
+    {
+        // small_rig must receive MiningJob directly without an intervening SetTarget
+        auto w_job = readFrame(*small_rig).wait(waitScope);
+        capnp::FlatArrayMessageReader rd_j(w_job);
+        auto mj = rd_j.getRoot<stratum::capnp::StratumMessage>();
+        assert(mj.isMiningJob());
+        job2_id = mj.getMiningJob().getJobId();
+    }
+
+    // 2. Local share absorption: small_rig submits a share meeting D_down (1e-9)
+    //    but below D_up (500.0). Bridge must ACK locally without forwarding to pool.
+    std::vector<uint8_t> full_en = small_en;
+    while (full_en.size() < 4) {
+        full_en.push_back(static_cast<uint8_t>(0x40 + full_en.size()));
+    }
+    {
+        ::capnp::MallocMessageBuilder sub_msg;
+        auto sub = sub_msg.initRoot<stratum::capnp::StratumMessage>().initSubmitShare();
+        sub.setShareId(1);
+        sub.setJobId(job2_id);
+        sub.setCoinbaseWeightNeed(2000);
+        sub.setMinerExtranonce(capnp::Data::Reader(full_en.data(), full_en.size()));
+        sub.setNonce(0x00000001);
+        sub.setNtime(0x4f4e70e7);
+        sub.setVersion(0x20000000);
+        writeFrame(*small_rig, sub_msg).wait(waitScope);
+
+        auto w_ack = readFrame(*small_rig).wait(waitScope);
+        capnp::FlatArrayMessageReader rd_ack(w_ack);
+        auto m_ack = rd_ack.getRoot<stratum::capnp::StratumMessage>();
+        assert(m_ack.isShareResponse());
+        assert(m_ack.getShareResponse().getShareId() == 1);
+        assert(m_ack.getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
+    }
+
+    // 3. Pool lowers D_up to 1e-12: next share meets D_up and MUST forward to pool.
+    writeLine(*pool_stream, R"({"id": null, "method": "mining.set_difficulty", "params": [1e-12]})").wait(waitScope);
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
+    {
+        ::capnp::MallocMessageBuilder sub_msg;
+        auto sub = sub_msg.initRoot<stratum::capnp::StratumMessage>().initSubmitShare();
+        sub.setShareId(2);
+        sub.setJobId(job2_id);
+        sub.setCoinbaseWeightNeed(2000);
+        sub.setMinerExtranonce(capnp::Data::Reader(full_en.data(), full_en.size()));
+        sub.setNonce(0x00000002);
+        sub.setNtime(0x4f4e70e7);
+        sub.setVersion(0x20000000);
+        writeFrame(*small_rig, sub_msg).wait(waitScope);
+    }
+    std::string fwd_line = readLineUntil(*pool_stream, pool_buf, "mining.submit").wait(waitScope);
+    stratum_local::Sv1Message fwd_msg;
+    assert(stratum_local::Sv1Protocol::parse_line(fwd_line, fwd_msg));
+    assert(fwd_msg.params.size() >= 5 && fwd_msg.params[4] == "00000002"); // share 1 was absorbed, share 2 forwarded
+    writeLine(*pool_stream, R"({"id": )" + fwd_msg.id_str + R"(, "result": true, "error": null})").wait(waitScope);
+    {
+        auto w_ack = readFrame(*small_rig).wait(waitScope);
+        capnp::FlatArrayMessageReader rd_ack(w_ack);
+        auto m_ack = rd_ack.getRoot<stratum::capnp::StratumMessage>();
+        assert(m_ack.isShareResponse());
+        assert(m_ack.getShareResponse().getShareId() == 2);
+        assert(m_ack.getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
+    }
+
+    std::cout << "  [PASS] Sv1UpstreamBridge mixed-fleet one-way D_up ceiling and local share absorption verified!" << std::endl;
+    bridge->stop();
+}
+
 int main() {
     stratum_local::init_crypto();
     test_sv1_downstream_gateway_e2e();
@@ -1747,6 +1923,7 @@ int main() {
     test_sv1_suggest_difficulty_and_per_client_vardiff_e2e();
     test_sv1_listener_graffiti_e2e();
     test_sv1_upstream_closed_mode_invariants_e2e();
+    test_sv1_upstream_mixed_fleet_absorption_e2e();
     std::cout << "\n>>> ALL SV1 PROXY END-TO-END TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }

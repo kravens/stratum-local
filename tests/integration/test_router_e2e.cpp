@@ -1080,6 +1080,97 @@ void test_router_downstream_floor_from_upstream_target() {
     router->stop();
 }
 
+void test_router_downstream_one_way_ceiling_e2e() {
+    std::cout << "[RUN] test_router_downstream_one_way_ceiling_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& wait_scope = io_context.waitScope;
+
+    const uint16_t upstream_port = 29796;
+    const uint16_t downstream_port = 29797;
+
+    stratum_local::StratumTcpServer upstream_server(upstream_port);
+    upstream_server.setCurrentJob(makeJobBuffer(make_job_bytes(401, 312500000ULL, 0x11, 840001, {}, 0, 0, 0x1d00ffff)));
+    auto upstream_addr = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", upstream_port).wait(wait_scope);
+    auto upstream_receiver = upstream_addr->listen();
+    runServerAcceptLoop(*upstream_receiver, upstream_server).detach([](kj::Exception&&) {});
+
+    stratum_local::RouterConfig config;
+    config.upstreams = {upstream("tcp://127.0.0.1:" + std::to_string(upstream_port))};
+    config.listen_endpoints = {stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(downstream_port))};
+    config.mode = stratum_local::RouterMode::PRIORITY;
+    config.vardiff.target_share_interval_s = 10.0;
+    config.vardiff.min_difficulty = 1.0;
+    config.vardiff.max_difficulty = 1e12;
+
+    auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
+    router->start().detach([](kj::Exception&& e) {
+        std::cerr << "Router start error: " << e.getDescription().cStr() << std::endl;
+    });
+
+    io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
+    assert(router->isUpstreamConnected(0));
+
+    auto client_addr = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", downstream_port).wait(wait_scope);
+
+    // Small miner (~10 GH/s -> initial diff ~23.3) and large miner (~1 TH/s -> initial diff ~2328)
+    auto small_miner = client_addr->connect().wait(wait_scope);
+    register_miner(*small_miner, "small_rig", 10000000000ULL, wait_scope);
+    auto large_miner = client_addr->connect().wait(wait_scope);
+    register_miner(*large_miner, "large_rig", 1000000000000ULL, wait_scope);
+
+    // 1. Upstream sets D_up = 500: large miner (> 500) must be clamped down to 500,
+    //    while small miner (~23.3 <= 500) must NOT be forced upward.
+    upstream_server.setTargetForAll(500.0, stratum_local::target_from_difficulty(500.0));
+    upstream_server.processPendingBroadcasts();
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(wait_scope);
+
+    // Broadcast a job so we can observe that small_miner gets MiningJob directly (no SetTarget).
+    upstream_server.queueBroadcast(makeJobBuffer(make_job_bytes(402, 312500000ULL, 0x22, 840002, {}, 0, 0, 0x1d00ffff)));
+    upstream_server.processPendingBroadcasts();
+
+    double large_clamped = read_target_diff(*large_miner, wait_scope);
+    assert(std::fabs(large_clamped - 500.0) / 500.0 < 0.01);
+    auto [large_job_id, large_sats] = read_job(*large_miner, wait_scope);
+    (void)large_job_id;
+    assert(large_sats == 312500000ULL);
+
+    // Small miner must receive the job immediately without an intervening SetTarget.
+    auto [small_job_id, small_sats] = read_job(*small_miner, wait_scope);
+    (void)small_job_id;
+    assert(small_sats == 312500000ULL);
+
+    // 2. Upstream raises D_up to 1000: neither miner is forced upward.
+    upstream_server.setTargetForAll(1000.0, stratum_local::target_from_difficulty(1000.0));
+    upstream_server.processPendingBroadcasts();
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(wait_scope);
+    upstream_server.queueBroadcast(makeJobBuffer(make_job_bytes(403, 312500000ULL, 0x33, 840003, {}, 0, 0, 0x1d00ffff)));
+    upstream_server.processPendingBroadcasts();
+
+    auto [small_job2, small_sats2] = read_job(*small_miner, wait_scope);
+    auto [large_job2, large_sats2] = read_job(*large_miner, wait_scope);
+    (void)small_job2;
+    (void)large_job2;
+    assert(small_sats2 == 312500000ULL);
+    assert(large_sats2 == 312500000ULL);
+
+    // 3. Upstream lowers D_up to 10: both miners (> 10) are clamped down to 10.
+    upstream_server.setTargetForAll(10.0, stratum_local::target_from_difficulty(10.0));
+    upstream_server.processPendingBroadcasts();
+
+    double small_clamped = read_target_diff(*small_miner, wait_scope);
+    double large_clamped2 = read_target_diff(*large_miner, wait_scope);
+    assert(std::fabs(small_clamped - 10.0) / 10.0 < 0.01);
+    assert(std::fabs(large_clamped2 - 10.0) / 10.0 < 0.01);
+
+    std::cout << "  [PASS] Downstream one-way D_up ceiling clamps harder sessions without raising easier ones"
+              << std::endl;
+    router->stop();
+}
+
 int main() {
     test_router_priority_e2e();
     test_router_highest_reward_policy();
@@ -1091,6 +1182,7 @@ int main() {
     test_router_closed_job_scriptsig_length_e2e();
     test_router_weighted_mid_session_failover_e2e();
     test_router_downstream_floor_from_upstream_target();
+    test_router_downstream_one_way_ceiling_e2e();
     std::cout << "\n>>> ALL ROUTER TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }

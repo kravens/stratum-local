@@ -2,6 +2,7 @@
 
 #include "stratum-local/sv1/sv1_protocol.h"
 #include "stratum-local/sv1/coinbase_splitter.h"
+#include "stratum-local/stratum_intermediary.h"
 #include "stratum-local/vardiff.h"
 #include "stratum-local/tcp_server.h"
 #include "stratum-local/common.h"
@@ -34,8 +35,8 @@ struct Sv1UpstreamConfig {
     bool listen_set{false};
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};
-    // The pool difficulty replaces min_difficulty while connected; the restore
-    // value here is what downstream retargets fall back to after a disconnect.
+    // Pool difficulty acts as a one-way ceiling (D_down <= D_up) while
+    // connected; these values are restored on disconnect.
     VardiffConfig vardiff;
     uint32_t version_rolling_mask{0x1fffffe0}; // Requested nVersion rolling mask; pool may narrow it
     std::string identity{"sl-sv1-upstream"};
@@ -70,14 +71,19 @@ private:
     struct PendingSubmit {
         uint32_t session_id{0};
         uint8_t share_id{0};
+        double effective_target_diff{0.0};
+        bool block_found{false};
         kj::Own<kj::PromiseFulfiller<StratumTcpServer::ShareResult>> fulfiller;
     };
 
     // The pool's notify version is the base for BIP 310: mining.submit carries only
     // the bits the miner rolled, so the job version is kept for the XOR.
+    // job_data is kept so Sv1UpstreamBridge can validate PoW locally, absorb shares
+    // between D_down and D_up, and run independent per-miner downstream vardiff.
     struct DownstreamJob {
         std::string pool_job_id;
         uint32_t version{0};
+        std::shared_ptr<const MiningJobData> job_data;
     };
 
     kj::AsyncIoContext& m_context;
@@ -92,6 +98,8 @@ private:
     uint64_t m_next_req_id{1};
     uint32_t m_version_rolling_mask{0x1fffffe0};
     bool m_version_rolling_negotiated{false};
+    std::array<uint8_t, 32> m_upstream_target{target_from_difficulty(1.0)};
+    bool m_has_upstream_target{false};
 
     // Pool job ids are opaque strings and can exceed 32 bits (ckpool sends 16 hex digits),
     // so downstream uses its own counter and the maps translate back on submit.

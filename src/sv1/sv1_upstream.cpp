@@ -55,15 +55,19 @@ void Sv1UpstreamBridge::onPoolDisconnect(bool was_connected) {
     m_version_rolling_negotiated = false;
     m_version_rolling_mask = 0;
     m_suggested_this_session = false;
+    m_has_upstream_target = false;
+    m_upstream_target = target_from_difficulty(1.0);
     m_tcp_server->setInitialTargetForZeroNominal(false);
     m_tcp_server->setCurrentJob(makeJobBuffer({}));
 
     // The next pool session starts at its own default difficulty and announces
-    // it with set_difficulty. Until then the old pool's floor and job ids are
-    // stale, and keeping them forwards shares at a difficulty nobody enforces.
+    // it with set_difficulty. Until then, restore configured vardiff bounds and
+    // drop stale job ids.
     if (auto engine = m_tcp_server->getVardiffEngine()) {
         auto cfg = engine->getConfig();
+        cfg.max_difficulty = m_config.vardiff.max_difficulty;
         cfg.min_difficulty = m_config.vardiff.min_difficulty;
+        cfg.initial_difficulty = m_config.vardiff.initial_difficulty;
         engine->setConfig(cfg);
     }
     {
@@ -151,6 +155,8 @@ kj::Promise<void> Sv1UpstreamBridge::onPoolConnect() {
     m_version_rolling_negotiated = false;
     m_version_rolling_mask = 0;
     m_suggested_this_session = false;
+    m_has_upstream_target = false;
+    m_upstream_target = target_from_difficulty(1.0);
     SL_LOG_INFO("[UPSTREAM] Connected: peer=" << m_config.effective_upstream_endpoint().to_string());
 
     // Send mining.subscribe
@@ -269,7 +275,8 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                 if (msg.result_bool) {
                     sr.status = stratum::capnp::ShareStatus::ACCEPTED;
                     sr.reason = "";
-                    m_tcp_server->recordAcceptedShare();
+                    sr.validated_diff = ps.effective_target_diff;
+                    sr.block_found = ps.block_found;
                 } else {
                     if (msg.has_error && (msg.error_code == 21 || msg.error_msg.find("stale") != std::string::npos)) {
                         sr.status = stratum::capnp::ShareStatus::STALE;
@@ -277,14 +284,12 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                     } else {
                         sr.status = stratum::capnp::ShareStatus::REJECTED;
                         sr.reason = "pool-rejected";
-                        // The pool difficulty is held as the vardiff floor for the session.
                         auto engine = m_tcp_server->getVardiffEngine();
                         SL_LOG_DEBUG("[UPSTREAM] Pool rejected share: code=" << msg.error_code
                                      << " msg=" << sanitize_log_field(msg.error_msg)
-                                     << " filter_diff="
-                                     << (engine ? engine->getConfig().min_difficulty : 0.0));
+                                     << " ceiling_diff="
+                                     << (engine ? engine->getConfig().max_difficulty : 0.0));
                     }
-                    m_tcp_server->recordRejectedShare();
                 }
                 ps.fulfiller->fulfill(std::move(sr));
             }
@@ -300,21 +305,25 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                     return;
                 }
                 auto target = target_from_difficulty(diff);
-                m_tcp_server->setNetworkTarget(target);
-                // The pool rejects anything easier than its own difficulty, so it is
-                // also the floor for downstream retargets.
+                m_upstream_target = target;
+                m_has_upstream_target = true;
+
+                // Enforce the SV1 pool difficulty as a one-way downstream ceiling
+                // (D_down <= D_up, BIP §6.1). Sessions harder than D_up are clamped
+                // down so valid upstream shares are never suppressed; easier sessions
+                // keep their own per-miner vardiff and have shares between D_down and
+                // D_up absorbed locally.
                 if (auto engine = m_tcp_server->getVardiffEngine()) {
                     auto cfg = engine->getConfig();
-                    cfg.min_difficulty = diff;
+                    cfg.max_difficulty = std::min(m_config.vardiff.max_difficulty, diff);
+                    cfg.min_difficulty = std::min(m_config.vardiff.min_difficulty, cfg.max_difficulty);
+                    cfg.initial_difficulty = std::min(m_config.vardiff.initial_difficulty, cfg.max_difficulty);
                     engine->setConfig(cfg);
                 }
 
-                // Push the new floor now instead of waiting for the next vardiff
-                // retarget, so nothing easier than the pool difficulty is sent.
                 m_tcp_server->setInitialTargetForZeroNominal(true);
-                m_tcp_server->setTargetForAll(diff, target);
-                m_tcp_server->processPendingBroadcasts();
-                SL_LOG_INFO("[UPSTREAM] Pool set difficulty: diff=" << diff);
+                m_tcp_server->clampTargetCeilingForAll(diff, target);
+                SL_LOG_INFO("[UPSTREAM] Pool set difficulty (downstream ceiling): diff=" << diff);
             }
 
         } else if (msg.method == Sv1Method::SET_VERSION_MASK) {
@@ -404,7 +413,7 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                         downstream_job_id = m_next_job_id++;
                     } while (downstream_job_id == 0 || m_job_ids.contains(downstream_job_id));
                     m_pool_job_ids.emplace(notify.job_id, downstream_job_id);
-                    m_job_ids.emplace(downstream_job_id, DownstreamJob{notify.job_id, *ver});
+                    m_job_ids.emplace(downstream_job_id, DownstreamJob{notify.job_id, *ver, nullptr});
                     m_job_order.push_back(downstream_job_id);
                     // Clean jobs clear the maps regularly; this bound covers long non-clean runs.
                     while (m_job_order.size() > 256) {
@@ -449,6 +458,14 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             job.tx_count = job.merkle_path.empty()
                 ? 1
                 : (job.merkle_path.size() >= 15 ? 0x7fff : static_cast<uint16_t>(1U << job.merkle_path.size()));
+
+            {
+                std::lock_guard<std::mutex> lock(m_jobs_mutex);
+                auto it = m_job_ids.find(downstream_job_id);
+                if (it != m_job_ids.end()) {
+                    it->second.job_data = std::make_shared<const MiningJobData>(job);
+                }
+            }
 
             auto job_buf = makeJobBuffer(serialize_mining_job(job));
             m_tcp_server->setCurrentJob(job_buf);
@@ -515,60 +532,53 @@ kj::Promise<StratumTcpServer::ShareResult> Sv1UpstreamBridge::handleDownstreamSh
         StratumTcpServer::ShareResult sr;
         sr.status = stratum::capnp::ShareStatus::STALE;
         sr.reason = "upstream-disconnected";
-        if (m_tcp_server) {
-            m_tcp_server->recordRejectedShare();
-        }
         return sr;
     }
 
-    std::vector<uint8_t> full_en2;
-    if (session && !session->session_extranonce.empty()) {
-        full_en2.insert(full_en2.end(), session->session_extranonce.begin(), session->session_extranonce.end());
-    }
-    if (share.hasMinerExtranonce()) {
-        auto en_data = share.getMinerExtranonce();
-        if (session && !session->session_extranonce.empty() && en_data.size() >= session->session_extranonce.size() &&
-            std::equal(session->session_extranonce.begin(), session->session_extranonce.end(), en_data.begin())) {
-            full_en2.assign(en_data.begin(), en_data.end());
-        } else {
-            full_en2.insert(full_en2.end(), en_data.begin(), en_data.end());
+    DownstreamJob downstream_job;
+    {
+        std::lock_guard<std::mutex> lock(m_jobs_mutex);
+        auto it = m_job_ids.find(share.getJobId());
+        if (it == m_job_ids.end() || !it->second.job_data) {
+            StratumTcpServer::ShareResult sr;
+            sr.status = stratum::capnp::ShareStatus::STALE;
+            sr.reason = "unknown-job";
+            return sr;
         }
+        downstream_job = it->second;
     }
-    if (share.hasMinerGraffiti()) {
-        auto graffiti = share.getMinerGraffiti();
-        full_en2.insert(full_en2.end(), graffiti.begin(), graffiti.end());
+
+    IntermediaryShareEvalOptions eval_opts;
+    eval_opts.allow_unallocated = false;
+    eval_opts.has_upstream_target = m_has_upstream_target;
+    eval_opts.upstream_target = m_upstream_target;
+
+    auto eval = evaluate_intermediary_share(
+        share, *downstream_job.job_data, session.get(), eval_opts);
+    if (eval.decision == IntermediaryShareDecision::REJECT) {
+        SL_LOG_WARN("[SHARE REJECT] conn=" << (session ? session->session_id : 0)
+                    << " share=" << static_cast<unsigned int>(share.getShareId())
+                    << " reason=" << eval.immediate_result.reason);
+        return eval.immediate_result;
     }
+    if (eval.decision == IntermediaryShareDecision::ABSORB_LOCALLY) {
+        return eval.immediate_result;
+    }
+
+    std::vector<uint8_t> full_en2 = eval.full_miner_extranonce;
     if (full_en2.size() < m_extranonce2_size) {
         full_en2.resize(m_extranonce2_size, 0x00);
     } else if (full_en2.size() > m_extranonce2_size) {
         full_en2.resize(m_extranonce2_size);
     }
 
-    std::string pool_job_id;
-    uint32_t job_version = 0;
-    {
-        std::lock_guard<std::mutex> lock(m_jobs_mutex);
-        auto it = m_job_ids.find(share.getJobId());
-        if (it == m_job_ids.end()) {
-            StratumTcpServer::ShareResult sr;
-            sr.status = stratum::capnp::ShareStatus::STALE;
-            sr.reason = "unknown-job";
-            if (m_tcp_server) {
-                m_tcp_server->recordRejectedShare();
-            }
-            return sr;
-        }
-        pool_job_id = it->second.pool_job_id;
-        job_version = it->second.version;
-    }
-
     std::string en2_hex = to_hex(full_en2);
-    std::string ntime_hex = to_hex_u32(share.getNtime());
+    std::string ntime_hex = to_hex_u32(eval.resolved_ntime);
     std::string nonce_hex = to_hex_u32(share.getNonce());
     // BIP 310: mining.submit version_bits carries only the rolled bits inside the
     // negotiated mask, relative to the job version, which stays the base.
-    std::string ver_hex = (m_version_rolling_negotiated && share.getVersion() != 0)
-        ? to_hex_u32((share.getVersion() ^ job_version) & m_version_rolling_mask)
+    std::string ver_hex = (m_version_rolling_negotiated && eval.resolved_version != 0)
+        ? to_hex_u32((eval.resolved_version ^ downstream_job.version) & m_version_rolling_mask)
         : "";
 
     auto paf = kj::newPromiseAndFulfiller<StratumTcpServer::ShareResult>();
@@ -578,12 +588,13 @@ kj::Promise<StratumTcpServer::ShareResult> Sv1UpstreamBridge::handleDownstreamSh
         std::lock_guard<std::mutex> lock(m_submits_mutex);
         req_id = m_next_req_id++;
         uint32_t sid = session ? session->session_id : 0;
-        m_pending_submits[req_id] = PendingSubmit{sid, share.getShareId(), kj::mv(paf.fulfiller)};
+        m_pending_submits[req_id] = PendingSubmit{
+            sid, share.getShareId(), eval.effective_target_diff, eval.pow.block_found, kj::mv(paf.fulfiller)};
     }
 
     std::string submit_req = Sv1Protocol::format_submit_request(
-        req_id, m_config.user, pool_job_id, en2_hex, ntime_hex, nonce_hex, ver_hex);
-    SL_LOG_DEBUG("[SUBMIT] job=" << pool_job_id << " en2=" << en2_hex << " ntime=" << ntime_hex
+        req_id, m_config.user, downstream_job.pool_job_id, en2_hex, ntime_hex, nonce_hex, ver_hex);
+    SL_LOG_DEBUG("[SUBMIT] job=" << downstream_job.pool_job_id << " en2=" << en2_hex << " ntime=" << ntime_hex
                                  << " nonce=" << nonce_hex << " ver_bits=" << ver_hex);
 
     if (!m_pool_conn->enqueueText(submit_req)) {
@@ -600,9 +611,6 @@ kj::Promise<StratumTcpServer::ShareResult> Sv1UpstreamBridge::handleDownstreamSh
             StratumTcpServer::ShareResult sr;
             sr.status = stratum::capnp::ShareStatus::STALE;
             sr.reason = "upstream-disconnected";
-            if (m_tcp_server) {
-                m_tcp_server->recordRejectedShare();
-            }
             failed.fulfiller->fulfill(std::move(sr));
         }
     }
