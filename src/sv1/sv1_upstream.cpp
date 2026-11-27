@@ -53,9 +53,10 @@ void Sv1UpstreamBridge::onPoolDisconnect(bool was_connected) {
     (void)was_connected;
     m_read_buf.clear();
     m_version_rolling_negotiated = false;
-    m_version_rolling_mask = m_config.version_rolling_mask;
+    m_version_rolling_mask = 0;
     m_suggested_this_session = false;
     m_tcp_server->setInitialTargetForZeroNominal(false);
+    m_tcp_server->setCurrentJob(makeJobBuffer({}));
 
     // The next pool session starts at its own default difficulty and announces
     // it with set_difficulty. Until then the old pool's floor and job ids are
@@ -148,7 +149,7 @@ kj::Promise<void> Sv1UpstreamBridge::start() {
 kj::Promise<void> Sv1UpstreamBridge::onPoolConnect() {
     m_read_buf.clear();
     m_version_rolling_negotiated = false;
-    m_version_rolling_mask = m_config.version_rolling_mask;
+    m_version_rolling_mask = 0;
     m_suggested_this_session = false;
     SL_LOG_INFO("[UPSTREAM] Connected: peer=" << m_config.effective_upstream_endpoint().to_string());
 
@@ -207,6 +208,11 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             if (Sv1Protocol::parse_subscribe_response(msg, res)) {
                 m_extranonce1 = res.extranonce1;
                 m_extranonce2_size = res.extranonce2_size;
+                if (m_tcp_server && m_extranonce2_size > 0) {
+                    const uint8_t min_roll = (m_extranonce2_size > 4) ? 4
+                        : (m_extranonce2_size > 1 ? 1 : 0);
+                    m_tcp_server->slicer().set_base({}, m_extranonce2_size, min_roll, 0);
+                }
                 SL_LOG_INFO("[UPSTREAM] Pool subscribe accepted: extranonce1="
                             << to_hex(m_extranonce1) << " extranonce2_size="
                             << static_cast<int>(m_extranonce2_size));
@@ -220,7 +226,7 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
 
             // BIP 310 version rolling negotiation. Pools that do not implement it
             // simply reply with an error or a result without a mask.
-            m_pool_conn->enqueueText(Sv1Protocol::format_configure_request(3, m_version_rolling_mask));
+            m_pool_conn->enqueueText(Sv1Protocol::format_configure_request(3, m_config.version_rolling_mask));
 
         } else if (msg.id == 3) {
             uint32_t mask = 0;
@@ -239,8 +245,8 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                             << std::hex << negotiated << std::dec);
             } else {
                 m_version_rolling_negotiated = false;
-                SL_LOG_DEBUG("[UPSTREAM] Pool did not negotiate version rolling; using configured mask 0x"
-                             << std::hex << m_version_rolling_mask << std::dec);
+                m_version_rolling_mask = 0;
+                SL_LOG_DEBUG("[UPSTREAM] Pool did not negotiate version rolling; advertising versionRollingMask=0");
             }
 
         } else if (msg.id >= 100) {
@@ -320,6 +326,10 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                         m_version_rolling_negotiated = true;
                         SL_LOG_INFO("[UPSTREAM] Pool updated version rolling mask: 0x"
                                     << std::hex << negotiated << std::dec);
+                    } else {
+                        m_version_rolling_mask = 0;
+                        m_version_rolling_negotiated = false;
+                        SL_LOG_INFO("[UPSTREAM] Pool disabled version rolling (mask=0)");
                     }
                 }
             }
@@ -329,6 +339,11 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                 m_extranonce1 = from_hex(msg.params[0]);
                 if (auto en2_sz = parse_uint32(msg.params[1], true); en2_sz && *en2_sz > 0 && *en2_sz <= 255) {
                     m_extranonce2_size = static_cast<uint8_t>(*en2_sz);
+                    if (m_tcp_server) {
+                        const uint8_t min_roll = (m_extranonce2_size > 4) ? 4
+                            : (m_extranonce2_size > 1 ? 1 : 0);
+                        m_tcp_server->slicer().set_base({}, m_extranonce2_size, min_roll, 0);
+                    }
                 }
                 SL_LOG_INFO("[UPSTREAM] Pool updated extranonce: extranonce1="
                             << to_hex(m_extranonce1) << " extranonce2_size="
@@ -425,22 +440,19 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             }
 
             // Build canonical single-segment Cap'n Proto MiningJob frame
-            job.version_rolling_mask = m_version_rolling_mask;
+            job.version_rolling_mask = m_version_rolling_negotiated ? m_version_rolling_mask : 0;
             job.unallocated_sats = 0;
-            // Headroom below the 8000 WU coinbase limit. The miner extranonce
-            // replaces a reserved pool slot, but validators charge it against
-            // this budget, so it must be included.
-            size_t cb_bytes = coinb1.size() + m_extranonce1.size() + m_extranonce2_size + coinb2.size();
-            uint32_t cb_weight = static_cast<uint32_t>(compute_coinbase_weight(cb_bytes, {}));
-            job.coinbase_weight_budget = cb_weight < job.max_coinbase_weight
-                ? job.max_coinbase_weight - cb_weight : 0;
+            // Closed Mode (BIP §4.3 & §6.3): miner additions are strictly the
+            // exact extranonce2 bytes (no minerGraffiti or minerVouts), regardless
+            // of how large the pool's own coinbase template is.
+            job.coinbase_weight_budget = static_cast<uint32_t>(m_extranonce2_size) * 4U;
             job.tx_count = job.merkle_path.empty()
                 ? 1
                 : (job.merkle_path.size() >= 15 ? 0x7fff : static_cast<uint16_t>(1U << job.merkle_path.size()));
 
-            std::vector<uint8_t> frame_bytes = serialize_mining_job(job);
-
-            m_tcp_server->queueBroadcast(makeJobBuffer(std::move(frame_bytes)));
+            auto job_buf = makeJobBuffer(serialize_mining_job(job));
+            m_tcp_server->setCurrentJob(job_buf);
+            m_tcp_server->queueBroadcast(std::move(job_buf));
             m_tcp_server->processPendingBroadcasts();
 
             SL_LOG_INFO("[JOB] Broadcasting: id=" << job.job_id

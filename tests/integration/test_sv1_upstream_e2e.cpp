@@ -1627,6 +1627,114 @@ void test_sv1_in_flight_share_cap() {
     gateway->stop();
 }
 
+// Regression test for Sv1UpstreamBridge Closed Mode invariants:
+// 1. Declined mining.configure advertises versionRollingMask == 0.
+// 2. Large (>2000B) pool coinbase still advertises coinbaseWeightBudget == extranonce2_size * 4.
+// 3. Late-joining miner registering after mining.notify receives the cached MiningJob immediately.
+// 4. PrefixSlicer is configured to match the pool's extranonce2_size.
+void test_sv1_upstream_closed_mode_invariants_e2e() {
+    std::cout << "[RUN] test_sv1_upstream_closed_mode_invariants_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    const uint16_t pool_port = 29590;
+    const uint16_t bridge_port = 29591;
+
+    auto pool_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", pool_port).wait(waitScope);
+    auto pool_rx = pool_addr->listen();
+
+    stratum_local::Sv1UpstreamConfig cfg;
+    cfg.upstream_host = "127.0.0.1";
+    cfg.upstream_port = pool_port;
+    cfg.user = "testuser";
+    cfg.pass = "x";
+    cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(bridge_port));
+
+    auto bridge = std::make_unique<stratum_local::Sv1UpstreamBridge>(io_context, cfg);
+    bridge->start().detach([](kj::Exception&&) {});
+
+    auto pool_stream = pool_rx->accept().wait(waitScope);
+    std::string pool_buf;
+
+    // 1. Subscribe with extranonce2_size = 4
+    auto sub_line = readLine(*pool_stream, pool_buf).wait(waitScope);
+    assert(sub_line.find("mining.subscribe") != std::string::npos);
+    writeLine(*pool_stream, R"({"id": 1, "result": [[["mining.notify", "sub1"]], "deadbeef", 4], "error": null})").wait(waitScope);
+
+    // 2. Authorize
+    auto auth_line = readLine(*pool_stream, pool_buf).wait(waitScope);
+    assert(auth_line.find("mining.authorize") != std::string::npos);
+    writeLine(*pool_stream, R"({"id": 2, "result": true, "error": null})").wait(waitScope);
+
+    // 3. Pool declines BIP 310 mining.configure
+    auto cfg_line = readLine(*pool_stream, pool_buf).wait(waitScope);
+    assert(cfg_line.find("mining.configure") != std::string::npos);
+    writeLine(*pool_stream, R"({"id": 3, "result": {"version-rolling": false}, "error": null})").wait(waitScope);
+
+    // 4. Send a large (>2000B) pool coinbase BEFORE any downstream miner connects
+    //    coinb1: version(4) + vin(1) + prevout(36) + scriptSigLen(1: 0x0c = 12B) + height(4: 03010000)
+    //    en1(4) + en2(4) => scriptSig = 12B
+    //    coinb2: seq(4: ffffffff) + voutCount(1: 0x41 = 65 outputs) + 65 * 34B P2PKH (2210B) + locktime(4)
+    std::string coinb1_hex = "02000000010000000000000000000000000000000000000000000000000000000000000000ffffffff0c03010000";
+    std::string single_p2pkh_txout = "10270000000000001976a914111111111111111111111111111111111111111188ac";
+    std::string coinb2_hex = "ffffffff41";
+    for (int i = 0; i < 65; ++i) {
+        coinb2_hex += single_p2pkh_txout;
+    }
+    coinb2_hex += "00000000";
+
+    writeLine(*pool_stream,
+        R"({"id": null, "method": "mining.notify", "params": ["job_big", "0000000000000000000000000000000000000000000000000000000000000001", ")" +
+        coinb1_hex + R"(", ")" + coinb2_hex + R"(", [], "20000000", "1d00ffff", "6553f100", true]})").wait(waitScope);
+
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
+
+    // 5. Late-joining miner registers AFTER mining.notify and must immediately receive cached MiningJob
+    auto client_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", bridge_port).wait(waitScope);
+    auto client = client_addr->connect().wait(waitScope);
+    {
+        ::capnp::MallocMessageBuilder reg_msg;
+        auto req = reg_msg.initRoot<stratum::capnp::StratumMessage>().initRegisterRequest();
+        req.setUserIdentity("late_miner");
+        req.setNominalHashRate(1000000000ULL);
+        writeFrame(*client, reg_msg).wait(waitScope);
+    }
+
+    // RegisterResponse
+    {
+        auto words = readFrame(*client).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(words);
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(msg.isRegisterResponse());
+        auto resp = msg.getRegisterResponse();
+        assert(resp.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
+        assert(resp.getSessionExtranonce().size() >= 1 && resp.getSessionExtranonce().size() < 4);
+    }
+    // SetTarget
+    {
+        auto words = readFrame(*client).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(words);
+        assert(reader.getRoot<stratum::capnp::StratumMessage>().isSetTarget());
+    }
+    // Cached MiningJob delivered immediately on registration
+    {
+        auto words = readFrame(*client).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(words);
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(msg.isMiningJob());
+        auto job = msg.getMiningJob();
+        assert(job.getVersionRollingMask() == 0);
+        assert(job.getCoinbaseWeightBudget() == 16); // 4B extranonce2 * 4 WU even on >2200B coinbase
+        assert(job.getUnallocatedSats() == 0);
+        assert(job.getGraffitiBudget() == 0);
+        assert(job.getScriptSigLen() == 12);
+    }
+
+    std::cout << "  [PASS] Closed Mode versionRollingMask=0, >2000B coinbaseWeightBudget=16, cached MiningJob, and PrefixSlicer verified!" << std::endl;
+    bridge->stop();
+}
+
 int main() {
     stratum_local::init_crypto();
     test_sv1_downstream_gateway_e2e();
@@ -1638,6 +1746,7 @@ int main() {
     test_sv1_upstream_reconnect_regression();
     test_sv1_suggest_difficulty_and_per_client_vardiff_e2e();
     test_sv1_listener_graffiti_e2e();
+    test_sv1_upstream_closed_mode_invariants_e2e();
     std::cout << "\n>>> ALL SV1 PROXY END-TO-END TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }
