@@ -8,11 +8,13 @@ PrefixSlicer::PrefixSlicer(
     std::vector<uint8_t> base_session_extranonce,
     uint8_t base_extranonce2_len,
     uint8_t min_child_budget,
-    uint8_t slot_bytes)
+    uint8_t slot_bytes,
+    std::chrono::seconds bucket_interval)
     : m_base_session_extranonce(std::move(base_session_extranonce)),
       m_base_extranonce2_len(base_extranonce2_len),
       m_min_child_budget(min_child_budget),
-      m_slot_bytes(slot_bytes) {}
+      m_slot_bytes(slot_bytes),
+      m_bucket_interval(bucket_interval.count() > 0 ? bucket_interval : std::chrono::seconds{0}) {}
 
 void PrefixSlicer::set_base(
     std::vector<uint8_t> base_session_extranonce,
@@ -25,7 +27,66 @@ void PrefixSlicer::set_base(
     m_min_child_budget = min_child_budget;
     m_slot_bytes = slot_bytes;
     m_bitmap.clear();
+    for (auto& bucket : m_quarantine_buckets) {
+        bucket.clear();
+    }
+    m_quarantine_head = 0;
+    m_quarantine_epoch = {};
     m_active_count = 0;
+}
+
+void PrefixSlicer::set_quarantine_bucket_interval(std::chrono::seconds interval) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_bucket_interval = interval.count() > 0 ? interval : std::chrono::seconds{0};
+}
+
+std::chrono::seconds PrefixSlicer::quarantine_bucket_interval() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_bucket_interval;
+}
+
+void PrefixSlicer::trim_bitmap_locked() {
+    while (m_bitmap.size() > 1 && m_bitmap.back() == 0ULL) {
+        m_bitmap.pop_back();
+    }
+}
+
+void PrefixSlicer::advance_quarantine_locked(std::chrono::steady_clock::time_point now) {
+    if (m_bucket_interval.count() <= 0) {
+        return;
+    }
+    if (m_quarantine_epoch == std::chrono::steady_clock::time_point{}) {
+        m_quarantine_epoch = now;
+        return;
+    }
+    if (now <= m_quarantine_epoch) {
+        return;
+    }
+    const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - m_quarantine_epoch);
+    const auto steps = elapsed.count() / m_bucket_interval.count();
+    if (steps <= 0) {
+        return;
+    }
+    m_quarantine_epoch += std::chrono::seconds(steps * m_bucket_interval.count());
+
+    const size_t to_retire = static_cast<size_t>(std::min<int64_t>(steps, kQuarantineBuckets));
+    bool reclaimed = false;
+    for (size_t i = 0; i < to_retire; ++i) {
+        m_quarantine_head = (m_quarantine_head + 1) % kQuarantineBuckets;
+        auto& bucket = m_quarantine_buckets[m_quarantine_head];
+        for (uint32_t slot : bucket) {
+            const size_t word_idx = slot / 64;
+            const int bit_idx = slot % 64;
+            if (word_idx < m_bitmap.size()) {
+                m_bitmap[word_idx] &= ~(1ULL << bit_idx);
+            }
+            reclaimed = true;
+        }
+        bucket.clear();
+    }
+    if (reclaimed) {
+        trim_bitmap_locked();
+    }
 }
 
 uint8_t PrefixSlicer::slot_encoded_length(uint32_t slot) {
@@ -92,8 +153,12 @@ std::optional<uint32_t> PrefixSlicer::decode_slot(std::span<const uint8_t> bytes
     return std::nullopt;
 }
 
-std::optional<SubAllocation> PrefixSlicer::allocate(std::optional<uint8_t> min_child_budget_override) {
+std::optional<SubAllocation> PrefixSlicer::allocate(
+    std::optional<uint8_t> min_child_budget_override,
+    std::chrono::steady_clock::time_point now) {
     std::lock_guard<std::mutex> lock(m_mutex);
+
+    advance_quarantine_locked(now);
 
     uint8_t min_budget = min_child_budget_override.value_or(m_min_child_budget);
 
@@ -156,21 +221,26 @@ std::optional<SubAllocation> PrefixSlicer::allocate(std::optional<uint8_t> min_c
     };
 }
 
-void PrefixSlicer::release(const SubAllocation& alloc) {
+void PrefixSlicer::release(
+    const SubAllocation& alloc,
+    std::chrono::steady_clock::time_point now) {
     std::lock_guard<std::mutex> lock(m_mutex);
+    advance_quarantine_locked(now);
+
     uint32_t slot = alloc.slot_id;
     size_t word_idx = slot / 64;
     int bit_idx = slot % 64;
-    if (word_idx < m_bitmap.size()) {
-        if (m_bitmap[word_idx] & (1ULL << bit_idx)) {
-            m_bitmap[word_idx] &= ~(1ULL << bit_idx);
-            if (m_active_count > 0) {
-                m_active_count--;
-            }
+    if (word_idx < m_bitmap.size() && (m_bitmap[word_idx] & (1ULL << bit_idx)) != 0ULL) {
+        if (m_active_count > 0) {
+            m_active_count--;
         }
-    }
-    while (m_bitmap.size() > 1 && m_bitmap.back() == 0ULL) {
-        m_bitmap.pop_back();
+        if (m_bucket_interval.count() <= 0) {
+            m_bitmap[word_idx] &= ~(1ULL << bit_idx);
+            trim_bitmap_locked();
+        } else {
+            // Keep bit set in m_bitmap until this bucket rotates out (2..3 intervals = 120..180s).
+            m_quarantine_buckets[m_quarantine_head].push_back(slot);
+        }
     }
 }
 
@@ -187,6 +257,15 @@ uint8_t PrefixSlicer::base_extranonce2_len() const {
 size_t PrefixSlicer::active_count() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_active_count;
+}
+
+size_t PrefixSlicer::quarantined_count() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    size_t count = 0;
+    for (const auto& bucket : m_quarantine_buckets) {
+        count += bucket.size();
+    }
+    return count;
 }
 
 size_t PrefixSlicer::max_slots() const {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -22,11 +24,17 @@ struct SubAllocation {
  */
 class PrefixSlicer {
 public:
+    // 3-bucket ring rotated every 60s guarantees >= 120s quarantine (BIP §4.2
+    // JOB_RETENTION) before a released slot can be reused.
+    static constexpr size_t kQuarantineBuckets = 3;
+    static constexpr std::chrono::seconds kDefaultBucketInterval{60};
+
     explicit PrefixSlicer(
         std::vector<uint8_t> base_session_extranonce = {},
         uint8_t base_extranonce2_len = 8,
         uint8_t min_child_budget = 1,
-        uint8_t slot_bytes = 0);
+        uint8_t slot_bytes = 0,
+        std::chrono::seconds bucket_interval = kDefaultBucketInterval);
 
     void set_base(
         std::vector<uint8_t> base_session_extranonce,
@@ -34,13 +42,21 @@ public:
         uint8_t min_child_budget = 1,
         uint8_t slot_bytes = 0);
 
-    std::optional<SubAllocation> allocate(std::optional<uint8_t> min_child_budget_override = std::nullopt);
-    void release(const SubAllocation& alloc);
+    void set_quarantine_bucket_interval(std::chrono::seconds interval);
+    std::chrono::seconds quarantine_bucket_interval() const;
+
+    std::optional<SubAllocation> allocate(
+        std::optional<uint8_t> min_child_budget_override = std::nullopt,
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+    void release(
+        const SubAllocation& alloc,
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
 
     const std::vector<uint8_t>& base_session_extranonce() const;
     const std::vector<uint8_t>& base_extranonce1() const { return base_session_extranonce(); }
     uint8_t base_extranonce2_len() const;
     size_t active_count() const;
+    size_t quarantined_count() const;
     size_t max_slots() const;
 
     /**
@@ -80,12 +96,19 @@ public:
     }
 
 private:
+    void advance_quarantine_locked(std::chrono::steady_clock::time_point now);
+    void trim_bitmap_locked();
+
     mutable std::mutex m_mutex;
     std::vector<uint8_t> m_base_session_extranonce;
     uint8_t m_base_extranonce2_len{8};
     uint8_t m_min_child_budget{1};
     uint8_t m_slot_bytes{1};
+    std::chrono::seconds m_bucket_interval{kDefaultBucketInterval};
     std::vector<uint64_t> m_bitmap;
+    std::array<std::vector<uint32_t>, kQuarantineBuckets> m_quarantine_buckets;
+    size_t m_quarantine_head{0};
+    std::chrono::steady_clock::time_point m_quarantine_epoch{};
     size_t m_active_count{0};
 };
 

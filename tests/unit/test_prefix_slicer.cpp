@@ -75,16 +75,25 @@ static void test_variable_high_bit_slicer() {
     assert(a1->session_extranonce[0] == 0x01);
     assert(a1->extranonce2_len == 7);
 
-    // Free a0 and verify recycling
-    slicer.release(*a0);
-    auto a_reused = slicer.allocate();
+    // Free a0 and verify 3-bucket ring holds slot 0 for at least 120s (retires after 3 x 60s)
+    auto t0 = std::chrono::steady_clock::now();
+    slicer.release(*a0, t0);
+    assert(slicer.active_count() == 1);
+    assert(slicer.quarantined_count() == 1);
+
+    auto a_during = slicer.allocate(std::nullopt, t0 + std::chrono::seconds(120));
+    assert(a_during.has_value());
+    assert(a_during->slot_id == 2); // slot 0 is still quarantined in bucket 0
+
+    auto a_reused = slicer.allocate(std::nullopt, t0 + std::chrono::seconds(180));
     assert(a_reused.has_value());
     assert(a_reused->slot_id == 0);
     assert(a_reused->session_extranonce[0] == 0x00);
+    assert(slicer.quarantined_count() == 0);
 }
 
 static void test_byte_slicer_allocation_and_recycling() {
-    PrefixSlicer slicer({}, 4, 1, 1);
+    PrefixSlicer slicer({}, 4, 1, 1, std::chrono::seconds{0});
     assert(slicer.base_session_extranonce().empty());
     assert(slicer.base_extranonce1().empty());
     assert(slicer.base_extranonce2_len() == 4);
@@ -186,7 +195,7 @@ static void test_byte_combine() {
 }
 
 static void test_bitmap_multi_word_allocation_and_recycling() {
-    PrefixSlicer slicer({}, 8, 4, 0);
+    PrefixSlicer slicer({}, 8, 4, 0, std::chrono::seconds{0});
 
     // Allocate 150 slots (spans word 0: 0..63, word 1: 64..127, word 2: 128..149)
     std::vector<SubAllocation> allocs;
@@ -238,6 +247,45 @@ static void test_bitmap_multi_word_allocation_and_recycling() {
     assert(fresh->slot_id == 0);
 }
 
+static void test_prefix_quarantine_lifecycle() {
+    PrefixSlicer slicer({}, 8, 4, 0);
+    assert(slicer.quarantine_bucket_interval() == std::chrono::seconds(60));
+
+    auto t0 = std::chrono::steady_clock::now();
+    auto s0 = slicer.allocate(std::nullopt, t0);
+    auto s1 = slicer.allocate(std::nullopt, t0);
+    assert(s0 && s0->slot_id == 0);
+    assert(s1 && s1->slot_id == 1);
+    assert(slicer.active_count() == 2);
+
+    // Release s0 at the end of minute 0 (t0 + 59s); it must remain quarantined
+    // for at least 120s (retires when bucket 0 rotates out at t0 + 180s).
+    slicer.release(*s0, t0 + std::chrono::seconds(59));
+    assert(slicer.active_count() == 1);
+    assert(slicer.quarantined_count() == 1);
+
+    // At t0 + 179s (120s after release), bucket 0 has not rotated out yet.
+    auto s2 = slicer.allocate(std::nullopt, t0 + std::chrono::seconds(179));
+    assert(s2 && s2->slot_id == 2);
+    assert(slicer.active_count() == 2);
+    assert(slicer.quarantined_count() == 1);
+
+    // At t0 + 180s (3 x 60s), bucket 0 retires and slot 0 is reclaimed.
+    auto s_reclaimed = slicer.allocate(std::nullopt, t0 + std::chrono::seconds(180));
+    assert(s_reclaimed && s_reclaimed->slot_id == 0);
+    assert(slicer.active_count() == 3);
+    assert(slicer.quarantined_count() == 0);
+
+    // set_base clears both active and quarantined slots.
+    slicer.release(*s1, t0 + std::chrono::seconds(180));
+    assert(slicer.quarantined_count() == 1);
+    slicer.set_base({}, 8, 4, 0);
+    assert(slicer.active_count() == 0);
+    assert(slicer.quarantined_count() == 0);
+    auto fresh = slicer.allocate(std::nullopt, t0 + std::chrono::seconds(180));
+    assert(fresh && fresh->slot_id == 0);
+}
+
 int main() {
     std::cout << "[TEST] Running PrefixSlicer byte-level unit tests..." << std::endl;
     test_high_bit_slot_encode_decode();
@@ -248,6 +296,7 @@ int main() {
     test_byte_slicer_budget_exhaustion();
     test_byte_combine();
     test_bitmap_multi_word_allocation_and_recycling();
+    test_prefix_quarantine_lifecycle();
     std::cout << "[PASS] All PrefixSlicer unit tests passed successfully!" << std::endl;
     return 0;
 }

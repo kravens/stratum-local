@@ -912,7 +912,8 @@ void test_sv1_bitaxe_pipelining_disconnect_and_slicer_regression() {
     std::string m2_job203 = readLine(*miner2, buf2).wait(waitScope);
     assert(m2_job203.find("000000cb") != std::string::npos); // 203 == 0xcb
 
-    // 4. Connect Miner 3 and verify Miner 1's slot 0 ("0000") was properly released on ECONNRESET!
+    // 4. Connect Miner 3 and verify Miner 1's slot 0 ("0000") is quarantined (BIP §4.2)
+    //    instead of being immediately reused while prior jobs remain valid!
     auto miner3 = client_addr->connect().wait(waitScope);
     std::string buf3;
     writeLine(*miner3, R"({"id":1,"method":"mining.subscribe","params":["bitaxe/BM1370/3"]})").wait(waitScope);
@@ -921,8 +922,8 @@ void test_sv1_bitaxe_pipelining_disconnect_and_slicer_regression() {
     assert(stratum_local::Sv1Protocol::parse_line(m3_sub_line, m3_sub_msg));
     stratum_local::Sv1SubscribeResult m3_sub_res;
     assert(stratum_local::Sv1Protocol::parse_subscribe_response(m3_sub_msg, m3_sub_res));
-    assert(stratum_local::to_hex(m3_sub_res.extranonce1) == "0000");
-    std::cout << "  [PASS] Abrupt ECONNRESET disconnect cleaned up without crash and released slot 0!" << std::endl;
+    assert(stratum_local::to_hex(m3_sub_res.extranonce1) == "0002");
+    std::cout << "  [PASS] Abrupt ECONNRESET disconnect cleaned up without crash and quarantined slot 0 (Miner 3 got 0002)!" << std::endl;
 
     gateway->stop();
 }
