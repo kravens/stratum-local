@@ -121,7 +121,7 @@ public:
         }
     }
 
-    void clear(const std::string& reason = "server-stopping") {
+    void clear(const std::string& reason = "x-server-stopping") {
         std::lock_guard<std::mutex> lock(m_mutex);
         for (auto& [key, req] : m_pending_shares) {
             (void)key;

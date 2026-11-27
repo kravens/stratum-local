@@ -91,7 +91,7 @@ void Sv1UpstreamBridge::onPoolDisconnect(bool was_connected) {
     for (auto& ps : orphaned) {
         if (ps.fulfiller) {
             StratumTcpServer::ShareResult sr;
-            sr.status = stratum::capnp::ShareStatus::STALE;
+            sr.status = stratum::capnp::ShareStatus::REJECTED;
             sr.reason = "upstream-disconnected";
             if (m_tcp_server) {
                 m_tcp_server->recordRejectedShare();
@@ -534,7 +534,7 @@ kj::Promise<StratumTcpServer::ShareResult> Sv1UpstreamBridge::handleDownstreamSh
 
     if (!m_running.load() || !m_pool_conn || !m_pool_conn->isConnected()) {
         StratumTcpServer::ShareResult sr;
-        sr.status = stratum::capnp::ShareStatus::STALE;
+        sr.status = stratum::capnp::ShareStatus::REJECTED;
         sr.reason = "upstream-disconnected";
         return sr;
     }
@@ -613,7 +613,7 @@ kj::Promise<StratumTcpServer::ShareResult> Sv1UpstreamBridge::handleDownstreamSh
         }
         if (failed.fulfiller) {
             StratumTcpServer::ShareResult sr;
-            sr.status = stratum::capnp::ShareStatus::STALE;
+            sr.status = stratum::capnp::ShareStatus::REJECTED;
             sr.reason = "upstream-disconnected";
             failed.fulfiller->fulfill(std::move(sr));
         }

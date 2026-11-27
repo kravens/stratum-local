@@ -592,7 +592,7 @@ kj::Promise<StratumTcpServer::ShareResult> StratumTag::handleDownstreamShare(
 
     if (!isUpstreamConnected()) {
         StratumTcpServer::ShareResult res;
-        res.status = stratum::capnp::ShareStatus::STALE;
+        res.status = stratum::capnp::ShareStatus::REJECTED;
         res.reason = "upstream-disconnected";
         return kj::Promise<StratumTcpServer::ShareResult>(res);
     }

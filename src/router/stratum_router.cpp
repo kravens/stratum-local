@@ -883,10 +883,10 @@ kj::Promise<StratumTcpServer::ShareResult> StratumRouter::handleDownstreamShare(
     if (upstream_idx >= m_upstreams.size() ||
         !m_upstreams[upstream_idx]->isConnected() ||
         !mapping->downstream_job) {
-        SL_LOG_DEBUG("[SHARE] stale upstream-disconnected job=" << share.getJobId()
+        SL_LOG_DEBUG("[SHARE] rejected upstream-disconnected job=" << share.getJobId()
                      << " conn=" << session->session_id);
         StratumTcpServer::ShareResult result;
-        result.status = stratum::capnp::ShareStatus::STALE;
+        result.status = stratum::capnp::ShareStatus::REJECTED;
         result.reason = "upstream-disconnected";
         return kj::Promise<StratumTcpServer::ShareResult>(result);
     }
