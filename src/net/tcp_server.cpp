@@ -105,6 +105,79 @@ kj::Promise<void> StratumServer::writeFrame(kj::AsyncOutputStream& stream, capnp
     return ::stratum_local::writeFrame(stream, msg);
 }
 
+namespace {
+
+JobBuffer frameCapnpMessage(capnp::MessageBuilder& msg) {
+    auto words = capnp::messageToFlatArray(msg);
+    auto bytes = words.asBytes();
+    uint32_t len_be = htonl(static_cast<uint32_t>(bytes.size()));
+    std::vector<uint8_t> buf(4 + bytes.size());
+    std::memcpy(buf.data(), &len_be, 4);
+    if (bytes.size() > 0) {
+        std::memcpy(buf.data() + 4, bytes.begin(), bytes.size());
+    }
+    return makeJobBuffer(std::move(buf));
+}
+
+kj::Promise<void> drainSessionWrites(std::shared_ptr<ClientSession> session) {
+    if (!session || session->stream == nullptr || session->outbound_queue.empty()) {
+        if (session) {
+            session->write_in_flight = false;
+        }
+        return kj::READY_NOW;
+    }
+
+    JobBuffer next = std::move(session->outbound_queue.front());
+    session->outbound_queue.pop_front();
+    if (!next || next->empty()) {
+        return drainSessionWrites(std::move(session));
+    }
+
+    auto* stream = session->stream;
+    return stream->write(next->data(), next->size())
+        .attach(kj::mv(next))
+        .then([session = std::move(session)]() mutable {
+            return drainSessionWrites(std::move(session));
+        });
+}
+
+} // anonymous namespace
+
+void StratumServer::enqueueSessionFrame(std::shared_ptr<ClientSession> session, JobBuffer framed_bytes) {
+    if (!session || session->stream == nullptr || !framed_bytes || framed_bytes->empty()) {
+        return;
+    }
+
+    static constexpr size_t kMaxOutboundQueueDepth = 512;
+    if (session->outbound_queue.size() >= kMaxOutboundQueueDepth) {
+        SL_LOG_WARN("[NET] conn=" << session->session_id
+                    << " outbound write queue full (" << session->outbound_queue.size()
+                    << " frames), closing stalled client");
+        KJ_IF_MAYBE(fd, session->stream->getFd()) {
+            ::shutdown(*fd, SHUT_RDWR);
+        }
+        return;
+    }
+
+    session->outbound_queue.push_back(std::move(framed_bytes));
+    if (session->write_in_flight) {
+        return;
+    }
+
+    session->write_in_flight = true;
+    session->active_write_promise = drainSessionWrites(session).eagerlyEvaluate(
+        [session](kj::Exception&&) {
+            if (session) {
+                session->outbound_queue.clear();
+                session->write_in_flight = false;
+            }
+        });
+}
+
+void StratumServer::enqueueSessionMessage(std::shared_ptr<ClientSession> session, capnp::MessageBuilder& msg) {
+    enqueueSessionFrame(std::move(session), frameCapnpMessage(msg));
+}
+
 kj::Promise<void> StratumServer::acceptSession(kj::Own<kj::AsyncIoStream> stream) {
     int one = 1;
     try {
@@ -270,9 +343,8 @@ kj::Promise<void> StratumServer::handleConnection(kj::Own<kj::AsyncIoStream> str
                             auto set_target = root.initSetTarget();
                             set_target.setTarget(capnp::Data::Reader(res.new_target.data(), res.new_target.size()));
 
-                            return server->writeFrame(*stream, msg).then([this]() {
-                                return loop();
-                            });
+                            server->enqueueSessionMessage(session, msg);
+                            return loop();
                         } else if (res.action == RetargetAction::FLOOR_TIMEOUT) {
                             SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id
                                         << " worker=" << (session->user_identity.empty() ? "unknown" : sanitize_log_field(session->user_identity))
@@ -294,36 +366,36 @@ kj::Promise<void> StratumServer::handleConnection(kj::Own<kj::AsyncIoStream> str
 
     auto state = kj::heap<ConnectionState>(ConnectionState{kj::mv(stream), session_id, session, this, {0, 0, 0, 0}});
     auto promise = state->loop();
-    return promise.then([this, session, session_id]() {
+    auto cleanup_session = [this, session, session_id](const std::string& err_desc) {
         if (session->prefix_alloc) {
-            SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id << " released slot=" << session->prefix_alloc->slot_id);
+            if (err_desc.empty()) {
+                SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id << " released slot=" << session->prefix_alloc->slot_id);
+            } else {
+                SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id << " released slot=" << session->prefix_alloc->slot_id
+                            << " (" << err_desc << ")");
+            }
             m_slicer->release(*session->prefix_alloc);
             session->prefix_alloc.reset();
-        } else {
+        } else if (err_desc.empty()) {
             SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id);
-        }
-        session->stream = nullptr;
-        if (m_disconnect_callback) {
-            m_disconnect_callback(session_id);
-        }
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_sessions.erase(session_id);
-    }).catch_([this, session, session_id](kj::Exception&& e) {
-        if (session->prefix_alloc) {
-            SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id << " released slot=" << session->prefix_alloc->slot_id
-                        << " (" << sanitize_log_field(e.getDescription().cStr(), 512) << ")");
-            m_slicer->release(*session->prefix_alloc);
-            session->prefix_alloc.reset();
         } else {
-            SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id << " ("
-                        << sanitize_log_field(e.getDescription().cStr(), 512) << ")");
+            SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id << " (" << err_desc << ")");
         }
+        // Cancel any in-flight write before ConnectionState drops its AsyncIoStream.
         session->stream = nullptr;
+        session->outbound_queue.clear();
+        session->active_write_promise = nullptr;
+        session->write_in_flight = false;
         if (m_disconnect_callback) {
             m_disconnect_callback(session_id);
         }
         std::lock_guard<std::mutex> lock(m_mutex);
         m_sessions.erase(session_id);
+    };
+    return promise.then([cleanup_session]() {
+        cleanup_session("");
+    }).catch_([cleanup_session](kj::Exception&& e) {
+        cleanup_session(sanitize_log_field(e.getDescription().cStr(), 512));
     }).attach(kj::mv(state));
 }
 
@@ -352,7 +424,7 @@ kj::Promise<void> StratumServer::dispatchMessage(
 }
 
 kj::Promise<void> StratumServer::handleRegister(
-    kj::AsyncIoStream& stream,
+    kj::AsyncIoStream& /*stream*/,
     std::shared_ptr<ClientSession> session,
     const stratum::capnp::RegisterRequest::Reader& req) {
 
@@ -384,7 +456,8 @@ kj::Promise<void> StratumServer::handleRegister(
         resp.setServerAgent(m_server_agent);
         resp.setNetworkMagic(m_network_magic);
         resp.setRejectReason("nominal-hashrate-exceeds-pool-cap");
-        return writeFrame(stream, msg);
+        enqueueSessionMessage(session, msg);
+        return kj::READY_NOW;
     }
 
     if (!session->prefix_alloc.has_value() || session->session_extranonce.empty()) {
@@ -400,7 +473,8 @@ kj::Promise<void> StratumServer::handleRegister(
         resp.setServerAgent(m_server_agent);
         resp.setNetworkMagic(m_network_magic);
         resp.setRejectReason("extranonce-exhausted");
-        return writeFrame(stream, msg);
+        enqueueSessionMessage(session, msg);
+        return kj::READY_NOW;
     }
 
     session->registered = true;
@@ -484,8 +558,8 @@ kj::Promise<void> StratumServer::handleRegister(
     size_t total_len = (4 + resp_bytes.size())
                      + (target_bytes_vec.empty() ? 0 : (4 + target_bytes_vec.size()))
                      + (current_job_size == 0 ? 0 : (4 + current_job_size));
-    auto buffer = kj::heapArray<uint8_t>(total_len);
-    uint8_t* ptr = buffer.begin();
+    std::vector<uint8_t> buffer(total_len);
+    uint8_t* ptr = buffer.data();
 
     uint32_t resp_len_be = htonl(static_cast<uint32_t>(resp_bytes.size()));
     std::memcpy(ptr, &resp_len_be, 4);
@@ -508,12 +582,12 @@ kj::Promise<void> StratumServer::handleRegister(
         std::memcpy(ptr, current_job->data(), current_job_size);
     }
 
-    auto slice = buffer.asPtr();
-    return stream.write(slice.begin(), slice.size()).attach(kj::mv(buffer));
+    enqueueSessionFrame(session, makeJobBuffer(std::move(buffer)));
+    return kj::READY_NOW;
 }
 
 kj::Promise<void> StratumServer::handleSubmitShare(
-    kj::AsyncIoStream& stream,
+    kj::AsyncIoStream& /*stream*/,
     std::shared_ptr<ClientSession> session,
     const stratum::capnp::SubmitShare::Reader& share) {
 
@@ -558,25 +632,14 @@ kj::Promise<void> StratumServer::handleSubmitShare(
     };
 
     if (m_async_share_callback) {
-        return m_async_share_callback(share, session).then([this, &stream, apply_vardiff, share_id = share.getShareId(), job_id = share.getJobId()](ShareResult result) mutable {
+        return m_async_share_callback(share, session).then([this, session, apply_vardiff, share_id = share.getShareId(), job_id = share.getJobId()](ShareResult result) mutable {
             apply_vardiff(result);
             if (result.new_target.has_value()) {
                 capnp::MallocMessageBuilder target_msg;
                 auto root = target_msg.initRoot<stratum::capnp::StratumMessage>();
                 auto set_target = root.initSetTarget();
                 set_target.setTarget(capnp::Data::Reader(result.new_target->data(), result.new_target->size()));
-
-                return writeFrame(stream, target_msg).then([this, &stream, share_id, job_id, result]() {
-                    capnp::MallocMessageBuilder resp_msg;
-                    auto root = resp_msg.initRoot<stratum::capnp::StratumMessage>();
-                    auto resp = root.initShareResponse();
-                    resp.setShareId(share_id);
-                    resp.setJobId(job_id);
-                    resp.setStatus(result.status);
-                    resp.setBlockFound(result.block_found);
-                    resp.setReason(result.reason);
-                    return writeFrame(stream, resp_msg);
-                });
+                enqueueSessionMessage(session, target_msg);
             }
 
             capnp::MallocMessageBuilder msg;
@@ -587,7 +650,7 @@ kj::Promise<void> StratumServer::handleSubmitShare(
             resp.setStatus(result.status);
             resp.setBlockFound(result.block_found);
             resp.setReason(result.reason);
-            return writeFrame(stream, msg);
+            enqueueSessionMessage(session, msg);
         });
     }
 
@@ -658,18 +721,7 @@ kj::Promise<void> StratumServer::handleSubmitShare(
         auto root = target_msg.initRoot<stratum::capnp::StratumMessage>();
         auto set_target = root.initSetTarget();
         set_target.setTarget(capnp::Data::Reader(result.new_target->data(), result.new_target->size()));
-
-        return writeFrame(stream, target_msg).then([this, &stream, share_id = share.getShareId(), job_id = share.getJobId(), result]() {
-            capnp::MallocMessageBuilder resp_msg;
-            auto root = resp_msg.initRoot<stratum::capnp::StratumMessage>();
-            auto resp = root.initShareResponse();
-            resp.setShareId(share_id);
-            resp.setJobId(job_id);
-            resp.setStatus(result.status);
-            resp.setBlockFound(result.block_found);
-            resp.setReason(result.reason);
-            return writeFrame(stream, resp_msg);
-        });
+        enqueueSessionMessage(session, target_msg);
     }
 
     capnp::MallocMessageBuilder msg;
@@ -682,7 +734,8 @@ kj::Promise<void> StratumServer::handleSubmitShare(
     resp.setBlockFound(result.block_found);
     resp.setReason(result.reason);
 
-    return writeFrame(stream, msg);
+    enqueueSessionMessage(session, msg);
+    return kj::READY_NOW;
 }
 
 void StratumServer::setCurrentJob(JobBuffer job) {
@@ -816,27 +869,17 @@ void StratumServer::processPendingBroadcasts() {
         std::memcpy(frame_buf.data() + 4, job->data(), job->size());
         auto frame = makeJobBuffer(std::move(frame_buf));
 
-        // 2. Dispatch unicast writes outside m_mutex.
-        // Each write promise attaches a copy of the shared_ptr, keeping the single buffer alive.
+        // 2. Enqueue serialized unicast writes outside m_mutex.
+        // Each session's outbound queue holds a copy of the shared_ptr, keeping the single buffer alive.
         for (const auto& session : sessions_snapshot) {
-            if (session->stream != nullptr) {
-                auto frame_ref = frame;
-                session->stream->write(frame->data(), frame->size())
-                    .attach(kj::mv(frame_ref))
-                    .detach([](kj::Exception&&) {});
-            }
+            enqueueSessionFrame(session, frame);
         }
     }
 
     for (auto& raw : pending_frames) {
         auto frame = makeJobBuffer(std::move(raw));
         for (const auto& session : sessions_snapshot) {
-            if (session->stream != nullptr) {
-                auto frame_ref = frame;
-                session->stream->write(frame->data(), frame->size())
-                    .attach(kj::mv(frame_ref))
-                    .detach([](kj::Exception&&) {});
-            }
+            enqueueSessionFrame(session, frame);
         }
     }
 }
@@ -972,12 +1015,7 @@ void StratumServer::broadcastToFilter(
     auto frame = makeJobBuffer(std::move(frame_buf));
 
     for (const auto& session : targets) {
-        if (session->stream != nullptr) {
-            auto frame_ref = frame;
-            session->stream->write(frame->data(), frame->size())
-                .attach(kj::mv(frame_ref))
-                .detach([](kj::Exception&&) {});
-        }
+        enqueueSessionFrame(session, frame);
     }
 }
 

@@ -757,6 +757,87 @@ void test_multi_worker_shared_prefix_slicer() {
     std::cout << "  [PASS] Multi-worker sessions received distinct sessionExtranonce prefixes." << std::endl;
 }
 
+void test_serialized_concurrent_writes() {
+    std::cout << "[TEST] Serialized concurrent outbound writes on ClientSession..." << std::endl;
+
+    auto ioContext = kj::setupAsyncIo();
+    auto& waitScope = ioContext.waitScope;
+    auto& network = ioContext.provider->getNetwork();
+
+    stratum_local::StratumServer server(0);
+    auto rx = network.parseAddress("127.0.0.1", 0).wait(waitScope)->listen();
+    auto port = rx->getPort();
+    auto accept = rx->accept().then([&](kj::Own<kj::AsyncIoStream> s) { return server.acceptSession(kj::mv(s)); });
+    accept.detach([](kj::Exception&&) {});
+
+    auto client = network.parseAddress("127.0.0.1", port).wait(waitScope)->connect().wait(waitScope);
+
+    // Register
+    {
+        capnp::MallocMessageBuilder reg_msg;
+        auto req = reg_msg.initRoot<stratum::capnp::StratumMessage>().initRegisterRequest();
+        req.setUserIdentity("burst_miner");
+        req.setNominalHashRate(0);
+        auto words = capnp::messageToFlatArray(reg_msg);
+        auto bytes = words.asBytes();
+        uint32_t len_be = htonl(static_cast<uint32_t>(bytes.size()));
+        client->write(&len_be, 4).wait(waitScope);
+        client->write(bytes.begin(), bytes.size()).wait(waitScope);
+
+        uint8_t len_buf[4];
+        readExact(*client, len_buf, 4).wait(waitScope);
+        uint32_t len = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
+        auto resp_words = kj::heapArray<capnp::word>(len / sizeof(capnp::word));
+        readExact(*client, reinterpret_cast<uint8_t*>(resp_words.begin()), len).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(resp_words);
+        assert(reader.getRoot<stratum::capnp::StratumMessage>().isRegisterResponse());
+    }
+
+    // Queue a rapid burst of large jobs and SetTargets concurrently to force overlapping write pressure.
+    constexpr uint32_t kBurstJobs = 20;
+    for (uint32_t i = 1; i <= kBurstJobs; ++i) {
+        capnp::MallocMessageBuilder job_msg;
+        auto job = job_msg.initRoot<stratum::capnp::StratumMessage>().initMiningJob();
+        job.setJobId(i);
+        job.setHeight(840000 + i);
+        job.setTxCount(1);
+        std::vector<uint8_t> big_vouts(32768, static_cast<uint8_t>(i & 0xff));
+        job.setTemplateVouts(capnp::Data::Reader(big_vouts.data(), big_vouts.size()));
+        auto words = capnp::messageToFlatArray(job_msg);
+        auto bytes = words.asBytes();
+        server.queueBroadcast(stratum_local::makeJobBuffer(
+            std::vector<uint8_t>(bytes.begin(), bytes.end())));
+    }
+    server.setTargetForAll(2.0, stratum_local::target_from_difficulty(2.0));
+    server.processPendingBroadcasts();
+
+    // Every single frame must arrive intact and in exact FIFO order without interleaving.
+    for (uint32_t i = 1; i <= kBurstJobs; ++i) {
+        uint8_t len_buf[4];
+        readExact(*client, len_buf, 4).wait(waitScope);
+        uint32_t len = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
+        assert(len > 32768 && len % sizeof(capnp::word) == 0);
+        auto words = kj::heapArray<capnp::word>(len / sizeof(capnp::word));
+        readExact(*client, reinterpret_cast<uint8_t*>(words.begin()), len).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(words);
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(msg.isMiningJob());
+        assert(msg.getMiningJob().getJobId() == i);
+    }
+
+    {
+        uint8_t len_buf[4];
+        readExact(*client, len_buf, 4).wait(waitScope);
+        uint32_t len = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
+        auto words = kj::heapArray<capnp::word>(len / sizeof(capnp::word));
+        readExact(*client, reinterpret_cast<uint8_t*>(words.begin()), len).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(words);
+        assert(reader.getRoot<stratum::capnp::StratumMessage>().isSetTarget());
+    }
+
+    std::cout << "  [PASS] Burst of 20 large MiningJobs + SetTarget delivered in strict FIFO order without corruption." << std::endl;
+}
+
 int main() {
     test_tcp_server_lifecycle();
     test_tcp_server_hashrate_cap();
@@ -765,6 +846,7 @@ int main() {
     test_unix_domain_socket_session();
     test_zero_hashrate_registration_skips_set_target();
     test_multi_worker_shared_prefix_slicer();
+    test_serialized_concurrent_writes();
     std::cout << "[SUCCESS] test_tcp_server completed successfully." << std::endl;
     return 0;
 }

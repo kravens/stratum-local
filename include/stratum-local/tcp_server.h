@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <map>
+#include <deque>
 #include <memory>
 #include <atomic>
 #include <mutex>
@@ -45,6 +46,11 @@ struct ClientSession {
     std::array<uint8_t, 32> target{};
     VardiffSessionState vardiff_state;
     kj::AsyncIoStream* stream{nullptr};
+
+    // Serialized per-session outbound write queue (prevents overlapping KJ stream->write() calls)
+    std::deque<JobBuffer> outbound_queue;
+    bool write_in_flight{false};
+    kj::Maybe<kj::Promise<void>> active_write_promise{nullptr};
 
     // Ingress connection payout validation ring cache (avoids re-scanning large
     // multi-payout buffers when an intermediary multiplexes several miners).
@@ -256,6 +262,10 @@ private:
     std::atomic<bool> m_ticker_enabled{false};
     MiningTickerTracker m_ticker;
     void startPeriodicTickerLoop();
+
+    // Serialized per-session outbound frame dispatch
+    void enqueueSessionFrame(std::shared_ptr<ClientSession> session, JobBuffer framed_bytes);
+    void enqueueSessionMessage(std::shared_ptr<ClientSession> session, capnp::MessageBuilder& msg);
 
     // Message dispatch
     kj::Promise<void> dispatchMessage(
