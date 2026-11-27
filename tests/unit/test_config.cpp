@@ -1168,17 +1168,25 @@ void test_append_open_mode_graffiti() {
         assert(job.graffiti_budget == 8); // min(32 - 8, 16 - 8) == 8
     }
 
-    // 3. Intermediary keeps an over-budget tag whole and clamps downstream budgets
-    //    to zero so any budget violation surfaces as an upstream share rejection.
+    // 3. Intermediary skips an over-budget tag (BIP §6.2) so downstream miners
+    //    keep hashing valid jobs rather than losing shares over graffiti.
     {
         auto job = make_job();
         job.graffiti_budget = 4;
-        std::vector<uint8_t> appended;
-        assert(stratum_local::append_open_mode_graffiti(job, "/router/", &appended) == 8);
-        assert(appended.size() == 8);
-        assert(std::string(job.template_graffiti.begin(), job.template_graffiti.end()) == "/router/");
-        assert(job.graffiti_budget == 0);
-        assert(job.coinbase_weight_budget == 968);
+        std::vector<uint8_t> appended = {0xaa};
+        assert(stratum_local::append_open_mode_graffiti(job, "/router/", &appended) == 0);
+        assert(appended.empty());
+        assert(job.template_graffiti.empty());
+        assert(job.graffiti_budget == 4);
+        assert(job.coinbase_weight_budget == 1000);
+    }
+
+    // 3b. Both root server and intermediary skip tags that would exceed the 100-byte scriptSig ceiling.
+    {
+        auto job = make_job();
+        job.script_sig_head.assign(90, 0x01); // only 9 bytes left before 99-byte static ceiling
+        assert(stratum_local::append_open_mode_graffiti(job, "0123456789") == 0);
+        assert(job.template_graffiti.empty());
     }
 
     // 4. Root server (`appended == nullptr`): keeps a tag exceeding 16-byte extranonce

@@ -286,18 +286,36 @@ size_t append_open_mode_graffiti(
     MiningJobData& job,
     std::string_view graffiti,
     std::vector<uint8_t>* appended) {
+    if (appended != nullptr) {
+        appended->clear();
+    }
     if (graffiti.empty() || job.script_sig_len > 0) {
-        if (appended != nullptr) {
-            appended->clear();
-        }
         return 0;
     }
 
-    size_t current_fixed = job.script_sig_head.size()
-                         + MAX_MINER_EXTRANONCE_LEN
-                         + job.template_graffiti.size()
-                         + job.script_sig_tail.size();
-    size_t available = (current_fixed < MAX_SCRIPTSIG_LEN) ? (MAX_SCRIPTSIG_LEN - current_fixed) : 0;
+    // Reserve at least 1 byte for minerExtranonce within Bitcoin's 100-byte scriptSig ceiling.
+    const size_t static_now = job.script_sig_head.size()
+                            + job.template_graffiti.size()
+                            + job.script_sig_tail.size();
+    const size_t physical_room = (static_now + 1 < MAX_SCRIPTSIG_LEN)
+        ? (MAX_SCRIPTSIG_LEN - 1 - static_now)
+        : 0;
+
+    // Intermediaries (appended != nullptr) must stay within upstream graffitiBudget (BIP §6.2);
+    // root servers (appended == nullptr) are bounded by the 100-byte consensus scriptSig limit.
+    const size_t max_len = (appended != nullptr)
+        ? std::min<size_t>(job.graffiti_budget, physical_room)
+        : physical_room;
+    if (graffiti.size() > max_len) {
+        SL_LOG_WARN("[JOB] Skipping open-mode graffiti (" << graffiti.size()
+                    << " bytes exceeds allowed " << max_len << " bytes)");
+        return 0;
+    }
+
+    const size_t current_fixed = static_now + MAX_MINER_EXTRANONCE_LEN;
+    const size_t available = (current_fixed < MAX_SCRIPTSIG_LEN)
+        ? (MAX_SCRIPTSIG_LEN - current_fixed)
+        : 0;
 
     auto first = reinterpret_cast<const uint8_t*>(graffiti.data());
     job.template_graffiti.insert(job.template_graffiti.end(), first, first + graffiti.size());
@@ -308,8 +326,7 @@ size_t append_open_mode_graffiti(
     auto new_headroom = static_cast<uint16_t>(
         (available > graffiti.size()) ? (available - graffiti.size()) : 0);
     uint16_t remaining_budget = (appended != nullptr)
-        ? static_cast<uint16_t>((job.graffiti_budget > graffiti.size())
-                                    ? (job.graffiti_budget - graffiti.size()) : 0)
+        ? static_cast<uint16_t>(job.graffiti_budget - graffiti.size())
         : static_cast<uint16_t>(job.graffiti_budget);
     job.graffiti_budget = static_cast<uint8_t>(std::min(remaining_budget, new_headroom));
 
