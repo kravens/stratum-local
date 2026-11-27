@@ -520,7 +520,70 @@ void test_websocket_binary_share_guards() {
         server_promise.wait(waitScope);
     }
 
-    std::cout << "  [PASS] Binary WebSocket share guards (accept_shares, registration, no-callback fail-closed, invalid/unexpected close) verified." << std::endl;
+    // Case 5: Exhausted PrefixSlicer rejects registration with extranonce-exhausted and closes WS (1008)
+    {
+        auto io_context = kj::setupAsyncIo();
+        auto& waitScope = io_context.waitScope;
+        stratum_local::StratumWsServer server(3332, /*accept_shares=*/true);
+        server.slicer().set_base({}, 2, 2, 1); // 0 available slots
+        auto pipe = kj::newWebSocketPipe();
+        auto server_promise = server.acceptSession(kj::mv(pipe.ends[0])).eagerlyEvaluate(nullptr);
+        auto& client_ws = pipe.ends[1];
+
+        ::capnp::MallocMessageBuilder reg_msg;
+        auto req = reg_msg.initRoot<stratum::capnp::StratumMessage>().initRegisterRequest();
+        req.setUserIdentity("exhausted-ws");
+        req.setNominalHashRate(0);
+        auto flat = capnp::messageToFlatArray(reg_msg);
+        auto send_p = client_ws->send(flat.asBytes());
+
+        auto msg = client_ws->receive(65536).wait(waitScope);
+        send_p.wait(waitScope);
+        assert(msg.is<kj::Array<kj::byte>>());
+        auto& bytes = msg.get<kj::Array<kj::byte>>();
+        kj::ArrayPtr<const capnp::word> words(
+            reinterpret_cast<const capnp::word*>(bytes.begin()), bytes.size() / sizeof(capnp::word));
+        capnp::FlatArrayMessageReader reader(words);
+        auto rr = reader.getRoot<stratum::capnp::StratumMessage>().getRegisterResponse();
+        assert(rr.getStatus() == stratum::capnp::RegisterStatus::REJECTED);
+        assert(std::string(rr.getRejectReason().cStr()) == "extranonce-exhausted");
+
+        auto close_msg = client_ws->receive(65536).wait(waitScope);
+        assert(close_msg.is<kj::WebSocket::Close>());
+        assert(close_msg.get<kj::WebSocket::Close>().code == 1008);
+        server_promise.wait(waitScope);
+    }
+
+    // Case 6: Duplicate RegisterRequest closes WS with 1002
+    {
+        auto io_context = kj::setupAsyncIo();
+        auto& waitScope = io_context.waitScope;
+        stratum_local::StratumWsServer server(3332, /*accept_shares=*/true);
+        auto pipe = kj::newWebSocketPipe();
+        auto server_promise = server.acceptSession(kj::mv(pipe.ends[0])).eagerlyEvaluate(nullptr);
+        auto& client_ws = pipe.ends[1];
+
+        ::capnp::MallocMessageBuilder reg_msg;
+        auto req = reg_msg.initRoot<stratum::capnp::StratumMessage>().initRegisterRequest();
+        req.setUserIdentity("dup-ws");
+        req.setNominalHashRate(0);
+        auto flat = capnp::messageToFlatArray(reg_msg);
+
+        // First registration accepted
+        client_ws->send(flat.asBytes()).wait(waitScope);
+        auto first = client_ws->receive(65536).wait(waitScope);
+        assert(first.is<kj::Array<kj::byte>>());
+
+        // Second registration closes with 1002
+        auto send_p = client_ws->send(flat.asBytes());
+        auto second = client_ws->receive(65536).wait(waitScope);
+        send_p.wait(waitScope);
+        assert(second.is<kj::WebSocket::Close>());
+        assert(second.get<kj::WebSocket::Close>().code == 1002);
+        server_promise.wait(waitScope);
+    }
+
+    std::cout << "  [PASS] Binary WebSocket share guards (accept_shares, registration, no-callback fail-closed, invalid/unexpected/duplicate/exhausted close) verified." << std::endl;
 }
 
 int main() {

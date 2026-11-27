@@ -203,7 +203,47 @@ void test_tcp_server_hashrate_cap() {
         auto resp = msg.getRegisterResponse();
         assert(resp.getStatus() == stratum::capnp::RegisterStatus::REJECTED);
         assert(std::string(resp.getRejectReason().cStr()) == "nominal-hashrate-exceeds-pool-cap");
-        std::cout << "  [PASS] Excessive nominal hashrate rejected by pool cap" << std::endl;
+
+        // BIP §2.1: server MUST close the connection after sending REJECTED.
+        uint8_t probe = 0;
+        assert(client_stream->tryRead(&probe, 1, 1).wait(waitScope) == 0);
+        server_promise.wait(waitScope);
+        std::cout << "  [PASS] Excessive nominal hashrate rejected by pool cap and connection closed" << std::endl;
+    }
+
+    // Extranonce exhaustion must also send REJECTED ("extranonce-exhausted") and close.
+    {
+        server.setMaxHashrate(0);
+        server.slicer().set_base({}, 2, 2, 1); // 0 available slots
+        auto pipe2 = io_context.provider->newTwoWayPipe();
+        auto server_promise2 = server.acceptSession(kj::mv(pipe2.ends[0])).eagerlyEvaluate(nullptr);
+        auto& client2 = pipe2.ends[1];
+
+        ::capnp::MallocMessageBuilder reg_msg;
+        auto req = reg_msg.initRoot<stratum::capnp::StratumMessage>().initRegisterRequest();
+        req.setUserIdentity("exhausted-miner");
+        req.setNominalHashRate(0);
+        auto words = capnp::messageToFlatArray(reg_msg);
+        auto bytes = words.asBytes();
+        uint32_t len = htonl(static_cast<uint32_t>(bytes.size()));
+        client2->write(&len, 4).wait(waitScope);
+        client2->write(bytes.begin(), bytes.size()).wait(waitScope);
+
+        uint8_t resp_len_buf[4];
+        readExact(*client2, resp_len_buf, 4).wait(waitScope);
+        uint32_t resp_len = ntohl(*reinterpret_cast<uint32_t*>(resp_len_buf));
+        auto resp_words = kj::heapArray<capnp::word>(resp_len / sizeof(capnp::word));
+        readExact(*client2, reinterpret_cast<uint8_t*>(resp_words.begin()), resp_len).wait(waitScope);
+
+        capnp::FlatArrayMessageReader resp_reader(resp_words);
+        auto resp = resp_reader.getRoot<stratum::capnp::StratumMessage>().getRegisterResponse();
+        assert(resp.getStatus() == stratum::capnp::RegisterStatus::REJECTED);
+        assert(std::string(resp.getRejectReason().cStr()) == "extranonce-exhausted");
+
+        uint8_t probe = 0;
+        assert(client2->tryRead(&probe, 1, 1).wait(waitScope) == 0);
+        server_promise2.wait(waitScope);
+        std::cout << "  [PASS] Extranonce exhaustion rejected and connection closed" << std::endl;
     }
 }
 

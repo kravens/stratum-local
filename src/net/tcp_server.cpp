@@ -426,7 +426,7 @@ kj::Promise<void> StratumServer::dispatchMessage(
 }
 
 kj::Promise<void> StratumServer::handleRegister(
-    kj::AsyncIoStream& /*stream*/,
+    kj::AsyncIoStream& stream,
     std::shared_ptr<ClientSession> session,
     const stratum::capnp::RegisterRequest::Reader& req) {
 
@@ -442,7 +442,7 @@ kj::Promise<void> StratumServer::handleRegister(
     session->nominal_hash_rate = vreq.nominal_hash_rate;
     session->user_agent = std::move(vreq.user_agent);
 
-    // Enforce configured pool hashrate cap
+    // Enforce configured pool hashrate cap (BIP §2.1: send REJECTED and close)
     if (m_max_hashrate > 0 && session->nominal_hash_rate > m_max_hashrate) {
         SL_LOG_WARN("[CLIENT REGISTER REJECT] conn=" << session->session_id
                     << " user=" << sanitize_log_field(session->user_identity)
@@ -458,8 +458,9 @@ kj::Promise<void> StratumServer::handleRegister(
         resp.setServerAgent(m_server_agent);
         resp.setNetworkMagic(m_network_magic);
         resp.setRejectReason("nominal-hashrate-exceeds-pool-cap");
-        enqueueSessionMessage(session, msg);
-        return kj::READY_NOW;
+        return writeFrame(stream, msg).then([]() -> kj::Promise<void> {
+            return KJ_EXCEPTION(DISCONNECTED, "Registration rejected: nominal-hashrate-exceeds-pool-cap");
+        });
     }
 
     if (!session->prefix_alloc.has_value()) {
@@ -484,8 +485,9 @@ kj::Promise<void> StratumServer::handleRegister(
         resp.setServerAgent(m_server_agent);
         resp.setNetworkMagic(m_network_magic);
         resp.setRejectReason("extranonce-exhausted");
-        enqueueSessionMessage(session, msg);
-        return kj::READY_NOW;
+        return writeFrame(stream, msg).then([]() -> kj::Promise<void> {
+            return KJ_EXCEPTION(DISCONNECTED, "Registration rejected: extranonce-exhausted");
+        });
     }
 
     session->registered = true;

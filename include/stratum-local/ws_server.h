@@ -101,6 +101,9 @@ public:
     void setServerAgent(std::string agent) { m_server_agent = std::move(agent); }
     const std::string& getServerAgent() const { return m_server_agent; }
 
+    PrefixSlicer& slicer() { return m_slicer; }
+    const PrefixSlicer& slicer() const { return m_slicer; }
+
     void setAllowedOrigins(std::vector<std::string> origins) {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_allowed_origins = std::move(origins);

@@ -316,12 +316,6 @@ kj::Promise<void> StratumWsServer::acceptSession(kj::Own<kj::WebSocket> ws, Sess
     uint64_t client_num = m_next_client_id.fetch_add(1);
     auto session = std::make_shared<WsClientSession>();
     session->session_id = static_cast<uint32_t>(client_num);
-    if (auto alloc = m_slicer.allocate()) {
-        session->prefix_alloc = *alloc;
-        session->session_extranonce = alloc->session_extranonce;
-    } else {
-        session->session_extranonce.clear();
-    }
     session->type = type;
 
     std::fill(session->target.begin(), session->target.end(), 0x00);
@@ -556,9 +550,16 @@ kj::Promise<void> StratumWsServer::dispatchJsonMessage(
 }
 
 kj::Promise<void> StratumWsServer::handleRegister(
-    kj::WebSocket& /*ws*/,
+    kj::WebSocket& ws,
     std::shared_ptr<WsClientSession> session,
     const stratum::capnp::RegisterRequest::Reader& req) {
+
+    if (session->registered) {
+        SL_LOG_WARN("[CLIENT REGISTER] Closing WS conn=" << session->session_id
+                    << " on duplicate RegisterRequest");
+        session->is_closed = true;
+        return ws.close(1002, "Duplicate RegisterRequest");
+    }
 
     ValidatedRegisterRequest vreq;
     std::string val_err;
@@ -566,6 +567,43 @@ kj::Promise<void> StratumWsServer::handleRegister(
     session->user_identity = std::move(vreq.user_identity);
     session->nominal_hash_rate = vreq.nominal_hash_rate;
     session->user_agent = std::move(vreq.user_agent);
+
+    if (!session->prefix_alloc.has_value()) {
+        if (auto alloc = m_slicer.allocate()) {
+            session->prefix_alloc = *alloc;
+            session->session_extranonce = alloc->session_extranonce;
+        } else {
+            session->session_extranonce.clear();
+        }
+    }
+
+    if (!session->prefix_alloc.has_value() || session->session_extranonce.empty()) {
+        SL_LOG_WARN("[CLIENT REGISTER REJECT] WS conn=" << session->session_id
+                    << " no extranonce prefix available");
+        capnp::MallocMessageBuilder msg;
+        auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+        auto resp = root.initRegisterResponse();
+        resp.setStatus(stratum::capnp::RegisterStatus::REJECTED);
+        if (!m_server_identity.empty()) {
+            resp.setServerIdentity(m_server_identity);
+        }
+        resp.setServerAgent(m_server_agent);
+        resp.setNetworkMagic(m_network_magic);
+        resp.setRejectReason("extranonce-exhausted");
+
+        auto flat = capnp::messageToFlatArray(msg);
+        auto bytes_vec = makeJobBuffer(std::vector<uint8_t>(
+            reinterpret_cast<const uint8_t*>(flat.asBytes().begin()),
+            reinterpret_cast<const uint8_t*>(flat.asBytes().end())));
+        OutboundWsMessage out_resp;
+        out_resp.is_json = false;
+        out_resp.binary = bytes_vec;
+        return enqueueMessage(session, std::move(out_resp), true).then([&ws, session]() {
+            session->is_closed = true;
+            return ws.close(1008, "extranonce-exhausted");
+        });
+    }
+
     session->registered = true;
 
     capnp::MallocMessageBuilder msg;
@@ -624,17 +662,59 @@ kj::Promise<void> StratumWsServer::handleRegister(
 }
 
 kj::Promise<void> StratumWsServer::handleRegisterJson(
-    kj::WebSocket& /*ws*/,
+    kj::WebSocket& ws,
     std::shared_ptr<WsClientSession> session,
     const stratum::capnp::RegisterRequest::Reader& req) {
 
-    std::string user_id = req.getUserIdentity().cStr();
-    if (user_id.size() > MAX_USER_IDENTITY_LEN) user_id.resize(MAX_USER_IDENTITY_LEN);
-    session->user_identity = std::move(user_id);
-    session->nominal_hash_rate = req.getNominalHashRate();
-    std::string agent = req.getUserAgent().cStr();
-    if (agent.size() > MAX_USER_AGENT_LEN) agent.resize(MAX_USER_AGENT_LEN);
-    session->user_agent = std::move(agent);
+    if (session->registered) {
+        SL_LOG_WARN("[CLIENT REGISTER] Closing JSON WS conn=" << session->session_id
+                    << " on duplicate RegisterRequest");
+        session->is_closed = true;
+        return ws.close(1002, "Duplicate RegisterRequest");
+    }
+
+    ValidatedRegisterRequest vreq;
+    std::string val_err;
+    MessageValidator::validateRegisterRequest(req, vreq, val_err);
+    session->user_identity = std::move(vreq.user_identity);
+    session->nominal_hash_rate = vreq.nominal_hash_rate;
+    session->user_agent = std::move(vreq.user_agent);
+
+    if (!session->prefix_alloc.has_value()) {
+        if (auto alloc = m_slicer.allocate()) {
+            session->prefix_alloc = *alloc;
+            session->session_extranonce = alloc->session_extranonce;
+        } else {
+            session->session_extranonce.clear();
+        }
+    }
+
+    if (!session->prefix_alloc.has_value() || session->session_extranonce.empty()) {
+        SL_LOG_WARN("[CLIENT REGISTER REJECT] JSON WS conn=" << session->session_id
+                    << " no extranonce prefix available");
+        capnp::MallocMessageBuilder msg;
+        auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+        auto resp = root.initRegisterResponse();
+        resp.setStatus(stratum::capnp::RegisterStatus::REJECTED);
+        if (!m_server_identity.empty()) {
+            resp.setServerIdentity(m_server_identity);
+        }
+        resp.setServerAgent(m_server_agent);
+        resp.setNetworkMagic(m_network_magic);
+        resp.setRejectReason("extranonce-exhausted");
+
+        kj::String base_json = m_json_transcoder.encodeMessage(root.asReader());
+        std::string enriched_json = m_meta_enricher.enrichMessage(
+            root.asReader(), std::string(base_json.cStr(), base_json.size()));
+        OutboundWsMessage out_resp;
+        out_resp.is_json = true;
+        out_resp.text = std::make_shared<const std::string>(std::move(enriched_json));
+        return enqueueMessage(session, std::move(out_resp), true).then([&ws, session]() {
+            session->is_closed = true;
+            return ws.close(1008, "extranonce-exhausted");
+        });
+    }
+
     session->registered = true;
 
     capnp::MallocMessageBuilder msg;
