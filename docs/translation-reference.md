@@ -100,8 +100,8 @@ Translators between Stratum Local and Stratum V1 map these rules directly to the
 | `minerExtranonce` | `Data` | `extranonce1 || extranonce2` | `extranonce` | Complete extranonce byte sequence searched by miner (session prefix + rolled counter). |
 | `minerGraffiti` | `Data` | `extranonce2` suffix bytes | *None* | Miner custom coinbase graffiti up to `graffitiBudget`. |
 | `minerVoutCount` | `UInt16` | *None* | *None* | Number of outputs serialized in `minerVouts`. |
-| `minerVouts` | `Data` | *None* (closed coinbase) | *None* | Serialized Bitcoin `TxOut`s paying the miner (empty if `unallocatedSats == 0`). |
-| `coinbaseWeightNeed` | `UInt32` | *None* | *None* | Absolute coinbase weight needed by the submitter's full payout set. Bridges derive it from the assembled coinbase and always send a positive value; the receiver drops a share that reports `0`. |
+| `minerVouts` | `Data` | *None* (closed coinbase) | *None* | Serialized Bitcoin `TxOut`s paying the miner (empty or 0-sat `OP_RETURN` outputs if `unallocatedSats == 0`). |
+| `coinbaseWeightNeed` | `UInt32` | *None* | *None* | Absolute coinbase weight needed by the submitter's full payout set. Bridges derive it from the assembled coinbase and always send a positive value; the receiver closes the connection on a share that reports `0`. |
 
 ---
 
@@ -184,7 +184,7 @@ Where:
 
 #### Translating SV1 → Stratum Local (SV1 Upstream Bridge, Closed Mode):
 When an intermediary bridge consumes an SV1 pool job and serves Stratum Local miners:
-1. **`scriptSigHead` Extraction:** The bridge parses `coinb1`, extracting transaction version, input sequence, scriptSig length, and initial scriptSig bytes. Combined with the pool's `extranonce1`, this forms `MiningJob.scriptSigHead`.
+1. **`scriptSigHead` Extraction:** The bridge parses `coinb1`, extracting transaction version, scriptSig length, and initial scriptSig bytes. Combined with the pool's `extranonce1`, this forms `MiningJob.scriptSigHead`.
 2. **Extranonce Allocation:** The bridge uses its upstream `extranonce2` budget to partition `sessionExtranonce` via `PrefixSlicer` to downstream workers, setting `scriptSigLen` to match the exact upstream scriptSig length.
 3. **`scriptSigTail`:** Extracted from any trailing scriptSig bytes before the input sequence in `coinb2`.
 4. **`templateVouts`:** The bridge parses serialized outputs from `coinb2` (reading the varint output count and concatenating output bytes) and places them into `MiningJob.templateVouts`.

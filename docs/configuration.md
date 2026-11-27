@@ -45,13 +45,11 @@ Configuration files use **Bitcoin Core INI-style syntax**:
 * **Section headers** demarcate component configurations: `[server]`, `[common]`, `[observer]`, `[sv1-listener]`, `[sv1-upstream]`, `[router]`, and `[pool]`.
 
 ### Search Hierarchy
-When launched without an explicit path, each daemon searches for its configuration in the following order (first match wins):
+When launched without an explicit path, each daemon searches for its dedicated configuration file across all locations before falling back to the unified `sl.conf` (first match wins):
 1. **Command-Line Arguments**: Command-line flags always take the highest precedence.
 2. **Explicit Flag**: `-c, --config <path>`.
-3. **Current Directory**: `./sl-<component>.conf` or `./sl.conf`.
-4. **User Home Directory**: `~/.sl/sl-<component>.conf` or `~/.sl/sl.conf`.
-5. **System Directory**: `/etc/sl/sl-<component>.conf` or `/etc/sl/sl.conf`.
-6. **System Root**: `/etc/sl.conf`.
+3. **Dedicated Component Config** (for companion daemons): `./sl-<component>.conf`, `~/.sl/sl-<component>.conf`, `/etc/sl/sl-<component>.conf`, then `/etc/sl-<component>.conf`.
+4. **Unified Config**: `./sl.conf`, `~/.sl/sl.conf`, `/etc/sl/sl.conf`, then `/etc/sl.conf`.
 
 ### Unified vs. Dedicated Configuration Files
 * **Unified Mode**: You can manage all daemons inside a single master configuration file (see [config/sl.conf.example](../config/sl.conf.example)). Each daemon parses options under its matching section header and inherits options defined in `[common]`.
@@ -240,7 +238,7 @@ Section header: `[router]`. *Audience: Home miners adding backup-node or pool fa
 | :--- | :--- | :--- | :--- |
 | `listen` | `-l, --listen <uri>` | *(required)* | Downstream listener endpoint (`tcp://` or `unix://`), repeatable. Give a `tcp://` endpoint for miners and a `unix://` endpoint for local companions such as `sl-observer`. |
 | `upstream` | `-u, --upstream <spec>` | *(required, repeatable)* | Upstream endpoint in priority order, optionally followed by `weight=<n>` (`tcp://`, `unix://`, or `stratum-local+tls://`). |
-| `weight` | `--weight <n>` | `1.0` | Weight for the preceding upstream (must be `> 0`). |
+| *(inline on `upstream`)* | `--weight <n>` | `1.0` | Weight for the preceding CLI `--upstream` (must be `> 0`). In INI files, attach inline as `upstream=<uri> weight=<n>` (standalone `weight=` is rejected). |
 | `select` | `-s, --select <mode>` | `priority` | Selection mode: `priority` or `reward`. |
 | `graffiti` | `--graffiti <text>` | *(none)* | Router-level tag appended to template graffiti on open templates (`scriptSigLen == 0`). |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |

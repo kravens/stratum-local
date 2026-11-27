@@ -269,6 +269,7 @@ listen=tcp://0.0.0.0:3333
 fee=1.0
 fee_address=bc1qfeerewardaddressxxxx...
 fallback_address=bc1qoperatorcoldstoragexxxx...
+accounting=fifo
 window_diff=100000.0
 
 [common]
@@ -366,7 +367,7 @@ pass=x
 
 # --- 5. Farm Observability Gateway ---
 [observer]
-upstream=tcp://0.0.0.0:3332
+upstream=tcp://127.0.0.1:3332
 listen=tcp://0.0.0.0:8080
 ```
 
