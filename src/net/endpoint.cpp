@@ -42,23 +42,27 @@ kj::TlsContext& get_custom_tls_context(const std::string& ca) {
         pem_content = ca;
     } else {
         std::ifstream f(ca);
-        if (f.is_open()) {
-            std::stringstream ss;
-            ss << f.rdbuf();
-            pem_content = ss.str();
-        } else {
-            SL_LOG_WARN("[NET] Could not open custom CA file: " << ca << ", falling back to system trust store");
-            return get_default_tls_context();
+        if (!f.is_open()) {
+            SL_LOG_ERROR("[NET] Could not open pinned TLS CA file: " << ca);
+            KJ_FAIL_REQUIRE("Could not open pinned TLS CA file", ca);
+        }
+        std::stringstream ss;
+        ss << f.rdbuf();
+        pem_content = ss.str();
+        if (pem_content.empty()) {
+            SL_LOG_ERROR("[NET] Pinned TLS CA file is empty: " << ca);
+            KJ_FAIL_REQUIRE("Pinned TLS CA file is empty", ca);
         }
     }
 
-    auto& entry = s_custom_contexts[ca];
+    CustomTlsContextEntry entry;
     entry.cert = std::make_unique<kj::TlsCertificate>(kj::StringPtr(pem_content.c_str()));
     kj::TlsContext::Options opts;
     opts.useSystemTrustStore = false;
     opts.trustedCertificates = kj::arrayPtr(entry.cert.get(), 1);
     entry.context = std::make_unique<kj::TlsContext>(kj::mv(opts));
-    return *(entry.context);
+    auto [inserted_it, _] = s_custom_contexts.emplace(ca, std::move(entry));
+    return *(inserted_it->second.context);
 }
 } // namespace
 #endif

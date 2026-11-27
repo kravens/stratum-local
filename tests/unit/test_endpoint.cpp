@@ -338,6 +338,26 @@ void test_endpoint_tls_roundtrip() {
 
     std::cout << "  [PASS] Endpoint TLS roundtrip passed!" << std::endl;
 }
+
+void test_endpoint_tls_missing_pinned_ca_fails_closed() {
+    std::cout << "[RUN] test_endpoint_tls_missing_pinned_ca_fails_closed..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    auto ep = Endpoint::parse("stratum-local+tls://127.0.0.1:29666?ca=/nonexistent/stratum-local-pinned-ca.crt");
+    assert(ep.is_tls);
+    assert(ep.ca_file == "/nonexistent/stratum-local-pinned-ca.crt");
+
+    bool threw = false;
+    try {
+        (void)ep.connect(io_context).wait(waitScope);
+    } catch (const kj::Exception&) {
+        threw = true;
+    }
+    assert(threw);
+    std::cout << "  [PASS] Missing pinned CA file failed closed without falling back to system CAs!" << std::endl;
+}
 #endif
 
 int main() {
@@ -346,6 +366,7 @@ int main() {
     test_endpoint_unix_socket_roundtrip();
 #ifdef STRATUM_LOCAL_ENABLE_TLS
     test_endpoint_tls_roundtrip();
+    test_endpoint_tls_missing_pinned_ca_fails_closed();
 #endif
     std::cout << "\n>>> ALL ENDPOINT TESTS PASSED! <<<\n" << std::endl;
     return 0;
