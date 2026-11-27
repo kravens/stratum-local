@@ -1,4 +1,5 @@
 #include "stratum-local/pool/pplns_ledger.h"
+#include "stratum-local/common.h"
 #include <iostream>
 #include <cassert>
 #include <cmath>
@@ -772,9 +773,51 @@ void test_pplns_compact_size_253_and_sigops_ceiling() {
         // 19,999 P2PKH pool outputs + 1 SegWit commitment = 20,000 outputs
         assert(out_count == 20000);
         assert(!vouts.empty());
+
+        // 2b. Under a smaller budget (e.g. 20,000 WU -> reserve 20,332 WU -> 407 sigops cap -> 403 max pool sigops),
+        //     P2PKH outputs must be capped by the coinbase sigop reserve (100 P2PKH outputs = 400 sigops),
+        //     not MAX_BLOCK_SIGOPS_COST (79,996).
+        uint16_t scaled_count = 0;
+        uint64_t scaled_unalloc = 0;
+        uint64_t scaled_full_wu = 0;
+        auto scaled_vouts = ledger.buildTemplateVouts(
+            312500000ULL, base_vouts, 1, 20000, scaled_count, scaled_unalloc, scaled_full_wu);
+        const uint32_t expected_cap =
+            stratum_local::derive_coinbase_sigops_reserve(20000 + stratum_local::kCoinbaseEnvelopeWeightWu);
+        const uint16_t max_p2pkh = static_cast<uint16_t>((expected_cap - 4) / 4);
+        assert(scaled_count <= max_p2pkh + 1);
+        assert(!scaled_vouts.empty());
     }
 
-    std::cout << "  [PASS] 253-output CompactSize +8 WU step and 80k sigop folding verified!" << std::endl;
+    // 3. Verify 0-sat OP_RETURN alongside a spendable miner output is accepted (and non-zero OP_RETURN rejected)
+    {
+        stratum_local::PplnsConfig cfg;
+        cfg.mode = stratum_local::AccountingMode::PROPORTIONAL;
+        stratum_local::PplnsLedger ledger(cfg);
+
+        // Build [P2WPKH(100000 sats), OP_RETURN(0 sats, "hi")]
+        std::vector<uint8_t> spk(22, 0x00);
+        spk[0] = 0x00; spk[1] = 0x14; spk[2] = 0xab;
+        uint8_t out1[64];
+        size_t len1 = build_coinbase_output(out1, sizeof(out1), 100000, spk.data(), spk.size());
+        std::vector<uint8_t> opret_spk = {0x6a, 0x02, 'h', 'i'};
+        uint8_t out2[32];
+        size_t len2 = build_coinbase_output(out2, sizeof(out2), 0, opret_spk.data(), opret_spk.size());
+
+        std::vector<uint8_t> combined(out1, out1 + len1);
+        combined.insert(combined.end(), out2, out2 + len2);
+        assert(ledger.recordShareFromVouts(combined, 2, 10.0));
+        assert(ledger.activeContributorCount() == 1);
+
+        // Non-zero value OP_RETURN must still be rejected
+        uint8_t bad_out2[32];
+        size_t bad_len2 = build_coinbase_output(bad_out2, sizeof(bad_out2), 500, opret_spk.data(), opret_spk.size());
+        std::vector<uint8_t> bad_combined(out1, out1 + len1);
+        bad_combined.insert(bad_combined.end(), bad_out2, bad_out2 + bad_len2);
+        assert(!ledger.recordShareFromVouts(bad_combined, 2, 10.0));
+    }
+
+    std::cout << "  [PASS] 253-output CompactSize +8 WU step, coinbase sigop reserve, and 0-sat OP_RETURN verified!" << std::endl;
 }
 
 int main() {

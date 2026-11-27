@@ -187,24 +187,29 @@ bool PplnsLedger::recordShareScript(
     return true;
 }
 
-bool PplnsLedger::validateShareVouts(
-    std::span<const uint8_t> miner_vouts,
-    uint16_t miner_vout_count) const {
+namespace {
 
-    if (miner_vouts.empty() || miner_vout_count == 0) {
-        std::string fb_addr;
-        std::vector<uint8_t> fb_script;
-        std::lock_guard<std::mutex> lock(m_mutex);
-        return !m_config.fallback_address.empty() &&
-               parseAddress(m_config.fallback_address, fb_addr, fb_script) &&
-               fb_script.size() >= 2 &&
-               fb_script.size() <= MAX_SCRIPTPUBKEY_LEN &&
-               fb_script[0] != 0x6a;
+struct ParsedPayoutVout {
+    uint64_t value{0};
+    std::vector<uint8_t> script;
+};
+
+// Parses serialized miner_vouts into spendable payout outputs, skipping valid
+// 0-sat OP_RETURN tag/commitment outputs (BIP §2.2). Returns false on malformed
+// serialization, non-zero OP_RETURN, 0-sat spendable outputs, or value overflow.
+bool parse_payout_vouts(
+    std::span<const uint8_t> miner_vouts,
+    uint16_t miner_vout_count,
+    std::vector<ParsedPayoutVout>* out_parsed,
+    uint64_t& out_total_val) {
+
+    out_total_val = 0;
+    if (out_parsed != nullptr) {
+        out_parsed->clear();
+        out_parsed->reserve(miner_vout_count);
     }
 
-    uint64_t total_val = 0;
     size_t offset = 0;
-    size_t count = 0;
     for (uint16_t i = 0; i < miner_vout_count; ++i) {
         if (offset + 9 > miner_vouts.size()) return false;
 
@@ -221,22 +226,59 @@ bool PplnsLedger::validateShareVouts(
         }
         offset += cs_len;
 
-        if (spk_len < 2 || spk_len > MAX_SCRIPTPUBKEY_LEN || offset + spk_len > miner_vouts.size()) {
+        if (spk_len < 2 || spk_len > MAX_SCRIPTPUBKEY_LEN || spk_len > miner_vouts.size() - offset) {
             return false;
         }
 
         const uint8_t* spk_ptr = miner_vouts.data() + offset;
-        offset += spk_len;
+        offset += static_cast<size_t>(spk_len);
 
-        if (n_val == 0 || spk_ptr[0] == 0x6a) {
+        if (spk_ptr[0] == 0x6a) {
+            if (n_val != 0) {
+                return false;
+            }
+            continue;
+        }
+        if (n_val == 0 || n_val > UINT64_MAX - out_total_val) {
             return false;
         }
 
-        total_val += n_val;
-        ++count;
+        out_total_val += n_val;
+        if (out_parsed != nullptr) {
+            out_parsed->push_back(ParsedPayoutVout{
+                n_val, std::vector<uint8_t>(spk_ptr, spk_ptr + spk_len)});
+        }
     }
 
-    return offset == miner_vouts.size() && total_val > 0 && count > 0;
+    return offset == miner_vouts.size();
+}
+
+} // anonymous namespace
+
+bool PplnsLedger::validateShareVouts(
+    std::span<const uint8_t> miner_vouts,
+    uint16_t miner_vout_count) const {
+
+    auto has_valid_fallback = [&]() -> bool {
+        std::string fb_addr;
+        std::vector<uint8_t> fb_script;
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return !m_config.fallback_address.empty() &&
+               parseAddress(m_config.fallback_address, fb_addr, fb_script) &&
+               fb_script.size() >= 2 &&
+               fb_script.size() <= MAX_SCRIPTPUBKEY_LEN &&
+               fb_script[0] != 0x6a;
+    };
+
+    if (miner_vouts.empty() || miner_vout_count == 0) {
+        return has_valid_fallback();
+    }
+
+    uint64_t total_val = 0;
+    if (!parse_payout_vouts(miner_vouts, miner_vout_count, nullptr, total_val)) {
+        return false;
+    }
+    return total_val > 0 || has_valid_fallback();
 }
 
 bool PplnsLedger::recordShareFromVouts(
@@ -247,7 +289,7 @@ bool PplnsLedger::recordShareFromVouts(
 
     if (difficulty <= 0.0) return false;
 
-    if (miner_vouts.empty() || miner_vout_count == 0) {
+    auto record_fallback = [&]() -> bool {
         std::string fb_addr;
         std::vector<uint8_t> fb_script;
         {
@@ -257,51 +299,19 @@ bool PplnsLedger::recordShareFromVouts(
             }
         }
         return recordShareScript(fb_script, difficulty, fb_addr, active_pool_diff);
-    }
-
-    struct ParsedVout {
-        uint64_t value;
-        std::vector<uint8_t> script;
     };
-    std::vector<ParsedVout> parsed;
-    parsed.reserve(miner_vout_count);
 
-    uint64_t total_val = 0;
-    size_t offset = 0;
-    for (uint16_t i = 0; i < miner_vout_count; ++i) {
-        if (offset + 9 > miner_vouts.size()) return false;
-
-        uint64_t n_val = 0;
-        for (size_t b = 0; b < 8; ++b) {
-            n_val |= static_cast<uint64_t>(miner_vouts[offset + b]) << (8 * b);
-        }
-        offset += 8;
-
-        uint64_t spk_len = 0;
-        size_t cs_len = 0;
-        if (!read_compact_size(miner_vouts.subspan(offset), spk_len, cs_len)) {
-            return false;
-        }
-        offset += cs_len;
-
-        if (spk_len < 2 || spk_len > MAX_SCRIPTPUBKEY_LEN || offset + spk_len > miner_vouts.size()) {
-            return false;
-        }
-
-        const uint8_t* spk_ptr = miner_vouts.data() + offset;
-        offset += spk_len;
-
-        // Ignore 0-value or OP_RETURN outputs; require positive value on payout outputs
-        if (n_val == 0 || spk_ptr[0] == 0x6a) {
-            return false;
-        }
-
-        total_val += n_val;
-        parsed.push_back(ParsedVout{n_val, std::vector<uint8_t>(spk_ptr, spk_ptr + spk_len)});
+    if (miner_vouts.empty() || miner_vout_count == 0) {
+        return record_fallback();
     }
 
-    if (offset != miner_vouts.size() || total_val == 0 || parsed.empty()) {
+    std::vector<ParsedPayoutVout> parsed;
+    uint64_t total_val = 0;
+    if (!parse_payout_vouts(miner_vouts, miner_vout_count, &parsed, total_val)) {
         return false;
+    }
+    if (parsed.empty() || total_val == 0) {
+        return record_fallback();
     }
 
     for (const auto& pv : parsed) {
@@ -572,8 +582,15 @@ std::vector<uint8_t> PplnsLedger::buildTemplateVouts(
                     off += static_cast<size_t>(slen);
                 }
             }
-            // Leave 4 sigop cost headroom for a downstream miner P2PKH claim output.
-            const uint64_t max_pool_sigops_cost = MAX_BLOCK_SIGOPS_COST - 4;
+            // Match Bitcoin Core's scaled coinbase sigop reserve for the current
+            // weight budget, leaving 4 sigop cost headroom for a downstream miner
+            // P2PKH claim output.
+            const uint64_t effective_reserve_wu = (budget_wu >= MAX_BLOCK_RESERVED_WEIGHT)
+                ? MAX_BLOCK_RESERVED_WEIGHT
+                : std::min<uint64_t>(budget_wu + kCoinbaseEnvelopeWeightWu, MAX_BLOCK_RESERVED_WEIGHT);
+            const uint64_t coinbase_sigops_cap =
+                derive_coinbase_sigops_reserve(static_cast<uint32_t>(effective_reserve_wu));
+            const uint64_t max_pool_sigops_cost = (coinbase_sigops_cap > 4) ? (coinbase_sigops_cap - 4) : 0;
 
             std::vector<bool> included(payouts.size(), false);
             size_t fold_index = payouts.size();
