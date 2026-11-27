@@ -52,8 +52,8 @@ public:
         const SubAllocation& alloc,
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
 
-    const std::vector<uint8_t>& base_session_extranonce() const;
-    const std::vector<uint8_t>& base_extranonce1() const { return base_session_extranonce(); }
+    std::vector<uint8_t> base_session_extranonce() const;
+    std::vector<uint8_t> base_extranonce1() const { return base_session_extranonce(); }
     uint8_t base_extranonce2_len() const;
     size_t active_count() const;
     size_t quarantined_count() const;

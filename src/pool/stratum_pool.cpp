@@ -373,6 +373,8 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
         m_latest_broadcast_job = job_shared;
     }
 
+    const uint32_t broadcast_budget = job_data.coinbase_weight_budget;
+
     auto cached = std::make_shared<const CachedPoolJob>(CachedPoolJob{
         .upstream_job_id = job_id,
         .downstream_job = std::move(job_data),
@@ -392,7 +394,7 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
     SL_LOG_INFO("[JOB] Broadcasting: id=" << job_id
                 << " outputs=" << synthetic_vout_count
                 << " reward=" << total_sats << " sats"
-                << " budget=" << job_data.coinbase_weight_budget << " WU");
+                << " budget=" << broadcast_budget << " WU");
 }
 
 void StratumPool::recordWinningBlock(

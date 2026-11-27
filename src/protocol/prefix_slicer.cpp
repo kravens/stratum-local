@@ -244,7 +244,7 @@ void PrefixSlicer::release(
     }
 }
 
-const std::vector<uint8_t>& PrefixSlicer::base_session_extranonce() const {
+std::vector<uint8_t> PrefixSlicer::base_session_extranonce() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_base_session_extranonce;
 }

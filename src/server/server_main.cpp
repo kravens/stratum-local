@@ -36,7 +36,6 @@ struct ValidationTask {
     uint32_t job_id{0};
     std::array<uint8_t, 80> header{};
     std::vector<uint8_t> extended_cb;
-    std::shared_ptr<std::promise<stratum_local::CheckBlockResult>> promise{nullptr};
 };
 
 struct SubmissionTask {
@@ -371,7 +370,7 @@ int main(int argc, char* argv[]) {
                                 << stratum_local::sanitize_log_field(user_identity));
                 } else {
                     in_flight_keys.insert(val_key_hex);
-                    pending_validations.push_back({val_key_hex, job.job_id, val.header, val.extended_cb, nullptr});
+                    pending_validations.push_back({val_key_hex, job.job_id, val.header, val.extended_cb});
                     val_cv.notify_one();
                 }
             }
@@ -648,11 +647,6 @@ int main(int argc, char* argv[]) {
                             SL_LOG_WARN("[CONSENSUS] Node checkBlock returned inconclusive (validation-client-disconnected); accepted share provisionally on local structural checks.");
                         }
                     }
-                    for (auto& task : tasks) {
-                        if (task.promise) {
-                            task.promise->set_value({false, "validation-client-disconnected", ""});
-                        }
-                    }
                     continue;
                 }
             }
@@ -675,9 +669,6 @@ int main(int argc, char* argv[]) {
                     std::lock_guard<std::mutex> lock(val_mutex);
                     in_flight_keys.erase(task.val_key_hex);
                     val_cache.put(task.val_key_hex, {true, "job-expired", stratum_local::ScriptValidationStatus::PROVISIONALLY_VALID});
-                    if (task.promise) {
-                        task.promise->set_value({true, "job-expired", ""});
-                    }
                     continue;
                 }
 
@@ -695,9 +686,6 @@ int main(int argc, char* argv[]) {
                         val_cache.put(task.val_key_hex, {false, res.reason, stratum_local::ScriptValidationStatus::INVALID});
                         SL_LOG_WARN("[PRE-VALIDATION REJECT] " << res.reason << " (" << res.debug << ")");
                     }
-                }
-                if (task.promise) {
-                    task.promise->set_value(res);
                 }
             }
         }

@@ -36,7 +36,7 @@
 
   <div>
     <label>Observer Host: </label>
-    <input id="host" type="text" value="192.168.1.160:8080" size="30">
+    <input id="host" type="text" value="localhost:8080" size="30">
     <button onclick="start()">Connect</button>
     <span id="status"></span>
   </div>
@@ -59,7 +59,9 @@
 
     function initHost() {
       const input = document.getElementById('host');
-      if (window.location.hostname) {
+      if (window.location.host) {
+        input.value = window.location.host;
+      } else if (window.location.hostname) {
         input.value = window.location.hostname + ':8080';
       }
     }
@@ -67,11 +69,14 @@
     async function start() {
       const host = document.getElementById('host').value.trim();
       const status = document.getElementById('status');
+      const isHttps = window.location.protocol === 'https:';
+      const httpScheme = isHttps ? 'https://' : 'http://';
+      const wsScheme = isHttps ? 'wss://' : 'ws://';
 
       // 1. Initial REST JSON fetch
       status.textContent = 'Fetching /job.json...';
       try {
-        const res = await fetch('http://' + host + '/job.json');
+        const res = await fetch(httpScheme + host + '/job.json');
         if (res.ok) {
           const json = await res.json();
           render(json);
@@ -89,7 +94,7 @@
           ws.close();
         } catch(e) {}
       }
-      ws = new WebSocket('ws://' + host + '/ws/json');
+      ws = new WebSocket(wsScheme + host + '/ws/json');
 
       ws.onopen = () => {
         status.textContent = 'WebSocket connected';

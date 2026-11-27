@@ -119,7 +119,7 @@ public:
     explicit PplnsLedger(PplnsConfig config = {});
 
     void setConfig(PplnsConfig config);
-    const PplnsConfig& config() const;
+    PplnsConfig config() const;
 
     // Accountless Stratum Local native path: record share directly from SubmitShare.minerVouts
     // (Credits difficulty proportionally across all non-OP_RETURN TxOuts in miner_vouts)

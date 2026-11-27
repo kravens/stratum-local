@@ -30,7 +30,7 @@ void PplnsLedger::setConfig(PplnsConfig config) {
     }
 }
 
-const PplnsConfig& PplnsLedger::config() const {
+PplnsConfig PplnsLedger::config() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_config;
 }
