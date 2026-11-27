@@ -826,10 +826,10 @@ void test_pool_job_history_and_upstream_response_e2e() {
         capnp::FlatArrayMessageReader reader(words);
         auto sr = reader.getRoot<stratum::capnp::StratumMessage>().getShareResponse();
         assert(sr.getStatus() == stratum::capnp::ShareStatus::STALE);
-        assert(std::string(sr.getReason().cStr()) == "stale-job");
+        assert(std::string(sr.getReason().cStr()) == "stale-prevhash");
         assert(pool->ledger().shareCount() == 1);
         assert(pool->ledger().totalSharesRejected() == 2);
-        std::cout << "  [PASS] Stale-tip jobs evicted on prev_hash change and rejected as STALE!" << std::endl;
+        std::cout << "  [PASS] Stale-tip jobs evicted on prev_hash change and rejected as STALE (stale-prevhash)!" << std::endl;
     }
 
     pool->stop();

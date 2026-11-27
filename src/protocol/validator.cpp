@@ -17,9 +17,16 @@ std::unordered_set<uint32_t> StratumValidator::upsertAndPruneJobs(
     std::lock_guard<std::mutex> lock(m_mutex);
     m_enabled.store(true, std::memory_order_relaxed);
     if (job.prev_hash != m_active_tip_prev_hash) {
+        m_stale_tip_job_ids.clear();
+        for (const auto& [jid, existing] : m_active_jobs) {
+            if (existing.prev_hash != job.prev_hash) {
+                m_stale_tip_job_ids.insert(jid);
+            }
+        }
         m_active_tip_prev_hash = job.prev_hash;
         m_seen_share_hashes.clear();
     }
+    m_stale_tip_job_ids.erase(job.job_id);
     m_active_jobs[job.job_id] = job;
 
     auto now_prune = std::chrono::steady_clock::now();
@@ -315,7 +322,10 @@ ValidatedShare StratumValidator::validateShare(
         std::lock_guard<std::mutex> lock(m_mutex);
         auto it = m_active_jobs.find(job_id);
         if (it == m_active_jobs.end()) {
-            return reject(stratum::capnp::ShareStatus::STALE, "stale-job", "job=" + std::to_string(job_id));
+            const char* stale_reason = m_stale_tip_job_ids.contains(job_id)
+                ? "stale-prevhash"
+                : "stale-job";
+            return reject(stratum::capnp::ShareStatus::STALE, stale_reason, "job=" + std::to_string(job_id));
         }
         if (it->second.prev_hash != m_active_tip_prev_hash) {
             return reject(stratum::capnp::ShareStatus::STALE, "stale-prevhash", "job=" + std::to_string(job_id));

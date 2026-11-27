@@ -357,11 +357,17 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
     {
         std::lock_guard<std::mutex> lock(m_template_mutex);
         if (m_has_active_tip && job_data.prev_hash != m_active_tip_prev_hash) {
+            m_stale_tip_job_ids.clear();
             const auto new_tip = job_data.prev_hash;
-            m_jobs.eraseIf([&new_tip](const auto& entry) {
-                return entry->downstream_job.prev_hash != new_tip;
+            m_jobs.eraseIf([this, &new_tip](const auto& entry) {
+                if (entry->downstream_job.prev_hash != new_tip) {
+                    m_stale_tip_job_ids.insert(entry->downstream_job.job_id);
+                    return true;
+                }
+                return false;
             });
         }
+        m_stale_tip_job_ids.erase(job_id);
         m_active_tip_prev_hash = job_data.prev_hash;
         m_has_active_tip = true;
         m_latest_broadcast_job = job_shared;
@@ -481,10 +487,15 @@ kj::Promise<StratumTcpServer::ShareResult> StratumPool::handleDownstreamShare(
 
     auto cached_opt = m_jobs.find(share.getJobId());
     if (!cached_opt.has_value() || !*cached_opt) {
+        bool is_stale_tip = false;
+        {
+            std::lock_guard<std::mutex> lock(m_template_mutex);
+            is_stale_tip = m_stale_tip_job_ids.contains(share.getJobId());
+        }
         m_ledger.recordRejectedShare();
         StratumTcpServer::ShareResult res;
         res.status = stratum::capnp::ShareStatus::STALE;
-        res.reason = "stale-job";
+        res.reason = is_stale_tip ? "stale-prevhash" : "stale-job";
         return kj::Promise<StratumTcpServer::ShareResult>(res);
     }
     const auto cached_ptr = *cached_opt;

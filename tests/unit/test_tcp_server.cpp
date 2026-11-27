@@ -484,6 +484,30 @@ void test_stratum_server_6_layer_validation() {
         assert(res_vout.reason == "coinbase-sigops-exceeded");
     }
 
+    // Layer 1b: Tip change evicts old-tip jobs and classifies late shares as stale-prevhash
+    {
+        auto next_tip_job = job;
+        next_tip_job.job_id = 600;
+        next_tip_job.prev_hash.fill(0x22);
+        validator->upsertJob(next_tip_job);
+
+        // Superseded-tip job 500 -> stale-prevhash
+        auto msg_old_tip = make_share(500, valid_miner_en, job.version, job.ntime, 8);
+        auto res_old_tip = validator->validateShare(
+            msg_old_tip->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
+            session_extranonce, easy_target, nullptr, nullptr);
+        assert(res_old_tip.status == stratum::capnp::ShareStatus::STALE);
+        assert(res_old_tip.reason == "stale-prevhash");
+
+        // Never-seen job 999 -> stale-job
+        auto msg_unknown = make_share(999, valid_miner_en, job.version, job.ntime, 9);
+        auto res_unknown = validator->validateShare(
+            msg_unknown->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
+            session_extranonce, easy_target, nullptr, nullptr);
+        assert(res_unknown.status == stratum::capnp::ShareStatus::STALE);
+        assert(res_unknown.reason == "stale-job");
+    }
+
     // Layer 2f: scriptSigLen = 1 is never a valid job declaration
     {
         auto bad_job = job;
