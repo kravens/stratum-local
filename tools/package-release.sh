@@ -60,6 +60,7 @@ build_tarball() {
         local TEMP_CONTAINER="stratum-local-extract-${ARCH}-$$"
         podman build \
             -f "${REPO_ROOT}/Dockerfile" \
+            --platform "${PLATFORM}" \
             --target builder \
             -t "${TEMP_IMAGE}" \
             "${REPO_ROOT}"

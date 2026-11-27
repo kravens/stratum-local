@@ -37,6 +37,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libssl3 \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
+    && (userdel -r ubuntu 2>/dev/null || true) \
+    && (groupdel ubuntu 2>/dev/null || true) \
     && useradd -r -u 1000 -s /bin/false -d /app stratum \
     && mkdir -p /app /etc/sl \
     && chown -R stratum:stratum /app /etc/sl

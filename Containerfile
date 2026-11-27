@@ -48,6 +48,7 @@ COPY --from=builder /workspace/build/sl-sv1-listener /usr/local/bin/sl-sv1-liste
 COPY --from=builder /workspace/build/sl-sv1-upstream /usr/local/bin/sl-sv1-upstream
 COPY --from=builder /workspace/build/sl-router /usr/local/bin/sl-router
 COPY --from=builder /workspace/build/sl-pool /usr/local/bin/sl-pool
+COPY --from=builder /workspace/build/sl-tag /usr/local/bin/sl-tag
 COPY --from=builder /workspace/build/sl-miner-sim /usr/local/bin/sl-miner-sim
 
 USER stratum
