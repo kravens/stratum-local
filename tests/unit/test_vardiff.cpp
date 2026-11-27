@@ -341,7 +341,7 @@ void test_micro_miner_pool_vardiff() {
     config.initial_difficulty = 0.005;
     stratum_local::VardiffEngine engine(config);
 
-    auto net_target = stratum_local::target_from_nbits(0x1d00ffff); // mainnet diff 1.0 net target
+    auto net_target = stratum_local::target_from_difficulty(1000000.0); // mainnet diff 1.0 net target
 
     // 1. Worker with undeclared nominal hashrate starts at initial_difficulty = 0.005
     auto session = engine.initSession(1, 0, net_target);
@@ -378,7 +378,7 @@ void test_high_hashrate_pool_vardiff() {
     config.dampening_factor = 1.0;
     stratum_local::VardiffEngine engine(config);
 
-    auto net_target = stratum_local::target_from_nbits(0x1d00ffff);
+    auto net_target = stratum_local::target_from_difficulty(1000000.0);
 
     // 1. Slow miner connecting with 1 GH/s
     // 1e9 * 10 / 4294967296 = ~2.32 -> must be clamped to min_difficulty = 5000.0
@@ -411,7 +411,7 @@ void test_vardiff_drought_decay_lifeline() {
     config.max_step_down = 0.25;
     stratum_local::VardiffEngine engine(config);
 
-    auto net_target = stratum_local::target_from_nbits(0x1d00ffff);
+    auto net_target = stratum_local::target_from_difficulty(1000000.0);
     auto t0 = std::chrono::steady_clock::now();
 
     // 1. Passive Observer: nominal=0, shares=0 -> completely exempt
@@ -658,6 +658,36 @@ void test_mining_telemetry_ticker() {
     std::cout << "  [✓] Verified format_mining_ticker and MiningTickerTracker telemetry" << std::endl;
 }
 
+void test_network_target_clamp_and_difficulty_sync() {
+    std::cout << "[TEST] Running test_network_target_clamp_and_difficulty_sync..." << std::endl;
+
+    // 1. Network target at diff 1.0 (previously fell in [1.0, 1.001] gap) must clamp harder targets
+    auto diff1_net = stratum_local::target_from_difficulty(1.0);
+    auto clamped = stratum_local::target_from_difficulty(500.0, diff1_net);
+    assert(clamped == diff1_net);
+
+    // 2. initSession syncs state.current_difficulty when clamped to network target
+    stratum_local::VardiffEngine engine;
+    auto sess = engine.initSession(1, 500000000000ULL, diff1_net); // 500 GH/s -> diff ~1164 > net_diff 1.0
+    assert(sess.current_target == diff1_net);
+    assert(std::abs(sess.current_difficulty - stratum_local::difficulty_from_target(diff1_net)) < 1e-6);
+
+    // 3. recordShare clamps new_diff to network target and syncs current_difficulty
+    auto net_10 = stratum_local::target_from_difficulty(10.0);
+    auto s2 = engine.initSession(2, 2000000000ULL, net_10); // ~4.66 -> flood pushes past 10.0, clamped to net_10
+    auto t0 = std::chrono::steady_clock::now();
+    s2.window_start = t0;
+    std::optional<std::array<uint8_t, 32>> retarget;
+    for (int i = 1; i <= 4; ++i) {
+        retarget = engine.recordShare(s2, net_10, t0 + std::chrono::milliseconds(i * 100));
+    }
+    assert(retarget.has_value());
+    assert(s2.current_target == net_10);
+    assert(std::abs(s2.current_difficulty - stratum_local::difficulty_from_target(net_10)) < 1e-4);
+
+    std::cout << "  [✓] Verified diff>=1.0 network-target clamp and current_difficulty sync" << std::endl;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Running Stratum Local Vardiff Unit Tests" << std::endl;
@@ -682,6 +712,7 @@ int main() {
     test_drought_recovers_to_declared_hashrate();
     test_vardiff_rapid_flood_damping_and_hashrate_stability();
     test_mining_telemetry_ticker();
+    test_network_target_clamp_and_difficulty_sync();
 
     std::cout << "========================================" << std::endl;
     std::cout << " 🎉 ALL VARDIFF UNIT TESTS PASSED!" << std::endl;

@@ -51,8 +51,8 @@ std::array<uint8_t, 32> target_from_difficulty(double difficulty, const std::arr
         if (max_diff < 1.0 && !check_target(target, max_target)) {
             // Regtest: network target is easier than diff 1.0 -> clamp if target is easier than max_target
             target = max_target;
-        } else if (max_diff > 1.001 && check_target(target, max_target)) {
-            // Mainnet: network target is harder than diff 1.0 -> clamp if target is harder than a block
+        } else if (max_diff >= 1.0 && check_target(target, max_target)) {
+            // Mainnet/Testnet/Signet: network target is diff >= 1.0 -> clamp if target is harder than a block
             target = max_target;
         }
     }
@@ -115,8 +115,12 @@ VardiffSessionState VardiffEngine::initSession(
 
     if (net_diff < 1.0 && net_diff > 0.0 && state.current_difficulty <= net_diff * 1.001) {
         state.current_target = max_target;
+        state.current_difficulty = net_diff;
     } else {
         state.current_target = target_from_difficulty(state.current_difficulty, max_target);
+        if (net_diff >= 1.0 && state.current_target == max_target && state.current_difficulty > net_diff) {
+            state.current_difficulty = net_diff;
+        }
     }
     state.previous_target = state.current_target;
     state.previous_target_expiry = now;
@@ -257,6 +261,10 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
         }
     }
 
+    if (net_diff >= 1.0 && new_diff > net_diff) {
+        new_diff = net_diff;
+    }
+
     if (new_diff == state.current_difficulty) {
         return std::nullopt;
     }
@@ -265,8 +273,11 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
     state.previous_target_expiry = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
         std::chrono::duration<double>(m_config.retarget_interval_s));
 
-    state.current_difficulty = new_diff;
     state.current_target = target_from_difficulty(new_diff, max_target);
+    if (net_diff >= 1.0 && state.current_target == max_target && new_diff > net_diff) {
+        new_diff = net_diff;
+    }
+    state.current_difficulty = new_diff;
 
     state.window_shares = 0;
     state.shares_since_diff_change = 0;
