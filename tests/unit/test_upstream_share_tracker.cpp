@@ -96,10 +96,52 @@ void test_tracker_allocation_wraps_safely() {
     std::cout << "  [PASS] shareId allocation stays collision-free across wraps" << std::endl;
 }
 
+void test_tracker_job_id_correlation_and_reason_truncation() {
+    std::cout << "[RUN] test_tracker_job_id_correlation_and_reason_truncation..." << std::endl;
+
+    auto io = kj::setupAsyncIo();
+    UpstreamShareTracker tracker;
+    auto tracked = tracker.trackShare(0, 7, 11, /*upstream_job_id=*/42);
+    assert(tracked.has_value());
+    uint8_t uid = tracked->upstream_share_id;
+
+    // 1. Mismatched jobId must NOT consume the pending share
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto sr = msg.initRoot<stratum::capnp::StratumMessage>().initShareResponse();
+        sr.setShareId(uid);
+        sr.setJobId(99);
+        sr.setStatus(stratum::capnp::ShareStatus::REJECTED);
+        sr.setReason("wrong-job");
+        assert(!tracker.handleShareResponse(0, sr));
+        assert(tracker.pendingCount() == 1);
+    }
+
+    // 2. Matching jobId fulfills promise and truncates reason to MAX_REJECT_REASON_LEN (128B)
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto sr = msg.initRoot<stratum::capnp::StratumMessage>().initShareResponse();
+        sr.setShareId(uid);
+        sr.setJobId(42);
+        sr.setStatus(stratum::capnp::ShareStatus::REJECTED);
+        std::string long_reason(200, 'x');
+        sr.setReason(long_reason);
+        assert(tracker.handleShareResponse(0, sr));
+        assert(tracker.pendingCount() == 0);
+
+        auto res = tracked->promise.wait(io.waitScope);
+        assert(res.status == stratum::capnp::ShareStatus::REJECTED);
+        assert(res.reason.size() == stratum_local::MAX_REJECT_REASON_LEN);
+    }
+
+    std::cout << "  [PASS] jobId mismatch ignored and oversized reason truncated to 128 bytes" << std::endl;
+}
+
 int main() {
     test_tracker_caps_the_in_flight_window();
     test_tracker_windows_are_per_upstream();
     test_tracker_allocation_wraps_safely();
+    test_tracker_job_id_correlation_and_reason_truncation();
     std::cout << "\n>>> ALL UPSTREAM SHARE TRACKER TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }

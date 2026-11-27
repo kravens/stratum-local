@@ -248,7 +248,8 @@ kj::Promise<StratumServer::ShareResult> forward_intermediary_share_upstream(
     auto tracked = share_tracker.trackShare(
         upstream_idx,
         downstream_share.getShareId(),
-        session != nullptr ? session->session_id : 0);
+        session != nullptr ? session->session_id : 0,
+        upstream_job_id);
     if (!tracked.has_value()) {
         StratumServer::ShareResult result;
         result.status = stratum::capnp::ShareStatus::REJECTED;

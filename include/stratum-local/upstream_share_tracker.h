@@ -22,6 +22,7 @@ public:
     struct PendingShareReq {
         uint8_t downstream_share_id{0};
         uint32_t session_id{0};
+        uint32_t upstream_job_id{0};
         kj::Own<kj::PromiseFulfiller<StratumServer::ShareResult>> fulfiller;
     };
 
@@ -35,7 +36,11 @@ public:
      * promise. The shareId space is 8-bit, so at most 256 shares can be in
      * flight to one upstream; returns nullopt when that window is full.
      */
-    std::optional<TrackedShare> trackShare(size_t upstream_idx, uint8_t downstream_share_id, uint32_t session_id) {
+    std::optional<TrackedShare> trackShare(
+        size_t upstream_idx,
+        uint8_t downstream_share_id,
+        uint32_t session_id,
+        uint32_t upstream_job_id = 0) {
         auto paf = kj::newPromiseAndFulfiller<StratumServer::ShareResult>();
         uint8_t u_share_id = 0;
         {
@@ -49,6 +54,7 @@ public:
                     m_pending_shares[candidate_key] = PendingShareReq{
                         downstream_share_id,
                         session_id,
+                        upstream_job_id,
                         kj::mv(paf.fulfiller)
                     };
                     allocated = true;
@@ -79,6 +85,7 @@ public:
 
     bool handleShareResponse(size_t upstream_idx, const stratum::capnp::ShareResponse::Reader& sr) {
         uint8_t share_id = sr.getShareId();
+        uint32_t resp_job_id = sr.getJobId();
         uint16_t key = makeKey(upstream_idx, share_id);
 
         PendingShareReq req;
@@ -87,6 +94,11 @@ public:
             std::lock_guard<std::mutex> lock(m_mutex);
             auto it = m_pending_shares.find(key);
             if (it != m_pending_shares.end()) {
+                if (it->second.upstream_job_id != 0 &&
+                    resp_job_id != 0 &&
+                    resp_job_id != it->second.upstream_job_id) {
+                    return false;
+                }
                 req = std::move(it->second);
                 m_pending_shares.erase(it);
                 found = true;
@@ -97,7 +109,11 @@ public:
             StratumServer::ShareResult res;
             res.status = sr.getStatus();
             res.block_found = sr.getBlockFound();
-            res.reason = sr.hasReason() ? sr.getReason().cStr() : "";
+            if (sr.hasReason()) {
+                auto reason_reader = sr.getReason();
+                size_t len = std::min<size_t>(reason_reader.size(), MAX_REJECT_REASON_LEN);
+                res.reason.assign(reason_reader.cStr(), len);
+            }
             req.fulfiller->fulfill(std::move(res));
             return true;
         }
