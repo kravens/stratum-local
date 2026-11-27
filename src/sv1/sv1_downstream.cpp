@@ -50,6 +50,34 @@ std::vector<uint8_t> serialize_payout_txout(uint64_t sats, std::span<const uint8
     return txout;
 }
 
+void build_gateway_miner_vouts(
+    const MiningJobData& jd,
+    std::span<const uint8_t> payout_script,
+    size_t extranonce_len,
+    std::span<const uint8_t> miner_graffiti,
+    std::vector<uint8_t>& out_vouts,
+    uint16_t& out_count) {
+
+    out_vouts.clear();
+    out_count = 0;
+    if (jd.unallocated_sats == 0 || payout_script.empty() || jd.coinbase_weight_budget == 0) {
+        return;
+    }
+    auto candidate = serialize_payout_txout(jd.unallocated_sats, payout_script);
+    const size_t varint_delta = vout_count_varint_delta_bytes(jd.template_vout_count, 1);
+    const uint64_t needed_wu = static_cast<uint64_t>(
+        extranonce_len + miner_graffiti.size() + candidate.size() + varint_delta) * 4ULL;
+    if (needed_wu > jd.coinbase_weight_budget) {
+        SL_LOG_WARN("[JOB] Upstream job " << jd.job_id
+                    << " coinbaseWeightBudget=" << jd.coinbase_weight_budget
+                    << " WU cannot fit miner payout (" << needed_wu
+                    << " WU); omitting minerVouts");
+        return;
+    }
+    out_vouts = std::move(candidate);
+    out_count = 1;
+}
+
 Sv1NotifyParams buildNotifyForJobAndPayout(
     const MiningJobData& jd,
     uint8_t extranonce1_len,
@@ -59,10 +87,9 @@ Sv1NotifyParams buildNotifyForJobAndPayout(
 
     std::vector<uint8_t> miner_vouts;
     uint16_t miner_vout_count = 0;
-    if (jd.unallocated_sats > 0 && !payout_script.empty()) {
-        miner_vouts = serialize_payout_txout(jd.unallocated_sats, payout_script);
-        miner_vout_count = 1;
-    }
+    build_gateway_miner_vouts(
+        jd, payout_script, static_cast<size_t>(extranonce1_len) + en2_len,
+        miner_graffiti, miner_vouts, miner_vout_count);
 
     Sv1CoinbaseSplit split;
     CoinbaseSplitter::split_job_to_coinb(jd, extranonce1_len, en2_len, split, miner_vouts, miner_vout_count, miner_graffiti);
@@ -88,14 +115,13 @@ Sv1NotifyParams buildNotifyForJobAndPayout(
 } // anonymous namespace
 
 std::span<const uint8_t> Sv1DownstreamGateway::effectiveMinerGraffiti(const MiningJobData& jd) const {
-    if (m_config.graffiti.empty() || jd.script_sig_len > 0 || jd.graffiti_budget == 0) {
+    if (m_config.graffiti.empty() || jd.script_sig_len > 0 ||
+        jd.graffiti_budget == 0 || jd.coinbase_weight_budget == 0) {
         return {};
     }
     size_t len = std::min(m_config.graffiti.size(), static_cast<size_t>(jd.graffiti_budget));
-    if (jd.coinbase_weight_budget > 0) {
-        size_t weight_max = jd.coinbase_weight_budget / 4;
-        len = std::min(len, weight_max);
-    }
+    size_t weight_max = jd.coinbase_weight_budget / 4;
+    len = std::min(len, weight_max);
     if (len == 0) {
         return {};
     }
@@ -253,6 +279,9 @@ void Sv1DownstreamGateway::onUpstreamDisconnect(bool) {
     {
         std::lock_guard<std::mutex> lock(m_job_mutex);
         m_has_upstream_target = false;
+        m_has_job = false;
+        m_recent_jobs.clear();
+        m_seen_share_hashes.clear();
     }
 
     std::vector<PendingShare> orphaned;
@@ -299,6 +328,9 @@ kj::Promise<void> Sv1DownstreamGateway::onUpstreamConnect(kj::AsyncIoStream& str
             {
                 std::lock_guard<std::mutex> lock(m_job_mutex);
                 m_has_upstream_target = false;
+                m_has_job = false;
+                m_recent_jobs.clear();
+                m_seen_share_hashes.clear();
             }
             m_upstream_identity = std::move(info.server_identity);
             m_upstream_agent = std::move(info.server_agent);
@@ -1150,8 +1182,15 @@ void Sv1DownstreamGateway::processClientLine(const std::shared_ptr<Sv1Session>& 
             }
         }
 
+        const uint64_t now_unix = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count());
         if (ntime < cached_job.job_data.ntime) {
             reject_share(20, "Time too old");
+            return;
+        }
+        if (static_cast<uint64_t>(ntime) > now_unix + 7200ULL) {
+            reject_share(20, "Time too new");
             return;
         }
 
@@ -1166,10 +1205,9 @@ void Sv1DownstreamGateway::processClientLine(const std::shared_ptr<Sv1Session>& 
         uint16_t miner_vout_count = 0;
         {
             std::lock_guard<std::mutex> lock(m_sessions_mutex);
-            if (jd.unallocated_sats > 0 && !session->payout_script.empty()) {
-                miner_vouts = serialize_payout_txout(jd.unallocated_sats, session->payout_script);
-                miner_vout_count = 1;
-            }
+            build_gateway_miner_vouts(
+                jd, session->payout_script, miner_en.size(),
+                miner_graffiti, miner_vouts, miner_vout_count);
         }
 
         auto pow = evaluate_share_pow(
@@ -1245,9 +1283,11 @@ void Sv1DownstreamGateway::processClientLine(const std::shared_ptr<Sv1Session>& 
             }
         }
 
+        const auto effective_upstream_target = has_upstream_target
+            ? upstream_target
+            : target_from_difficulty(1.0);
         bool meets_upstream = pow.block_found ||
-            !has_upstream_target ||
-            check_target(pow.header_hash, upstream_target);
+            check_target(pow.header_hash, effective_upstream_target);
 
         if (!meets_upstream) {
             // Valid share for this SV1 worker's vardiff target, below upstream's aggregate target:

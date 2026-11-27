@@ -216,11 +216,53 @@ static void test_split_and_assemble_with_miner_graffiti() {
     assert(txid1 == txid2);
 }
 
+static void test_parse_mode_b_scriptsig_bounds() {
+    MiningJobData original;
+    original.coinbase_version = 2;
+    original.coinbase_sequence = 0xFFFFFFFE;
+    original.coinbase_lock_time = 750000;
+    original.script_sig_head = {0x03, 0x70, 0x71, 0x0b};
+    original.script_sig_tail = {0x99, 0x88};
+    original.template_vouts = {
+        0x00, 0xe1, 0xf5, 0x05, 0x00, 0x00, 0x00, 0x00,
+        0x01, 0x51
+    };
+    original.template_vout_count = 1;
+
+    const uint8_t pool_en1[4] = {0xAA, 0xBB, 0xCC, 0xDD};
+    Sv1CoinbaseSplit split;
+    assert(CoinbaseSplitter::split_job_to_coinb(original, 4, 4, split));
+
+    // scriptSigLen byte is at offset 41 (4B ver + 1B vin_cnt + 36B prevout)
+    assert(split.coinb1.size() > 41);
+    MiningJobData out;
+
+    // 1. scriptSigLen < 2 rejected
+    {
+        auto bad_c1 = split.coinb1;
+        bad_c1[41] = 1;
+        assert(!CoinbaseSplitter::parse_coinb_to_job(bad_c1, split.coinb2, pool_en1, 4, out));
+    }
+    // 2. scriptSigLen > 100 rejected
+    {
+        auto bad_c1 = split.coinb1;
+        bad_c1[41] = 101;
+        assert(!CoinbaseSplitter::parse_coinb_to_job(bad_c1, split.coinb2, pool_en1, 4, out));
+    }
+    // 3. scriptSigLen < head_consumed (4B head + 4B en1 + 4B en2 = 12) rejected
+    {
+        auto bad_c1 = split.coinb1;
+        bad_c1[41] = 10;
+        assert(!CoinbaseSplitter::parse_coinb_to_job(bad_c1, split.coinb2, pool_en1, 4, out));
+    }
+}
+
 int main() {
     std::cout << "Running CoinbaseSplitter and SV1 translation tests..." << std::endl;
     test_split_and_assemble_mode_a();
     test_split_and_assemble_with_miner_graffiti();
     test_parse_mode_b();
+    test_parse_mode_b_scriptsig_bounds();
     test_diff_target_conversions();
     test_prevhash_endian_swap();
     std::cout << "All CoinbaseSplitter tests passed successfully!" << std::endl;

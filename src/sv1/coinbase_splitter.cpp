@@ -111,9 +111,10 @@ bool CoinbaseSplitter::parse_coinb_to_job(
     if (c1_ofs + 36 > coinb1.size()) return false;
     c1_ofs += 36;
 
-    // 4. scriptSig length CompactSize
+    // 4. scriptSig length CompactSize (consensus 2..100 bytes)
     uint64_t script_sig_len = 0;
-    if (!read_compact_size(coinb1.subspan(c1_ofs), script_sig_len, consumed)) {
+    if (!read_compact_size(coinb1.subspan(c1_ofs), script_sig_len, consumed) ||
+        script_sig_len < 2 || script_sig_len > MAX_SCRIPTSIG_LEN) {
         return false;
     }
     c1_ofs += consumed;
@@ -125,7 +126,10 @@ bool CoinbaseSplitter::parse_coinb_to_job(
 
     // Calculate trailing scriptSig bytes in coinb2
     size_t head_consumed = coinb1_script_prefix.size() + extranonce1.size() + extranonce2_size;
-    size_t tail_len = (script_sig_len > head_consumed) ? (script_sig_len - head_consumed) : 0;
+    if (script_sig_len < head_consumed) {
+        return false;
+    }
+    size_t tail_len = static_cast<size_t>(script_sig_len) - head_consumed;
 
     size_t c2_ofs = 0;
     if (tail_len > 0) {
@@ -147,7 +151,8 @@ bool CoinbaseSplitter::parse_coinb_to_job(
 
     // 6. Vout count CompactSize
     uint64_t vout_count = 0;
-    if (!read_compact_size(coinb2.subspan(c2_ofs), vout_count, consumed)) {
+    if (!read_compact_size(coinb2.subspan(c2_ofs), vout_count, consumed) ||
+        vout_count == 0 || vout_count > UINT16_MAX) {
         return false;
     }
     c2_ofs += consumed;
@@ -175,8 +180,9 @@ bool CoinbaseSplitter::parse_coinb_to_job(
             uint64_t spk_len = 0;
             if (!read_compact_size(outputs.subspan(o_ofs), spk_len, consumed)) return false;
             o_ofs += consumed;
-            if (o_ofs + spk_len > outputs.size()) return false;
-            o_ofs += spk_len;
+            if (spk_len > outputs.size() - o_ofs) return false;
+            o_ofs += static_cast<size_t>(spk_len);
+            if (value > UINT64_MAX - total_sats) return false;
             total_sats += value;
         }
         if (o_ofs != outputs.size()) return false;

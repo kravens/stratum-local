@@ -438,6 +438,10 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             job.nbits = *nbits;
             job.ntime = *ntime;
 
+            if (job.nbits != 0 && m_tcp_server) {
+                m_tcp_server->setNetworkTarget(target_from_nbits(job.nbits));
+            }
+
             job.merkle_path.clear();
             for (const auto& branch_hex : notify.merkle_branches_hex) {
                 auto b_bytes = from_hex(branch_hex);
@@ -542,7 +546,7 @@ kj::Promise<StratumTcpServer::ShareResult> Sv1UpstreamBridge::handleDownstreamSh
         if (it == m_job_ids.end() || !it->second.job_data) {
             StratumTcpServer::ShareResult sr;
             sr.status = stratum::capnp::ShareStatus::STALE;
-            sr.reason = "unknown-job";
+            sr.reason = "stale-job";
             return sr;
         }
         downstream_job = it->second;

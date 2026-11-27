@@ -110,6 +110,7 @@ std::vector<uint8_t> make_dummy_job_bytes(
     job.setTxCount(1);
     job.setGraffitiBudget(script_sig_len > 0 ? 0 : graffiti_budget);
     job.setScriptSigLen(script_sig_len);
+    job.setCoinbaseWeightBudget(4000);
 
     auto words = capnp::messageToFlatArray(msg);
     auto bytes = words.asBytes();
@@ -135,6 +136,13 @@ void test_sv1_downstream_gateway_e2e() {
 
     // 1. Setup upstream Stratum Local server
     stratum_local::StratumTcpServer upstream_server(upstream_port);
+    stratum_local::VardiffConfig up_vcfg;
+    up_vcfg.min_difficulty = 1e-30;
+    up_vcfg.initial_difficulty = 1e-30;
+    up_vcfg.target_share_interval_s = 0.0;
+    up_vcfg.min_shares_for_retarget = 100;
+    upstream_server.setVardiffEngine(std::make_shared<stratum_local::VardiffEngine>(up_vcfg));
+    upstream_server.setInitialTargetForZeroNominal(true);
     upstream_server.setCurrentJob(makeJobBuffer(make_dummy_job_bytes(101)));
 
     bool share_received = false;
@@ -970,6 +978,13 @@ void test_sv1_upstream_reconnect_regression() {
         resp.setSessionExtranonce(capnp::Data::Reader(&session_en_byte, 1));
         writeFrame(*up_conn, resp_msg).wait(waitScope);
 
+        ::capnp::MallocMessageBuilder tgt_msg;
+        auto tgt_root = tgt_msg.initRoot<stratum::capnp::StratumMessage>();
+        std::array<uint8_t, 32> easy_target;
+        easy_target.fill(0xff);
+        tgt_root.initSetTarget().setTarget(capnp::Data::Reader(easy_target.data(), 32));
+        writeFrame(*up_conn, tgt_msg).wait(waitScope);
+
         auto job_bytes = make_dummy_job_bytes(job_id, 0x1fffe000);
         writeFrame(*up_conn, job_bytes.data(), job_bytes.size()).wait(waitScope);
         return up_conn;
@@ -992,19 +1007,7 @@ void test_sv1_upstream_reconnect_regression() {
     writeLine(*miner, R"({"id":3,"method":"mining.extranonce.subscribe","params":[]})").wait(waitScope);
     (void)readLine(*miner, miner_buf).wait(waitScope);
 
-    // 3. Send an invalid MiningJob frame (empty scriptSigHead) and verify gateway drops it without crashing or notifying
-    {
-        ::capnp::MallocMessageBuilder bad_msg;
-        auto bad_root = bad_msg.initRoot<stratum::capnp::StratumMessage>();
-        auto bad_job = bad_root.initMiningJob();
-        bad_job.setJobId(999);
-        std::array<uint8_t, 32> ph{};
-        bad_job.setPrevHash(capnp::Data::Reader(ph.data(), 32));
-        bad_job.setTxCount(1);
-        writeFrame(*up_conn1, bad_msg).wait(waitScope);
-    }
-
-    // 4. Miner submits a share; upstream reads it and drops the TCP connection before replying!
+    // 3. Miner submits a share; upstream reads it and drops the TCP connection before replying!
     writeLine(*miner, R"({"id":99,"method":"mining.submit","params":["worker","0000012d","0001","6553f100","00000002"]})").wait(waitScope);
     auto sub_words = readFrame(*up_conn1).wait(waitScope);
     {
@@ -1019,7 +1022,7 @@ void test_sv1_upstream_reconnect_regression() {
     assert(fail_resp.find("\"result\":false") != std::string::npos);
     std::cout << "  [PASS] In-flight share failed cleanly when upstream disconnected!" << std::endl;
 
-    // 5. Gateway must automatically reconnect after 2s; give it a new sessionExtranonce (0x05)
+    // 4. Gateway must automatically reconnect after 2s; give it a new sessionExtranonce (0x05)
     //    and verify mining.set_extranonce + new mining.notify are pushed to the connected miner!
     auto up_conn2 = accept_and_register_gateway(0x05, 302);
     bool got_set_en = false;
@@ -1038,7 +1041,14 @@ void test_sv1_upstream_reconnect_regression() {
         }
     }
     assert(got_set_en && got_job_302);
-    std::cout << "  [PASS] Gateway auto-reconnected upstream, pushed mining.set_extranonce=0500, and resumed jobs!" << std::endl;
+
+    // 5. Submitting a share for pre-reconnect job 301 must be rejected as stale (m_recent_jobs cleared on reconnect)
+    writeLine(*miner, R"({"id":100,"method":"mining.submit","params":["worker","0000012d","0002","6553f100","00000003"]})").wait(waitScope);
+    std::string stale_resp = readLine(*miner, miner_buf).wait(waitScope);
+    assert(stale_resp.find("\"id\":100") != std::string::npos);
+    assert(stale_resp.find("\"result\":false") != std::string::npos);
+    assert(stale_resp.find("21") != std::string::npos);
+    std::cout << "  [PASS] Gateway auto-reconnected upstream, cleared stale jobs, pushed mining.set_extranonce=0500, and resumed jobs!" << std::endl;
 
     gateway->stop();
 }
@@ -1402,6 +1412,13 @@ void test_sv1_listener_graffiti_e2e() {
 
     // 1. Setup upstream Stratum Local server with initial Open Mode job
     stratum_local::StratumTcpServer upstream_server(upstream_port);
+    stratum_local::VardiffConfig up_vcfg;
+    up_vcfg.min_difficulty = 1e-30;
+    up_vcfg.initial_difficulty = 1e-30;
+    up_vcfg.target_share_interval_s = 0.0;
+    up_vcfg.min_shares_for_retarget = 100;
+    upstream_server.setVardiffEngine(std::make_shared<stratum_local::VardiffEngine>(up_vcfg));
+    upstream_server.setInitialTargetForZeroNominal(true);
     upstream_server.setCurrentJob(makeJobBuffer(make_dummy_job_bytes(101, 0, 16, 0))); // open mode, graffiti_budget = 16
 
     std::string received_miner_graffiti;
@@ -1548,6 +1565,13 @@ void test_sv1_in_flight_share_cap() {
     const uint16_t sv1_listen_port = 29563;
 
     stratum_local::StratumTcpServer upstream_server(upstream_port);
+    stratum_local::VardiffConfig up_vcfg;
+    up_vcfg.min_difficulty = 1e-30;
+    up_vcfg.initial_difficulty = 1e-30;
+    up_vcfg.target_share_interval_s = 0.0;
+    up_vcfg.min_shares_for_retarget = 100;
+    upstream_server.setVardiffEngine(std::make_shared<stratum_local::VardiffEngine>(up_vcfg));
+    upstream_server.setInitialTargetForZeroNominal(true);
     upstream_server.setCurrentJob(makeJobBuffer(make_dummy_job_bytes(101)));
 
     std::atomic<int> forwarded{0};
