@@ -515,6 +515,64 @@ void test_coinbase_sigops_and_sl_wrapper() {
     std::cout << "  [PASS] Legacy Coinbase Sigop Counting & SL Push-Wrapper verified." << std::endl;
 }
 
+void test_validate_miner_vouts_overflow_guards() {
+    std::cout << "[TEST] validate_miner_vouts integer overflow guards..." << std::endl;
+
+    std::vector<uint8_t> p2wpkh = {0x00, 0x14};
+    p2wpkh.resize(22, 0x22);
+
+    auto append_txout = [](std::vector<uint8_t>& buf, uint64_t val, const std::vector<uint8_t>& spk) {
+        for (int b = 0; b < 8; ++b) {
+            buf.push_back(static_cast<uint8_t>((val >> (8 * b)) & 0xff));
+        }
+        write_compact_size(spk.size(), buf);
+        buf.insert(buf.end(), spk.begin(), spk.end());
+    };
+
+    // 1. Two outputs whose values wrap uint64_t back to 0 (<= unallocated_sats)
+    {
+        std::vector<uint8_t> vouts;
+        append_txout(vouts, 0x8000000000000000ULL, p2wpkh);
+        append_txout(vouts, 0x8000000000000000ULL, p2wpkh);
+        uint64_t total = 0;
+        std::string reason, detail;
+        bool ok = validate_miner_vouts(vouts, 2, 312500000ULL, true, false, total, reason, detail);
+        assert(!ok);
+        assert(reason == "reward-overclaim");
+    }
+
+    // 2. Two outputs wrapping uint64_t to exactly unallocated_sats
+    {
+        std::vector<uint8_t> vouts;
+        append_txout(vouts, UINT64_MAX, p2wpkh);
+        append_txout(vouts, 312500001ULL, p2wpkh);
+        uint64_t total = 0;
+        std::string reason, detail;
+        bool ok = validate_miner_vouts(vouts, 2, 312500000ULL, false, false, total, reason, detail);
+        assert(!ok);
+        assert(reason == "reward-overclaim");
+    }
+
+    // 3. Crafted 9-byte CompactSize spk_len near UINT64_MAX that would overflow `offset + spk_len`
+    {
+        std::vector<uint8_t> vouts;
+        for (int b = 0; b < 8; ++b) vouts.push_back(0x00); // nValue = 0
+        vouts.push_back(0xff); // 8-byte CompactSize marker
+        uint64_t huge_len = UINT64_MAX - 10;
+        for (int b = 0; b < 8; ++b) {
+            vouts.push_back(static_cast<uint8_t>((huge_len >> (8 * b)) & 0xff));
+        }
+        vouts.resize(vouts.size() + 32, 0x00); // padding so wrapped offset + huge_len < size()
+        uint64_t total = 0;
+        std::string reason, detail;
+        bool ok = validate_miner_vouts(vouts, 1, 0, true, true, total, reason, detail);
+        assert(!ok);
+        assert(reason == "payout-output-size-mismatch");
+    }
+
+    std::cout << "  [PASS] validate_miner_vouts overflow guards verified." << std::endl;
+}
+
 int main() {
     std::cout << "==========================================" << std::endl;
     std::cout << " Running Coinbase & Consensus Unit Tests  " << std::endl;
@@ -529,6 +587,7 @@ int main() {
     test_bip_canonical_vectors();
     test_payout_script_validation();
     test_coinbase_sigops_and_sl_wrapper();
+    test_validate_miner_vouts_overflow_guards();
 
     std::cout << "\nALL COINBASE & CONSENSUS TESTS PASSED! 🚀" << std::endl;
     return 0;

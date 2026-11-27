@@ -834,7 +834,7 @@ bool validate_miner_vouts(
 
     size_t offset = 0;
     for (uint16_t i = 0; i < miner_vout_count; ++i) {
-        if (offset + 9 > miner_vouts.size()) {
+        if (miner_vouts.size() - offset < 9) {
             out_reason = "malformed-payout-output";
             out_detail = "offset=" + std::to_string(offset) + " >= size=" + std::to_string(miner_vouts.size());
             return false;
@@ -843,6 +843,11 @@ bool validate_miner_vouts(
         uint64_t n_val = 0;
         for (size_t b = 0; b < 8; ++b) {
             n_val |= static_cast<uint64_t>(miner_vouts[offset + b]) << (8 * b);
+        }
+        if (n_val > UINT64_MAX - out_total_sats) {
+            out_reason = "reward-overclaim";
+            out_detail = "payout value sum overflows uint64_t";
+            return false;
         }
         out_total_sats += n_val;
         offset += 8;
@@ -862,13 +867,13 @@ bool validate_miner_vouts(
             return false;
         }
 
-        if (offset + spk_len > miner_vouts.size()) {
+        if (spk_len > miner_vouts.size() - offset) {
             out_reason = "payout-output-size-mismatch";
             out_detail = "scriptPubKey length extends beyond buffer";
             return false;
         }
 
-        auto spk = miner_vouts.subspan(offset, spk_len);
+        auto spk = miner_vouts.subspan(offset, static_cast<size_t>(spk_len));
         if (!allow_non_standard_payouts) {
             std::string reason;
             if (!is_standard_payout_script(spk, n_val, reason)) {
@@ -885,7 +890,7 @@ bool validate_miner_vouts(
             }
         }
 
-        offset += spk_len;
+        offset += static_cast<size_t>(spk_len);
     }
 
     if (offset != miner_vouts.size()) {
