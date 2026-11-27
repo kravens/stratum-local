@@ -240,8 +240,33 @@ int main(int argc, char* argv[]) {
 
     std::mutex sub_mutex;
     std::vector<SubmissionTask> pending_submissions;
-    std::atomic<const kj::Executor*> template_executor{nullptr};
-    std::atomic<stratum_local::MiningClient*> g_template_client{nullptr};
+    struct TemplateThreadHandle {
+        std::mutex mutex;
+        kj::Maybe<kj::Own<const kj::Executor>> executor{nullptr};
+        stratum_local::MiningClient* client{nullptr};
+    };
+    auto template_handle = std::make_shared<TemplateThreadHandle>();
+    auto wake_template_thread = [template_handle]() {
+        kj::Maybe<kj::Own<const kj::Executor>> exec_ref{nullptr};
+        {
+            std::lock_guard<std::mutex> lock(template_handle->mutex);
+            KJ_IF_MAYBE(e, template_handle->executor) {
+                if (template_handle->client != nullptr && (*e)->isLive()) {
+                    exec_ref = (*e)->addRef();
+                }
+            }
+        }
+        KJ_IF_MAYBE(e, exec_ref) {
+            try {
+                (*e)->executeAsync([template_handle]() {
+                    std::lock_guard<std::mutex> lock(template_handle->mutex);
+                    if (template_handle->client != nullptr) {
+                        template_handle->client->interruptWait();
+                    }
+                }).detach([](kj::Exception&&) {});
+            } catch (...) {}
+        }
+    };
 
     std::mutex val_mutex;
     stratum_local::LruCache<std::string, stratum_local::ScriptValidationEntry> val_cache(config.val_cache_size);
@@ -291,15 +316,7 @@ int main(int argc, char* argv[]) {
         }
         SL_LOG_INFO("[JOB] Downstream needs " << max_need << " WU coinbase; raising reservation to "
                     << next_reserve << " WU");
-        const auto* exec = template_executor.load();
-        auto* client = g_template_client.load();
-        if (exec && exec->isLive() && client) {
-            try {
-                exec->executeAsync([client]() {
-                    client->interruptWait();
-                }).detach([](kj::Exception&&) {});
-            } catch (...) {}
-        }
+        wake_template_thread();
     };
 
     auto forget_session_need = [&](uint32_t session_id) {
@@ -405,15 +422,7 @@ int main(int argc, char* argv[]) {
                     now
                 });
             }
-            const auto* exec = template_executor.load();
-            auto* client = g_template_client.load();
-            if (exec && exec->isLive() && client) {
-                try {
-                    exec->executeAsync([client]() {
-                        client->interruptWait();
-                    }).detach([](kj::Exception&&) {});
-                } catch (...) {}
-            }
+            wake_template_thread();
             SL_LOG_INFO("[SHARE ACCEPTED] share=" << static_cast<unsigned int>(share.getShareId())
                         << " worker=" << stratum_local::sanitize_log_field(user_identity)
                         << " job=" << job.job_id
@@ -698,7 +707,10 @@ int main(int argc, char* argv[]) {
     // 2. Dedicated Template Streamer & Winning Solution Relay IPC Thread (templateClient)
     std::thread templateThread([&]() {
         stratum_local::MiningClient templateClient(config.socket_path);
-        g_template_client.store(&templateClient);
+        {
+            std::lock_guard<std::mutex> lock(template_handle->mutex);
+            template_handle->client = &templateClient;
+        }
 
         auto reserve_snapshot = [&]() -> uint32_t {
             std::lock_guard<std::mutex> lock(weight_reserve.mutex);
@@ -725,7 +737,6 @@ int main(int argc, char* argv[]) {
             return weight_reserve.reserve;
         };
         templateClient.setBlockReservedWeight(reserve_snapshot());
-        kj::Own<const kj::Executor> my_t_exec;
         uint32_t last_height = 0;
         std::array<uint8_t, 32> last_prev_hash{};
         auto last_watchdog = std::chrono::steady_clock::now();
@@ -815,12 +826,16 @@ int main(int argc, char* argv[]) {
             }
 
             if (!templateClient.isConnected()) {
-                template_executor.store(nullptr);
-                my_t_exec = nullptr;
+                {
+                    std::lock_guard<std::mutex> lock(template_handle->mutex);
+                    template_handle->executor = nullptr;
+                }
                 if (templateClient.connect()) {
                     SL_LOG_INFO("[IPC] Connected to Bitcoin Core!");
-                    my_t_exec = kj::getCurrentThreadExecutor().addRef();
-                    template_executor.store(my_t_exec.get());
+                    {
+                        std::lock_guard<std::mutex> lock(template_handle->mutex);
+                        template_handle->executor = kj::getCurrentThreadExecutor().addRef();
+                    }
                     templateClient.setBlockReservedWeight(reserve_snapshot());
                     auto job_opt = templateClient.createNewBlock();
                     if (job_opt) {
@@ -1021,9 +1036,11 @@ int main(int argc, char* argv[]) {
                 }
             }
         }
-        template_executor.store(nullptr);
-        my_t_exec = nullptr;
-        g_template_client.store(nullptr);
+        {
+            std::lock_guard<std::mutex> lock(template_handle->mutex);
+            template_handle->executor = nullptr;
+            template_handle->client = nullptr;
+        }
         templateClient.interruptWait();
         templateClient.disconnect();
     });
@@ -1071,15 +1088,7 @@ int main(int argc, char* argv[]) {
     }
 
     // Wake templateThread out of its Bitcoin Core waitNext() IPC immediately
-    const auto* exec = template_executor.load();
-    auto* client = g_template_client.load();
-    if (exec && exec->isLive() && client) {
-        try {
-            exec->executeAsync([client]() {
-                client->interruptWait();
-            }).detach([](kj::Exception&&) {});
-        } catch (...) {}
-    }
+    wake_template_thread();
 
     if (templateThread.joinable()) {
         templateThread.join();
