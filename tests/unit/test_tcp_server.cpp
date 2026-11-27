@@ -696,6 +696,67 @@ void test_zero_hashrate_registration_skips_set_target() {
     }
 }
 
+void test_multi_worker_shared_prefix_slicer() {
+    std::cout << "[TEST] Multi-worker shared PrefixSlicer uniqueness..." << std::endl;
+
+    auto ioContext = kj::setupAsyncIo();
+    auto& waitScope = ioContext.waitScope;
+    auto& network = ioContext.provider->getNetwork();
+
+    auto shared_slicer = std::make_shared<stratum_local::PrefixSlicer>(std::vector<uint8_t>{}, 8, 1, 0);
+
+    stratum_local::StratumServer worker0(0);
+    stratum_local::StratumServer worker1(0);
+    stratum_local::ServerInitOptions init_opts;
+    init_opts.slicer = shared_slicer;
+    init_opts.enable_mining_ticker = false;
+    stratum_local::init_stratum_server(worker0, init_opts);
+    stratum_local::init_stratum_server(worker1, init_opts);
+
+    auto rx0 = network.parseAddress("127.0.0.1", 0).wait(waitScope)->listen();
+    auto rx1 = network.parseAddress("127.0.0.1", 0).wait(waitScope)->listen();
+    auto port0 = rx0->getPort();
+    auto port1 = rx1->getPort();
+
+    auto accept0 = rx0->accept().then([&](kj::Own<kj::AsyncIoStream> s) { return worker0.acceptSession(kj::mv(s)); });
+    auto accept1 = rx1->accept().then([&](kj::Own<kj::AsyncIoStream> s) { return worker1.acceptSession(kj::mv(s)); });
+    accept0.detach([](kj::Exception&&) {});
+    accept1.detach([](kj::Exception&&) {});
+
+    auto client0 = network.parseAddress("127.0.0.1", port0).wait(waitScope)->connect().wait(waitScope);
+    auto client1 = network.parseAddress("127.0.0.1", port1).wait(waitScope)->connect().wait(waitScope);
+
+    auto register_and_get_en = [&](kj::AsyncIoStream& stream, const char* name) {
+        capnp::MallocMessageBuilder reg_msg;
+        auto req = reg_msg.initRoot<stratum::capnp::StratumMessage>().initRegisterRequest();
+        req.setUserIdentity(name);
+        req.setNominalHashRate(0);
+        auto words = capnp::messageToFlatArray(reg_msg);
+        auto bytes = words.asBytes();
+        uint32_t len_be = htonl(static_cast<uint32_t>(bytes.size()));
+        stream.write(&len_be, 4).wait(waitScope);
+        stream.write(bytes.begin(), bytes.size()).wait(waitScope);
+
+        uint8_t len_buf[4];
+        readExact(stream, len_buf, 4).wait(waitScope);
+        uint32_t len = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
+        auto resp_words = kj::heapArray<capnp::word>(len / sizeof(capnp::word));
+        readExact(stream, reinterpret_cast<uint8_t*>(resp_words.begin()), len).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(resp_words);
+        auto resp = reader.getRoot<stratum::capnp::StratumMessage>().getRegisterResponse();
+        assert(resp.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
+        auto en = resp.getSessionExtranonce();
+        return std::vector<uint8_t>(en.begin(), en.end());
+    };
+
+    auto en0 = register_and_get_en(*client0, "worker0_miner");
+    auto en1 = register_and_get_en(*client1, "worker1_miner");
+    assert(!en0.empty());
+    assert(!en1.empty());
+    assert(en0 != en1);
+    std::cout << "  [PASS] Multi-worker sessions received distinct sessionExtranonce prefixes." << std::endl;
+}
+
 int main() {
     test_tcp_server_lifecycle();
     test_tcp_server_hashrate_cap();
@@ -703,6 +764,7 @@ int main() {
     test_tcp_server_zero_hashrate_inactivity_exemption();
     test_unix_domain_socket_session();
     test_zero_hashrate_registration_skips_set_target();
+    test_multi_worker_shared_prefix_slicer();
     std::cout << "[SUCCESS] test_tcp_server completed successfully." << std::endl;
     return 0;
 }

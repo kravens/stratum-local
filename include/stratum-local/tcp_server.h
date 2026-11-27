@@ -208,8 +208,14 @@ public:
     static kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, const void* data, size_t size);
     static kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, capnp::MessageBuilder& msg);
 
-    PrefixSlicer& slicer() { return m_slicer; }
-    const PrefixSlicer& slicer() const { return m_slicer; }
+    PrefixSlicer& slicer() { return *m_slicer; }
+    const PrefixSlicer& slicer() const { return *m_slicer; }
+    void setPrefixSlicer(std::shared_ptr<PrefixSlicer> slicer) {
+        if (slicer) {
+            m_slicer = std::move(slicer);
+        }
+    }
+    std::shared_ptr<PrefixSlicer> getPrefixSlicer() const { return m_slicer; }
 
     static void resetClientIdCounter(uint64_t start_id = 1) { s_next_client_id.store(start_id); }
 
@@ -221,7 +227,7 @@ private:
     inline static std::atomic<uint64_t> s_next_client_id{1};
 
     mutable std::mutex m_mutex;
-    PrefixSlicer m_slicer;
+    std::shared_ptr<PrefixSlicer> m_slicer{std::make_shared<PrefixSlicer>()};
     std::unordered_map<uint32_t, std::shared_ptr<ClientSession>> m_sessions;
     JobBuffer m_current_job;
     std::vector<JobBuffer> m_pending_broadcasts;
@@ -277,6 +283,7 @@ struct ServerInitOptions {
     uint32_t inactivity_timeout_seconds{180};
     std::shared_ptr<VardiffEngine> vardiff{nullptr};
     std::shared_ptr<StratumValidator> validator{nullptr};
+    std::shared_ptr<PrefixSlicer> slicer{nullptr};
     uint64_t max_hashrate{0};
     kj::Timer* timer{nullptr};
     bool enable_mining_ticker{true};

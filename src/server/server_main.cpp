@@ -456,6 +456,11 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    // Share one thread-safe PrefixSlicer across all SO_REUSEPORT workers so
+    // live sessions never receive duplicate sessionExtranonce prefixes (BIP §4.2).
+    auto shared_slicer = std::make_shared<stratum_local::PrefixSlicer>(
+        std::vector<uint8_t>{}, 8, 1, 0);
+
     workers.reserve(num_workers);
     for (uint32_t i = 0; i < num_workers; ++i) {
         auto worker = std::make_unique<WorkerReactor>();
@@ -468,6 +473,7 @@ int main(int argc, char* argv[]) {
             .inactivity_timeout_seconds = config.inactivity_timeout_seconds,
             .vardiff = shared_vardiff,
             .validator = shared_validator,
+            .slicer = shared_slicer,
             .max_hashrate = config.max_hashrate,
             .enable_mining_ticker = false,
         });

@@ -137,7 +137,7 @@ kj::Promise<void> StratumServer::acceptSession(kj::Own<kj::AsyncIoStream> stream
     uint64_t client_num = s_next_client_id.fetch_add(1);
     auto session = std::make_shared<ClientSession>();
     session->session_id = static_cast<uint32_t>(client_num);
-    if (auto alloc = m_slicer.allocate()) {
+    if (auto alloc = m_slicer->allocate()) {
         session->prefix_alloc = *alloc;
         session->session_extranonce = alloc->session_extranonce;
     } else {
@@ -297,7 +297,7 @@ kj::Promise<void> StratumServer::handleConnection(kj::Own<kj::AsyncIoStream> str
     return promise.then([this, session, session_id]() {
         if (session->prefix_alloc) {
             SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id << " released slot=" << session->prefix_alloc->slot_id);
-            m_slicer.release(*session->prefix_alloc);
+            m_slicer->release(*session->prefix_alloc);
             session->prefix_alloc.reset();
         } else {
             SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id);
@@ -312,7 +312,7 @@ kj::Promise<void> StratumServer::handleConnection(kj::Own<kj::AsyncIoStream> str
         if (session->prefix_alloc) {
             SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id << " released slot=" << session->prefix_alloc->slot_id
                         << " (" << sanitize_log_field(e.getDescription().cStr(), 512) << ")");
-            m_slicer.release(*session->prefix_alloc);
+            m_slicer->release(*session->prefix_alloc);
             session->prefix_alloc.reset();
         } else {
             SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id << " ("
@@ -1021,7 +1021,9 @@ void init_stratum_server(StratumServer& server, const ServerInitOptions& opts) {
     if (opts.enable_mining_ticker) {
         server.enablePeriodicMiningTicker();
     }
-    if (opts.init_default_slicer) {
+    if (opts.slicer) {
+        server.setPrefixSlicer(opts.slicer);
+    } else if (opts.init_default_slicer) {
         // slot_bytes = 0 selects self-delimiting High-Bit prefixes so the
         // extranonce1 counter scales past the 256 fixed-byte slots.
         server.slicer().set_base({}, 8, 1, 0);
