@@ -31,7 +31,7 @@ A canonical `MiningJob` with 12 to 14 Merkle branches and 1 to 3 required output
 * **PrevHash:** 32 bytes
 * **ScriptSigHead:** ~8 to 40 bytes (BIP 34 height push + optional banner)
 * **ScriptSigTail:** 0 to ~12 bytes (optional trailing bytes, empty for typical deployments)
-* **MerklePath (12–14 branches × 32 bytes + list pointers):** ~450 to 560 bytes
+* **MerklePath (12-14 branches × 32 bytes, flat `Data` blob):** 384 to 448 bytes
 * **TemplateVouts (SegWit commitment + fee outputs):** ~50 to 150 bytes
 
 A 2,048-byte receive buffer provides over 1.5× headroom above typical production block templates. A 4,096-byte buffer provides a conservative ceiling for templates with dozens of auxiliary outputs.

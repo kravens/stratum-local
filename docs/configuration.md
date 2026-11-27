@@ -166,7 +166,7 @@ Section header: `[server]` (or top-level directives).
 * `feethreshold=<sats>` (CLI: `--fee-threshold`): Mempool fee increase in satoshis to trigger an immediate template refresh (default: `50000`, `0` to disable).
 * `maxhashrate=<rate>` (CLI: `--max-hashrate <rate>`): Maximum allowed worker hashrate cap (e.g. `5TH`, `500GH`; default: `0` = unlimited).
 
-#### UDP Multicast Job Distribution (BIP Appendix A.2)
+#### UDP Multicast Job Distribution (BIP Appendix A.1)
 *Audience: Warehouse or large-LAN deployments fanning out templates to many miners on one subnet; home setups with a few miners can leave multicast disabled.*
 * `mcast=<0|1>` (CLI: `--mcast`, `--no-mcast`): Enable UDP multicast job broadcasts (default: `0`).
 * `mcastgroup=<ip[:port]>` (CLI: `--mcast-group`): Multicast group IP and port (default: `239.255.33.32:3332`).

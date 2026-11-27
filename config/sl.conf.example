@@ -26,7 +26,7 @@
 
 # Listener endpoints for incoming miner connections. Repeatable.
 # Use tcp://<ip>:<port> for TCP (0.0.0.0 for all interfaces, 127.0.0.1 for localhost only)
-# or unix://<path> for a local UNIX domain socket (BIP Appendix A.3).
+# or unix://<path> for a local UNIX domain socket (BIP Appendix A.2).
 # Defaults: tcp://0.0.0.0:3332.
 # The first listen line replaces the default.
 listen=tcp://0.0.0.0:3332
@@ -66,7 +66,7 @@ allowunallocated=0
 # Maximum number of consensus pre-validated payout scriptPubKeys to keep in LRU cache
 valcachesize=1000
 
-# Block template refresh cadence in seconds (default: 25.0, same-tip expiry retention window is 3x)
+# Block template refresh cadence in seconds (default: 25.0, same-tip expiry retention window is max(120s, 3x))
 # templateinterval=25.0
 
 # Allowed block header nVersion rolling bits for miners (hex or decimal).
@@ -91,7 +91,7 @@ valcachesize=1000
 #   bind :4332 ssl crt /etc/ssl/stratum.pem
 #   default_backend stratum_local (server 127.0.0.1:3332)
 
-# UDP Multicast job distribution (BIP Section A.2; true/false, 1/0, y/n; default: false)
+# UDP Multicast job distribution (BIP Appendix A.1; true/false, 1/0, y/n; default: false)
 mcast=0
 mcastgroup=239.255.33.32:3332
 mcastttl=1

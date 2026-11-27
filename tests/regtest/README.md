@@ -20,7 +20,7 @@ tests/regtest/
 │
 ├── 01_solo_mining_regtest.py                   # Test 1: Solo Mining Regtest Verification (Bitcoin Core IPC + sl-server)
 ├── 02_adversarial_and_policy_guards.py         # Test 2: Adversarial defenses, consensus pre-validation & policy boundaries
-├── 03_vardiff_retargeting.py                   # Test 3: Dynamic vardiff retargeting & BIP Section 8 compliance
+├── 03_vardiff_retargeting.py                   # Test 3: Dynamic vardiff retargeting & BIP Section 5 compliance
 ├── 05_json_observability_regtest.py            # Test 5: Companion HTTP REST & JSON observability stream
 ├── 06_inconclusive_handling_regtest.py         # Test 6: Inconclusive IPC & non-blocking ACK verification
 ├── 07_pool_regtest.py                          # Test 7: PPLNS pool template synthesis and payout
@@ -48,7 +48,7 @@ tests/regtest/
 * **Focus:** Security enforcement, subsidy theft protection, protocol fuzzing, and reorg resilience.
 * **Verifications:**
   1. **Concurrent Miners & Prefix Allocation:** Validates unique non-overlapping extranonce prefix allocation.
-  2. **ScriptSig Length Ceiling Guard:** Rejects scriptSig > 100 bytes with `REJECTED` (`scriptsig-too-long`).
+  2. **ScriptSig Length Ceiling Guard:** Rejects scriptSig > 100 bytes with `REJECTED` (`invalid-scriptsig-length`).
   3. **BIP 323 Version Mask Guard:** Rejects unauthorized version bits outside the rolling mask (`REJECTED` / `invalid-version-mask`).
   4. **nTime Rollback & Drift Guard:** Rejects timestamps older than template nTime or drifted > 7200s into the future (`REJECTED` / `time-too-old`, `time-too-new`).
   5. **Script {0} Prohibition:** Rejects empty output scriptPubKey (`REJECTED` / `script0-prohibited`).
@@ -59,12 +59,12 @@ tests/regtest/
   10. **Autonomous Miner Custom Payout:** Validates autonomous miner custom coinbase construction with payout address override.
 
 ### 3. Scenario 3: Dynamic Vardiff Retargeting ([`03_vardiff_retargeting.py`](03_vardiff_retargeting.py))
-* **Focus:** Dynamic share difficulty adjustments and BIP Section 8 compliance.
+* **Focus:** Dynamic share difficulty adjustments and BIP Section 5 compliance.
 * **Verifications:**
   1. **Worker Registration:** Nominal hashrate hints initialize appropriate starting difficulty (e.g. Bitaxe Ultra 500 GH/s).
   2. **Dynamic Retarget Step-Up:** Rapid share submissions trigger server-side `SetTarget` frames.
   3. **Client Target Updating:** Worker updates comparison target upon receipt of `SetTarget`.
-  4. **BIP Section 8 Grace Period:** Verifies that shares meeting the old target during propagation (up to 30 seconds) are accepted.
+  4. **BIP Section 5 Grace Period:** Verifies that shares meeting the old target during propagation (up to 30 seconds) are accepted.
   5. **Solution Relay:** Winning block relayed and connected on-chain under retargeted difficulty.
 
 ### 4. Topology 5: Companion HTTP REST & JSON Observability Stream ([`05_json_observability_regtest.py`](05_json_observability_regtest.py))

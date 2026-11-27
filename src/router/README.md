@@ -62,7 +62,7 @@ For all `[router]` INI keys, endpoint schemes (`tcp://`, `unix://`, `stratum-loc
 ```bash
 ./build/sl-router \
   -u tcp://127.0.0.1:3332 \
-  -u tcp://backup.stratum.example.com:3332 \
+  -u stratum-local+tls://backup.stratum.example.com:4332 \
   -l tcp://0.0.0.0:3332
 ```
 
@@ -71,6 +71,7 @@ For all `[router]` INI keys, endpoint schemes (`tcp://`, `unix://`, `stratum-loc
 ./build/sl-router \
   -u tcp://us-node.internal:3332 \
   -u tcp://eu-node.internal:3332 \
+  -l tcp://0.0.0.0:3332 \
   --select reward
 ```
 
@@ -78,7 +79,8 @@ For all `[router]` INI keys, endpoint schemes (`tcp://`, `unix://`, `stratum-loc
 ```bash
 ./build/sl-router \
   -u tcp://127.0.0.1:3332 --weight 70 \
-  -u tcp://pool.example.com:3332 --weight 30
+  -u stratum-local+tls://pool.example.com:4332 --weight 30 \
+  -l tcp://0.0.0.0:3332
 ```
 
 #### 4. Centralized Egress Through One Upstream:

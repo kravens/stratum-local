@@ -60,7 +60,7 @@ Building this repository (`cmake --build build`) produces the following componen
 
 | Metric / Feature | Stratum V1 | Stratum V2 (SV2) | Stratum Local |
 | :--- | :--- | :--- | :--- |
-| **Transport Protocol** | Raw TCP Stream | TCP with Noise encryption | Framed TCP (Default), UDP Multicast, Local IPC, or WebSocket ([BIP Appendix A](spec/bip-stratum-local.md#appendix-a-transport-bindings--network-framing)) |
+| **Transport Protocol** | Raw TCP Stream | TCP with Noise encryption | Framed TCP (Default), UDP Multicast, Local IPC, or WebSocket ([BIP Appendix A](spec/bip-stratum-local.md#appendix-a-optional-transport-bindings--uri-schemes)) |
 | **Ports for Open Templates** | N/A (Closed) | 3 ports (Mining, JDP, TDP) | 1 single port (TCP default; optional multicast on LAN) |
 | **Serialization** | ASCII JSON-RPC | Binary frames | Cap'n Proto (Unpacked) |
 | **Transaction List Overhead** | None (Closed) | Full `wtxid` list (~96 KB) | Merkle Path only (~384 bytes) |
@@ -90,7 +90,7 @@ stratum-local/
 │   ├── crypto/                # Vendored Bitcoin Core SIMD SHA-256 (AVX2, SSE4.1, SHA-NI)
 │   ├── compat/                # Bitcoin address codecs (Base58, SegWit, script builder)
 │   ├── config.cpp             # Core server config & Bitcoin payout policy engine
-│   └── service_config.cpp     # Unified INI / CLI loader for companion daemons
+│   └── config_parser.cpp      # Unified INI / CLI loader for companion daemons
 ├── tools/
 │   └── sl-miner-sim.cpp       # Headless hardware miner simulator
 └── tests/

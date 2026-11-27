@@ -2,7 +2,7 @@
 
 This document specifies optional browser WebSocket transports and companion HTTP/JSON interfaces for the **Stratum Local** protocol ([BIP Stratum Local](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md)).
 
-Production mining hardware communicates strictly via unpacked binary Cap'n Proto over Direct Framed TCP (`stratum-local://`, `stratum-local+tls://`) or UDP Multicast (`stratum-local+mcast://`) ([Appendix A of the BIP](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md#appendix-a-transport-bindings--network-framing)). This auxiliary specification enables web browsers, monitoring dashboards (such as Umbrel, Start9, Bitaxe WebUI), mobile applications, and development scripts to interface with companion daemons (`sl-server`) without requiring native raw TCP sockets or binary Cap'n Proto compilation.
+Production mining hardware communicates strictly via unpacked binary Cap'n Proto over Direct Framed TCP (`stratum-local://`, `stratum-local+tls://`) or UDP Multicast (`stratum-local+mcast://`) ([Appendix A of the BIP](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md#appendix-a-optional-transport-bindings--uri-schemes)). This auxiliary specification enables web browsers, monitoring dashboards (such as Umbrel, Start9, Bitaxe WebUI), mobile applications, and development scripts to interface with companion daemons (`sl-server`) without requiring native raw TCP sockets or binary Cap'n Proto compilation.
 
 > **Audience:** Dashboard, node-appliance UI (Umbrel, Start9), and web-app developers integrating with `sl-observer` (`ws://`, REST, Prometheus). Hardware miner firmware uses Direct Framed TCP instead ([Minimal Embedded Profile](embedded-profile.md)).
 
@@ -46,7 +46,7 @@ Stratum Local JSON messages follow the official Cap'n Proto JSON codec specifica
 
 ### 2.2 Mining Policy over JSON
 
-While the JSON WebSocket supports the full protocol lifecycle, companion daemons SHOULD default to template broadcast mode and MAY require administrative activation (`--enable-json-mining`) to accept share submissions over JSON.
+While the JSON WebSocket supports the full protocol lifecycle, companion daemons SHOULD default to template broadcast mode and MAY require administrative activation (`--accept-shares`) to accept share submissions over JSON.
 
 ---
 
