@@ -411,18 +411,20 @@ kj::Promise<void> StratumWsServer::handleConnection(kj::Own<kj::WebSocket> ws, u
                     if (session->type == SessionType::CAPNP) {
                         auto& array = msg.get<kj::Array<kj::byte>>();
                         return server->dispatchBinaryMessage(*ws, session, array.asPtr()).then([this]() {
-                            return loop();
+                            return session->is_closed ? kj::READY_NOW : loop();
                         });
                     } else {
+                        session->is_closed = true;
                         return ws->close(1003, "Binary frames unsupported on JSON endpoint; connect to /ws/capnp");
                     }
                 } else if (msg.is<kj::String>()) {
                     if (session->type == SessionType::JSON) {
                         auto& text = msg.get<kj::String>();
                         return server->dispatchJsonMessage(*ws, session, text).then([this]() {
-                            return loop();
+                            return session->is_closed ? kj::READY_NOW : loop();
                         });
                     } else {
+                        session->is_closed = true;
                         return ws->close(1003, "Text frames unsupported on binary endpoint; use binary Cap'n Proto frames or connect to /ws/json");
                     }
                 } else if (msg.is<kj::WebSocket::Close>()) {
@@ -468,9 +470,11 @@ kj::Promise<void> StratumWsServer::dispatchBinaryMessage(
     kj::ArrayPtr<const kj::byte> bytes) {
 
     if (bytes.size() == 0 || bytes.size() > MAX_FRAME_SIZE) {
+        session->is_closed = true;
         return ws.close(1009, "Binary frame exceeds 1 MiB ceiling");
     }
     if (bytes.size() % sizeof(capnp::word) != 0) {
+        session->is_closed = true;
         return ws.close(1002, "Message size must be a multiple of 8 bytes");
     }
 
@@ -481,6 +485,7 @@ kj::Promise<void> StratumWsServer::dispatchBinaryMessage(
     std::string val_err;
     if (!MessageValidator::validateReader(reader, stratum_msg, val_err)) {
         SL_LOG_WARN("[CLIENT DISPATCH] Invalid message from conn=" << session->session_id << ": " << val_err);
+        session->is_closed = true;
         return ws.close(1003, val_err.c_str());
     }
 
@@ -488,6 +493,10 @@ kj::Promise<void> StratumWsServer::dispatchBinaryMessage(
         case stratum::capnp::StratumMessage::REGISTER_REQUEST:
             return handleRegister(ws, session, stratum_msg.getRegisterRequest());
         case stratum::capnp::StratumMessage::SUBMIT_SHARE:
+            if (!m_accept_shares) {
+                session->is_closed = true;
+                return ws.close(1008, "Share submissions disabled");
+            }
             return handleSubmitShare(ws, session, stratum_msg.getSubmitShare());
         default:
             return kj::READY_NOW;
@@ -507,6 +516,7 @@ kj::Promise<void> StratumWsServer::dispatchJsonMessage(
     try {
         m_json_transcoder.decodeMessage(kj::arrayPtr(text.cStr(), text.size()), root);
     } catch (const kj::Exception&) {
+        session->is_closed = true;
         return ws.close(1007, "Invalid JSON StratumMessage payload");
     }
 
@@ -515,6 +525,7 @@ kj::Promise<void> StratumWsServer::dispatchJsonMessage(
             return handleRegisterJson(ws, session, root.asReader().getRegisterRequest());
         case stratum::capnp::StratumMessage::SUBMIT_SHARE:
             if (!m_accept_shares) {
+                session->is_closed = true;
                 return ws.close(1008, "Share submissions disabled; use binary transport or enable acceptshares");
             }
             return handleSubmitShareJson(ws, session, root.asReader().getSubmitShare());
@@ -534,6 +545,7 @@ kj::Promise<void> StratumWsServer::handleRegister(
     session->user_identity = std::move(vreq.user_identity);
     session->nominal_hash_rate = vreq.nominal_hash_rate;
     session->user_agent = std::move(vreq.user_agent);
+    session->registered = true;
 
     capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
@@ -602,6 +614,7 @@ kj::Promise<void> StratumWsServer::handleRegisterJson(
     std::string agent = req.getUserAgent().cStr();
     if (agent.size() > MAX_USER_AGENT_LEN) agent.resize(MAX_USER_AGENT_LEN);
     session->user_agent = std::move(agent);
+    session->registered = true;
 
     capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
@@ -647,11 +660,13 @@ kj::Promise<void> StratumWsServer::handleSubmitShare(
     std::shared_ptr<WsClientSession> session,
     const stratum::capnp::SubmitShare::Reader& share) {
 
-    stratum::capnp::ShareStatus status = stratum::capnp::ShareStatus::ACCEPTED;
-    std::string reason = "";
+    stratum::capnp::ShareStatus status = stratum::capnp::ShareStatus::REJECTED;
+    std::string reason = "x-shares-not-supported";
     bool block_found = false;
 
-    if (m_share_callback) {
+    if (!session || !session->registered) {
+        reason = "invalid-session";
+    } else if (m_share_callback) {
         auto res = m_share_callback(share, session);
         status = res.status;
         reason = res.reason;
@@ -666,7 +681,9 @@ kj::Promise<void> StratumWsServer::handleSubmitShare(
     resp.setJobId(share.getJobId());
     resp.setStatus(status);
     resp.setBlockFound(block_found);
-    resp.setReason(reason);
+    if (!reason.empty()) {
+        resp.setReason(reason);
+    }
 
     auto flat = capnp::messageToFlatArray(msg);
     auto bytes_vec = makeJobBuffer(std::vector<uint8_t>(
@@ -685,12 +702,14 @@ kj::Promise<void> StratumWsServer::handleSubmitShareJson(
     std::shared_ptr<WsClientSession> session,
     const stratum::capnp::SubmitShare::Reader& share) {
 
-    stratum::capnp::ShareStatus status = stratum::capnp::ShareStatus::ACCEPTED;
-    std::string reason = "";
+    stratum::capnp::ShareStatus status = stratum::capnp::ShareStatus::REJECTED;
+    std::string reason = "x-shares-not-supported";
     bool block_found = false;
     std::string share_hash_rpc;
 
-    if (m_share_callback) {
+    if (!session || !session->registered) {
+        reason = "invalid-session";
+    } else if (m_share_callback) {
         auto res = m_share_callback(share, session);
         status = res.status;
         reason = res.reason;
@@ -706,7 +725,9 @@ kj::Promise<void> StratumWsServer::handleSubmitShareJson(
     resp.setJobId(share.getJobId());
     resp.setStatus(status);
     resp.setBlockFound(block_found);
-    resp.setReason(reason);
+    if (!reason.empty()) {
+        resp.setReason(reason);
+    }
 
     kj::String base_json = m_json_transcoder.encodeMessage(root.asReader());
     std::string enriched_json = m_meta_enricher.enrichShareResponseJson(

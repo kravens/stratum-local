@@ -38,6 +38,7 @@ struct WsClientSession {
     uint32_t session_id{0};
     SessionType type{SessionType::CAPNP};
     std::string user_identity;
+    bool registered{false};
     uint64_t nominal_hash_rate{0};
     std::string user_agent;
     std::vector<uint8_t> session_extranonce;
@@ -51,7 +52,7 @@ struct WsClientSession {
 
 struct WsShareResult {
     stratum::capnp::ShareStatus status{stratum::capnp::ShareStatus::ACCEPTED};
-    std::string reason{"valid-share"};
+    std::string reason{""};
     bool block_found{false};
     std::optional<std::array<uint8_t, 32>> new_target{std::nullopt};
     double share_diff{1.0};

@@ -13,7 +13,11 @@ using stratum_local::makeJobBuffer;
 void test_metrics_and_status() {
     std::cout << "[RUN] test_metrics_and_status..." << std::endl;
 
-    stratum_local::StratumWsServer server(3332);
+    stratum_local::StratumWsServer server(3332, /*accept_shares=*/true);
+    server.setShareCallback([](const stratum::capnp::SubmitShare::Reader&,
+                               std::shared_ptr<stratum_local::WsClientSession>) {
+        return stratum_local::WsShareResult{stratum::capnp::ShareStatus::ACCEPTED, "", false, std::nullopt, 1.0, ""};
+    });
     assert(server.activeClientCount() == 0);
 
     std::string metrics = server.generatePrometheusMetrics();
@@ -28,7 +32,11 @@ void test_websocket_session_lifecycle() {
     auto io_context = kj::setupAsyncIo();
     auto& waitScope = io_context.waitScope;
 
-    stratum_local::StratumWsServer server(3332);
+    stratum_local::StratumWsServer server(3332, /*accept_shares=*/true);
+    server.setShareCallback([](const stratum::capnp::SubmitShare::Reader&,
+                               std::shared_ptr<stratum_local::WsClientSession>) {
+        return stratum_local::WsShareResult{stratum::capnp::ShareStatus::ACCEPTED, "", false, std::nullopt, 1.0, ""};
+    });
 
     // Create an in-memory WebSocket bidirectional pipe
     auto pipe = kj::newWebSocketPipe();
@@ -373,6 +381,104 @@ void test_websocket_json_broadcast() {
     std::cout << "  [PASS] JSON session cleaned up cleanly." << std::endl;
 }
 
+void test_websocket_binary_share_guards() {
+    std::cout << "[RUN] test_websocket_binary_share_guards..." << std::endl;
+
+    auto make_share_bytes = [](uint8_t share_id, uint32_t job_id) {
+        ::capnp::MallocMessageBuilder share_msg;
+        auto req = share_msg.initRoot<stratum::capnp::StratumMessage>().initSubmitShare();
+        req.setShareId(share_id);
+        req.setJobId(job_id);
+        req.setCoinbaseWeightNeed(2000);
+        req.setNonce(0x12345678);
+        req.setNtime(1700000010);
+        req.setVersion(0x20000000);
+        auto flat = capnp::messageToFlatArray(share_msg);
+        return std::vector<uint8_t>(
+            reinterpret_cast<const uint8_t*>(flat.asBytes().begin()),
+            reinterpret_cast<const uint8_t*>(flat.asBytes().end()));
+    };
+
+    // 1. accept_shares=false (default for sl-observer): binary SubmitShare closes WS with 1008.
+    {
+        auto io_context = kj::setupAsyncIo();
+        auto& waitScope = io_context.waitScope;
+        stratum_local::StratumWsServer server(3332, /*accept_shares=*/false);
+
+        auto pipe = kj::newWebSocketPipe();
+        auto server_promise = server.acceptSession(kj::mv(pipe.ends[0])).eagerlyEvaluate(nullptr);
+        auto& client_ws = pipe.ends[1];
+
+        auto share_bytes = make_share_bytes(1, 10);
+        auto send_p = client_ws->send(kj::arrayPtr(share_bytes.data(), share_bytes.size()));
+        auto msg = client_ws->receive(65536).wait(waitScope);
+        send_p.wait(waitScope);
+
+        assert(msg.is<kj::WebSocket::Close>());
+        assert(msg.get<kj::WebSocket::Close>().code == 1008);
+        server_promise.wait(waitScope);
+    }
+
+    // 2. accept_shares=true without share callback: unregistered -> invalid-session,
+    //    registered -> REJECTED with x-shares-not-supported (never auto-ACCEPTED).
+    {
+        auto io_context = kj::setupAsyncIo();
+        auto& waitScope = io_context.waitScope;
+        stratum_local::StratumWsServer server(3332, /*accept_shares=*/true);
+
+        auto pipe = kj::newWebSocketPipe();
+        auto server_promise = server.acceptSession(kj::mv(pipe.ends[0])).eagerlyEvaluate(nullptr);
+        auto& client_ws = pipe.ends[1];
+
+        // Before RegisterRequest -> invalid-session
+        auto sh1 = make_share_bytes(2, 10);
+        client_ws->send(kj::arrayPtr(sh1.data(), sh1.size())).wait(waitScope);
+        {
+            auto msg = client_ws->receive(65536).wait(waitScope);
+            assert(msg.is<kj::Array<kj::byte>>());
+            auto& bytes = msg.get<kj::Array<kj::byte>>();
+            kj::ArrayPtr<const capnp::word> words(
+                reinterpret_cast<const capnp::word*>(bytes.begin()), bytes.size() / sizeof(capnp::word));
+            capnp::FlatArrayMessageReader reader(words);
+            auto sr = reader.getRoot<stratum::capnp::StratumMessage>().getShareResponse();
+            assert(sr.getStatus() == stratum::capnp::ShareStatus::REJECTED);
+            assert(std::string(sr.getReason().cStr()) == "invalid-session");
+        }
+
+        // Register (nominalHashRate = 0 so no SetTarget)
+        {
+            ::capnp::MallocMessageBuilder reg_msg;
+            auto req = reg_msg.initRoot<stratum::capnp::StratumMessage>().initRegisterRequest();
+            req.setUserIdentity("obs-client");
+            req.setNominalHashRate(0);
+            auto flat = capnp::messageToFlatArray(reg_msg);
+            client_ws->send(flat.asBytes()).wait(waitScope);
+            auto msg = client_ws->receive(65536).wait(waitScope);
+            assert(msg.is<kj::Array<kj::byte>>());
+        }
+
+        // After RegisterRequest with no share callback -> x-shares-not-supported
+        auto sh2 = make_share_bytes(3, 10);
+        client_ws->send(kj::arrayPtr(sh2.data(), sh2.size())).wait(waitScope);
+        {
+            auto msg = client_ws->receive(65536).wait(waitScope);
+            assert(msg.is<kj::Array<kj::byte>>());
+            auto& bytes = msg.get<kj::Array<kj::byte>>();
+            kj::ArrayPtr<const capnp::word> words(
+                reinterpret_cast<const capnp::word*>(bytes.begin()), bytes.size() / sizeof(capnp::word));
+            capnp::FlatArrayMessageReader reader(words);
+            auto sr = reader.getRoot<stratum::capnp::StratumMessage>().getShareResponse();
+            assert(sr.getStatus() == stratum::capnp::ShareStatus::REJECTED);
+            assert(std::string(sr.getReason().cStr()) == "x-shares-not-supported");
+        }
+
+        client_ws->close(1000, "Done").wait(waitScope);
+        server_promise.wait(waitScope);
+    }
+
+    std::cout << "  [PASS] Binary WebSocket share guards (accept_shares, registration, no-callback fail-closed) verified." << std::endl;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Stratum-Local Phase 3 Unit Tests       " << std::endl;
@@ -383,6 +489,7 @@ int main() {
     test_websocket_subprotocol_negotiation();
     test_websocket_zero_hashrate_registration();
     test_websocket_json_broadcast();
+    test_websocket_binary_share_guards();
 
     std::cout << "All Stratum-Local Phase 3 tests passed successfully!" << std::endl;
     return 0;
