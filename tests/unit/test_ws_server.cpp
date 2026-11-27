@@ -183,7 +183,9 @@ void test_websocket_subprotocol_negotiation() {
     kj::HttpServer httpServer(timer, server.getHeaderTable(), server);
     auto listenPromise = httpServer.listenHttp(*receiver).eagerlyEvaluate([](kj::Exception&&) {});
 
-    auto do_handshake = [&](const std::string& path, const std::string& subprotocol) -> std::pair<int, std::string> {
+    auto do_handshake = [&](const std::string& path,
+                            const std::string& subprotocol,
+                            const std::string& origin = "") -> std::pair<int, std::string> {
         auto clientAddr = network.parseAddress("127.0.0.1", port).wait(waitScope);
         auto stream = clientAddr->connect().wait(waitScope);
 
@@ -193,6 +195,9 @@ void test_websocket_subprotocol_negotiation() {
                           "Connection: Upgrade\r\n"
                           "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
                           "Sec-WebSocket-Version: 13\r\n";
+        if (!origin.empty()) {
+            req += "Origin: " + origin + "\r\n";
+        }
         if (!subprotocol.empty()) {
             req += "Sec-WebSocket-Protocol: " + subprotocol + "\r\n";
         }
@@ -225,10 +230,11 @@ void test_websocket_subprotocol_negotiation() {
         assert(code == 400);
     }
 
-    // 3. /ws/json with NO subprotocol -> MUST succeed with 101
+    // 3. /ws/json with NO subprotocol -> MUST succeed with 101 and omit Sec-WebSocket-Protocol
     {
         auto [code, resp] = do_handshake("/ws/json", "");
         assert(code == 101);
+        assert(resp.find("Sec-WebSocket-Protocol:") == std::string::npos);
     }
 
     // 4. /ws/json with legacy stratum-local.json.v1 -> MUST succeed with 101 and echo header
@@ -238,11 +244,30 @@ void test_websocket_subprotocol_negotiation() {
         assert(resp.find("Sec-WebSocket-Protocol: stratum-local.json.v1\r\n") != std::string::npos);
     }
 
-    // 5. Root / with NO subprotocol -> MUST succeed with 101 and default to stratum-local
+    // 5. Root / and /ws with NO subprotocol -> MUST succeed with 101 and NOT send Sec-WebSocket-Protocol (RFC 6455 §4.2.2)
     {
         auto [code, resp] = do_handshake("/", "");
         assert(code == 101);
-        assert(resp.find("Sec-WebSocket-Protocol: stratum-local\r\n") != std::string::npos);
+        assert(resp.find("Sec-WebSocket-Protocol:") == std::string::npos);
+    }
+    {
+        auto [code, resp] = do_handshake("/ws", "");
+        assert(code == 101);
+        assert(resp.find("Sec-WebSocket-Protocol:") == std::string::npos);
+    }
+
+    // 5b. CSWSH Origin enforcement on binary WebSocket routes (/ws, /ws/capnp, /) as well as /ws/json
+    {
+        auto [code1, _1] = do_handshake("/ws", "stratum-local", "https://evil.example");
+        assert(code1 == 403);
+        auto [code2, _2] = do_handshake("/ws/capnp", "stratum-local", "https://evil.example");
+        assert(code2 == 403);
+        auto [code3, _3] = do_handshake("/", "", "https://evil.example");
+        assert(code3 == 403);
+        auto [code4, _4] = do_handshake("/ws/json", "", "https://evil.example");
+        assert(code4 == 403);
+        auto [code5, _5] = do_handshake("/ws", "stratum-local", "http://localhost:3000");
+        assert(code5 == 101);
     }
 
     // 6. Incompatible subprotocol on /ws -> MUST return 400 Bad Request

@@ -148,39 +148,57 @@ kj::Promise<void> StratumWsServer::request(
         auto origin = headers.get(m_hdr_origin);
         auto subprotocol = headers.get(m_hdr_sec_websocket_protocol);
 
+        // Enforce CSWSH Origin validation uniformly across ALL WebSocket routes
+        // (JSON and binary Cap'n Proto alike). Native clients without an Origin
+        // header pass through; browser origins must match loopback, .local, or
+        // the configured --allowed-origins whitelist.
+        KJ_IF_MAYBE(orig, origin) {
+            if (!isOriginAllowed(*orig, m_allowed_origins)) {
+                return response.sendError(
+                    403, "Forbidden: Cross-Site WebSocket Hijacking (CSWSH) protection rejected Origin", *m_header_table);
+            }
+        }
+
+        auto first_subprotocol_token = [](std::string_view header_val) -> std::string {
+            size_t comma = header_val.find(',');
+            std::string_view token = (comma == std::string_view::npos) ? header_val : header_val.substr(0, comma);
+            while (!token.empty() && std::isspace(static_cast<unsigned char>(token.front()))) {
+                token.remove_prefix(1);
+            }
+            while (!token.empty() && std::isspace(static_cast<unsigned char>(token.back()))) {
+                token.remove_suffix(1);
+            }
+            return std::string(token);
+        };
+
         if (url == "/ws/json") {
-            // CSWSH Origin Validation for /ws/json
-            KJ_IF_MAYBE(orig, origin) {
-                if (!isOriginAllowed(*orig, m_allowed_origins)) {
-                    return response.sendError(403, "Forbidden: Cross-Site WebSocket Hijacking (CSWSH) protection rejected Origin", *m_header_table);
-                }
-            }
-
-            // The URL path /ws/json defines JSON streaming intent; Sec-WebSocket-Protocol header is optional
+            // The URL path /ws/json defines JSON streaming intent; Sec-WebSocket-Protocol header is optional.
+            // Per RFC 6455 §4.2.2, only echo a single selected subprotocol if the client sent one.
+            // Keep selected_protocol alive until acceptWebSocket() consumes resp_headers.
             std::string selected_protocol;
-            KJ_IF_MAYBE(proto, subprotocol) {
-                selected_protocol = proto->cStr();
-            }
-
             kj::HttpHeaders resp_headers(*m_header_table);
-            if (!selected_protocol.empty()) {
-                resp_headers.set(m_hdr_sec_websocket_protocol, selected_protocol);
+            KJ_IF_MAYBE(proto, subprotocol) {
+                selected_protocol = first_subprotocol_token(std::string_view(proto->cStr(), proto->size()));
+                if (!selected_protocol.empty()) {
+                    resp_headers.set(m_hdr_sec_websocket_protocol, selected_protocol);
+                }
             }
             auto ws = response.acceptWebSocket(resp_headers);
             return acceptSession(kj::mv(ws), SessionType::JSON);
         }
 
         if (url == "/ws/capnp" || url == "/ws") {
-            // Canonical BIP Appendix A.4 subprotocol is strictly "stratum-local"
+            // Canonical BIP Appendix A.4 subprotocol is strictly "stratum-local".
+            // Per RFC 6455 §4.2.2, only include Sec-WebSocket-Protocol in the 101 response
+            // when the client actually requested it.
+            kj::HttpHeaders resp_headers(*m_header_table);
             KJ_IF_MAYBE(proto, subprotocol) {
                 std::string_view sv(proto->cStr(), proto->size());
                 if (!has_subprotocol_token(sv, "stratum-local")) {
                     return response.sendError(400, "Bad Request: Sec-WebSocket-Protocol stratum-local required", *m_header_table);
                 }
+                resp_headers.set(m_hdr_sec_websocket_protocol, "stratum-local");
             }
-
-            kj::HttpHeaders resp_headers(*m_header_table);
-            resp_headers.set(m_hdr_sec_websocket_protocol, "stratum-local");
             auto ws = response.acceptWebSocket(resp_headers);
             return acceptSession(kj::mv(ws), SessionType::CAPNP);
         }
@@ -188,14 +206,17 @@ kj::Promise<void> StratumWsServer::request(
         if (url == "/" || url == "") {
             KJ_IF_MAYBE(proto, subprotocol) {
                 std::string_view sv(proto->cStr(), proto->size());
-                if (has_subprotocol_token(sv, "stratum-local-json") || has_subprotocol_token(sv, "json") || has_subprotocol_token(sv, "stratum-local.json.v1")) {
-                    KJ_IF_MAYBE(orig, origin) {
-                        if (!isOriginAllowed(*orig, m_allowed_origins)) {
-                            return response.sendError(403, "Forbidden: CSWSH protection rejected Origin", *m_header_table);
-                        }
-                    }
+                const char* json_proto = nullptr;
+                if (has_subprotocol_token(sv, "stratum-local-json")) {
+                    json_proto = "stratum-local-json";
+                } else if (has_subprotocol_token(sv, "stratum-local.json.v1")) {
+                    json_proto = "stratum-local.json.v1";
+                } else if (has_subprotocol_token(sv, "json")) {
+                    json_proto = "json";
+                }
+                if (json_proto != nullptr) {
                     kj::HttpHeaders resp_headers(*m_header_table);
-                    resp_headers.set(m_hdr_sec_websocket_protocol, proto->cStr());
+                    resp_headers.set(m_hdr_sec_websocket_protocol, json_proto);
                     auto ws = response.acceptWebSocket(resp_headers);
                     return acceptSession(kj::mv(ws), SessionType::JSON);
                 }
@@ -208,9 +229,9 @@ kj::Promise<void> StratumWsServer::request(
                 return response.sendError(400, "Bad Request: Unsupported Sec-WebSocket-Protocol", *m_header_table);
             }
 
-            // Default to canonical binary Cap'n Proto when no subprotocol specified on root
+            // Default to canonical binary Cap'n Proto when no subprotocol specified on root.
+            // Per RFC 6455 §4.2.2, omit Sec-WebSocket-Protocol when the client did not send one.
             kj::HttpHeaders resp_headers(*m_header_table);
-            resp_headers.set(m_hdr_sec_websocket_protocol, "stratum-local");
             auto ws = response.acceptWebSocket(resp_headers);
             return acceptSession(kj::mv(ws), SessionType::CAPNP);
         }
