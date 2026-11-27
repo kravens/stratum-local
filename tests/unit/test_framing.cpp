@@ -147,6 +147,29 @@ void test_framed_message_loop() {
     assert(loop_finished);
     assert(count == 3);
 
+    // Invalid upstream frame (SetTarget with 16-byte target instead of 32) must terminate loop with DISCONNECTED
+    {
+        auto bad_pipe = io.provider->newOneWayPipe();
+        ::capnp::MallocMessageBuilder builder;
+        auto st = builder.initRoot<stratum::capnp::StratumMessage>().initSetTarget();
+        std::vector<uint8_t> short_target(16, 0xaa);
+        st.setTarget(capnp::Data::Reader(short_target.data(), short_target.size()));
+        writeFrame(*bad_pipe.out, builder).wait(ws);
+
+        int bad_count = 0;
+        bool threw = false;
+        try {
+            runFramedMessageLoop(*bad_pipe.in, "[TEST]", []() { return true; },
+                [&bad_count](const stratum::capnp::StratumMessage::Reader&) {
+                    bad_count++;
+                }).wait(ws);
+        } catch (const kj::Exception& e) {
+            threw = (e.getType() == kj::Exception::Type::DISCONNECTED);
+        }
+        assert(threw);
+        assert(bad_count == 0);
+    }
+
     std::cout << "  -> PASSED" << std::endl;
 }
 

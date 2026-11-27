@@ -74,7 +74,7 @@ void test_json_websocket_and_mining_policy() {
         assert(server.activeCapnpClientCount() == 0);
 
         // Client sends SubmitShare JSON
-        std::string share_json = R"({"submitShare":{"shareId":101,"jobId":5,"nonce":12345,"ntime":1700000000,"version":536870912}})";
+        std::string share_json = R"({"submitShare":{"shareId":101,"jobId":5,"nonce":12345,"ntime":1700000000,"version":536870912,"coinbaseWeightNeed":2000}})";
         kj::ArrayPtr<const char> slice(share_json.data(), share_json.size());
         client_ws->send(slice).wait(waitScope);
 
@@ -119,7 +119,7 @@ void test_json_websocket_and_mining_policy() {
         assert(std::string(target_str.cStr()).find("setTarget") != std::string::npos);
 
         // 2. Client submits share over JSON
-        std::string share_json = R"({"submitShare":{"shareId":202,"jobId":7,"nonce":99999,"ntime":1700000000,"version":536870912}})";
+        std::string share_json = R"({"submitShare":{"shareId":202,"jobId":7,"nonce":99999,"ntime":1700000000,"version":536870912,"coinbaseWeightNeed":2000}})";
         kj::ArrayPtr<const char> share_slice(share_json.data(), share_json.size());
         client_ws->send(share_slice).wait(waitScope);
 

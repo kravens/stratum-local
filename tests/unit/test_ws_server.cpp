@@ -476,7 +476,51 @@ void test_websocket_binary_share_guards() {
         server_promise.wait(waitScope);
     }
 
-    std::cout << "  [PASS] Binary WebSocket share guards (accept_shares, registration, no-callback fail-closed) verified." << std::endl;
+    // Case 3: Unexpected binary message type (SetTarget) from client closes with 1003
+    {
+        auto io_context = kj::setupAsyncIo();
+        auto& waitScope = io_context.waitScope;
+        stratum_local::StratumWsServer server(3332, /*accept_shares=*/true);
+        auto pipe = kj::newWebSocketPipe();
+        auto server_promise = server.acceptSession(kj::mv(pipe.ends[0])).eagerlyEvaluate(nullptr);
+        auto& client_ws = pipe.ends[1];
+
+        ::capnp::MallocMessageBuilder msg;
+        auto st = msg.initRoot<stratum::capnp::StratumMessage>().initSetTarget();
+        std::array<uint8_t, 32> t{};
+        t[31] = 0xff;
+        st.setTarget(capnp::Data::Reader(t.data(), t.size()));
+        auto flat = capnp::messageToFlatArray(msg);
+        auto send_p = client_ws->send(flat.asBytes());
+
+        auto resp = client_ws->receive(65536).wait(waitScope);
+        send_p.wait(waitScope);
+        assert(resp.is<kj::WebSocket::Close>());
+        assert(resp.get<kj::WebSocket::Close>().code == 1003);
+        server_promise.wait(waitScope);
+    }
+
+    // Case 4: Invalid JSON SubmitShare (coinbaseWeightNeed == 0) closes with 1003
+    {
+        auto io_context = kj::setupAsyncIo();
+        auto& waitScope = io_context.waitScope;
+        stratum_local::StratumWsServer server(3332, /*accept_shares=*/true);
+        auto pipe = kj::newWebSocketPipe();
+        auto server_promise = server.acceptSession(
+            kj::mv(pipe.ends[0]), stratum_local::SessionType::JSON).eagerlyEvaluate(nullptr);
+        auto& client_ws = pipe.ends[1];
+
+        auto send_p = client_ws->send(kj::StringPtr(
+            R"({"submitShare":{"shareId":1,"jobId":1,"nonce":0,"ntime":0,"version":0,"coinbaseWeightNeed":0}})"));
+
+        auto resp = client_ws->receive(65536).wait(waitScope);
+        send_p.wait(waitScope);
+        assert(resp.is<kj::WebSocket::Close>());
+        assert(resp.get<kj::WebSocket::Close>().code == 1003);
+        server_promise.wait(waitScope);
+    }
+
+    std::cout << "  [PASS] Binary WebSocket share guards (accept_shares, registration, no-callback fail-closed, invalid/unexpected close) verified." << std::endl;
 }
 
 int main() {

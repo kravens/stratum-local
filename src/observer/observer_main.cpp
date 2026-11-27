@@ -126,8 +126,8 @@ private:
             stratum::capnp::StratumMessage::Reader msg;
             std::string err;
             if (!stratum_local::MessageValidator::validateReader(reader, msg, err)) {
-                SL_LOG_ERROR("[UPSTREAM] Invalid message: " << err);
-                return readLoop();
+                SL_LOG_ERROR("[UPSTREAM] Invalid message, closing connection: " << err);
+                return KJ_EXCEPTION(DISCONNECTED, "Invalid upstream message: " + err);
             }
 
                     if (msg.isMiningJob()) {

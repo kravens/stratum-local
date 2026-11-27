@@ -918,6 +918,80 @@ void test_unregistered_session_guards() {
     std::cout << "  [PASS] Unregistered session blocked from slots, broadcasts, and shares." << std::endl;
 }
 
+static void test_invalid_frames_close_connection() {
+    std::cout << "[RUN] test_invalid_frames_close_connection..." << std::endl;
+    auto ioContext = kj::setupAsyncIo();
+    auto& waitScope = ioContext.waitScope;
+
+    auto send_and_expect_close = [&](std::vector<uint8_t> payload) {
+        stratum_local::StratumServer server(0);
+        auto pipe = ioContext.provider->newTwoWayPipe();
+        auto server_promise = server.acceptSession(kj::mv(pipe.ends[0])).eagerlyEvaluate(nullptr);
+        auto& client = pipe.ends[1];
+
+        uint32_t len_be = htonl(static_cast<uint32_t>(payload.size()));
+        client->write(&len_be, 4).wait(waitScope);
+        client->write(payload.data(), payload.size()).wait(waitScope);
+
+        // Server must close the connection cleanly (EOF on read).
+        uint8_t probe = 0;
+        size_t n = client->tryRead(&probe, 1, 1).wait(waitScope);
+        assert(n == 0);
+        server_promise.wait(waitScope);
+    };
+
+    auto serialize = [](capnp::MallocMessageBuilder& msg) -> std::vector<uint8_t> {
+        auto words = capnp::messageToFlatArray(msg);
+        auto bytes = words.asBytes();
+        return std::vector<uint8_t>(bytes.begin(), bytes.end());
+    };
+
+    // 1. SubmitShare with coinbaseWeightNeed == 0
+    {
+        capnp::MallocMessageBuilder msg;
+        auto sh = msg.initRoot<stratum::capnp::StratumMessage>().initSubmitShare();
+        sh.setShareId(1);
+        sh.setJobId(1);
+        sh.setCoinbaseWeightNeed(0);
+        send_and_expect_close(serialize(msg));
+    }
+
+    // 2. SubmitShare with coinbaseWeightNeed > 4,000,000
+    {
+        capnp::MallocMessageBuilder msg;
+        auto sh = msg.initRoot<stratum::capnp::StratumMessage>().initSubmitShare();
+        sh.setShareId(2);
+        sh.setJobId(1);
+        sh.setCoinbaseWeightNeed(4000001);
+        send_and_expect_close(serialize(msg));
+    }
+
+    // 3. Unexpected server-only message type from client (SetTarget)
+    {
+        capnp::MallocMessageBuilder msg;
+        auto st = msg.initRoot<stratum::capnp::StratumMessage>().initSetTarget();
+        std::array<uint8_t, 32> t{};
+        t[31] = 0xff;
+        st.setTarget(capnp::Data::Reader(t.data(), t.size()));
+        send_and_expect_close(serialize(msg));
+    }
+
+    // 4. Unknown StratumMessage union discriminant (tamper tag word to 99)
+    {
+        capnp::MallocMessageBuilder msg;
+        msg.initRoot<stratum::capnp::StratumMessage>().initRegisterRequest();
+        auto bytes = serialize(msg);
+        // Segment 0 starts at byte 8 (after 8-byte segment table), root struct pointer at bytes 8..15,
+        // root data section starts at byte 16; union discriminant is the first uint16_t (bytes 16..17).
+        assert(bytes.size() >= 18);
+        uint16_t bad_tag = 99;
+        std::memcpy(bytes.data() + 16, &bad_tag, sizeof(bad_tag));
+        send_and_expect_close(std::move(bytes));
+    }
+
+    std::cout << "  [PASS] Invalid frames, bad coinbaseWeightNeed, unexpected types, and unknown union tags close TCP connections." << std::endl;
+}
+
 int main() {
     test_tcp_server_lifecycle();
     test_tcp_server_hashrate_cap();
@@ -928,6 +1002,7 @@ int main() {
     test_multi_worker_shared_prefix_slicer();
     test_serialized_concurrent_writes();
     test_unregistered_session_guards();
+    test_invalid_frames_close_connection();
     std::cout << "[SUCCESS] test_tcp_server completed successfully." << std::endl;
     return 0;
 }

@@ -499,7 +499,10 @@ kj::Promise<void> StratumWsServer::dispatchBinaryMessage(
             }
             return handleSubmitShare(ws, session, stratum_msg.getSubmitShare());
         default:
-            return kj::READY_NOW;
+            SL_LOG_WARN("[CLIENT DISPATCH] Closing WS conn=" << session->session_id
+                        << " on unexpected binary message type");
+            session->is_closed = true;
+            return ws.close(1003, "Unexpected message type from client");
     }
 }
 
@@ -520,6 +523,14 @@ kj::Promise<void> StratumWsServer::dispatchJsonMessage(
         return ws.close(1007, "Invalid JSON StratumMessage payload");
     }
 
+    std::string val_err;
+    if (!MessageValidator::validateMessage(root.asReader(), val_err)) {
+        SL_LOG_WARN("[CLIENT DISPATCH] Closing WS conn=" << session->session_id
+                    << " on invalid JSON message: " << val_err);
+        session->is_closed = true;
+        return ws.close(1003, val_err.c_str());
+    }
+
     switch (root.asReader().which()) {
         case stratum::capnp::StratumMessage::REGISTER_REQUEST:
             return handleRegisterJson(ws, session, root.asReader().getRegisterRequest());
@@ -530,7 +541,10 @@ kj::Promise<void> StratumWsServer::dispatchJsonMessage(
             }
             return handleSubmitShareJson(ws, session, root.asReader().getSubmitShare());
         default:
-            return kj::READY_NOW;
+            SL_LOG_WARN("[CLIENT DISPATCH] Closing WS conn=" << session->session_id
+                        << " on unexpected JSON message type");
+            session->is_closed = true;
+            return ws.close(1003, "Unexpected message type from client");
     }
 }
 

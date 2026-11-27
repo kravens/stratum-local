@@ -402,8 +402,9 @@ kj::Promise<void> StratumServer::dispatchMessage(
     stratum::capnp::StratumMessage::Reader stratum_msg;
     std::string val_err;
     if (!MessageValidator::validateReader(reader, stratum_msg, val_err)) {
-        SL_LOG_WARN("[CLIENT DISPATCH] Dropping invalid message from conn=" << session->session_id << ": " << val_err);
-        return kj::READY_NOW;
+        SL_LOG_WARN("[CLIENT DISPATCH] Closing conn=" << session->session_id
+                    << " on invalid message: " << val_err);
+        return KJ_EXCEPTION(DISCONNECTED, "Invalid message: " + val_err);
     }
 
     switch (stratum_msg.which()) {
@@ -412,8 +413,9 @@ kj::Promise<void> StratumServer::dispatchMessage(
         case stratum::capnp::StratumMessage::SUBMIT_SHARE:
             return handleSubmitShare(stream, session, stratum_msg.getSubmitShare());
         default:
-            // Ignore unhandled messages for forward compatibility
-            return kj::READY_NOW;
+            SL_LOG_WARN("[CLIENT DISPATCH] Closing conn=" << session->session_id
+                        << " on unexpected message type from client");
+            return KJ_EXCEPTION(DISCONNECTED, "Unexpected message type from client");
     }
 }
 

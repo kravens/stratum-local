@@ -94,7 +94,7 @@ kj::Promise<UpstreamSessionInfo> performUpstreamRegistration(
 /**
  * Continuously reads framed messages from `stream`, validates them via MessageValidator::validateReader,
  * and passes the validated StratumMessage::Reader to `on_msg`.
- * Catches validation errors, logs warning, and continues reading.
+ * Terminates with DISCONNECTED on invalid frames so the connection is closed (BIP §1.2).
  * Exits when `should_run()` returns false or when stream disconnects/fails.
  */
 template <typename OnMessageFunc>
@@ -113,8 +113,8 @@ kj::Promise<void> runFramedMessageLoop(
         stratum::capnp::StratumMessage::Reader msg;
         std::string err;
         if (!MessageValidator::validateReader(reader, msg, err)) {
-            SL_LOG_ERROR("[UPSTREAM] " << tag << " rejecting invalid message: " << err);
-            return runFramedMessageLoop(stream, tag, should_run, std::move(on_msg));
+            SL_LOG_ERROR("[UPSTREAM] " << tag << " rejecting invalid message and closing connection: " << err);
+            return KJ_EXCEPTION(DISCONNECTED, "Invalid upstream message: " + err);
         }
 
         if constexpr (std::is_same_v<std::invoke_result_t<OnMessageFunc, const stratum::capnp::StratumMessage::Reader&>, kj::Promise<void>>) {
