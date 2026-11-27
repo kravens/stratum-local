@@ -81,7 +81,13 @@ SubmitSolutionResult classify_submit_response(bool accepted, std::string reason,
 }
 
 MiningClient::MiningClient(std::string socket_path)
-    : m_socket_path(std::move(socket_path)) {}
+    : m_socket_path(std::move(socket_path)) {
+    // Seed jobId from wall-clock seconds so restarts do not collide with recent pre-restart job IDs (BIP §4.5).
+    const auto now_s = static_cast<uint32_t>(
+        std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
+    m_next_job_id.store(now_s == 0 ? 1u : now_s, std::memory_order_relaxed);
+}
 
 MiningClient::~MiningClient() {
     disconnect();
@@ -213,6 +219,9 @@ std::optional<MiningJobData> MiningClient::createNewBlock() {
         m_template_reserve = m_block_reserved_weight;
         m_template_sigops_reserve = sigops_reserve;
         uint32_t job_id = m_next_job_id.fetch_add(1);
+        if (job_id == 0) {
+            job_id = m_next_job_id.fetch_add(1);
+        }
         m_templates.insert_or_assign(job_id, tpl);
         m_latest_job_id = job_id;
         m_has_template.store(true);
@@ -254,6 +263,9 @@ std::optional<MiningJobData> MiningClient::waitNext(double timeout_seconds, int6
         }
         auto tpl = resp.getResult();
         uint32_t job_id = m_next_job_id.fetch_add(1);
+        if (job_id == 0) {
+            job_id = m_next_job_id.fetch_add(1);
+        }
         m_templates.insert_or_assign(job_id, tpl);
         m_latest_job_id = job_id;
         m_has_template.store(true);

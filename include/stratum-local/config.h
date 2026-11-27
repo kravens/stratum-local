@@ -59,7 +59,8 @@ struct ServerConfig {
     LogLevel log_level = LogLevel::INFO;
     double template_interval_s = 25.0; // Cadence in seconds to refresh block templates and reset miner watchdogs (default: 25.0s)
     uint32_t template_expiry_seconds() const {
-        return static_cast<uint32_t>(std::ceil(template_interval_s * 3.0));
+        // BIP §4.5 recommends retaining same-tip jobs for at least 120 seconds.
+        return std::max<uint32_t>(120u, static_cast<uint32_t>(std::ceil(template_interval_s * 3.0)));
     }
     int64_t fee_threshold = 50000; // Minimum mempool fee increase in sats to trigger new block template
     uint32_t workers = 1; // Number of SO_REUSEPORT worker reactor threads

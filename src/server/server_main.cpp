@@ -94,7 +94,7 @@ int main(int argc, char* argv[]) {
     }
     SL_LOG_STARTUP("  Bitcoin Core IPC          : " << config.socket_path);
     SL_LOG_STARTUP("  Template Interval         : " << config.template_interval_s << "s (watchdog & wait timeout)");
-    SL_LOG_STARTUP("  Template Expiry Window    : " << config.template_expiry_seconds() << "s (3 intervals same-tip retention)");
+    SL_LOG_STARTUP("  Template Expiry Window    : " << config.template_expiry_seconds() << "s (max(120s, 3 intervals) same-tip retention)");
     if (config.fee_threshold == std::numeric_limits<int64_t>::max()) {
         SL_LOG_STARTUP("  Fee Threshold             : DISABLED (tip changes only)");
     } else {

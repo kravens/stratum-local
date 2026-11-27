@@ -1677,24 +1677,32 @@ void test_unix_socket_config() {
 void test_template_interval_config() {
     std::cout << "[TEST] Running test_template_interval_config..." << std::endl;
 
-    // 1. Default
+    // 1. Default (120s floor per BIP §4.5)
     {
         stratum_local::ServerConfig config;
         std::string err;
         const char* argv[] = {"sl-server"};
         assert(stratum_local::load_server_config(1, const_cast<char**>(argv), config, err));
         assert(config.template_interval_s == 25.0);
-        assert(config.template_expiry_seconds() == 75);
+        assert(config.template_expiry_seconds() == 120);
     }
 
-    // 2. CLI override: --template-interval
+    // 2. CLI override: --template-interval below floor stays at 120s, above 40s scales 3x
     {
         stratum_local::ServerConfig config;
         std::string err;
         const char* argv[] = {"sl-server", "--template-interval", "20.0"};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
         assert(config.template_interval_s == 20.0);
-        assert(config.template_expiry_seconds() == 60);
+        assert(config.template_expiry_seconds() == 120);
+    }
+    {
+        stratum_local::ServerConfig config;
+        std::string err;
+        const char* argv[] = {"sl-server", "--template-interval", "50.0"};
+        assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
+        assert(config.template_interval_s == 50.0);
+        assert(config.template_expiry_seconds() == 150);
     }
 
     // 3. INI file parsing: templateinterval=30
@@ -1710,12 +1718,12 @@ void test_template_interval_config() {
         const char* argv[] = {"sl-server", "-c", test_conf.c_str()};
         assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
         assert(config.template_interval_s == 30.0);
-        assert(config.template_expiry_seconds() == 90);
+        assert(config.template_expiry_seconds() == 120);
 
         std::filesystem::remove(test_conf);
     }
 
-    std::cout << "  [✓] template_interval_s and derived 3x expiry window verified" << std::endl;
+    std::cout << "  [✓] template_interval_s and derived max(120s, 3x) expiry window verified" << std::endl;
 }
 
 void test_server_identity_and_agent_config() {

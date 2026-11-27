@@ -287,7 +287,7 @@ void test_mining_client_ipc_flow() {
     assert(job_opt.has_value());
     const auto& job = *job_opt;
 
-    assert(job.job_id == 1);
+    assert(job.job_id > 1000000000u); // wall-clock seeded per BIP §4.5
     assert(job.height == 840000);
     {
         auto expected_head = stratum_local::encode_bip34_height(840000);
@@ -361,6 +361,7 @@ void test_mining_client_ipc_flow() {
     client.setBlockReservedWeight(stratum_local::MIN_BLOCK_RESERVED_WEIGHT);
     auto lagged = client.waitNext(0.0, 0);
     assert(lagged.has_value());
+    assert(lagged->job_id == job.job_id + 1);
     assert(client.getTemplateReserve() == stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT);
     assert(lagged->max_coinbase_weight ==
            stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT - stratum_local::kCoinbaseEnvelopeWeightWu);
