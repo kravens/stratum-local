@@ -21,10 +21,13 @@ void test_multicast_mtu_limit() {
     assert(ok);
     assert(b.isEnabled());
 
-    // Payload exceeding Ethernet MTU limit (1,500 bytes)
-    std::vector<uint8_t> large_payload(1501, 0xaa);
+    // Payload exceeding IPv4 unfragmented UDP payload ceiling (1,472 bytes, BIP Appendix A.1)
+    std::vector<uint8_t> large_payload(1473, 0xaa);
     bool sent = b.broadcastJob(large_payload);
     assert(!sent); // Must be dropped to prevent IP fragmentation
+
+    std::vector<uint8_t> mtu_payload(1500, 0xbb);
+    assert(!b.broadcastJob(mtu_payload));
 
     // Empty payload
     std::vector<uint8_t> empty_payload;

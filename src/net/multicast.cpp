@@ -86,7 +86,7 @@ bool MulticastBroadcaster::broadcastJob(std::span<const uint8_t> unpacked_capnp_
         return false;
     }
 
-    // BIP Section A.2: Message MUST fit within single unfragmented Ethernet MTU (1,500 bytes)
+    // BIP Appendix A.1: IPv4 UDP payload MUST fit within an unfragmented datagram (1,472 bytes)
     if (unpacked_capnp_job.size() > MAX_MULTICAST_DATAGRAM_SIZE) {
         SL_LOG_ERROR("[MCAST] MiningJob datagram exceeds MTU limit ("
                      << unpacked_capnp_job.size() << " > " << MAX_MULTICAST_DATAGRAM_SIZE

@@ -9,21 +9,20 @@
 namespace stratum_local {
 
 /**
- * Standard Ethernet MTU threshold (RFC 894).
- * Per BIP Section A.2: "The message MUST fit within a single unfragmented
- * Ethernet MTU (1,500 bytes)."
+ * Standard unfragmented IPv4 UDP datagram payload ceiling on a 1,500-byte Ethernet MTU
+ * (1,500 - 20-byte IPv4 header - 8-byte UDP header = 1,472 bytes; BIP Appendix A.1).
  */
-constexpr size_t MAX_MULTICAST_DATAGRAM_SIZE = 1500;
+constexpr size_t MAX_MULTICAST_DATAGRAM_SIZE = 1472;
 
 /**
- * Default administratively scoped IPv4 multicast address (RFC 2365 / BIP Section A.2).
+ * Default administratively scoped IPv4 multicast address (RFC 2365 / BIP Appendix A.1).
  */
 constexpr const char* DEFAULT_MULTICAST_GROUP = "239.255.33.32";
 constexpr uint16_t DEFAULT_MULTICAST_PORT = 3332;
 
 /**
  * MulticastBroadcaster handles zero-delay, single-transmission job distribution
- * across local farm subnets using UDP Multicast (stratum+mcast://).
+ * across local farm subnets using UDP Multicast (stratum-local+mcast://).
  */
 class MulticastBroadcaster {
 public:
