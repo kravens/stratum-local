@@ -87,7 +87,7 @@ struct MiningJob {
     totalSats             @16 :UInt64;     # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
     unallocatedSats       @17 :UInt64;     # Remaining satoshis available for miner's minerVouts
                                            # (Invariant: unallocatedSats = totalSats - sum(templateVouts[i].nValue))
-                                           # If 0: server manages payouts; miner submits empty minerVouts
+                                           # If 0: server manages payouts; miner submits empty minerVouts or 0-sat OP_RETURN output(s)
                                            # If > 0: miner specifies minerVouts up to this budget
     txCount               @18 :UInt16;     # Total transactions in the candidate block, including the coinbase
     coinbaseWeightBudget  @19 :UInt32;     # Remaining BIP 141 Weight Units (WU) available for miner additions (Section 4.3)
@@ -112,8 +112,9 @@ struct SubmitShare {
     minerExtranonce   @5 :Data;        # Session prefix + ASIC rolled counter (width chosen by miner firmware)
     minerGraffiti     @6 :Data;        # Miner's optional vanity text (length <= graffitiBudget)
     minerVoutCount    @7 :UInt16;      # Number of serialized TxOuts in minerVouts (0 if minerVouts is empty)
-    minerVouts        @8 :Data;        # Serialized Bitcoin TxOuts paying the miner
-                                       # (Sum of values must be <= unallocatedSats; empty if unallocatedSats == 0)
+    minerVouts        @8 :Data;        # Serialized Bitcoin TxOuts (miner payouts and/or 0-sat OP_RETURN outputs)
+                                       # (Sum of values must be <= unallocatedSats; if unallocatedSats == 0,
+                                       #  only empty or 0-sat OP_RETURN outputs are permitted within coinbaseWeightBudget)
 
     # --- Submitter's Coinbase Requirement ---
     coinbaseWeightNeed @9 :UInt32;     # Total coinbase weight (WU) this submitter's job needs to fit every
