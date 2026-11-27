@@ -148,7 +148,7 @@ Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, i
           "type": "witnessCommitment",
           "valueSats": "0",
           "valueBtc": "0.00000000",
-          "commitment": "aa21a9ed00000000000000000000000000000000000000000000000000000000"
+          "commitment": "0000000000000000000000000000000000000000000000000000000000000000"
         }
       ]
     }
@@ -182,7 +182,7 @@ Below is the canonical JSON representation of **Test Vector 3 (`MiningJob`)**, i
   "setTarget": {
     "target": "0000000000000000000000000000000000000000000000000000000000000100",
     "_meta": {
-      "difficulty": 65536.0
+      "difficulty": 1.5258556e-05
     }
   }
 }

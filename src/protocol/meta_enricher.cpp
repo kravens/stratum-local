@@ -13,6 +13,37 @@
 
 namespace stratum_local {
 
+namespace {
+
+std::string escape_json_string(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char ch : s) {
+        unsigned char c = static_cast<unsigned char>(ch);
+        switch (c) {
+            case '"':  out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char buf[7];
+                    snprintf(buf, sizeof(buf), "\\u%04x", c);
+                    out += buf;
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+                break;
+        }
+    }
+    return out;
+}
+
+} // anonymous namespace
+
 MetaEnricher::MetaEnricher(bool is_testnet, std::string bech32_hrp)
     : m_is_testnet(is_testnet), m_bech32_hrp(std::move(bech32_hrp)) {}
 
@@ -136,7 +167,7 @@ DecodedOutputInfo MetaEnricher::parseTxOut(const uint8_t* data, size_t len) cons
     if (script_len == 38 && script[0] == 0x6a && script[1] == 0x24 &&
         memcmp(script + 2, witness_magic, 4) == 0) {
         out.type = "witnessCommitment";
-        out.commitment = to_hex_string(kj::arrayPtr(script + 2, 32));
+        out.commitment = to_hex_string(kj::arrayPtr(script + 6, 32));
         return out;
     }
 
@@ -249,7 +280,7 @@ std::string MetaEnricher::enrichMiningJobJson(const stratum::capnp::MiningJob::R
         graffiti = printableGraffiti(job.getTemplateGraffiti());
     }
     if (!graffiti.empty()) {
-        meta << ",\"poolGraffiti\":\"" << graffiti << "\"";
+        meta << ",\"poolGraffiti\":\"" << escape_json_string(graffiti) << "\"";
     }
 
     // decodedOutputs

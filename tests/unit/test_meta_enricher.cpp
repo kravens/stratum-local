@@ -46,11 +46,11 @@ void test_helpers() {
 void test_parse_tx_out() {
     MetaEnricher enricher(false, "bc");
 
-    // 1. Witness commitment output from Test Vector 3:
+    // 1. Witness commitment output:
     // Value: 0 sats (8 bytes 00)
     // ScriptLen: 0x26 = 38 bytes
-    // Script: 6a 24 aa 21 a9 ed <32 bytes zeros>
-    const char* txout_hex = "0000000000000000266a24aa21a9ed0000000000000000000000000000000000000000000000000000000000000000";
+    // Script: 6a 24 aa 21 a9 ed <32 bytes commitment ending in deadbeef>
+    const char* txout_hex = "0000000000000000266a24aa21a9ed00000000000000000000000000000000000000000000000000000000deadbeef";
     std::vector<uint8_t> txout = from_hex_string(
         kj::arrayPtr(txout_hex, strlen(txout_hex))
     );
@@ -59,7 +59,7 @@ void test_parse_tx_out() {
     assert(decoded.type == "witnessCommitment");
     assert(decoded.value_sats == 0);
     assert(decoded.value_btc == "0.00000000");
-    assert(decoded.commitment == "aa21a9ed00000000000000000000000000000000000000000000000000000000");
+    assert(decoded.commitment == "00000000000000000000000000000000000000000000000000000000deadbeef");
 
     std::cout << "[PASS] test_parse_tx_out" << std::endl;
 }
@@ -124,6 +124,13 @@ void test_enrich_mining_job() {
         kj::String j2 = transcoder.encodeMessage(root.asReader());
         std::string e2 = enricher.enrichMiningJobJson(job.asReader(), j2.cStr());
         assert(e2.find("\"poolGraffiti\":\"/MyLocalNode/\"") != std::string::npos);
+
+        // Verify quotes and backslashes in poolGraffiti are JSON-escaped
+        const char* special_tag = "/Pool\"A\\B/";
+        job.setTemplateGraffiti(capnp::Data::Reader(reinterpret_cast<const uint8_t*>(special_tag), strlen(special_tag)));
+        kj::String j3 = transcoder.encodeMessage(root.asReader());
+        std::string e3 = enricher.enrichMiningJobJson(job.asReader(), j3.cStr());
+        assert(e3.find("\"poolGraffiti\":\"/Pool\\\"A\\\\B/\"") != std::string::npos);
     }
 
     std::cout << "[PASS] test_enrich_mining_job" << std::endl;
