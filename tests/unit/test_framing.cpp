@@ -170,6 +170,25 @@ void test_framed_message_loop() {
         assert(bad_count == 0);
     }
 
+    // Multi-segment Cap'n Proto frame must be rejected by readFrame (BIP §1.1)
+    {
+        auto multi_pipe = io.provider->newOneWayPipe();
+        ::capnp::MallocMessageBuilder multi_msg(2, ::capnp::AllocationStrategy::FIXED_SIZE);
+        auto req = multi_msg.initRoot<stratum::capnp::StratumMessage>().initRegisterRequest();
+        req.setUserIdentity("multi-segment-upstream-identity-exceeding-two-words");
+        req.setUserAgent("multi-segment-upstream-agent-exceeding-two-words");
+        assert(multi_msg.getSegmentsForOutput().size() > 1);
+        writeFrame(*multi_pipe.out, multi_msg).wait(ws);
+
+        bool threw = false;
+        try {
+            (void)readFrame(*multi_pipe.in).wait(ws);
+        } catch (const kj::Exception&) {
+            threw = true;
+        }
+        assert(threw);
+    }
+
     std::cout << "  -> PASSED" << std::endl;
 }
 

@@ -51,7 +51,11 @@ kj::Promise<kj::Array<::capnp::word>> readFrame(kj::AsyncInputStream& stream, si
         size_t word_count = length / sizeof(::capnp::word);
         auto words = kj::heapArray<::capnp::word>(word_count);
         auto bytes_ptr = reinterpret_cast<uint8_t*>(words.begin());
-        return readExact(stream, bytes_ptr, length).then([words = kj::mv(words)]() mutable {
+        return readExact(stream, bytes_ptr, length).then([words = kj::mv(words)]() mutable -> kj::Promise<kj::Array<::capnp::word>> {
+            std::string seg_err;
+            if (!MessageValidator::validateSingleSegmentWords(words.asPtr(), seg_err)) {
+                return KJ_EXCEPTION(FAILED, seg_err.c_str());
+            }
             return kj::mv(words);
         });
     });

@@ -481,6 +481,51 @@ void test_validate_reader_hook() {
     std::cout << "  -> test_validate_reader_hook passed!" << std::endl;
 }
 
+void test_validate_single_segment_words() {
+    std::cout << "[TEST] test_validate_single_segment_words..." << std::endl;
+    std::string err;
+
+    // 1. Valid single-segment frame passes
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto req = msg.initRoot<stratum::capnp::StratumMessage>().initRegisterRequest();
+        req.setUserIdentity("miner1");
+        auto words = capnp::messageToFlatArray(msg);
+        assert(MessageValidator::validateSingleSegmentWords(words.asPtr(), err));
+    }
+
+    // 2. Multi-segment Cap'n Proto frame (forced with tiny FIXED_SIZE segment) is rejected
+    {
+        ::capnp::MallocMessageBuilder msg(2, ::capnp::AllocationStrategy::FIXED_SIZE);
+        auto req = msg.initRoot<stratum::capnp::StratumMessage>().initRegisterRequest();
+        req.setUserIdentity("multi-segment-miner-identity-exceeding-two-words");
+        req.setUserAgent("multi-segment-agent-string-exceeding-two-words");
+        assert(msg.getSegmentsForOutput().size() > 1);
+        auto words = capnp::messageToFlatArray(msg);
+        assert(!MessageValidator::validateSingleSegmentWords(words.asPtr(), err));
+        assert(err.find("Multi-segment") != std::string::npos);
+    }
+
+    // 3. Trailing words beyond seg0_words are rejected
+    {
+        ::capnp::MallocMessageBuilder msg;
+        msg.initRoot<stratum::capnp::StratumMessage>().initRegisterRequest();
+        auto words = capnp::messageToFlatArray(msg);
+        auto extended = kj::heapArray<capnp::word>(words.size() + 1);
+        std::memcpy(extended.begin(), words.begin(), words.size() * sizeof(capnp::word));
+        std::memset(extended.begin() + words.size(), 0, sizeof(capnp::word));
+        assert(!MessageValidator::validateSingleSegmentWords(extended.asPtr(), err));
+    }
+
+    // 4. Truncated (< 2 words) frame is rejected
+    {
+        capnp::word one_word[1] = {};
+        assert(!MessageValidator::validateSingleSegmentWords(kj::arrayPtr(one_word, 1), err));
+    }
+
+    std::cout << "  -> test_validate_single_segment_words passed!" << std::endl;
+}
+
 int main() {
     test_validate_register_request();
     test_validate_register_response();
@@ -490,6 +535,7 @@ int main() {
     test_validate_submit_share_wire();
     test_validate_message_envelope();
     test_validate_reader_hook();
+    test_validate_single_segment_words();
 
     std::cout << "\n[SUCCESS] All MessageValidator tests completed successfully!" << std::endl;
     return 0;

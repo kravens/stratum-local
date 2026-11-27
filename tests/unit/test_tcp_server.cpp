@@ -989,7 +989,17 @@ static void test_invalid_frames_close_connection() {
         send_and_expect_close(std::move(bytes));
     }
 
-    std::cout << "  [PASS] Invalid frames, bad coinbaseWeightNeed, unexpected types, and unknown union tags close TCP connections." << std::endl;
+    // 5. Multi-segment Cap'n Proto frame (BIP §1.1 prohibits > 1 segment)
+    {
+        capnp::MallocMessageBuilder msg(2, capnp::AllocationStrategy::FIXED_SIZE);
+        auto req = msg.initRoot<stratum::capnp::StratumMessage>().initRegisterRequest();
+        req.setUserIdentity("multi-segment-client-identity-exceeding-two-words");
+        req.setUserAgent("multi-segment-client-agent-exceeding-two-words");
+        assert(msg.getSegmentsForOutput().size() > 1);
+        send_and_expect_close(serialize(msg));
+    }
+
+    std::cout << "  [PASS] Invalid frames, bad coinbaseWeightNeed, unexpected types, unknown union tags, and multi-segment streams close TCP connections." << std::endl;
 }
 
 int main() {

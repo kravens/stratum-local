@@ -398,9 +398,15 @@ kj::Promise<void> StratumServer::dispatchMessage(
     std::shared_ptr<ClientSession> session,
     kj::ArrayPtr<const capnp::word> words) {
 
+    std::string val_err;
+    if (!MessageValidator::validateSingleSegmentWords(words, val_err)) {
+        SL_LOG_WARN("[CLIENT DISPATCH] Closing conn=" << session->session_id
+                    << " on invalid frame: " << val_err);
+        return KJ_EXCEPTION(DISCONNECTED, "Invalid frame: " + val_err);
+    }
+
     capnp::FlatArrayMessageReader reader(words);
     stratum::capnp::StratumMessage::Reader stratum_msg;
-    std::string val_err;
     if (!MessageValidator::validateReader(reader, stratum_msg, val_err)) {
         SL_LOG_WARN("[CLIENT DISPATCH] Closing conn=" << session->session_id
                     << " on invalid message: " << val_err);

@@ -480,9 +480,16 @@ kj::Promise<void> StratumWsServer::dispatchBinaryMessage(
 
     kj::ArrayPtr<const capnp::word> words(reinterpret_cast<const capnp::word*>(bytes.begin()), bytes.size() / sizeof(capnp::word));
 
+    std::string val_err;
+    if (!MessageValidator::validateSingleSegmentWords(words, val_err)) {
+        SL_LOG_WARN("[CLIENT DISPATCH] Closing WS conn=" << session->session_id
+                    << " on invalid binary frame: " << val_err);
+        session->is_closed = true;
+        return ws.close(1003, val_err.c_str());
+    }
+
     capnp::FlatArrayMessageReader reader(words);
     stratum::capnp::StratumMessage::Reader stratum_msg;
-    std::string val_err;
     if (!MessageValidator::validateReader(reader, stratum_msg, val_err)) {
         SL_LOG_WARN("[CLIENT DISPATCH] Invalid message from conn=" << session->session_id << ": " << val_err);
         session->is_closed = true;

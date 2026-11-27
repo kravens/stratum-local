@@ -142,6 +142,14 @@ public:
         std::string& err);
 
     /**
+     * Pre-deserialization check for BIP Section 1.1 single-segment invariant:
+     * Word 0 must encode num_segments - 1 == 0 and segment0_words + 1 == words.size().
+     */
+    static bool validateSingleSegmentWords(
+        kj::ArrayPtr<const capnp::word> words,
+        std::string& err);
+
+    /**
      * Post-deserialization hook: validates a deserialized MessageReader's StratumMessage root.
      * Catches any Cap'n Proto traversal/corrupt pointer exceptions and validates all BIP Section 1.1 bounds.
      * Returns true and populates out_msg on success; returns false and populates err on failure.
