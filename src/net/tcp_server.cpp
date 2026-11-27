@@ -210,12 +210,6 @@ kj::Promise<void> StratumServer::acceptSession(kj::Own<kj::AsyncIoStream> stream
     uint64_t client_num = s_next_client_id.fetch_add(1);
     auto session = std::make_shared<ClientSession>();
     session->session_id = static_cast<uint32_t>(client_num);
-    if (auto alloc = m_slicer->allocate()) {
-        session->prefix_alloc = *alloc;
-        session->session_extranonce = alloc->session_extranonce;
-    } else {
-        session->session_extranonce.clear();
-    }
 
     std::array<uint8_t, 32> net_target;
     std::shared_ptr<VardiffEngine> vardiff;
@@ -460,6 +454,15 @@ kj::Promise<void> StratumServer::handleRegister(
         return kj::READY_NOW;
     }
 
+    if (!session->prefix_alloc.has_value()) {
+        if (auto alloc = m_slicer->allocate()) {
+            session->prefix_alloc = *alloc;
+            session->session_extranonce = alloc->session_extranonce;
+        } else {
+            session->session_extranonce.clear();
+        }
+    }
+
     if (!session->prefix_alloc.has_value() || session->session_extranonce.empty()) {
         SL_LOG_WARN("[CLIENT REGISTER REJECT] conn=" << session->session_id
                     << " no extranonce prefix available");
@@ -591,8 +594,29 @@ kj::Promise<void> StratumServer::handleSubmitShare(
     std::shared_ptr<ClientSession> session,
     const stratum::capnp::SubmitShare::Reader& share) {
 
-    uint64_t prev_accepted = session ? session->vardiff_state.total_shares_accepted : 0;
-    uint64_t prev_rejected = session ? session->vardiff_state.total_shares_rejected : 0;
+    if (!session || !session->registered) {
+        SL_LOG_WARN("[SHARE REJECT] share=" << static_cast<unsigned int>(share.getShareId())
+                    << " unregistered session");
+        if (m_validator && m_validator->isEnabled()) {
+            m_validator->recordRejectedShare();
+        }
+        recordRejectedShare();
+        capnp::MallocMessageBuilder msg;
+        auto root = msg.initRoot<stratum::capnp::StratumMessage>();
+        auto resp = root.initShareResponse();
+        resp.setShareId(share.getShareId());
+        resp.setJobId(share.getJobId());
+        resp.setStatus(stratum::capnp::ShareStatus::REJECTED);
+        resp.setBlockFound(false);
+        resp.setReason("invalid-session");
+        if (session) {
+            enqueueSessionMessage(session, msg);
+        }
+        return kj::READY_NOW;
+    }
+
+    uint64_t prev_accepted = session->vardiff_state.total_shares_accepted;
+    uint64_t prev_rejected = session->vardiff_state.total_shares_rejected;
 
     auto apply_vardiff = [this, session, prev_accepted, prev_rejected](
         ShareResult& result,
@@ -854,7 +878,7 @@ void StratumServer::processPendingBroadcasts() {
 
         sessions_snapshot.reserve(m_sessions.size());
         for (const auto& [sid, session] : m_sessions) {
-            if (session->stream != nullptr) {
+            if (session->registered && session->stream != nullptr) {
                 sessions_snapshot.push_back(session);
             }
         }
@@ -1000,7 +1024,7 @@ void StratumServer::broadcastToFilter(
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         for (const auto& [sid, session] : m_sessions) {
-            if (session && filter(*session)) {
+            if (session && session->registered && filter(*session)) {
                 targets.push_back(session);
             }
         }

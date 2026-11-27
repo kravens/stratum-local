@@ -838,6 +838,86 @@ void test_serialized_concurrent_writes() {
     std::cout << "  [PASS] Burst of 20 large MiningJobs + SetTarget delivered in strict FIFO order without corruption." << std::endl;
 }
 
+void test_unregistered_session_guards() {
+    std::cout << "[TEST] Unregistered session prefix/broadcast/share guards..." << std::endl;
+
+    auto ioContext = kj::setupAsyncIo();
+    auto& waitScope = ioContext.waitScope;
+    auto& network = ioContext.provider->getNetwork();
+
+    stratum_local::StratumServer server(0);
+    bool callback_invoked = false;
+    server.setShareCallback([&](const stratum::capnp::SubmitShare::Reader&,
+                                std::shared_ptr<stratum_local::ClientSession>) {
+        callback_invoked = true;
+        return stratum_local::StratumServer::ShareResult{
+            stratum::capnp::ShareStatus::ACCEPTED, "", false, std::nullopt};
+    });
+
+    auto rx = network.parseAddress("127.0.0.1", 0).wait(waitScope)->listen();
+    auto port = rx->getPort();
+    auto accept = rx->accept().then([&](kj::Own<kj::AsyncIoStream> s) { return server.acceptSession(kj::mv(s)); });
+    accept.detach([](kj::Exception&&) {});
+
+    auto client = network.parseAddress("127.0.0.1", port).wait(waitScope)->connect().wait(waitScope);
+    ioContext.provider->getTimer().afterDelay(20 * kj::MILLISECONDS).wait(waitScope);
+
+    // 1. Unregistered connection must NOT allocate a PrefixSlicer slot.
+    assert(server.slicer().active_count() == 0);
+
+    // 2. Broadcast MiningJob must NOT be sent to unregistered sessions.
+    {
+        capnp::MallocMessageBuilder job_msg;
+        auto job = job_msg.initRoot<stratum::capnp::StratumMessage>().initMiningJob();
+        job.setJobId(77);
+        job.setHeight(840000);
+        job.setTxCount(1);
+        auto words = capnp::messageToFlatArray(job_msg);
+        auto bytes = words.asBytes();
+        server.queueBroadcast(stratum_local::makeJobBuffer(
+            std::vector<uint8_t>(bytes.begin(), bytes.end())));
+        server.processPendingBroadcasts();
+    }
+
+    // 3. SubmitShare before RegisterRequest must be rejected with "invalid-session"
+    //    and be the very first frame received (proving no MiningJob was leaked).
+    {
+        capnp::MallocMessageBuilder sub_msg;
+        auto sh = sub_msg.initRoot<stratum::capnp::StratumMessage>().initSubmitShare();
+        sh.setShareId(9);
+        sh.setJobId(77);
+        sh.setNonce(1);
+        sh.setNtime(1700000000);
+        sh.setVersion(0x20000000);
+        sh.setCoinbaseWeightNeed(800);
+        uint8_t en[2] = {0x00, 0x01};
+        sh.setMinerExtranonce(capnp::Data::Reader(en, sizeof(en)));
+        auto words = capnp::messageToFlatArray(sub_msg);
+        auto bytes = words.asBytes();
+        uint32_t len_be = htonl(static_cast<uint32_t>(bytes.size()));
+        client->write(&len_be, 4).wait(waitScope);
+        client->write(bytes.begin(), bytes.size()).wait(waitScope);
+
+        uint8_t len_buf[4];
+        readExact(*client, len_buf, 4).wait(waitScope);
+        uint32_t len = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
+        auto resp_words = kj::heapArray<capnp::word>(len / sizeof(capnp::word));
+        readExact(*client, reinterpret_cast<uint8_t*>(resp_words.begin()), len).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(resp_words);
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(msg.isShareResponse());
+        auto sr = msg.getShareResponse();
+        assert(sr.getShareId() == 9);
+        assert(sr.getJobId() == 77);
+        assert(sr.getStatus() == stratum::capnp::ShareStatus::REJECTED);
+        assert(std::string(sr.getReason().cStr()) == "invalid-session");
+        assert(!callback_invoked);
+    }
+
+    assert(server.slicer().active_count() == 0);
+    std::cout << "  [PASS] Unregistered session blocked from slots, broadcasts, and shares." << std::endl;
+}
+
 int main() {
     test_tcp_server_lifecycle();
     test_tcp_server_hashrate_cap();
@@ -847,6 +927,7 @@ int main() {
     test_zero_hashrate_registration_skips_set_target();
     test_multi_worker_shared_prefix_slicer();
     test_serialized_concurrent_writes();
+    test_unregistered_session_guards();
     std::cout << "[SUCCESS] test_tcp_server completed successfully." << std::endl;
     return 0;
 }
