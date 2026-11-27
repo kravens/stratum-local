@@ -1,9 +1,13 @@
 #include "stratum-local/tag/stratum_tag.h"
 #include "stratum-local/common.h"
 #include "stratum-local/config.h"
+#include "stratum-local/stratum_intermediary.h"
+#include "stratum-local/validator.h"
 
+#include <capnp/message.h>
 #include <cassert>
 #include <cstdio>
+#include <ctime>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -143,10 +147,148 @@ void test_load_tag_config() {
     std::cout << "[PASS] test_load_tag_config" << std::endl;
 }
 
+static void test_intermediary_shared_validation() {
+    // 1. append_upstream_extranonce_to_job deducts 4 * len(E_up) WU and clamps graffiti_budget
+    {
+        MiningJobData job;
+        job.script_sig_head.assign(70, 0x01); // 70 + 16 = 86 -> 14 bytes headroom
+        job.graffiti_budget = 20;
+        job.coinbase_weight_budget = 1000;
+        const std::vector<uint8_t> e_up = {0x80, 0x02};
+        append_upstream_extranonce_to_job(job, e_up);
+        assert(job.script_sig_head.size() == 72);
+        assert(job.coinbase_weight_budget == 992); // 1000 - 2 * 4
+        assert(job.graffiti_budget == 12);         // min(20, 100 - 72 - 16)
+    }
+
+    // Helper to build a valid Open Mode job
+    auto make_job = []() {
+        MiningJobData job;
+        job.job_id = 1;
+        job.height = 840000;
+        job.version = 0x20000000;
+        job.version_rolling_mask = 0x1fffffe0;
+        job.prev_hash.fill(0x22);
+        job.nbits = 0x1d00ffff;
+        job.ntime = static_cast<uint32_t>(std::time(nullptr)) - 10;
+        job.total_sats = 312500000ULL;
+        job.unallocated_sats = 0;
+        job.coinbase_version = 2;
+        job.coinbase_sequence = 0xfffffffe;
+        job.coinbase_lock_time = 839999;
+        job.tx_count = 1;
+        job.graffiti_budget = 16;
+        job.script_sig_len = 0;
+        job.coinbase_weight_budget = 400;
+        job.script_sig_head = encode_bip34_height(840000);
+        job.script_sig_head.push_back(0x53);
+        job.script_sig_head.push_back(0x4c);
+        job.script_sig_head.push_back(0xff);
+        // Minimal 1-output templateVouts (OP_RETURN SegWit commitment)
+        job.template_vouts = {0, 0, 0, 0, 0, 0, 0, 0, 0x26, 0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed};
+        job.template_vouts.resize(47, 0x00);
+        job.template_vout_count = 1;
+        return job;
+    };
+
+    ClientSession sess;
+    sess.session_id = 7;
+    sess.session_extranonce = {0x05};
+    sess.target = target_from_difficulty(1e-12);
+    sess.vardiff_state.current_difficulty = 1e-12;
+    sess.vardiff_state.current_target = target_from_difficulty(1e-12);
+
+    auto eval_with = [&](const MiningJobData& job,
+                         const std::vector<uint8_t>& miner_en,
+                         uint32_t version,
+                         uint32_t ntime,
+                         const std::vector<uint8_t>& graffiti,
+                         const IntermediaryShareEvalOptions& opts) {
+        ::capnp::MallocMessageBuilder mb;
+        auto sh = mb.initRoot<stratum::capnp::SubmitShare>();
+        sh.setShareId(1);
+        sh.setJobId(job.job_id);
+        sh.setNonce(1);
+        sh.setNtime(ntime);
+        sh.setVersion(version);
+        sh.setCoinbaseWeightNeed(800);
+        if (!miner_en.empty()) {
+            sh.setMinerExtranonce(capnp::Data::Reader(miner_en.data(), miner_en.size()));
+        }
+        if (!graffiti.empty()) {
+            sh.setMinerGraffiti(capnp::Data::Reader(graffiti.data(), graffiti.size()));
+        }
+        return evaluate_intermediary_share(sh.asReader(), job, &sess, opts);
+    };
+
+    IntermediaryShareEvalOptions opts;
+    opts.has_upstream_target = false; // defaults to diff 1.0 per BIP §6.1
+
+    // 2. Rejects wrong sessionExtranonce prefix
+    {
+        auto job = make_job();
+        auto res = eval_with(job, {0x06, 0x01}, job.version, job.ntime, {}, opts);
+        assert(res.decision == IntermediaryShareDecision::REJECT);
+        assert(res.immediate_result.reason == "invalid-extranonce-prefix");
+    }
+
+    // 3. Rejects disallowed version rolling (including version_rolling_mask == 0)
+    {
+        auto job = make_job();
+        job.version_rolling_mask = 0;
+        auto res = eval_with(job, {0x05, 0x01}, job.version | 0x00002000, job.ntime, {}, opts);
+        assert(res.decision == IntermediaryShareDecision::REJECT);
+        assert(res.immediate_result.reason == "invalid-version-mask");
+    }
+
+    // 4. Rejects time-too-old and time-too-new
+    {
+        auto job = make_job();
+        auto res_old = eval_with(job, {0x05, 0x01}, job.version, job.ntime - 1, {}, opts);
+        assert(res_old.decision == IntermediaryShareDecision::REJECT);
+        assert(res_old.immediate_result.reason == "time-too-old");
+
+        auto res_new = eval_with(job, {0x05, 0x01}, job.version, job.ntime + 8000, {}, opts);
+        assert(res_new.decision == IntermediaryShareDecision::REJECT);
+        assert(res_new.immediate_result.reason == "time-too-new");
+    }
+
+    // 5. Rejects coinbase additions exceeding coinbaseWeightBudget
+    {
+        auto job = make_job();
+        job.coinbase_weight_budget = 8; // only 2 bytes allowed; 4-byte extranonce = 16 WU
+        auto res = eval_with(job, {0x05, 0x01, 0x02, 0x03}, job.version, job.ntime, {}, opts);
+        assert(res.decision == IntermediaryShareDecision::REJECT);
+        assert(res.immediate_result.reason == "coinbase-weight-exceeded");
+    }
+
+    // 6. Rejects non-empty minerGraffiti in Closed Mode even when scriptSig length matches
+    {
+        auto job = make_job();
+        job.script_sig_len = static_cast<uint8_t>(job.script_sig_head.size() + 3);
+        job.graffiti_budget = 0;
+        auto res = eval_with(job, {0x05, 0x01}, job.version, job.ntime, {'x'}, opts);
+        assert(res.decision == IntermediaryShareDecision::REJECT);
+        assert(res.immediate_result.reason == "graffiti-budget-exceeded");
+    }
+
+    // 7. Before first upstream SetTarget, absorbs shares passing worker target (1e-12)
+    //    but failing default diff-1.0 upstream target instead of blindly forwarding.
+    {
+        auto job = make_job();
+        auto res = eval_with(job, {0x05, 0x01}, job.version, job.ntime, {}, opts);
+        assert(res.decision == IntermediaryShareDecision::ABSORB_LOCALLY);
+        assert(res.immediate_result.status == stratum::capnp::ShareStatus::ACCEPTED);
+    }
+
+    std::cout << "[PASS] test_intermediary_shared_validation" << std::endl;
+}
+
 int main() {
     test_op_return_script_and_txout();
     test_parse_tag_file_content();
     test_load_tag_config();
+    test_intermediary_shared_validation();
     std::cout << "ALL TAG UNIT TESTS PASSED!" << std::endl;
     return 0;
 }

@@ -203,7 +203,8 @@ private:
 
 /**
  * Bakes an upstream sessionExtranonce prefix into a downstream MiningJobData's scriptSigHead
- * so downstream sessions remain decoupled from upstream extranonce rotation or failover.
+ * so downstream sessions remain decoupled from upstream extranonce rotation or failover,
+ * deducting its weight and scriptSig byte headroom from the downstream budgets (BIP §6.2).
  */
 inline void append_upstream_extranonce_to_job(
     MiningJobData& job,
@@ -212,6 +213,22 @@ inline void append_upstream_extranonce_to_job(
         job.script_sig_head.insert(job.script_sig_head.end(),
                                    upstream_session_extranonce.begin(),
                                    upstream_session_extranonce.end());
+        const uint32_t added_wu = static_cast<uint32_t>(upstream_session_extranonce.size() * 4);
+        job.coinbase_weight_budget = (job.coinbase_weight_budget > added_wu)
+            ? (job.coinbase_weight_budget - added_wu)
+            : 0;
+        if (job.script_sig_len == 0) {
+            const size_t fixed_len = job.script_sig_head.size()
+                                   + MAX_MINER_EXTRANONCE_LEN
+                                   + job.template_graffiti.size()
+                                   + job.script_sig_tail.size();
+            const uint8_t max_from_scriptsig = (fixed_len < MAX_SCRIPTSIG_LEN)
+                ? static_cast<uint8_t>(MAX_SCRIPTSIG_LEN - fixed_len)
+                : 0;
+            job.graffiti_budget = std::min(job.graffiti_budget, max_from_scriptsig);
+        } else {
+            job.graffiti_budget = 0;
+        }
     }
 }
 

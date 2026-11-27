@@ -38,7 +38,7 @@ stratum_local::MiningJobData make_upstream_job_data(
     job.version = 0x20000000;
     job.version_rolling_mask = 0x1fffffe0;
     job.prev_hash.fill(0x44);
-    job.nbits = 0x1d00ffff;
+    job.nbits = 0x207fffff;
     job.ntime = 1700000000;
     job.total_sats = total_sats;
     job.total_reward_sats = total_sats;
@@ -297,7 +297,8 @@ void test_tag_server_managed_payouts_e2e() {
     assert(stratum_local::build_op_return_txout(tag_cfg.payloads[0], false, expected_txout1, err));
     assert(stratum_local::build_op_return_txout(tag_cfg.payloads[1], false, expected_txout2, err));
     const size_t expected_tag_bytes = expected_txout1.size() + expected_txout2.size();
-    assert(down_job.coinbase_weight_budget == 4000 - expected_tag_bytes * 4);
+    // Deducts upstream 1-byte sessionExtranonce (4 WU) plus the two injected OP_RETURN outputs.
+    assert(down_job.coinbase_weight_budget == 4000 - 4 - expected_tag_bytes * 4);
     assert(down_job.template_vouts.size() == expected_tag_bytes + up_job.template_vouts.size());
     assert(std::equal(expected_txout1.begin(), expected_txout1.end(), down_job.template_vouts.begin()));
     assert(std::equal(expected_txout2.begin(), expected_txout2.end(),
@@ -305,7 +306,8 @@ void test_tag_server_managed_payouts_e2e() {
 
     std::vector<uint8_t> miner_en = session_en;
     miner_en.push_back(0x01);
-    uint32_t nonce = mine_valid_nonce(down_job, miner_en, {}, 0, easy_target);
+    const auto regtest_target = stratum_local::target_from_nbits(down_job.nbits);
+    uint32_t nonce = mine_valid_nonce(down_job, miner_en, {}, 0, regtest_target);
 
     std::string reason;
     auto status = submit_and_read_response(*miner, waitScope, 1, down_job, miner_en, {}, 0, nonce, reason);
@@ -423,9 +425,10 @@ void test_tag_dynamic_file_and_miner_vouts_e2e() {
     std::vector<uint8_t> miner_vouts(miner_vout_buf, miner_vout_buf + miner_vout_len);
 
     // 1. Submit in-flight share for OLD job1 -> still accepted with old OP_RETURN!
+    const auto regtest_target = stratum_local::target_from_nbits(job1.nbits);
     std::vector<uint8_t> en1 = session_en;
     en1.push_back(0x11);
-    uint32_t nonce1 = mine_valid_nonce(job1, en1, miner_vouts, 1, easy_target);
+    uint32_t nonce1 = mine_valid_nonce(job1, en1, miner_vouts, 1, regtest_target);
     std::string reason;
     assert(submit_and_read_response(*miner, waitScope, 1, job1, en1, miner_vouts, 1, nonce1, reason)
            == stratum::capnp::ShareStatus::ACCEPTED);
@@ -433,7 +436,7 @@ void test_tag_dynamic_file_and_miner_vouts_e2e() {
     // 2. Submit share for NEW job2 -> accepted with new OP_RETURN!
     std::vector<uint8_t> en2 = session_en;
     en2.push_back(0x22);
-    uint32_t nonce2 = mine_valid_nonce(job2, en2, miner_vouts, 1, easy_target);
+    uint32_t nonce2 = mine_valid_nonce(job2, en2, miner_vouts, 1, regtest_target);
     assert(submit_and_read_response(*miner, waitScope, 2, job2, en2, miner_vouts, 1, nonce2, reason)
            == stratum::capnp::ShareStatus::ACCEPTED);
 

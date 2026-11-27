@@ -31,7 +31,8 @@ std::vector<uint8_t> make_node_template_bytes(
     uint64_t total_sats,
     uint64_t upstream_fee_sats = 0,
     uint8_t prevhash_fill = 0x33,
-    uint32_t weight_budget_wu = 0) {
+    uint32_t weight_budget_wu = 4000,
+    uint32_t nbits = 0x1d00ffff) {
     ::capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
     auto job = root.initMiningJob();
@@ -42,7 +43,7 @@ std::vector<uint8_t> make_node_template_bytes(
     std::array<uint8_t, 32> prevhash{};
     prevhash.fill(prevhash_fill);
     job.setPrevHash(capnp::Data::Reader(prevhash.data(), 32));
-    job.setNbits(0x1d00ffff);
+    job.setNbits(nbits);
     job.setNtime(1700000000);
     job.setTotalSats(total_sats);
     job.setCoinbaseVersion(2);
@@ -178,6 +179,9 @@ void test_pool_pplns_onchain_payouts_e2e() {
     pool_cfg.pplns.pool_fee_percent = 1.0; // 1% pool fee
     pool_cfg.pplns.pool_fee_address = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa"; // Pool treasury
     pool_cfg.pplns.window_total_difficulty = 1000000.0;
+    pool_cfg.vardiff_min_diff = 1e-6;
+    pool_cfg.vardiff.min_difficulty = 1e-6;
+    pool_cfg.vardiff.initial_difficulty = 1e-6;
     pool_cfg.vardiff.target_share_interval_s = 0.0; // Keep difficulty constant across rapid unit-test loop for exact 1:3 ratio
     pool_cfg.vardiff.min_shares_for_retarget = 100;
 
@@ -202,13 +206,21 @@ void test_pool_pplns_onchain_payouts_e2e() {
         req.setNominalHashRate(500000000000ULL);
         writeFrame(*alice_miner, reg_msg).wait(waitScope);
     }
-    readFrame(*alice_miner).wait(waitScope); // RegResp
+    std::vector<uint8_t> alice_en;
+    {
+        auto words = readFrame(*alice_miner).wait(waitScope); // RegResp
+        capnp::FlatArrayMessageReader reader(words);
+        auto en = reader.getRoot<stratum::capnp::StratumMessage>().getRegisterResponse().getSessionExtranonce();
+        alice_en.assign(en.begin(), en.end());
+    }
     readFrame(*alice_miner).wait(waitScope); // SetTarget
     uint64_t job1_unallocated_sats = 0;
+    stratum_local::MiningJobData job1_data;
     {
         auto words = readFrame(*alice_miner).wait(waitScope); // Job 1
         capnp::FlatArrayMessageReader reader(words);
         auto job1 = reader.getRoot<stratum::capnp::StratumMessage>().getMiningJob();
+        stratum_local::unpack_mining_job(job1, job1_data);
         job1_unallocated_sats = job1.getUnallocatedSats();
         // On cold start (0 shares in window), 99% of 312.5M = 309,375,000 sats is left in unallocatedSats!
         assert(job1_unallocated_sats == 309375000ULL);
@@ -227,9 +239,17 @@ void test_pool_pplns_onchain_payouts_e2e() {
         req.setNominalHashRate(500000000000ULL);
         writeFrame(*bob_miner, reg_msg).wait(waitScope);
     }
-    readFrame(*bob_miner).wait(waitScope); // RegResp
+    std::vector<uint8_t> bob_en;
+    {
+        auto words = readFrame(*bob_miner).wait(waitScope); // RegResp
+        capnp::FlatArrayMessageReader reader(words);
+        auto en = reader.getRoot<stratum::capnp::StratumMessage>().getRegisterResponse().getSessionExtranonce();
+        bob_en.assign(en.begin(), en.end());
+    }
     readFrame(*bob_miner).wait(waitScope); // SetTarget
     readFrame(*bob_miner).wait(waitScope); // Job 1
+
+    const auto share_target = stratum_local::target_from_difficulty(1e-6);
 
     // 5. Alice submits 1 share with Alice's scriptPubKey in SubmitShare.minerVouts,
     //    Bob submits 3 shares with Bob's scriptPubKey in SubmitShare.minerVouts
@@ -238,12 +258,20 @@ void test_pool_pplns_onchain_payouts_e2e() {
         uint8_t alice_vout[64];
         size_t alice_vout_len = build_coinbase_output(
             alice_vout, sizeof(alice_vout), job1_unallocated_sats, alice_script.data(), alice_script.size());
+        std::vector<uint8_t> full_en = alice_en;
+        full_en.push_back(0x01);
+        uint32_t nonce = mine_nonce_matching(
+            job1_data, full_en, std::span<const uint8_t>(alice_vout, alice_vout_len), 1, share_target, 1, true);
 
         ::capnp::MallocMessageBuilder sub_msg;
         auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
         auto sub = root.initSubmitShare();
         sub.setShareId(1);
         sub.setJobId(1);
+        sub.setNonce(nonce);
+        sub.setNtime(job1_data.ntime);
+        sub.setVersion(job1_data.version);
+        sub.setMinerExtranonce(capnp::Data::Reader(full_en.data(), full_en.size()));
         sub.setCoinbaseWeightNeed(2000);
         sub.setMinerVoutCount(1);
         sub.setMinerVouts(capnp::Data::Reader(alice_vout, alice_vout_len));
@@ -257,12 +285,20 @@ void test_pool_pplns_onchain_payouts_e2e() {
         uint8_t bob_vout[64];
         size_t bob_vout_len = build_coinbase_output(
             bob_vout, sizeof(bob_vout), job1_unallocated_sats, bob_script.data(), bob_script.size());
+        std::vector<uint8_t> full_en = bob_en;
+        full_en.push_back(static_cast<uint8_t>(0x10 + i));
+        uint32_t nonce = mine_nonce_matching(
+            job1_data, full_en, std::span<const uint8_t>(bob_vout, bob_vout_len), 1, share_target, 1 + static_cast<uint32_t>(i * 100), true);
 
         ::capnp::MallocMessageBuilder sub_msg;
         auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
         auto sub = root.initSubmitShare();
         sub.setShareId(static_cast<uint8_t>(2 + i));
         sub.setJobId(1);
+        sub.setNonce(nonce);
+        sub.setNtime(job1_data.ntime);
+        sub.setVersion(job1_data.version);
+        sub.setMinerExtranonce(capnp::Data::Reader(full_en.data(), full_en.size()));
         sub.setCoinbaseWeightNeed(2000);
         sub.setMinerVoutCount(1);
         sub.setMinerVouts(capnp::Data::Reader(bob_vout, bob_vout_len));
@@ -278,12 +314,14 @@ void test_pool_pplns_onchain_payouts_e2e() {
     std::cout << "  [PASS] Accountless shares recorded in pool PPLNS ledger via SubmitShare.minerVouts!" << std::endl;
 
     // 6. Upstream Bitcoin Node delivers new block template (Job 2) with a 2% upstream server fee (6,250,000 sats)
+    node_server.setTargetForAll(1e-6, share_target);
     auto job2_bytes = make_node_template_bytes(2, 312500000ULL, 6250000ULL);
     node_server.queueBroadcast(makeJobBuffer(job2_bytes));
     node_server.processPendingBroadcasts();
 
     // 7. Verify Alice receives synthesized Job 2 with associative V_pool || T_up + finder unallocatedSats
     std::vector<uint8_t> alice_job2_bytes;
+    stratum_local::MiningJobData job2_data;
     {
         auto words = readFrame(*alice_miner).wait(waitScope);
         auto raw = words.asBytes();
@@ -292,6 +330,7 @@ void test_pool_pplns_onchain_payouts_e2e() {
         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
         assert(msg.isMiningJob());
         auto job = msg.getMiningJob();
+        stratum_local::unpack_mining_job(job, job2_data);
         assert(job.getJobId() == 2);
         assert(job.getTotalSats() == 312500000ULL);
         assert(job.getUnallocatedSats() == pool_cfg.pplns.finder_reward_sats); // 546 sats reserved for active share's minerVouts
@@ -315,24 +354,24 @@ void test_pool_pplns_onchain_payouts_e2e() {
     }
 
     // 8b. Alice submits a share on Job 2 claiming the 546-sat finder reward.
-    //     Since node_server's default target is regtest (0x207fffff) or diff 1, let's set node_server's
-    //     target to all-0xFF so any hash meets the upstream target and verify StratumPool forwards
-    //     minerVouts_up = V_miner (1 output) || V_pool (3 outputs: Bob, Alice, Pool Fee) = 4 outputs!
     {
         uint8_t finder_vout[64];
         size_t finder_vout_len = build_coinbase_output(
             finder_vout, sizeof(finder_vout), pool_cfg.pplns.finder_reward_sats, alice_script.data(), alice_script.size());
+        std::vector<uint8_t> full_en = alice_en;
+        full_en.insert(full_en.end(), {0x11, 0x00, 0x00, 0x05});
+        uint32_t nonce = mine_nonce_matching(
+            job2_data, full_en, std::span<const uint8_t>(finder_vout, finder_vout_len), 1, share_target, 1, true);
 
         ::capnp::MallocMessageBuilder sub_msg;
         auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
         auto sub = root.initSubmitShare();
         sub.setShareId(10);
         sub.setJobId(2);
-        uint8_t en2[4] = {0x11, 0x00, 0x00, 0x05};
-        sub.setMinerExtranonce(capnp::Data::Reader(en2, 4));
-        sub.setNonce(0x12345678U);
-        sub.setNtime(1700000000U);
-        sub.setVersion(0x20000000U);
+        sub.setMinerExtranonce(capnp::Data::Reader(full_en.data(), full_en.size()));
+        sub.setNonce(nonce);
+        sub.setNtime(job2_data.ntime);
+        sub.setVersion(job2_data.version);
         sub.setMinerVoutCount(1);
         sub.setMinerVouts(capnp::Data::Reader(finder_vout, finder_vout_len));
         sub.setCoinbaseWeightNeed(30000);
@@ -611,14 +650,14 @@ void test_pool_job_history_and_upstream_response_e2e() {
     easy_vcfg.target_share_interval_s = 0.0;
     easy_vcfg.min_shares_for_retarget = 100;
     node_server.setVardiffEngine(std::make_shared<stratum_local::VardiffEngine>(easy_vcfg));
-    node_server.setCurrentJob(makeJobBuffer(make_node_template_bytes(1, 312500000ULL, 0, 0x33)));
+    node_server.setCurrentJob(makeJobBuffer(make_node_template_bytes(1, 312500000ULL, 0, 0x33, 4000, 0x207fffff)));
 
     uint32_t last_forwarded_job_id = 0;
     node_server.setShareCallback([&](
         const stratum::capnp::SubmitShare::Reader& up_share,
         std::shared_ptr<stratum_local::ClientSession>) -> stratum_local::StratumTcpServer::ShareResult {
         last_forwarded_job_id = up_share.getJobId();
-        if (up_share.getNonce() == 0xdeadbeefU) {
+        if (up_share.getJobId() == 2) {
             return {stratum::capnp::ShareStatus::REJECTED, "duplicate-share", false, std::nullopt};
         }
         return {stratum::capnp::ShareStatus::ACCEPTED, "", false, std::nullopt};
@@ -654,35 +693,51 @@ void test_pool_job_history_and_upstream_response_e2e() {
         req.setNominalHashRate(500000000000ULL);
         writeFrame(*miner, reg_msg).wait(waitScope);
     }
-    readFrame(*miner).wait(waitScope); // RegResp
+    std::vector<uint8_t> miner_en;
+    {
+        auto words = readFrame(*miner).wait(waitScope); // RegResp
+        capnp::FlatArrayMessageReader reader(words);
+        auto en = reader.getRoot<stratum::capnp::StratumMessage>().getRegisterResponse().getSessionExtranonce();
+        miner_en.assign(en.begin(), en.end());
+    }
     readFrame(*miner).wait(waitScope); // SetTarget
 
     uint64_t job1_unallocated = 0;
+    stratum_local::MiningJobData job1_data;
     {
         auto words = readFrame(*miner).wait(waitScope); // Job 1
         capnp::FlatArrayMessageReader reader(words);
         auto j1 = reader.getRoot<stratum::capnp::StratumMessage>().getMiningJob();
+        stratum_local::unpack_mining_job(j1, job1_data);
         assert(j1.getJobId() == 1);
         job1_unallocated = j1.getUnallocatedSats();
     }
 
     // 1. Upstream broadcasts Job 2 on the SAME block tip (prevhash 0x33)
-    node_server.queueBroadcast(makeJobBuffer(make_node_template_bytes(2, 313000000ULL, 0, 0x33)));
+    node_server.queueBroadcast(makeJobBuffer(make_node_template_bytes(2, 313000000ULL, 0, 0x33, 4000, 0x207fffff)));
     node_server.processPendingBroadcasts();
     uint64_t job2_unallocated = 0;
+    stratum_local::MiningJobData job2_data;
     {
         auto words = readFrame(*miner).wait(waitScope); // Job 2
         capnp::FlatArrayMessageReader reader(words);
         auto j2 = reader.getRoot<stratum::capnp::StratumMessage>().getMiningJob();
+        stratum_local::unpack_mining_job(j2, job2_data);
         assert(j2.getJobId() == 2);
         job2_unallocated = j2.getUnallocatedSats();
     }
+
+    const auto regtest_target = stratum_local::target_from_nbits(job1_data.nbits);
 
     // 2. Miner submits an in-flight share against previous same-tip Job 1 -> MUST be accepted & forwarded!
     {
         uint8_t vout[64];
         size_t vout_len = build_coinbase_output(
             vout, sizeof(vout), job1_unallocated, miner_script.data(), miner_script.size());
+        std::vector<uint8_t> full_en = miner_en;
+        full_en.push_back(0x11);
+        uint32_t nonce = mine_nonce_matching(
+            job1_data, full_en, std::span<const uint8_t>(vout, vout_len), 1, regtest_target, 1, true);
 
         ::capnp::MallocMessageBuilder sub_msg;
         auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
@@ -690,7 +745,10 @@ void test_pool_job_history_and_upstream_response_e2e() {
         sub.setShareId(1);
         sub.setJobId(1);
         sub.setCoinbaseWeightNeed(2000);
-        sub.setNonce(0x11111111U);
+        sub.setNonce(nonce);
+        sub.setNtime(job1_data.ntime);
+        sub.setVersion(job1_data.version);
+        sub.setMinerExtranonce(capnp::Data::Reader(full_en.data(), full_en.size()));
         sub.setMinerVoutCount(1);
         sub.setMinerVouts(capnp::Data::Reader(vout, vout_len));
         writeFrame(*miner, sub_msg).wait(waitScope);
@@ -709,6 +767,10 @@ void test_pool_job_history_and_upstream_response_e2e() {
         uint8_t vout[64];
         size_t vout_len = build_coinbase_output(
             vout, sizeof(vout), job2_unallocated, miner_script.data(), miner_script.size());
+        std::vector<uint8_t> full_en = miner_en;
+        full_en.push_back(0x22);
+        uint32_t nonce = mine_nonce_matching(
+            job2_data, full_en, std::span<const uint8_t>(vout, vout_len), 1, regtest_target, 1, true);
 
         ::capnp::MallocMessageBuilder sub_msg;
         auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
@@ -716,7 +778,10 @@ void test_pool_job_history_and_upstream_response_e2e() {
         sub.setShareId(2);
         sub.setJobId(2);
         sub.setCoinbaseWeightNeed(2000);
-        sub.setNonce(0xdeadbeefU);
+        sub.setNonce(nonce);
+        sub.setNtime(job2_data.ntime);
+        sub.setVersion(job2_data.version);
+        sub.setMinerExtranonce(capnp::Data::Reader(full_en.data(), full_en.size()));
         sub.setMinerVoutCount(1);
         sub.setMinerVouts(capnp::Data::Reader(vout, vout_len));
         writeFrame(*miner, sub_msg).wait(waitScope);

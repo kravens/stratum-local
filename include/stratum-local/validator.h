@@ -1,5 +1,6 @@
 #pragma once
 
+#include "stratum-local/common.h"
 #include "stratum-local/job.h"
 #include "stratum-local/vardiff.h"
 #include "proto/stratum.capnp.h"
@@ -37,6 +38,40 @@ struct ValidatedShare {
     // that reaches coinbase assembly, including weight or PoW rejections.
     uint32_t coinbase_weight{0};
 };
+
+// Shared protocol-level share validation options used by both StratumValidator
+// (root server) and evaluate_intermediary_share (sl-router, sl-pool, sl-tag).
+struct CoreShareValidationOptions {
+    bool allow_unallocated{false};
+    bool allow_non_standard_payouts{false};
+    // Root servers enforce max_coinbase_weight (or DEFAULT_BLOCK_RESERVED_WEIGHT - 332 WU).
+    // Intermediaries do not receive blockReservedWeight over the wire and enforce
+    // coinbaseWeightBudget (plus max_coinbase_weight only if explicitly populated).
+    bool enforce_default_max_cb_weight{true};
+    std::function<void(uint32_t session_id, uint32_t coinbase_weight)> observed_coinbase_weight_cb;
+};
+
+struct CoreShareValidationResult {
+    bool valid{false};
+    std::string reason;
+    std::string detail;
+    uint32_t resolved_version{0};
+    uint32_t resolved_ntime{0};
+    std::vector<uint8_t> miner_extranonce;
+    uint64_t payout_total_sats{0};
+    uint32_t coinbase_weight{0};
+    ValidatedSharePoW pow;
+};
+
+// Validates share structure, sessionExtranonce prefix, scriptSig/graffiti budgets,
+// versionRollingMask, ntime bounds, minerVouts (with per-session caching),
+// candidate coinbase & Merkle root PoW, BIP 141 weight budget, and coinbase sigops.
+CoreShareValidationResult validate_share_core(
+    const stratum::capnp::SubmitShare::Reader& share,
+    const MiningJobData& job,
+    std::span<const uint8_t> session_extranonce,
+    ClientSession* session,
+    const CoreShareValidationOptions& opts);
 
 // Thread-safe 6-layer protocol share validator & active job registry (BIP Sections 3 & 5)
 class StratumValidator {

@@ -1,5 +1,6 @@
 #include "stratum-local/common.h"
 #include "stratum-local/framing.h"
+#include "stratum-local/message_validator.h"
 #include "stratum-local/router/stratum_router.h"
 #include "stratum-local/tcp_server.h"
 #include "proto/stratum.capnp.h"
@@ -15,6 +16,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -23,6 +25,42 @@ using stratum_local::makeJobBuffer;
 using stratum_local::readFrame;
 using stratum_local::writeFrame;
 using stratum_local::runServerAcceptLoop;
+
+std::unordered_map<uint32_t, stratum_local::MiningJobData> g_seen_jobs;
+
+uint32_t mine_regtest_nonce(
+    const stratum_local::MiningJobData& job,
+    std::span<const uint8_t> miner_extranonce,
+    std::span<const uint8_t> miner_graffiti,
+    uint32_t start_nonce) {
+    auto target = stratum_local::target_from_nbits(job.nbits);
+    auto cb_tx = stratum_local::assemble_legacy_coinbase(
+        job.coinbase_version,
+        job.script_sig_head,
+        job.script_sig_tail,
+        miner_extranonce,
+        job.template_graffiti,
+        miner_graffiti,
+        {},
+        0,
+        job.template_vouts,
+        job.template_vout_count,
+        job.coinbase_sequence,
+        job.coinbase_lock_time);
+    auto cb_txid = stratum_local::sha256d(cb_tx);
+    auto merkle_root = stratum_local::fold_merkle_root(cb_txid, job.merkle_path);
+    auto header = stratum_local::assemble_block_header(
+        job.version, job.prev_hash, merkle_root, job.ntime, job.nbits, start_nonce);
+    for (uint32_t n = start_nonce;; ++n) {
+        header[76] = static_cast<uint8_t>(n & 0xff);
+        header[77] = static_cast<uint8_t>((n >> 8) & 0xff);
+        header[78] = static_cast<uint8_t>((n >> 16) & 0xff);
+        header[79] = static_cast<uint8_t>((n >> 24) & 0xff);
+        if (stratum_local::check_target(stratum_local::sha256d(header), target)) {
+            return n;
+        }
+    }
+}
 
 struct InitialJob {
     uint32_t job_id{0};
@@ -36,7 +74,8 @@ std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats,
                                     uint8_t fill_byte = 0x11, uint32_t height = 840001,
                                     const std::vector<uint8_t>& template_graffiti = {},
                                     uint8_t graffiti_budget = 0,
-                                    uint16_t script_sig_len = 0) {
+                                    uint16_t script_sig_len = 0,
+                                    uint32_t nbits = 0x207fffff) {
     ::capnp::MallocMessageBuilder msg;
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
     auto job = root.initMiningJob();
@@ -47,7 +86,7 @@ std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats,
     std::array<uint8_t, 32> prevhash{};
     prevhash.fill(fill_byte);
     job.setPrevHash(capnp::Data::Reader(prevhash.data(), 32));
-    job.setNbits(0x1d00ffff);
+    job.setNbits(nbits);
     job.setNtime(1700000000);
     job.setTotalSats(total_sats);
     job.setCoinbaseVersion(2);
@@ -72,6 +111,7 @@ std::vector<uint8_t> make_job_bytes(uint32_t job_id, uint64_t total_sats,
     };
     job.setTemplateVouts(capnp::Data::Reader(tvouts.data(), tvouts.size()));
     job.setTemplateVoutCount(1);
+    job.setCoinbaseWeightBudget(4000);
     job.setGraffitiBudget(graffiti_budget);
     if (script_sig_len > 0) {
         job.setScriptSigLen(static_cast<uint8_t>(script_sig_len));
@@ -124,6 +164,9 @@ InitialJob register_miner(kj::AsyncIoStream& stream, const std::string& identity
     auto msg = job_reader.getRoot<stratum::capnp::StratumMessage>();
     assert(msg.isMiningJob());
     auto job = msg.getMiningJob();
+    stratum_local::MiningJobData jd;
+    stratum_local::unpack_mining_job(job, jd);
+    g_seen_jobs[jd.job_id] = std::move(jd);
     auto tg = job.getTemplateGraffiti();
     return InitialJob{job.getJobId(), job.getTotalSats(),
                       std::vector<uint8_t>(tg.begin(), tg.end()),
@@ -143,6 +186,9 @@ std::pair<uint32_t, uint64_t> read_job(kj::AsyncIoStream& stream, kj::WaitScope&
         }
         assert(msg.isMiningJob());
         auto job = msg.getMiningJob();
+        stratum_local::MiningJobData jd;
+        stratum_local::unpack_mining_job(job, jd);
+        g_seen_jobs[jd.job_id] = std::move(jd);
         return {job.getJobId(), job.getTotalSats()};
     }
 }
@@ -152,19 +198,27 @@ stratum::capnp::ShareStatus submit_share_status(
     size_t extranonce_size = 0, uint32_t nonce = 1,
     std::span<const uint8_t> graffiti = {},
     uint32_t coinbase_weight_need = 2000) {
+    static constexpr uint8_t kDefaultExtranonce[2] = {0x00, 0x01};
+    const uint8_t* en_ptr = (extranonce != nullptr && extranonce_size > 0) ? extranonce : kDefaultExtranonce;
+    const size_t en_len = (extranonce != nullptr && extranonce_size > 0) ? extranonce_size : sizeof(kDefaultExtranonce);
+
+    uint32_t solved_nonce = nonce;
+    if (auto it = g_seen_jobs.find(job_id); it != g_seen_jobs.end()) {
+        solved_nonce = mine_regtest_nonce(
+            it->second, std::span<const uint8_t>(en_ptr, en_len), graffiti, nonce);
+    }
+
     ::capnp::MallocMessageBuilder sub_msg;
     auto root = sub_msg.initRoot<stratum::capnp::StratumMessage>();
     auto sub = root.initSubmitShare();
     sub.setShareId(static_cast<uint8_t>(share_id));
     sub.setJobId(job_id);
     sub.setCoinbaseWeightNeed(coinbase_weight_need);
-    if (extranonce != nullptr) {
-        sub.setMinerExtranonce(capnp::Data::Reader(extranonce, extranonce_size));
-    }
+    sub.setMinerExtranonce(capnp::Data::Reader(en_ptr, en_len));
     if (!graffiti.empty()) {
         sub.setMinerGraffiti(capnp::Data::Reader(graffiti.data(), graffiti.size()));
     }
-    sub.setNonce(nonce);
+    sub.setNonce(solved_nonce);
     sub.setNtime(1700000000);
     sub.setVersion(0x20000000);
     writeFrame(stream, sub_msg).wait(wait_scope);
@@ -287,23 +341,24 @@ void test_router_priority_e2e() {
 
     // A downstream miner using all 24 advertised bytes stays within upstream's 32-byte cap;
     // 25 bytes is rejected locally by the router before reaching upstream.
+    const uint8_t en_112233[4] = {0x00, 0x11, 0x22, 0x33};
     const std::vector<uint8_t> max_miner_graf(24, 'm');
     submit_share(*client, 9, initial.job_id, wait_scope,
-                 reinterpret_cast<const uint8_t*>("\x11\x22\x33"), 3, 0x01, max_miner_graf, 2400);
+                 en_112233, sizeof(en_112233), 0x01, max_miner_graf, 2400);
     assert(primary_share_count == 1);
     assert(primary_received_graffiti.size() == 32);
     assert(std::string(primary_received_graffiti.begin(), primary_received_graffiti.begin() + 8) == "/router/");
 
     const std::vector<uint8_t> over_miner_graf(25, 'm');
     assert(submit_share_status(*client, 8, initial.job_id, wait_scope,
-                               reinterpret_cast<const uint8_t*>("\x11\x22\x33"), 3, 0x06,
+                               en_112233, sizeof(en_112233), 0x06,
                                over_miner_graf, 2400) == stratum::capnp::ShareStatus::REJECTED);
     assert(primary_share_count == 1);
 
     primary_share_count = 0;
 
     submit_share(*client, 10, initial.job_id, wait_scope,
-                 reinterpret_cast<const uint8_t*>("\x11\x22\x33"), 3, 0x02, {}, 2400);
+                 en_112233, sizeof(en_112233), 0x02, {}, 2400);
     assert(primary_share_count == 1);
     assert(primary_received_need == 2400);
     assert(primary_received_extranonce.size() == 5);
@@ -317,13 +372,13 @@ void test_router_priority_e2e() {
     // Retransmissions are forwarded again; the upstream is expected to flag the
     // repeat, and the router keeps no filter for it.
     submit_share(*client, 13, initial.job_id, wait_scope,
-                 reinterpret_cast<const uint8_t*>("\x11\x22\x33"), 3, 0x02);
+                 en_112233, sizeof(en_112233), 0x02);
     assert(primary_share_count == 2);
     // The router restates the largest need seen on this job, including on shares
     // that carry no report of their own.
     assert(primary_received_need == 2400);
     submit_share(*client, 14, initial.job_id, wait_scope,
-                 reinterpret_cast<const uint8_t*>("\x11\x22\x33"), 3, 0x03);
+                 en_112233, sizeof(en_112233), 0x03);
     assert(primary_share_count == 3);
     std::cout << "  [PASS] Retransmitted shares reach the upstream" << std::endl;
 
@@ -336,8 +391,9 @@ void test_router_priority_e2e() {
     assert(total_sats_2 == 312500000ULL);
     std::cout << "  [PASS] Miner received failover job without reconnecting" << std::endl;
 
+    const uint8_t en_556677[4] = {0x00, 0x55, 0x66, 0x77};
     submit_share(*client, 11, virtual_job_2, wait_scope,
-                 reinterpret_cast<const uint8_t*>("\x55\x66\x77"), 3, 0x04);
+                 en_556677, sizeof(en_556677), 0x04);
     assert(backup_share_received);
 
     backup_share_received = false;
@@ -346,8 +402,9 @@ void test_router_priority_e2e() {
     auto [virtual_job_3, total_sats_3] = read_job(*client, wait_scope);
     assert(virtual_job_3 != virtual_job_2);
     assert(total_sats_3 == 312500000ULL);
+    const uint8_t en_998877[4] = {0x00, 0x99, 0x88, 0x77};
     submit_share(*client, 12, virtual_job_3, wait_scope,
-                 reinterpret_cast<const uint8_t*>("\x99\x88\x77"), 3, 0x05);
+                 en_998877, sizeof(en_998877), 0x05);
     assert(backup_share_received);
     std::cout << "  [PASS] Priority failover test completed successfully" << std::endl;
 
@@ -837,13 +894,13 @@ void test_router_closed_job_scriptsig_length_e2e() {
            stratum::capnp::ShareStatus::REJECTED);
     assert(forwarded == 1);
 
-    // Graffiti fits when it covers an extranonce byte.
+    // Closed Mode forbids non-empty minerGraffiti even if minerExtranonce is shortened (BIP §4.1).
     full_en.pop_back();
     assert(submit_share_status(*miner, 22, job_id, wait_scope, full_en.data(),
                                full_en.size(), 0x04, std::span<const uint8_t>(&one, 1)) ==
-           stratum::capnp::ShareStatus::ACCEPTED);
-    assert(forwarded == 2);
-    std::cout << "  [PASS] Closed-job scriptSig length is enforced across graffiti" << std::endl;
+           stratum::capnp::ShareStatus::REJECTED);
+    assert(forwarded == 1);
+    std::cout << "  [PASS] Closed-job scriptSig length and empty-graffiti rules enforced" << std::endl;
 
     router->stop();
 }
@@ -925,8 +982,9 @@ void test_router_weighted_mid_session_failover_e2e() {
     assert(router->allocatedHashrateOnUpstream(0) == 0);
     assert(router->allocatedHashrateOnUpstream(1) == 200000000000ULL);
 
+    const uint8_t en_010203[4] = {0x00, 0x01, 0x02, 0x03};
     submit_share(*miner_a, 20, moved_job_id, wait_scope,
-                 reinterpret_cast<const uint8_t*>("\x01\x02\x03"), 3, 0x07);
+                 en_010203, sizeof(en_010203), 0x07);
     assert(p2_share_received);
     std::cout << "  [PASS] Weighted fleet moved to the backup upstream on disconnect" << std::endl;
 
@@ -975,7 +1033,7 @@ void test_router_downstream_floor_from_upstream_target() {
     const uint16_t downstream_port = 29791;
 
     stratum_local::StratumTcpServer upstream_server(upstream_port);
-    upstream_server.setCurrentJob(makeJobBuffer(make_job_bytes(301, 312500000ULL)));
+    upstream_server.setCurrentJob(makeJobBuffer(make_job_bytes(301, 312500000ULL, 0x11, 840001, {}, 0, 0, 0x1d00ffff)));
     upstream_server.setVardiffEngine(make_easy_vardiff());
 
     auto upstream_addr = io_context.provider->getNetwork()

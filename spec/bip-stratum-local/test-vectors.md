@@ -436,23 +436,26 @@ Normative test vectors for **Self-Describing Variable-Length High-Bit Prefix Enc
 | 2113665 | 3 | 4 | `0xE0000001` | `1110` | `11100000 00000000 00000000 00000001` | Tier 3 Slot 1 |
 | 270549119 | 3 | 4 | `0xEFFFFFFF` | `1110` | `11101111 11111111 11111111 11111111` | Tier 3 Max (268,435,456 four-byte slots) |
 
-### 9.2 Multi-Hop Hierarchical Concatenation (`PrefixSlicer::combine`)
+### 9.2 Multi-Hop Intermediary Composition (`scriptSigHead` Folding & Share Prepending)
 
-Hierarchical proxy chaining demonstrates how upstream extranonce allocations are progressively partitioned among downstream concentrators and leaf miners. Assuming an initial 8-byte extranonce budget:
+Multi-hop chaining demonstrates how each intermediary assigns its own local `sessionExtranonce` (decoupled from upstream failover) while folding its upstream prefix `E_up` into downstream `MiningJob.scriptSigHead` and prepending `E_up` onto forwarded `SubmitShare.minerExtranonce` ([BIP Section 6.1–6.2](../bip-stratum-local.md#61-intermediary-registration--targets)). Assuming an initial 8-byte extranonce budget:
 
-| Hop | Role | Upstream Prefix | Slot ID | Encoded Slot | Cumulative `sessionExtranonce` | ExtraNonce2 Budget | Annotation |
+| Hop | Role | Upstream `E_up` Folded into `scriptSigHead` | Slot ID | Local `sessionExtranonce` Assigned | Cumulative Extranonce Prefix at Root | Remaining Rolling Budget | Annotation |
 |:---:|:---|:---|---:|:---|:---|---:|:---|
-| Root | Stratum Pool / Node | `(empty)` | - | - | `(empty)` | 8 B | Base mining job template |
-| 1 | Farm Regional Proxy | `(empty)` | 2 | `0x02` | `0x02` | 7 B | Upstream assigns slot 2 (Tier 0) |
-| 2 | Building Concentrator | `0x02` | 130 | `0x8002` | `0x028002` | 5 B | Regional proxy assigns slot 130 (Tier 1) |
-| 3 | End ASIC Miner | `0x028002` | 5 | `0x05` | `0x02800205` | 4 B | Concentrator assigns slot 5 (Tier 0) |
+| Root | Stratum Pool / Node | `(none)` | - | - | `(empty)` | 8 B | Base mining job template |
+| 1 | Farm Regional Proxy | `(none)` | 2 | `0x02` | `0x02` | 7 B | Root assigns `0x02` (Tier 0) to Regional Proxy |
+| 2 | Building Concentrator | `0x02` | 130 | `0x8002` | `0x028002` | 5 B | Regional Proxy folds `0x02` into `scriptSigHead`, assigns `0x8002` (Tier 1) |
+| 3 | End ASIC Miner | `0x028002` | 5 | `0x05` | `0x02800205` | 4 B | Concentrator folds `0x8002` into `scriptSigHead`, assigns `0x05` (Tier 0) |
 
-**Leaf Worker Extranonce Assembly:**
-- Assigned `sessionExtranonce`: `0x02800205` (4 bytes)
-- Rolling Extranonce Headroom: $\ge 4$ bytes (guaranteeing sufficient space for industrial ASICs)
-- Local ASIC Rolling Counter: `0x00000042` (`42 00 00 00` LE)
-- Complete `SubmitShare.minerExtranonce`:
-  `sessionExtranonce || asic_counter = 02 80 02 05 42 00 00 00`
+**Leaf Worker Share & Upstream Reassembly:**
+- Leaf miner's assigned `sessionExtranonce`: `0x05` (1 byte)
+- Rolling extranonce headroom: $\ge 4$ bytes (guaranteeing sufficient space for industrial ASICs)
+- Local ASIC rolling counter: `0x00000042` (`42 00 00 00` LE)
+- `SubmitShare.minerExtranonce` sent by Leaf to Concentrator: `05 42 00 00 00` (verified against `0x05`)
+- Forwarded by Concentrator to Regional Proxy (prepends `0x8002`): `80 02 05 42 00 00 00` (verified against `0x8002`)
+- Forwarded by Regional Proxy to Root (prepends `0x02`): `02 80 02 05 42 00 00 00` (verified against `0x02`)
+
+*(For legacy Stratum V1 downstream bridges that map the full prefix into SV1 `extranonce1` and update it via `mining.set_extranonce`, `PrefixSlicer::combine` yields the identical cumulative prefix `0x02800205`.)*
 
 ### 9.3 Validation Predicates & Edge Cases
 

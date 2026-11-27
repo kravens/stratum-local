@@ -1,5 +1,6 @@
 #include "stratum-local/stratum_intermediary.h"
 #include "stratum-local/logging.h"
+#include "stratum-local/validator.h"
 
 #include <chrono>
 #include <cstring>
@@ -81,127 +82,31 @@ IntermediaryShareEvaluation evaluate_intermediary_share(
 
     IntermediaryShareEvaluation out;
 
-    auto graffiti_reader = share.getMinerGraffiti();
-    std::span<const uint8_t> miner_graffiti(
-        reinterpret_cast<const uint8_t*>(graffiti_reader.begin()),
-        graffiti_reader.size());
-
-    auto vouts_reader = share.getMinerVouts();
-    std::span<const uint8_t> miner_vouts(
-        reinterpret_cast<const uint8_t*>(vouts_reader.begin()),
-        vouts_reader.size());
-    uint16_t miner_vout_count = share.getMinerVoutCount();
-
-    uint64_t miner_total_sats = 0;
-    bool payout_cached = false;
-    std::array<uint8_t, 32> current_payout_hash{};
-    if (session != nullptr) {
-        current_payout_hash = sha256(miner_vouts);
-        if (session->lookupCachedPayout(current_payout_hash, miner_vout_count, miner_total_sats)) {
-            payout_cached = (miner_total_sats <= downstream_job.unallocated_sats) &&
-                            (opts.allow_unallocated || miner_total_sats == downstream_job.unallocated_sats);
-        }
-    }
-
-    if (!payout_cached) {
-        std::string reason;
-        std::string detail;
-        if (!validate_miner_vouts(miner_vouts, miner_vout_count, downstream_job.unallocated_sats,
-                                  opts.allow_unallocated, opts.allow_non_standard_payouts,
-                                  miner_total_sats, reason, detail)) {
-            out.decision = IntermediaryShareDecision::REJECT;
-            out.immediate_result.status = stratum::capnp::ShareStatus::REJECTED;
-            out.immediate_result.reason = std::move(reason);
-            out.immediate_result.block_found = false;
-            return out;
-        }
-        if (session != nullptr) {
-            session->recordCachedPayout(current_payout_hash, miner_vout_count, miner_total_sats);
-        }
-    }
-
-    auto miner_extranonce_reader = share.getMinerExtranonce();
-    std::span<const uint8_t> miner_extranonce(
-        miner_extranonce_reader.begin(), miner_extranonce_reader.size());
     std::span<const uint8_t> session_extranonce = (session != nullptr)
         ? std::span<const uint8_t>(session->session_extranonce)
         : std::span<const uint8_t>();
-    out.full_miner_extranonce = reconstruct_miner_extranonce(miner_extranonce, session_extranonce);
 
-    // Closed jobs (parsed pool templates) carry the pool's exact scriptSig
-    // length, and the pool rebuilds the coinbase from its own splice region.
-    // Any byte beyond that length moves the pool's hash away from the one
-    // computed here, so the reconstructed length must match exactly. Miner
-    // graffiti only fits by covering extranonce bytes.
-    size_t script_sig_len = downstream_job.script_sig_head.size()
-                          + out.full_miner_extranonce.size()
-                          + downstream_job.template_graffiti.size()
-                          + miner_graffiti.size()
-                          + downstream_job.script_sig_tail.size();
-    if (downstream_job.script_sig_len == 0) {
-        if (miner_graffiti.size() > downstream_job.graffiti_budget) {
-            out.decision = IntermediaryShareDecision::REJECT;
-            out.immediate_result.status = stratum::capnp::ShareStatus::REJECTED;
-            out.immediate_result.reason = "graffiti-budget-exceeded";
-            out.immediate_result.block_found = false;
-            return out;
-        }
-        if (script_sig_len < 2 || script_sig_len > 100) {
-            out.decision = IntermediaryShareDecision::REJECT;
-            out.immediate_result.status = stratum::capnp::ShareStatus::REJECTED;
-            out.immediate_result.reason = "invalid-scriptsig-length";
-            out.immediate_result.block_found = false;
-            return out;
-        }
-    } else if (script_sig_len != downstream_job.script_sig_len) {
+    CoreShareValidationOptions core_opts;
+    core_opts.allow_unallocated = opts.allow_unallocated;
+    core_opts.allow_non_standard_payouts = opts.allow_non_standard_payouts;
+    core_opts.enforce_default_max_cb_weight = false;
+
+    auto core = validate_share_core(share, downstream_job, session_extranonce, session, core_opts);
+    if (!core.valid) {
         out.decision = IntermediaryShareDecision::REJECT;
         out.immediate_result.status = stratum::capnp::ShareStatus::REJECTED;
-        out.immediate_result.reason = "invalid-scriptsig-length";
+        out.immediate_result.reason = std::move(core.reason);
         out.immediate_result.block_found = false;
         return out;
     }
 
-    out.resolved_version = share.getVersion() != 0 ? share.getVersion() : downstream_job.version;
-    out.resolved_ntime = share.getNtime() != 0 ? share.getNtime() : downstream_job.ntime;
+    out.full_miner_extranonce = std::move(core.miner_extranonce);
+    out.resolved_version = core.resolved_version;
+    out.resolved_ntime = core.resolved_ntime;
+    out.pow = std::move(core.pow);
 
-    out.pow = evaluate_share_pow(
-        downstream_job.coinbase_version,
-        downstream_job.script_sig_head,
-        downstream_job.script_sig_tail,
-        out.full_miner_extranonce,
-        downstream_job.template_graffiti,
-        miner_graffiti,
-        miner_vouts,
-        miner_vout_count,
-        downstream_job.template_vouts,
-        downstream_job.template_vout_count,
-        downstream_job.coinbase_sequence,
-        downstream_job.coinbase_lock_time,
-        downstream_job.merkle_path,
-        out.resolved_version,
-        downstream_job.prev_hash,
-        out.resolved_ntime,
-        downstream_job.nbits,
-        share.getNonce());
-
-    auto cb_sigops_cost = compute_coinbase_sigop_cost(out.pow.legacy_coinbase);
-    if (!cb_sigops_cost.has_value()) {
-        out.decision = IntermediaryShareDecision::REJECT;
-        out.immediate_result.status = stratum::capnp::ShareStatus::REJECTED;
-        out.immediate_result.reason = "malformed-payout-output";
-        out.immediate_result.block_found = false;
-        return out;
-    }
-    uint32_t effective_max_sigops_cost = (downstream_job.max_coinbase_sigops_cost > 0)
-        ? downstream_job.max_coinbase_sigops_cost
-        : DEFAULT_COINBASE_SIGOPS_COST;
-    if (*cb_sigops_cost > effective_max_sigops_cost) {
-        out.decision = IntermediaryShareDecision::REJECT;
-        out.immediate_result.status = stratum::capnp::ShareStatus::REJECTED;
-        out.immediate_result.reason = "coinbase-sigops-exceeded";
-        out.immediate_result.block_found = false;
-        return out;
-    }
+    bool meets_upstream = out.pow.block_found ||
+        check_target(out.pow.header_hash, opts.upstream_target);
 
     bool meets_worker = false;
     double effective_target_diff = (session != nullptr && session->vardiff_state.current_difficulty > 0.0)
@@ -225,23 +130,21 @@ IntermediaryShareEvaluation evaluate_intermediary_share(
             meets_worker = true;
             effective_target_diff = difficulty_from_target(out.pow.net_target);
         }
+    } else {
+        meets_worker = meets_upstream;
     }
     out.effective_target_diff = effective_target_diff;
 
-    bool meets_upstream = out.pow.block_found ||
-        !opts.has_upstream_target ||
-        check_target(out.pow.header_hash, opts.upstream_target);
+    if (!meets_worker) {
+        out.decision = IntermediaryShareDecision::REJECT;
+        out.immediate_result.status = stratum::capnp::ShareStatus::REJECTED;
+        out.immediate_result.reason = (out.pow.share_diff < 0.1) ? "pow-failure" : "low-difficulty";
+        out.immediate_result.block_found = false;
+        out.immediate_result.validated_diff = out.pow.share_diff;
+        return out;
+    }
 
     if (!meets_upstream) {
-        if (!meets_worker) {
-            out.decision = IntermediaryShareDecision::REJECT;
-            out.immediate_result.status = stratum::capnp::ShareStatus::REJECTED;
-            out.immediate_result.reason = (out.pow.share_diff < 0.1) ? "pow-failure" : "low-difficulty";
-            out.immediate_result.block_found = false;
-            out.immediate_result.validated_diff = out.pow.share_diff;
-            return out;
-        }
-
         out.decision = IntermediaryShareDecision::ABSORB_LOCALLY;
         out.immediate_result.status = stratum::capnp::ShareStatus::ACCEPTED;
         out.immediate_result.reason = "";
@@ -349,7 +252,7 @@ kj::Promise<StratumServer::ShareResult> forward_intermediary_share_upstream(
     if (!tracked.has_value()) {
         StratumServer::ShareResult result;
         result.status = stratum::capnp::ShareStatus::REJECTED;
-        result.reason = "too-many-in-flight-shares";
+        result.reason = "x-too-many-in-flight-shares";
         return kj::Promise<StratumServer::ShareResult>(result);
     }
     uint8_t upstream_share_id = tracked->upstream_share_id;

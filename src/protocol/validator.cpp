@@ -92,6 +92,206 @@ void StratumValidator::logShareReject(
     }
 }
 
+CoreShareValidationResult validate_share_core(
+    const stratum::capnp::SubmitShare::Reader& share,
+    const MiningJobData& job,
+    std::span<const uint8_t> session_extranonce,
+    ClientSession* session,
+    const CoreShareValidationOptions& opts) {
+
+    CoreShareValidationResult out;
+    auto reject = [&](const std::string& reason, const std::string& detail = "") -> CoreShareValidationResult {
+        out.valid = false;
+        out.reason = reason;
+        out.detail = detail;
+        return out;
+    };
+
+    // A job must declare 0 (Open Mode) or a consensus-valid exact length (2..100).
+    if (job.script_sig_len == 1 || job.script_sig_len > 100) {
+        return reject("invalid-scriptsig-length",
+                      "job.scriptSigLen=" + std::to_string(job.script_sig_len) + " (must be 0 or 2..100)");
+    }
+
+    // 1. Miner Extranonce & Session Prefix
+    auto en_capnp = share.getMinerExtranonce();
+    std::span<const uint8_t> miner_extranonce(
+        reinterpret_cast<const uint8_t*>(en_capnp.begin()), en_capnp.size());
+
+    if (miner_extranonce.empty() || miner_extranonce.size() > MAX_MINER_EXTRANONCE_LEN) {
+        return reject("invalid-extranonce-prefix",
+                      "len=" + std::to_string(miner_extranonce.size()) + " (must be 1..16)");
+    }
+
+    if (!session_extranonce.empty()) {
+        if (miner_extranonce.size() < session_extranonce.size() ||
+            !std::equal(session_extranonce.begin(), session_extranonce.end(), miner_extranonce.begin())) {
+            return reject("invalid-extranonce-prefix");
+        }
+    }
+    out.miner_extranonce.assign(miner_extranonce.begin(), miner_extranonce.end());
+
+    // 2. Miner Graffiti & ScriptSig Length
+    auto graffiti_capnp = share.getMinerGraffiti();
+    std::span<const uint8_t> miner_graffiti(
+        reinterpret_cast<const uint8_t*>(graffiti_capnp.begin()), graffiti_capnp.size());
+    const uint8_t effective_graffiti_budget = (job.script_sig_len == 0) ? job.graffiti_budget : 0;
+    if (miner_graffiti.size() > effective_graffiti_budget) {
+        return reject("graffiti-budget-exceeded",
+                      "len=" + std::to_string(miner_graffiti.size()) +
+                      " budget=" + std::to_string(effective_graffiti_budget));
+    }
+
+    const size_t script_sig_len = job.script_sig_head.size()
+                                + miner_extranonce.size()
+                                + job.template_graffiti.size()
+                                + miner_graffiti.size()
+                                + job.script_sig_tail.size();
+
+    if (job.script_sig_len == 0) {
+        if (script_sig_len < 2 || script_sig_len > 100) {
+            return reject("invalid-scriptsig-length",
+                          "len=" + std::to_string(script_sig_len) + " (must be 2..100)");
+        }
+    } else if (script_sig_len != job.script_sig_len) {
+        return reject("invalid-scriptsig-length",
+                      "len=" + std::to_string(script_sig_len) +
+                      " expected=" + std::to_string(job.script_sig_len));
+    }
+
+    // 3. Version Rolling Mask & Timestamp Policy (BIP Sections 2.2 & 2.4)
+    out.resolved_version = share.getVersion();
+    if (((out.resolved_version ^ job.version) & ~job.version_rolling_mask) != 0) {
+        return reject("invalid-version-mask");
+    }
+
+    out.resolved_ntime = share.getNtime();
+    const uint32_t now = static_cast<uint32_t>(std::time(nullptr));
+    if (out.resolved_ntime < job.ntime) {
+        return reject("time-too-old",
+                      "ntime=" + std::to_string(out.resolved_ntime) +
+                      " min=" + std::to_string(job.ntime));
+    }
+    if (out.resolved_ntime > now + 7200) {
+        return reject("time-too-new",
+                      "ntime=" + std::to_string(out.resolved_ntime) +
+                      " max=" + std::to_string(now + 7200));
+    }
+
+    // 4. Miner Payout Outputs (with per-session SHA-256 caching)
+    const uint16_t miner_vout_count = share.getMinerVoutCount();
+    auto miner_vouts_capnp = share.getMinerVouts();
+    std::span<const uint8_t> miner_vouts(
+        reinterpret_cast<const uint8_t*>(miner_vouts_capnp.begin()), miner_vouts_capnp.size());
+    const uint64_t unallocated_reward = (job.unallocated_sats > 0 || job.block_reward_remaining <= 0)
+        ? job.unallocated_sats
+        : static_cast<uint64_t>(job.block_reward_remaining);
+
+    bool payout_cached = false;
+    uint64_t payout_total_sats = 0;
+    std::array<uint8_t, 32> current_payout_hash{};
+    if (session != nullptr) {
+        current_payout_hash = sha256(miner_vouts);
+        if (session->lookupCachedPayout(current_payout_hash, miner_vout_count, payout_total_sats)) {
+            if (payout_total_sats > unallocated_reward) {
+                return reject("reward-overclaim",
+                              "claimed=" + std::to_string(payout_total_sats) +
+                              " available=" + std::to_string(unallocated_reward) + " sats");
+            }
+            if (!opts.allow_unallocated && payout_total_sats < unallocated_reward) {
+                return reject("unallocated-funds-prohibited",
+                              "claimed=" + std::to_string(payout_total_sats) +
+                              " available=" + std::to_string(unallocated_reward) + " sats");
+            }
+            payout_cached = true;
+        }
+    }
+
+    if (!payout_cached) {
+        std::string err_reason;
+        std::string err_detail;
+        if (!validate_miner_vouts(miner_vouts, miner_vout_count, unallocated_reward,
+                                  opts.allow_unallocated, opts.allow_non_standard_payouts,
+                                  payout_total_sats, err_reason, err_detail)) {
+            return reject(err_reason, err_detail);
+        }
+        if (session != nullptr) {
+            session->recordCachedPayout(current_payout_hash, miner_vout_count, payout_total_sats);
+        }
+    }
+    out.payout_total_sats = payout_total_sats;
+
+    // 5. Candidate Legacy Coinbase, Merkle Root, Header & PoW
+    out.pow = evaluate_share_pow(
+        job.coinbase_version,
+        job.script_sig_head,
+        job.script_sig_tail,
+        miner_extranonce,
+        job.template_graffiti,
+        miner_graffiti,
+        miner_vouts,
+        miner_vout_count,
+        job.template_vouts,
+        job.template_vout_count,
+        job.coinbase_sequence,
+        job.coinbase_lock_time,
+        job.merkle_path,
+        out.resolved_version,
+        job.prev_hash,
+        out.resolved_ntime,
+        job.nbits,
+        share.getNonce()
+    );
+
+    // 6. BIP 141 Coinbase Weight Budget & Ceiling (BIP Section 4.3)
+    const size_t cb_weight = compute_coinbase_weight(out.pow.legacy_coinbase.size(), job.witness_reserved);
+    out.coinbase_weight = static_cast<uint32_t>(cb_weight);
+    if (session != nullptr && opts.observed_coinbase_weight_cb) {
+        opts.observed_coinbase_weight_cb(session->session_id, out.coinbase_weight);
+    }
+
+    const size_t vout_varint_delta = vout_count_varint_delta_bytes(job.template_vout_count, miner_vout_count);
+    const size_t miner_additions_bytes =
+        miner_extranonce.size() + miner_graffiti.size() + miner_vouts.size() + vout_varint_delta;
+    const size_t miner_additions_wu = miner_additions_bytes * 4;
+    if (miner_additions_wu > job.coinbase_weight_budget) {
+        return reject("coinbase-weight-exceeded",
+                      "additions_weight=" + std::to_string(miner_additions_wu) +
+                      " budget=" + std::to_string(job.coinbase_weight_budget));
+    }
+
+    if (opts.enforce_default_max_cb_weight) {
+        const uint32_t effective_max_cb_weight = (job.max_coinbase_weight > 0)
+            ? job.max_coinbase_weight
+            : DEFAULT_BLOCK_RESERVED_WEIGHT - kCoinbaseEnvelopeWeightWu;
+        if (cb_weight > effective_max_cb_weight) {
+            return reject("coinbase-weight-exceeded",
+                          "weight=" + std::to_string(cb_weight) +
+                          " max=" + std::to_string(effective_max_cb_weight));
+        }
+    }
+
+    // 7. Legacy Coinbase Sigop Reserve (Security Considerations Section 3)
+    auto cb_sigops_cost = compute_coinbase_sigop_cost(out.pow.legacy_coinbase);
+    if (!cb_sigops_cost.has_value()) {
+        return reject("malformed-payout-output", "malformed candidate coinbase serialization");
+    }
+    const uint32_t effective_max_cb_weight_for_sigops = (job.max_coinbase_weight > 0)
+        ? job.max_coinbase_weight
+        : DEFAULT_BLOCK_RESERVED_WEIGHT - kCoinbaseEnvelopeWeightWu;
+    const uint32_t effective_max_sigops_cost = (job.max_coinbase_sigops_cost > 0)
+        ? job.max_coinbase_sigops_cost
+        : derive_coinbase_sigops_reserve(effective_max_cb_weight_for_sigops + kCoinbaseEnvelopeWeightWu);
+    if (*cb_sigops_cost > effective_max_sigops_cost) {
+        return reject("coinbase-sigops-exceeded",
+                      "sigops_cost=" + std::to_string(*cb_sigops_cost) +
+                      " max=" + std::to_string(effective_max_sigops_cost));
+    }
+
+    out.valid = true;
+    return out;
+}
+
 ValidatedShare StratumValidator::validateShare(
     const stratum::capnp::SubmitShare::Reader& share,
     std::span<const uint8_t> session_extranonce,
@@ -124,172 +324,33 @@ ValidatedShare StratumValidator::validateShare(
     }
     const auto& job = out.job;
 
-    // A job must declare 0 (Open Mode) or a consensus-valid exact length (2..100).
-    if (job.script_sig_len == 1 || job.script_sig_len > 100) {
-        return reject(stratum::capnp::ShareStatus::REJECTED, "invalid-scriptsig-length",
-                      "job.scriptSigLen=" + std::to_string(job.script_sig_len) + " (must be 0 or 2..100)");
-    }
+    // 2-4. Shared Core Share Validation (Extranonce, Graffiti, Mask, nTime, Payouts, PoW, Weight, Sigops)
+    CoreShareValidationOptions core_opts;
+    core_opts.allow_unallocated = m_allow_unallocated;
+    core_opts.allow_non_standard_payouts = m_allow_non_standard_payouts;
+    core_opts.enforce_default_max_cb_weight = true;
+    core_opts.observed_coinbase_weight_cb = m_observed_coinbase_weight_cb;
 
-    // 2. Miner Extranonce & Miner Graffiti Bounds
-    auto en_capnp = share.getMinerExtranonce();
-    std::span<const uint8_t> miner_extranonce(reinterpret_cast<const uint8_t*>(en_capnp.begin()), en_capnp.size());
-
-    if (miner_extranonce.empty() || miner_extranonce.size() > MAX_MINER_EXTRANONCE_LEN) {
-        return reject(stratum::capnp::ShareStatus::REJECTED, "invalid-extranonce-prefix",
-                      "len=" + std::to_string(miner_extranonce.size()) + " (must be 1..16)");
-    }
-
-    // Verify session extranonce prefix (ensures search space partition)
-    if (!session_extranonce.empty()) {
-        if (miner_extranonce.size() < session_extranonce.size() ||
-            !std::equal(session_extranonce.begin(), session_extranonce.end(), miner_extranonce.begin())) {
-            return reject(stratum::capnp::ShareStatus::REJECTED, "invalid-extranonce-prefix");
-        }
+    auto core = validate_share_core(share, job, session_extranonce, session, core_opts);
+    out.payout_total_sats = core.payout_total_sats;
+    out.coinbase_weight = core.coinbase_weight;
+    if (!core.valid) {
+        return reject(stratum::capnp::ShareStatus::REJECTED, core.reason, core.detail);
     }
 
     auto graffiti_capnp = share.getMinerGraffiti();
-    std::span<const uint8_t> miner_graffiti(reinterpret_cast<const uint8_t*>(graffiti_capnp.begin()), graffiti_capnp.size());
-    if (job.script_sig_len == 0 && miner_graffiti.size() > job.graffiti_budget) {
-        return reject(stratum::capnp::ShareStatus::REJECTED, "graffiti-budget-exceeded",
-                      "len=" + std::to_string(miner_graffiti.size()) + " budget=" + std::to_string(job.graffiti_budget));
-    }
-
-    size_t script_sig_len = job.script_sig_head.size()
-                          + miner_extranonce.size()
-                          + job.template_graffiti.size()
-                          + miner_graffiti.size()
-                          + job.script_sig_tail.size();
-
-    if (job.script_sig_len == 0) {
-        // Open Mode: dynamic scriptSig length bounded by consensus limits [2, 100]
-        if (script_sig_len < 2 || script_sig_len > 100) {
-            return reject(stratum::capnp::ShareStatus::REJECTED, "invalid-scriptsig-length",
-                          "len=" + std::to_string(script_sig_len) + " (must be 2..100)");
-        }
-    } else {
-        // Closed Mode: rigid scriptSig length enforced by upstream pool
-        if (script_sig_len != job.script_sig_len) {
-            return reject(stratum::capnp::ShareStatus::REJECTED, "invalid-scriptsig-length",
-                          "len=" + std::to_string(script_sig_len) + " expected=" + std::to_string(job.script_sig_len));
-        }
-    }
-
-    uint32_t version_mask = (job.version_rolling_mask != 0) ? job.version_rolling_mask : 0x1fffffe0;
-    if (((share.getVersion() ^ job.version) & ~version_mask) != 0) {
-        return reject(stratum::capnp::ShareStatus::REJECTED, "invalid-version-mask");
-    }
-
-    uint32_t now = static_cast<uint32_t>(std::time(nullptr));
-    if (share.getNtime() < job.ntime) {
-        return reject(stratum::capnp::ShareStatus::REJECTED, "time-too-old",
-                      "ntime=" + std::to_string(share.getNtime()) + " min=" + std::to_string(job.ntime));
-    }
-    if (share.getNtime() > now + 7200) {
-        return reject(stratum::capnp::ShareStatus::REJECTED, "time-too-new",
-                      "ntime=" + std::to_string(share.getNtime()) + " max=" + std::to_string(now + 7200));
-    }
-
-    // 3. Extract and Validate Miner Payout Outputs (Defensive Node Shielding)
+    std::span<const uint8_t> miner_graffiti(
+        reinterpret_cast<const uint8_t*>(graffiti_capnp.begin()), graffiti_capnp.size());
     uint16_t miner_vout_count = share.getMinerVoutCount();
     auto miner_vouts_capnp = share.getMinerVouts();
-    std::span<const uint8_t> miner_vouts(reinterpret_cast<const uint8_t*>(miner_vouts_capnp.begin()), miner_vouts_capnp.size());
-    uint64_t unallocated_reward = static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0);
-
-    bool payout_cached = false;
-    uint64_t payout_total_sats = 0;
-
-    std::array<uint8_t, 32> current_payout_hash{};
-    if (session) {
-        current_payout_hash = sha256(miner_vouts);
-        if (session->lookupCachedPayout(current_payout_hash, miner_vout_count, payout_total_sats)) {
-            if (payout_total_sats > unallocated_reward) {
-                return reject(stratum::capnp::ShareStatus::REJECTED, "reward-overclaim",
-                              "claimed=" + std::to_string(payout_total_sats) + " available=" + std::to_string(unallocated_reward) + " sats");
-            }
-            if (!m_allow_unallocated && payout_total_sats < unallocated_reward) {
-                return reject(stratum::capnp::ShareStatus::REJECTED, "unallocated-funds-prohibited",
-                              "claimed=" + std::to_string(payout_total_sats) + " available=" + std::to_string(unallocated_reward) + " sats");
-            }
-            payout_cached = true;
-        }
-    }
-
-    if (!payout_cached) {
-        std::string err_reason;
-        std::string err_detail;
-        if (!validate_miner_vouts(miner_vouts, miner_vout_count, unallocated_reward,
-                                 m_allow_unallocated, m_allow_non_standard_payouts,
-                                 payout_total_sats, err_reason, err_detail)) {
-            return reject(stratum::capnp::ShareStatus::REJECTED, err_reason, err_detail);
-        }
-        if (session) {
-            session->recordCachedPayout(current_payout_hash, miner_vout_count, payout_total_sats);
-        }
-    }
-    out.payout_total_sats = payout_total_sats;
-
-    // 4. Construct Candidate Legacy Coinbase, Verify BIP 141 Weight, and Compute Merkle Root & PoW
-    auto pow = evaluate_share_pow(
-        job.coinbase_version,
-        job.script_sig_head,
-        job.script_sig_tail,
-        miner_extranonce,
-        job.template_graffiti,
-        miner_graffiti,
-        miner_vouts,
-        miner_vout_count,
-        job.template_vouts,
-        job.template_vout_count,
-        job.coinbase_sequence,
-        job.coinbase_lock_time,
-        job.merkle_path,
-        share.getVersion(),
-        job.prev_hash,
-        share.getNtime(),
-        job.nbits,
-        share.getNonce()
-    );
-
-    size_t cb_weight = compute_coinbase_weight(pow.legacy_coinbase.size(), job.witness_reserved);
-    out.coinbase_weight = static_cast<uint32_t>(cb_weight);
-    if (session && m_observed_coinbase_weight_cb) {
-        m_observed_coinbase_weight_cb(session->session_id, out.coinbase_weight);
-    }
-
-    size_t vout_varint_delta = vout_count_varint_delta_bytes(job.template_vout_count, miner_vout_count);
-    size_t miner_additions_bytes = miner_extranonce.size() + miner_graffiti.size() + miner_vouts.size() + vout_varint_delta;
-    size_t miner_additions_wu = miner_additions_bytes * 4;
-    uint32_t effective_budget = job.coinbase_weight_budget;
-    if (miner_additions_wu > effective_budget) {
-        return reject(stratum::capnp::ShareStatus::REJECTED, "coinbase-weight-exceeded",
-                      "additions_weight=" + std::to_string(miner_additions_wu) + " budget=" + std::to_string(effective_budget));
-    }
-
-    uint32_t effective_max_cb_weight = (job.max_coinbase_weight > 0)
-        ? job.max_coinbase_weight
-        : DEFAULT_BLOCK_RESERVED_WEIGHT - kCoinbaseEnvelopeWeightWu;
-    if (cb_weight > effective_max_cb_weight) {
-        return reject(stratum::capnp::ShareStatus::REJECTED, "coinbase-weight-exceeded",
-                      "weight=" + std::to_string(cb_weight) + " max=" + std::to_string(effective_max_cb_weight));
-    }
-
-    auto cb_sigops_cost = compute_coinbase_sigop_cost(pow.legacy_coinbase);
-    if (!cb_sigops_cost.has_value()) {
-        return reject(stratum::capnp::ShareStatus::REJECTED, "malformed-payout-output",
-                      "malformed candidate coinbase serialization");
-    }
-    uint32_t effective_max_sigops_cost = (job.max_coinbase_sigops_cost > 0)
-        ? job.max_coinbase_sigops_cost
-        : derive_coinbase_sigops_reserve(effective_max_cb_weight + kCoinbaseEnvelopeWeightWu);
-    if (*cb_sigops_cost > effective_max_sigops_cost) {
-        return reject(stratum::capnp::ShareStatus::REJECTED, "coinbase-sigops-exceeded",
-                      "sigops_cost=" + std::to_string(*cb_sigops_cost) + " max=" + std::to_string(effective_max_sigops_cost));
-    }
+    std::span<const uint8_t> miner_vouts(
+        reinterpret_cast<const uint8_t*>(miner_vouts_capnp.begin()), miner_vouts_capnp.size());
+    std::span<const uint8_t> miner_extranonce(core.miner_extranonce);
 
     // 5. Assemble 80-Byte Block Header and Verify SHA-256d Proof-of-Work
-    out.header = pow.header;
-    out.header_hash = pow.header_hash;
-    out.net_target = pow.net_target;
+    out.header = core.pow.header;
+    out.header_hash = core.pow.header_hash;
+    out.net_target = core.pow.net_target;
 
     bool meets_worker = false;
     double effective_target_diff = 1.0;
