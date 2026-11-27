@@ -638,7 +638,6 @@ kj::Promise<void> StratumWsServer::handleRegister(
     resp.setServerAgent(m_server_agent);
     resp.setNetworkMagic(m_network_magic);
     resp.setSessionExtranonce(capnp::Data::Reader(session->session_extranonce.data(), session->session_extranonce.size()));
-    resp.setRejectReason("");
 
     auto flat = capnp::messageToFlatArray(msg);
     auto bytes_vec = makeJobBuffer(std::vector<uint8_t>(
@@ -749,7 +748,6 @@ kj::Promise<void> StratumWsServer::handleRegisterJson(
     resp.setServerAgent(m_server_agent);
     resp.setNetworkMagic(m_network_magic);
     resp.setSessionExtranonce(capnp::Data::Reader(session->session_extranonce.data(), session->session_extranonce.size()));
-    resp.setRejectReason("");
 
     kj::String base_json = m_json_transcoder.encodeMessage(root.asReader());
     std::string enriched_json = m_meta_enricher.enrichMessage(root.asReader(), std::string(base_json.cStr(), base_json.size()));

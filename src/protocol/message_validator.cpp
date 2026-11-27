@@ -380,16 +380,18 @@ void populate_mining_job_builder(
     out.setCoinbaseLockTime(job.coinbase_lock_time);
 
     out.setScriptSigHead(capnp::Data::Reader(job.script_sig_head.data(), job.script_sig_head.size()));
-    out.setScriptSigTail(capnp::Data::Reader(job.script_sig_tail.data(), job.script_sig_tail.size()));
-    out.setTemplateGraffiti(capnp::Data::Reader(job.template_graffiti.data(), job.template_graffiti.size()));
+    if (!job.script_sig_tail.empty()) {
+        out.setScriptSigTail(capnp::Data::Reader(job.script_sig_tail.data(), job.script_sig_tail.size()));
+    }
+    if (!job.template_graffiti.empty()) {
+        out.setTemplateGraffiti(capnp::Data::Reader(job.template_graffiti.data(), job.template_graffiti.size()));
+    }
     out.setTemplateVouts(capnp::Data::Reader(job.template_vouts.data(), job.template_vouts.size()));
 
     if (!job.merkle_path.empty()) {
         out.setMerklePath(capnp::Data::Reader(
             reinterpret_cast<const capnp::byte*>(job.merkle_path.data()),
             job.merkle_path.size() * sizeof(std::array<uint8_t, 32>)));
-    } else {
-        out.setMerklePath(capnp::Data::Reader(nullptr, 0));
     }
 
     out.setVersion(job.version);

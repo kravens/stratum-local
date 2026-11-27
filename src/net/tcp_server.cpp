@@ -536,7 +536,6 @@ kj::Promise<void> StratumServer::handleRegister(
     resp.setServerAgent(m_server_agent);
     resp.setNetworkMagic(m_network_magic);
     resp.setSessionExtranonce(capnp::Data::Reader(session->session_extranonce.data(), session->session_extranonce.size()));
-    resp.setRejectReason("");
 
     auto resp_words = capnp::messageToFlatArray(msg);
     auto resp_bytes = resp_words.asBytes();
@@ -683,7 +682,9 @@ kj::Promise<void> StratumServer::handleSubmitShare(
             resp.setJobId(job_id);
             resp.setStatus(result.status);
             resp.setBlockFound(result.block_found);
-            resp.setReason(result.reason);
+            if (!result.reason.empty()) {
+                resp.setReason(result.reason);
+            }
             enqueueSessionMessage(session, msg);
         });
     }
@@ -766,7 +767,9 @@ kj::Promise<void> StratumServer::handleSubmitShare(
     resp.setJobId(share.getJobId());
     resp.setStatus(result.status);
     resp.setBlockFound(result.block_found);
-    resp.setReason(result.reason);
+    if (!result.reason.empty()) {
+        resp.setReason(result.reason);
+    }
 
     enqueueSessionMessage(session, msg);
     return kj::READY_NOW;
