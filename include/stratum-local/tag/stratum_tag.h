@@ -149,6 +149,10 @@ private:
     kj::Promise<StratumTcpServer::ShareResult> handleDownstreamShare(
         const stratum::capnp::SubmitShare::Reader& share,
         std::shared_ptr<ClientSession> session);
+
+    // TaskSet declared last so active background tasks (e.g. filePollLoop) cancel before destruction.
+    LoggingTaskErrorHandler m_task_error_handler;
+    kj::TaskSet m_tasks;
 };
 
 } // namespace stratum_local

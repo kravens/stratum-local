@@ -173,7 +173,8 @@ bool parse_tag_file_content(
 StratumTag::StratumTag(kj::AsyncIoContext& context, TagConfig config)
     : m_context(context),
       m_config(std::move(config)),
-      m_jobs(kMaxCachedTagJobs) {
+      m_jobs(kMaxCachedTagJobs),
+      m_tasks(m_task_error_handler) {
 
     {
         std::lock_guard<std::mutex> lock(m_template_mutex);
@@ -238,6 +239,7 @@ void StratumTag::stop() {
     if (!m_running.exchange(false)) {
         return;
     }
+    m_tasks.clear();
     if (m_downstream_server) {
         m_downstream_server->disablePeriodicMiningTicker();
     }
@@ -254,9 +256,7 @@ kj::Promise<void> StratumTag::start() {
         m_upstream.connection->start();
     }
     if (!m_config.payload_file.empty()) {
-        filePollLoop().detach([](kj::Exception&& e) {
-            SL_LOG_WARN("[TAG] File poll loop stopped: " << e.getDescription().cStr());
-        });
+        m_tasks.add(filePollLoop());
     }
     return listen_intermediary_downstream(
         m_context, m_config.listen_endpoint, m_downstream_receiver, *m_downstream_server);
@@ -467,16 +467,35 @@ void StratumTag::synthesizeAndBroadcastJob(const MiningJobData& upstream_job) {
         const uint32_t needed_wu = static_cast<uint32_t>(
             std::min<uint64_t>(needed_wu_u64, UINT32_MAX));
 
+        // When unallocatedSats > 0, preserve enough downstream headroom
+        // (244 WU = 43B P2TR + 16B extranonce + 2B varint, matching sl-pool)
+        // so downstream miners are never stranded with 0 WU to claim the reward.
+        constexpr uint32_t kMinMinerClaimReserveWu = 244;
+        const uint32_t miner_reserve_wu = (job_data.unallocated_sats > 0)
+            ? kMinMinerClaimReserveWu : 0;
+        const uint64_t required_budget_wu =
+            static_cast<uint64_t>(needed_wu) + miner_reserve_wu;
+        const bool vout_count_overflow =
+            (static_cast<uint64_t>(job_data.template_vout_count) + desired_vout_count +
+             (job_data.unallocated_sats > 0 ? 1ULL : 0ULL)) > UINT16_MAX;
+
         if (job_data.script_sig_len != 0) {
             SL_LOG_WARN("[TAG] Upstream job " << upstream_job_id
                         << " is Closed Mode (scriptSigLen=" << static_cast<int>(job_data.script_sig_len)
                         << "); passing through without OP_RETURN injection");
-        } else if (job_data.coinbase_weight_budget > 0 && needed_wu > job_data.coinbase_weight_budget) {
+        } else if (vout_count_overflow) {
+            SL_LOG_WARN("[TAG] Upstream job " << upstream_job_id
+                        << " templateVoutCount=" << job_data.template_vout_count
+                        << " cannot fit " << desired_vout_count
+                        << " OP_RETURN output(s) within UInt16 limit; passing through");
+        } else if (job_data.coinbase_weight_budget == 0 ||
+                   required_budget_wu > job_data.coinbase_weight_budget) {
             dropped_wu = needed_wu;
             SL_LOG_WARN("[TAG] Upstream job " << upstream_job_id
                         << " coinbaseWeightBudget=" << job_data.coinbase_weight_budget
                         << " WU is below OP_RETURN requirement (" << needed_wu
-                        << " WU); passing through and signaling weight need on next share");
+                        << " WU + " << miner_reserve_wu
+                        << " WU miner reserve); passing through and signaling weight need on next share");
         } else {
             // Associative prepend: templateVouts_down = V_tag || T_up
             // Keeps the BIP 141 SegWit commitment last in T_up.
@@ -490,10 +509,7 @@ void StratumTag::synthesizeAndBroadcastJob(const MiningJobData& upstream_job) {
             job_data.template_vouts = std::move(combined_vouts);
             job_data.template_vout_count = static_cast<uint16_t>(
                 job_data.template_vout_count + desired_vout_count);
-            if (job_data.coinbase_weight_budget > 0) {
-                job_data.coinbase_weight_budget = (job_data.coinbase_weight_budget > needed_wu)
-                    ? (job_data.coinbase_weight_budget - needed_wu) : 0;
-            }
+            job_data.coinbase_weight_budget -= needed_wu;
             applied_vouts = std::move(desired_vouts);
             applied_vout_count = desired_vout_count;
         }

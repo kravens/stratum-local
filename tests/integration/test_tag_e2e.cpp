@@ -447,9 +447,104 @@ void test_tag_dynamic_file_and_miner_vouts_e2e() {
     std::cout << "[PASS] test_tag_dynamic_file_and_miner_vouts_e2e" << std::endl;
 }
 
+// Test 3: coinbaseWeightBudget == 0 guard, miner claim reserve when unallocatedSats > 0,
+// and clean cancellation of filePollLoop() on destruction.
+void test_tag_budget_guards_and_poll_cancellation_e2e() {
+    std::cout << "[RUN] test_tag_budget_guards_and_poll_cancellation_e2e..." << std::endl;
+
+    const std::string tag_file = "/tmp/test_sl_tag_cancel_e2e.txt";
+    {
+        std::ofstream out(tag_file);
+        out << "StratumLocal\n";
+    }
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    const uint16_t node_port = 29864;
+    const uint16_t tag_port = 29865;
+
+    stratum_local::StratumTcpServer node_server(node_port);
+    std::array<uint8_t, 32> easy_target;
+    easy_target.fill(0xff);
+    node_server.setNetworkTarget(easy_target);
+    stratum_local::VardiffConfig easy_vcfg;
+    easy_vcfg.min_difficulty = 1e-12;
+    easy_vcfg.initial_difficulty = 1e-12;
+    easy_vcfg.target_share_interval_s = 0.0;
+    easy_vcfg.min_shares_for_retarget = 100;
+    auto node_vardiff = std::make_shared<stratum_local::VardiffEngine>(easy_vcfg);
+    node_server.setVardiffEngine(node_vardiff);
+
+    const uint64_t total_sats = 312500000ULL;
+    // Job 1: server-managed payouts (unallocatedSats == 0), coinbaseWeightBudget == 0
+    auto zero_budget_job = make_upstream_job_data(20, total_sats, total_sats, 0);
+    node_server.setCurrentJob(makeJobBuffer(stratum_local::serialize_mining_job(zero_budget_job)));
+
+    auto node_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", node_port).wait(waitScope);
+    auto node_rx = node_addr->listen();
+    runServerAcceptLoop(*node_rx, node_server).detach([](kj::Exception&&) {});
+
+    stratum_local::TagConfig tag_cfg;
+    tag_cfg.upstream_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(node_port));
+    tag_cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(tag_port));
+    tag_cfg.vardiff = easy_vcfg;
+    tag_cfg.payload_file = tag_file;
+    tag_cfg.poll_interval_ms = 50;
+
+    auto tag = std::make_unique<stratum_local::StratumTag>(io_context, tag_cfg);
+    tag->start().detach([](kj::Exception&&) {});
+
+    io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(waitScope);
+    assert(tag->isUpstreamConnected());
+
+    auto client_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", tag_port).wait(waitScope);
+    auto miner = client_addr->connect().wait(waitScope);
+
+    std::vector<uint8_t> session_en;
+    std::array<uint8_t, 32> miner_target{};
+    stratum_local::MiningJobData down_zero_job;
+    register_miner(*miner, waitScope, session_en, miner_target, down_zero_job);
+
+    // Must NOT inject OP_RETURN when upstream coinbaseWeightBudget == 0
+    assert(down_zero_job.template_vout_count == zero_budget_job.template_vout_count);
+    assert(down_zero_job.template_vouts == zero_budget_job.template_vouts);
+    assert(down_zero_job.coinbase_weight_budget == 0);
+
+    // Job 2: unallocatedSats > 0 with budget 260 WU (enough for 92 WU OP_RETURN alone,
+    // but NOT enough to also leave 244 WU miner claim reserve).
+    auto tight_job = make_upstream_job_data(21, total_sats, 0, 260);
+    auto tight_buf = makeJobBuffer(stratum_local::serialize_mining_job(tight_job));
+    node_server.setCurrentJob(tight_buf);
+    node_server.queueBroadcast(tight_buf);
+    node_server.processPendingBroadcasts();
+
+    stratum_local::MiningJobData down_tight_job;
+    {
+        auto frame = readFrame(*miner).wait(waitScope);
+        capnp::FlatArrayMessageReader reader(frame);
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        assert(msg.isMiningJob());
+        stratum_local::unpack_mining_job(msg.getMiningJob(), down_tight_job);
+    }
+    // Must pass through without OP_RETURN injection so miner keeps its claim headroom
+    assert(down_tight_job.template_vout_count == tight_job.template_vout_count);
+    assert(down_tight_job.template_vouts == tight_job.template_vouts);
+    assert(down_tight_job.coinbase_weight_budget == 260 - 4); // only upstream 1B extranonce deducted
+
+    // Destroy StratumTag while filePollLoop timer is armed and spin past poll_interval_ms
+    // to verify kj::TaskSet cancels the timer cleanly (no UAF).
+    tag.reset();
+    io_context.provider->getTimer().afterDelay(120 * kj::MILLISECONDS).wait(waitScope);
+
+    std::remove(tag_file.c_str());
+    std::cout << "[PASS] test_tag_budget_guards_and_poll_cancellation_e2e" << std::endl;
+}
+
 int main() {
     test_tag_server_managed_payouts_e2e();
     test_tag_dynamic_file_and_miner_vouts_e2e();
+    test_tag_budget_guards_and_poll_cancellation_e2e();
     std::cout << "ALL TAG E2E TESTS PASSED!" << std::endl;
     return 0;
 }
