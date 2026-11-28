@@ -35,6 +35,7 @@ The topologies are grouped by audience:
 Stratum Local's companion suite is designed around modularity, zero-copy wire efficiency, and UNIX composition:
 * **Separation of Concerns**: The core mining loop (`sl-server`) is decoupled from WebSocket translation, dashboard traffic, failover logic, and multi-upstream routing.
 * **Low-Latency UNIX Sockets**: Co-located companion daemons communicate over local UNIX domain sockets (`unix:///run/sl/sl.sock`) with zero loopback TCP network stack overhead.
+* **Single-Process Topology Option (`sld`)**: Any multi-component topology below can be deployed either as standalone `sl-*` daemons (for OS process isolation and multi-core `SO_REUSEPORT` scaling) or inside a single `sld` process (`sld --config sld.conf`, see [sld.conf.example](../config/sld.conf.example)) where symbolic upstream references (`upstream = server.node1`) are auto-wired over zero-socket KJ in-memory pipes (`inproc://`).
 * **Associative Concatenation**: Coinbase outputs compose deterministically across intermediaries (`V_miner || V_pool || T_up`), allowing leaf miners to hash candidate coinbases that upstream nodes reconstruct without post-PoW modification.
 * **Identical Broadcasts**: Search space partitioning occurs via `PrefixSlicer` during registration (`RegisterResponse.sessionExtranonce`), ensuring every miner receives the same byte-identical `MiningJob`, even behind a router or micro-pool.
 

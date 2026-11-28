@@ -42,6 +42,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 # Copy production executables and tools
+COPY --from=builder /workspace/build/sld /usr/local/bin/sld
 COPY --from=builder /workspace/build/sl-server /usr/local/bin/sl-server
 COPY --from=builder /workspace/build/sl-observer /usr/local/bin/sl-observer
 COPY --from=builder /workspace/build/sl-sv1-listener /usr/local/bin/sl-sv1-listener

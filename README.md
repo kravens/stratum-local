@@ -34,6 +34,7 @@ Building this repository (`cmake --build build`) produces the following componen
 | **`sl-router`** | [`src/router/`](src/router/README.md) | Traffic Management | Unified multi-upstream router. Selects an active upstream by priority or highest reward, or rotates one shared job stream by weight, with mid-session failover and virtual job IDs. |
 | **`sl-pool`** | [`src/pool/`](src/pool/README.md) | Micro-Pool | Accountless on-chain PPLNS pool coordinator. Reserves an `unallocatedSats` finder slot so miners self-declare PoW-committed `scriptPubKey`s via `SubmitShare.minerVouts` from share #1 while keeping `MiningJob` broadcasts byte-identical. |
 | **`sl-tag`** | [`src/tag/`](src/tag/README.md) | `OP_RETURN` Injector | Lightweight demonstration intermediary that prepends static or file-watched 0-satoshi `OP_RETURN` outputs to `templateVouts` (`V_miner \|\| V_tag \|\| T_up`) with zero Merkle recalculation. |
+| **`sld`** | [`src/sld/`](src/sld/README.md) | Unified Topology Daemon | Optional single-process daemon that hosts any combination of the components above (`[server.*]`, `[router.*]`, `[pool.*]`, `[tag.*]`, `[sv1-listener.*]`, `[sv1-upstream.*]`, `[observer.*]`) from one INI file (`config/sld.conf.example`), wiring internal hops over zero-socket KJ in-memory pipes (`inproc://`). Supports `--check` for offline topology validation. |
 | **`sl-miner-sim`** | [`tools/sl-miner-sim.cpp`](tools/sl-miner-sim.cpp) | Test Harness | Headless simulated miner client for benchmarking, automated testing, and network verification. It searches a real nonce range against the delivered target, so point it at an upstream with a low `mindiff` when a share would otherwise need more hashes than a CPU can do. |
 
 ---
@@ -84,6 +85,7 @@ stratum-local/
 │   ├── router/                # sl-router (multi-upstream failover & weighted job rotation)
 │   ├── tag/                   # sl-tag (coinbase OP_RETURN output injector)
 │   ├── sv1/                   # sl-sv1-listener & sl-sv1-upstream (SV1 listener & upstream)
+│   ├── sld/                   # sld (optional unified single-process topology daemon)
 │   ├── protocol/              # Wire & validation logic (validator, prefix slicer, vardiff, codecs)
 │   ├── net/                   # Direct Framed TCP server, endpoints, UDP multicast, HTTP/WS
 │   ├── ipc/                   # Bitcoin Core multiprocess IPC client (interfaces::Mining)
@@ -145,6 +147,7 @@ All components share a unified Bitcoin Core INI-style configuration file format 
 * **Comprehensive Configuration Guide:** [docs/configuration.md](docs/configuration.md)
 * **Deployment Topologies & Architectures:** [docs/topologies.md](docs/topologies.md)
 * **Master Configuration Template:** [config/sl.conf.example](config/sl.conf.example)
+* **Unified Single-Process Topology Template (`sld`):** [config/sld.conf.example](config/sld.conf.example) (validate with `./build/sld --check --config config/sld.conf.example`)
 
 ---
 
