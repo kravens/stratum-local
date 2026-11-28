@@ -86,12 +86,12 @@ void test_endpoint_parsing() {
         assert(ep_tls.is_tls);
         assert(ep_tls.to_string() == "stratum-local+tls://pool.example.com:4332");
 
-        // stratum-local+tcps:// alias with custom port
-        auto ep_tcps = Endpoint::parse("stratum-local+tcps://pool.example.com:8443");
-        assert(ep_tcps.type == EndpointType::TCP);
-        assert(ep_tcps.host_or_path == "pool.example.com");
-        assert(ep_tcps.port == 8443);
-        assert(ep_tcps.is_tls);
+        // stratum-local+tls:// with custom port
+        auto ep_tls_custom = Endpoint::parse("stratum-local+tls://pool.example.com:8443");
+        assert(ep_tls_custom.type == EndpointType::TCP);
+        assert(ep_tls_custom.host_or_path == "pool.example.com");
+        assert(ep_tls_custom.port == 8443);
+        assert(ep_tls_custom.is_tls);
 
         // stratum-local+mcast:// default port 3332
         auto ep_mcast = Endpoint::parse("stratum-local+mcast://239.255.33.32");

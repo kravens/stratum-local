@@ -619,7 +619,7 @@ Mining endpoints and hardware configurations MUST use the following canonical UR
 | URI Scheme | Transport Protocol | Default Port / Target | Description |
 | :--- | :--- | :--- | :--- |
 | `stratum-local://[user@]host[:port]` | Direct Framed TCP (Default) | `3332` | Cleartext framed TCP for trusted local area networks ([Section 1.1](#11-framing-byte-order--null-semantics)). |
-| `stratum-local+tls://[user@]host[:port]` | Direct Framed TCP (TLS) | `4332` | TLS-encapsulated framed TCP for wide-area routing (`stratum-local+tcps://` accepted as alias). |
+| `stratum-local+tls://[user@]host[:port]` | Direct Framed TCP (TLS) | `4332` | TLS-encapsulated framed TCP for wide-area routing. |
 | `stratum-local+mcast://group_ip[:port]` | UDP Multicast | `3332` | Optional one-way job broadcast to miners on the same LAN segment. |
 | `stratum-local+unix:///path/to/socket` | Unix Domain Socket (IPC) | N/A | Stream-oriented local IPC (`SOCK_STREAM`) for collocated intermediaries, dashboards, and test harnesses. |
 | `stratum-local+ws://[user@]host[:port][/path]` | Binary WebSocket | `80` | Cleartext binary WebSocket for web gateways, browser frontends, and HTTP reverse proxies. |

@@ -136,10 +136,6 @@ Endpoint Endpoint::parse(
         effective_default_port = 4332;
         ep.is_tls = true;
         s = s.substr(20);
-    } else if (s.rfind("stratum-local+tcps://", 0) == 0) {
-        effective_default_port = 4332;
-        ep.is_tls = true;
-        s = s.substr(21);
     } else if (s.rfind("stratum-local+wss://", 0) == 0) {
         effective_default_port = 443;
         ep.is_tls = true;
@@ -168,10 +164,6 @@ Endpoint Endpoint::parse(
         effective_default_port = 4332;
         ep.is_tls = true;
         s = s.substr(6);
-    } else if (s.rfind("tcps://", 0) == 0) {
-        effective_default_port = 4332;
-        ep.is_tls = true;
-        s = s.substr(7);
     } else if (s.rfind("wss://", 0) == 0) {
         effective_default_port = 443;
         ep.is_tls = true;
