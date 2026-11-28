@@ -17,7 +17,7 @@ loglevel = info
 
 # 1. Local Bitcoin Core IPC node (internal-only; auto-listens on inproc://server.node1)
 [server.node1]
-socket = /run/bitcoind/mining.sock
+ipcsocket = /run/bitcoind/mining.sock
 graffiti = /home-node/
 
 # 2. Backup SV1 public pool bridge (internal-only; auto-listens on inproc://sv1-upstream.backup)
