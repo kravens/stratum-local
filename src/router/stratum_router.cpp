@@ -128,16 +128,13 @@ kj::Promise<void> StratumRouter::start() {
         }
     }
 
-    kj::Vector<kj::Promise<void>> binds;
-    for (const auto& endpoint : m_config.listen_endpoints) {
-        binds.add(endpoint.listen(m_context)
-            .then([this, endpoint](kj::Own<kj::ConnectionReceiver> receiver) {
-                SL_LOG_INFO("[NET] Listening: peer=" << endpoint.to_string() << " role=downstream");
-                auto& stored = m_downstream_receivers.add(kj::mv(receiver));
-                return runServerAcceptLoop(*stored, *m_downstream_server, &m_tasks);
-            }));
-    }
-    return kj::joinPromises(binds.releaseAsArray());
+    return listen_intermediary_downstreams(
+        m_context,
+        m_config.listen_endpoints,
+        m_downstream_receivers,
+        *m_downstream_server,
+        &m_tasks,
+        m_config.reuse_port);
 }
 
 kj::Promise<void> StratumRouter::onUpstreamConnect(size_t idx, kj::AsyncIoStream& stream) {

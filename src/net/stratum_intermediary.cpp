@@ -30,19 +30,27 @@ std::unique_ptr<StratumTcpServer> create_intermediary_downstream_server(
     return server;
 }
 
-kj::Promise<void> listen_intermediary_downstream(
+kj::Promise<void> listen_intermediary_downstreams(
     kj::AsyncIoContext& context,
-    const Endpoint& listen_endpoint,
-    kj::Own<kj::ConnectionReceiver>& receiver_slot,
+    const std::vector<Endpoint>& listen_endpoints,
+    std::vector<kj::Own<kj::ConnectionReceiver>>& receiver_slots,
     StratumTcpServer& server,
-    kj::TaskSet* tasks) {
+    kj::TaskSet* tasks,
+    bool reuse_port) {
 
-    return listen_endpoint.listen(context)
-        .then([listen_endpoint, &receiver_slot, &server, tasks](kj::Own<kj::ConnectionReceiver> receiver) {
-            receiver_slot = kj::mv(receiver);
-            SL_LOG_INFO("[NET] Listening: peer=" << listen_endpoint.to_string() << " role=downstream");
-            return runServerAcceptLoop(*receiver_slot, server, tasks);
-        });
+    kj::Vector<kj::Promise<void>> binds;
+    for (const auto& ep : listen_endpoints) {
+        binds.add(ep.listen(context, reuse_port)
+            .then([ep, &receiver_slots, &server, tasks, reuse_port](kj::Own<kj::ConnectionReceiver> receiver) {
+                auto* ptr = receiver.get();
+                receiver_slots.push_back(kj::mv(receiver));
+                SL_LOG_INFO("[NET] Listening: peer=" << ep.to_string()
+                            << " role=downstream"
+                            << (reuse_port ? " reuseport=true" : ""));
+                return runServerAcceptLoop(*ptr, server, tasks);
+            }));
+    }
+    return kj::joinPromises(binds.releaseAsArray());
 }
 
 void IntermediaryUpstreamPeer::applySetTarget(

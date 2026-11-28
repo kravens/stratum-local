@@ -59,8 +59,12 @@ struct Endpoint {
 
     /**
      * Listens asynchronously on this endpoint as a server receiver.
+     * When `reuse_port` is true on a TCP endpoint, binds with SO_REUSEPORT so
+     * multiple processes or worker threads can share the same host:port.
      */
-    kj::Promise<kj::Own<kj::ConnectionReceiver>> listen(kj::AsyncIoContext& context) const;
+    kj::Promise<kj::Own<kj::ConnectionReceiver>> listen(
+        kj::AsyncIoContext& context,
+        bool reuse_port = false) const;
 };
 
 } // namespace stratum_local

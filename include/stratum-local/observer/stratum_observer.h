@@ -3,6 +3,7 @@
 #include "stratum-local/config.h"
 #include "stratum-local/ws_server.h"
 #include "stratum-local/framing.h"
+#include "stratum-local/upstream_connection.h"
 
 #include <kj/async-io.h>
 #include <kj/compat/http.h>
@@ -34,18 +35,16 @@ private:
     std::atomic<uint64_t> m_total_shares_accepted{0};
     std::atomic<uint64_t> m_total_shares_rejected{0};
 
-    kj::AsyncIoStream* m_stream{nullptr};
-    kj::Own<kj::AsyncIoStream> m_stream_holder;
     std::string m_server_identity;
     std::string m_server_agent;
     std::vector<uint8_t> m_session_extranonce;
+    std::unique_ptr<UpstreamConnection> m_upstream;
 
     kj::Own<kj::ConnectionReceiver> m_http_receiver;
     std::unique_ptr<kj::HttpServer> m_http_server;
 
-    kj::Promise<void> connectAndRun();
-    kj::Promise<void> readLoop();
-    kj::Promise<void> broadcastTickLoop();
+    kj::Promise<void> onUpstreamConnect(kj::AsyncIoStream& stream);
+    kj::Promise<void> upstreamReadLoop(kj::AsyncIoStream& stream);
 
     LoggingTaskErrorHandler m_task_error_handler;
     kj::TaskSet m_tasks;

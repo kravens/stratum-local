@@ -34,6 +34,7 @@ struct Sv1DownstreamConfig {
     Endpoint upstream_endpoint;
     Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3333")};
     bool upstream_set{false};
+    bool reuse_port{false};
     std::string upstream{"127.0.0.1:3332"};
     uint8_t extranonce2_size{2}; // 2 bytes (default for downstream SV1) or 4 bytes
     double initial_difficulty{1024.0};
@@ -51,7 +52,10 @@ struct Sv1DownstreamConfig {
     LogLevel log_level{LogLevel::INFO};
 
     Endpoint effective_upstream_endpoint() const {
-        if (upstream_endpoint.type == EndpointType::UNIX_SOCKET) return upstream_endpoint;
+        if (upstream_endpoint.type == EndpointType::UNIX_SOCKET ||
+            upstream_endpoint.type == EndpointType::IN_PROCESS) {
+            return upstream_endpoint;
+        }
         if (upstream_port == 0 || upstream_host.rfind("unix:", 0) == 0 || (!upstream_host.empty() && (upstream_host.front() == '/' || upstream_host.front() == '@'))) {
             return Endpoint::parse(upstream_host, upstream_port);
         }

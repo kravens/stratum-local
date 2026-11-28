@@ -440,11 +440,31 @@ void test_endpoint_inproc_roundtrip() {
     std::cout << "  [PASS] Endpoint inproc:// KJ TwoWayPipe roundtrip passed!" << std::endl;
 }
 
+void test_endpoint_reuseport() {
+    std::cout << "[RUN] test_endpoint_reuseport..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    // Bind an ephemeral port with SO_REUSEPORT, then bind a second listener on the exact same port.
+    auto ep0 = Endpoint::parse("tcp://127.0.0.1:0");
+    auto rx1 = ep0.listen(io_context, /*reuse_port=*/true).wait(waitScope);
+    uint16_t bound_port = static_cast<uint16_t>(rx1->getPort());
+    assert(bound_port > 0);
+
+    auto ep_same = Endpoint::parse("tcp://127.0.0.1:" + std::to_string(bound_port));
+    auto rx2 = ep_same.listen(io_context, /*reuse_port=*/true).wait(waitScope);
+    assert(rx2->getPort() == bound_port);
+
+    std::cout << "  [PASS] Endpoint TCP SO_REUSEPORT shared bind verified!" << std::endl;
+}
+
 int main() {
     test_endpoint_parsing();
     test_endpoint_tcp_roundtrip();
     test_endpoint_unix_socket_roundtrip();
     test_endpoint_inproc_roundtrip();
+    test_endpoint_reuseport();
 #ifdef STRATUM_LOCAL_ENABLE_TLS
     test_endpoint_tls_roundtrip();
     test_endpoint_tls_missing_pinned_ca_fails_closed();

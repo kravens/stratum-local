@@ -109,6 +109,7 @@ struct RouterConfig {
     std::vector<Endpoint> listen_endpoints{Endpoint::parse("tcp://0.0.0.0:3332")};
     bool listen_set{false};
     bool listen_cli_set{false};
+    bool reuse_port{false};
     RouterMode mode{RouterMode::PRIORITY};
     std::string identity{"sl-router"};
     std::string server_agent{"sl-router/0.1.0"};
@@ -151,6 +152,7 @@ struct TagConfig {
     std::vector<Endpoint> extra_listen_endpoints;
     bool listen_set{false};
     bool upstream_set{false};
+    bool reuse_port{false};
     bool payloads_cli_set{false};
     std::vector<std::vector<uint8_t>> payloads; // Static OP_RETURN data payloads (--text / --hex)
     std::string payload_file;                   // Optional watched file with dynamic payloads
@@ -173,6 +175,7 @@ struct ObserverConfig {
     Endpoint upstream_endpoint;
     Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:8080")};
     bool upstream_set{false};
+    bool reuse_port{false};
     bool accept_shares = false;
     std::vector<std::string> allowed_origins;
     uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet

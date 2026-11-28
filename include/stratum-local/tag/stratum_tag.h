@@ -125,8 +125,7 @@ private:
 
     // Downstream server
     std::unique_ptr<StratumTcpServer> m_downstream_server;
-    kj::Own<kj::ConnectionReceiver> m_downstream_receiver;
-    std::vector<kj::Own<kj::ConnectionReceiver>> m_extra_receivers;
+    std::vector<kj::Own<kj::ConnectionReceiver>> m_downstream_receivers;
 
     // File poll loop
     kj::Promise<void> filePollLoop();

@@ -153,8 +153,7 @@ void StratumPool::stop() {
     if (m_upstream.connection) {
         m_upstream.connection->stop();
     }
-    m_downstream_receiver = nullptr;
-    m_extra_receivers.clear();
+    m_downstream_receivers.clear();
     m_jobs.clear();
 }
 
@@ -162,23 +161,15 @@ kj::Promise<void> StratumPool::start() {
     if (m_upstream.connection) {
         m_upstream.connection->start();
     }
-    auto primary = listen_intermediary_downstream(
-        m_context, m_config.listen_endpoint, m_downstream_receiver, *m_downstream_server, &m_tasks);
-    if (m_config.extra_listen_endpoints.empty()) {
-        return primary;
-    }
-    kj::Vector<kj::Promise<void>> listeners;
-    listeners.add(kj::mv(primary));
-    for (const auto& ep : m_config.extra_listen_endpoints) {
-        listeners.add(ep.listen(m_context).then([this, ep](kj::Own<kj::ConnectionReceiver> receiver) {
-            auto* ptr = receiver.get();
-            m_extra_receivers.push_back(kj::mv(receiver));
-            SL_LOG_INFO("[NET] Listening: peer=" << ep.to_string()
-                        << " role=downstream proto=stratum-local");
-            return runServerAcceptLoop(*ptr, *m_downstream_server, &m_tasks);
-        }));
-    }
-    return kj::joinPromises(listeners.releaseAsArray());
+    std::vector<Endpoint> all_listeners;
+    all_listeners.reserve(1 + m_config.extra_listen_endpoints.size());
+    all_listeners.push_back(m_config.listen_endpoint);
+    all_listeners.insert(
+        all_listeners.end(),
+        m_config.extra_listen_endpoints.begin(),
+        m_config.extra_listen_endpoints.end());
+    return listen_intermediary_downstreams(
+        m_context, all_listeners, m_downstream_receivers, *m_downstream_server, &m_tasks);
 }
 
 kj::Promise<void> StratumPool::onUpstreamConnect(kj::AsyncIoStream& stream) {

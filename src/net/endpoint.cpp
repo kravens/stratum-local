@@ -1,5 +1,6 @@
 #include "stratum-local/endpoint.h"
 #include "stratum-local/inproc_bus.h"
+#include "stratum-local/tcp_server.h"
 #include "stratum-local/logging.h"
 
 #include <kj/debug.h>
@@ -323,9 +324,14 @@ kj::Promise<kj::Own<kj::AsyncIoStream>> Endpoint::connect(kj::AsyncIoContext& co
     });
 }
 
-kj::Promise<kj::Own<kj::ConnectionReceiver>> Endpoint::listen(kj::AsyncIoContext& context) const {
+kj::Promise<kj::Own<kj::ConnectionReceiver>> Endpoint::listen(
+    kj::AsyncIoContext& context,
+    bool reuse_port) const {
     if (type == EndpointType::IN_PROCESS) {
         return InProcessBus::instance().listen(host_or_path);
+    }
+    if (type == EndpointType::TCP && reuse_port) {
+        return create_reuseport_listener(*context.lowLevelProvider, host_or_path, port);
     }
     const bool filesystem_socket =
         type == EndpointType::UNIX_SOCKET && !host_or_path.empty() && host_or_path.front() != '@';

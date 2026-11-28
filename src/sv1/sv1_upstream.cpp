@@ -44,6 +44,7 @@ void Sv1UpstreamBridge::stop() {
         m_tcp_server->disablePeriodicMiningTicker();
     }
     m_tasks.clear();
+    m_downstream_receivers.clear();
     if (m_pool_conn) {
         m_pool_conn->stop();
     }
@@ -139,23 +140,18 @@ kj::Promise<void> Sv1UpstreamBridge::start() {
             suggest_pool_difficulty();
         });
 
-    // Start listening downstream (managed by m_tasks) and connect to upstream pool
-    return listen_ep.listen(m_context)
-        .then([this, listen_ep](kj::Own<kj::ConnectionReceiver> receiver) {
-            auto receiver_ptr = receiver.get();
-            SL_LOG_INFO("[NET] Listening: peer=" << listen_ep.to_string()
-                        << " role=downstream proto=stratum-local");
-            m_tasks.add(runServerAcceptLoop(*receiver_ptr, *m_tcp_server, &m_tasks).attach(kj::mv(receiver)));
-            for (const auto& extra_ep : m_config.extra_listen_endpoints) {
-                m_tasks.add(extra_ep.listen(m_context).then([this, extra_ep](kj::Own<kj::ConnectionReceiver> extra_rx) {
-                    auto* ptr = extra_rx.get();
-                    SL_LOG_INFO("[NET] Listening: peer=" << extra_ep.to_string()
-                                << " role=downstream proto=stratum-local");
-                    return runServerAcceptLoop(*ptr, *m_tcp_server, &m_tasks).attach(kj::mv(extra_rx));
-                }));
-            }
-            m_pool_conn->start();
-        });
+    // Start listening downstream via shared multi-endpoint helper and connect to upstream pool
+    std::vector<Endpoint> all_listeners;
+    all_listeners.reserve(1 + m_config.extra_listen_endpoints.size());
+    all_listeners.push_back(listen_ep);
+    all_listeners.insert(
+        all_listeners.end(),
+        m_config.extra_listen_endpoints.begin(),
+        m_config.extra_listen_endpoints.end());
+    m_tasks.add(listen_intermediary_downstreams(
+        m_context, all_listeners, m_downstream_receivers, *m_tcp_server, &m_tasks));
+    m_pool_conn->start();
+    return kj::READY_NOW;
 }
 
 kj::Promise<void> Sv1UpstreamBridge::onPoolConnect() {

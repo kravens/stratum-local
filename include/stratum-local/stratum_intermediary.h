@@ -49,15 +49,17 @@ std::unique_ptr<StratumTcpServer> create_intermediary_downstream_server(
     IntermediaryDownstreamCallbacks callbacks);
 
 /**
- * Binds `listen_endpoint`, stores the resulting ConnectionReceiver in `receiver_slot`,
- * logs `[NET] Listening`, and enters `runServerAcceptLoop`.
+ * Binds all endpoints in `listen_endpoints`, appends their ConnectionReceivers to
+ * `receiver_slots`, logs `[NET] Listening` for each, and runs `runServerAcceptLoop`
+ * concurrently across all bound listeners.
  */
-kj::Promise<void> listen_intermediary_downstream(
+kj::Promise<void> listen_intermediary_downstreams(
     kj::AsyncIoContext& context,
-    const Endpoint& listen_endpoint,
-    kj::Own<kj::ConnectionReceiver>& receiver_slot,
+    const std::vector<Endpoint>& listen_endpoints,
+    std::vector<kj::Own<kj::ConnectionReceiver>>& receiver_slots,
     StratumTcpServer& server,
-    kj::TaskSet* tasks = nullptr);
+    kj::TaskSet* tasks = nullptr,
+    bool reuse_port = false);
 
 /**
  * Common per-upstream session state shared by StratumRouter and StratumPool.

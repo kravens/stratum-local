@@ -165,7 +165,7 @@ private:
     double m_downstream_ceiling_diff = 0.0;
 
     std::unique_ptr<StratumTcpServer> m_downstream_server;
-    kj::Vector<kj::Own<kj::ConnectionReceiver>> m_downstream_receivers;
+    std::vector<kj::Own<kj::ConnectionReceiver>> m_downstream_receivers;
 
     // Upstream lifecycle
     kj::Promise<void> onUpstreamConnect(size_t idx, kj::AsyncIoStream& stream);

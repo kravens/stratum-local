@@ -44,7 +44,10 @@ struct Sv1UpstreamConfig {
     std::string server_agent{"sl-sv1-upstream/0.1.0"};
 
     Endpoint effective_upstream_endpoint() const {
-        if (upstream_endpoint.type == EndpointType::UNIX_SOCKET) return upstream_endpoint;
+        if (upstream_endpoint.type == EndpointType::UNIX_SOCKET ||
+            upstream_endpoint.type == EndpointType::IN_PROCESS) {
+            return upstream_endpoint;
+        }
         if (upstream_port == 0 || upstream_host.rfind("unix:", 0) == 0 || (!upstream_host.empty() && (upstream_host.front() == '/' || upstream_host.front() == '@'))) {
             return Endpoint::parse(upstream_host, upstream_port);
         }
@@ -118,6 +121,7 @@ private:
 
     // Downstream server
     std::unique_ptr<StratumTcpServer> m_tcp_server;
+    std::vector<kj::Own<kj::ConnectionReceiver>> m_downstream_receivers;
 
     // Pending submits: req_id -> PendingSubmit
     std::mutex m_submits_mutex;

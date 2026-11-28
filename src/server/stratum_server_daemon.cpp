@@ -460,7 +460,7 @@ kj::Promise<void> StratumServerDaemon::start() {
         worker->id = i;
         worker->server = make_configured_server();
 
-        worker->thread = std::thread([this, &startup_promises, w_ptr = worker.get(), idx = i]() {
+        worker->thread = std::thread([this, &startup_promises, w_ptr = worker.get(), idx = i, num_workers]() {
             try {
                 auto ioCtx = kj::setupAsyncIo();
                 auto& w_waitScope = ioCtx.waitScope;
@@ -490,8 +490,7 @@ kj::Promise<void> StratumServerDaemon::start() {
                             continue;
                         }
                     } else if (ep.port > 0) {
-                        listeners.push_back(create_reuseport_listener(
-                            *ioCtx.lowLevelProvider, ep.host_or_path, ep.port));
+                        listeners.push_back(ep.listen(ioCtx, /*reuse_port=*/num_workers > 1).wait(w_waitScope));
                         SL_LOG_INFO("[NET] worker=" << idx << " Listening: peer=" << ep.to_string()
                                     << " role=downstream proto=stratum-local transport=tcp");
                     } else {

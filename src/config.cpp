@@ -776,6 +776,8 @@ bool handle_router_param(
         return false;
     } else if (key == "allownonstandardpayouts" || key == "allownonstandard" || key == "allowcustompayouts") {
         parse_bool_val(val, config.allow_non_standard_payouts);
+    } else if (key == "reuseport") {
+        parse_bool_val(val, config.reuse_port);
     }
     return true;
 }
@@ -919,6 +921,8 @@ bool handle_tag_param(
         }
     } else if (key == "allownonstandardpayouts" || key == "allownonstandard" || key == "allowcustompayouts") {
         parse_bool_val(val, config.allow_non_standard_payouts);
+    } else if (key == "reuseport") {
+        parse_bool_val(val, config.reuse_port);
     }
     return true;
 }
@@ -969,6 +973,8 @@ bool handle_sv1_listener_param(
             return false;
         }
         config.version_rolling_mask = mask;
+    } else if (key == "reuseport") {
+        parse_bool_val(val, config.reuse_port);
     }
     return true;
 }
@@ -1053,6 +1059,8 @@ bool handle_observer_param(
             std::string it = trim(item);
             if (!it.empty()) config.allowed_origins.push_back(it);
         }
+    } else if (key == "reuseport") {
+        parse_bool_val(val, config.reuse_port);
     }
     return true;
 }
@@ -1200,6 +1208,7 @@ static constexpr const char* ROUTER_HELP_TEXT =
     "                                /etc/sl-router.conf)\n\n"
     "Options:\n"
     "  -l, --listen <endpoint>      Downstream listener endpoint, repeatable (required)\n"
+    "  --reuseport                  Enable SO_REUSEPORT on TCP listeners for multi-instance scaling (default: false)\n"
     "  -u, --upstream <spec>        Upstream endpoint (required), optionally followed by weight=<n>\n"
     "                               (repeatable; priority order; weights select weighted mode)\n"
     "  --weight <n>                 Weight for the preceding CLI --upstream (must be > 0)\n"
@@ -1311,6 +1320,7 @@ static constexpr const char* TAG_HELP_TEXT =
     "                                /etc/sl-tag.conf)\n\n"
     "Options:\n"
     "  -l, --listen <endpoint>      Downstream listener endpoint (required; e.g. tcp://0.0.0.0:3334)\n"
+    "  --reuseport                  Enable SO_REUSEPORT on TCP listeners for multi-instance scaling (default: false)\n"
     "  -u, --upstream <endpoint>    Upstream template provider endpoint (required)\n"
     "  -t, --text <utf8>            UTF-8 OP_RETURN payload to inject (repeatable)\n"
     "  -x, --hex <hex>              Raw hex OP_RETURN payload to inject (repeatable)\n"
@@ -1364,6 +1374,7 @@ static constexpr const char* SV1_LISTENER_HELP_TEXT =
     "Options:\n"
     "  --upstream <endpoint>        sl-server upstream endpoint (required)\n"
     "  --listen <endpoint>          SV1 miner listener endpoint (default: tcp://0.0.0.0:3333)\n"
+    "  --reuseport                  Enable SO_REUSEPORT on TCP listeners for multi-instance scaling (default: false)\n"
     "  --identity, --server-identity <name> SV1 listener logical identity for registration and logging\n"
     "  --payout <address>           Lock all SV1 payouts to this address (closed mode; default: open/derived from worker)\n"
     "  --extranonce2-size <bytes>   Extranonce2 byte size allocated to SV1 miners: 2 or 4 (default: 2)\n"
@@ -1439,6 +1450,7 @@ static constexpr const char* OBSERVER_HELP_TEXT =
     "Options:\n"
     "  --upstream <endpoint>        sl-server endpoint (required)\n"
     "  --listen <endpoint>          HTTP/WebSocket listener endpoint (default: tcp://0.0.0.0:8080)\n"
+    "  --reuseport                  Enable SO_REUSEPORT on TCP listeners for multi-instance scaling (default: false)\n"
     "  --identity, --server-identity <name> Observer gateway logical identity for logging\n"
     "  --accept-shares              Accept share submissions via WebSocket (default: false)\n"
     "  --no-accept-shares           Disable share submissions via WebSocket\n"
