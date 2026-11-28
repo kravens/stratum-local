@@ -276,6 +276,7 @@ target_link_libraries(stratum_protocol PUBLIC
 
 # 3c. Network Transports (TCP Server, WebSocket Server, Multicast, Endpoint, Framing)
 add_library(stratum_net STATIC
+    src/net/server_session_common.cpp
     src/net/tcp_server.cpp
     src/net/ws_server.cpp
     src/net/multicast.cpp

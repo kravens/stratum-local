@@ -5,6 +5,8 @@
 #include "stratum-local/prefix_slicer.h"
 #include "stratum-local/json_codec.h"
 #include "stratum-local/meta_enricher.h"
+#include "stratum-local/server_session_common.h"
+#include "stratum-local/validator.h"
 #include "proto/stratum.capnp.h"
 
 #include <kj/async-io.h>
@@ -34,16 +36,8 @@ struct OutboundWsMessage {
     JobBuffer binary;
 };
 
-struct WsClientSession {
-    uint32_t session_id{0};
+struct WsClientSession : SessionProtocolState {
     SessionType type{SessionType::CAPNP};
-    std::string user_identity;
-    bool registered{false};
-    uint64_t nominal_hash_rate{0};
-    std::string user_agent;
-    std::vector<uint8_t> session_extranonce;
-    std::optional<SubAllocation> prefix_alloc;
-    std::array<uint8_t, 32> target{};
 
     kj::WebSocket* ws{nullptr};
     bool is_closed{false};
@@ -100,6 +94,37 @@ public:
     const std::string& getServerIdentity() const { return m_server_identity; }
     void setServerAgent(std::string agent) { m_server_agent = std::move(agent); }
     const std::string& getServerAgent() const { return m_server_agent; }
+
+    // Shared protocol policy controls (aligned with StratumServer)
+    void setNetworkTarget(std::array<uint8_t, 32> net_target) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_network_target = net_target;
+    }
+    std::array<uint8_t, 32> getNetworkTarget() const {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_network_target;
+    }
+    void setVardiffEngine(std::shared_ptr<VardiffEngine> engine) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_vardiff = std::move(engine);
+    }
+    std::shared_ptr<VardiffEngine> getVardiffEngine() const {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_vardiff;
+    }
+    void setValidator(std::shared_ptr<StratumValidator> validator) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_validator = std::move(validator);
+    }
+    std::shared_ptr<StratumValidator> getValidator() const {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_validator;
+    }
+    void setMaxHashrate(uint64_t max_hashrate) { m_max_hashrate = max_hashrate; }
+    uint64_t getMaxHashrate() const { return m_max_hashrate; }
+    void setInitialTargetForZeroNominal(bool enabled) {
+        m_initial_target_for_zero_nominal.store(enabled);
+    }
 
     PrefixSlicer& slicer() { return m_slicer; }
     const PrefixSlicer& slicer() const { return m_slicer; }
@@ -183,6 +208,11 @@ private:
 
     JsonTranscoder m_json_transcoder;
     MetaEnricher m_meta_enricher;
+    std::shared_ptr<VardiffEngine> m_vardiff{std::make_shared<VardiffEngine>()};
+    std::shared_ptr<StratumValidator> m_validator;
+    std::array<uint8_t, 32> m_network_target{};
+    uint64_t m_max_hashrate{0};
+    std::atomic<bool> m_initial_target_for_zero_nominal{false};
     uint32_t m_network_magic{0xD9B4BEF9};
     std::string m_server_identity;
     std::string m_server_agent{"sl-server/0.1.0"};
@@ -191,6 +221,12 @@ private:
     kj::Promise<void> enqueueMessage(
         const std::shared_ptr<WsClientSession>& session,
         OutboundWsMessage msg,
+        bool want_promise = false);
+
+    kj::Promise<void> enqueueCapnpMessage(
+        const std::shared_ptr<WsClientSession>& session,
+        capnp::MessageBuilder& msg,
+        bool is_json,
         bool want_promise = false);
 
     // Handle an individual established WebSocket connection
@@ -208,27 +244,18 @@ private:
         std::shared_ptr<WsClientSession> session,
         kj::StringPtr text);
 
-    // Handlers for Cap'n Proto messages
-    kj::Promise<void> handleRegister(
+    // Unified protocol handlers for both binary Cap'n Proto and JSON WebSocket sessions
+    kj::Promise<void> handleRegisterCommon(
         kj::WebSocket& ws,
         std::shared_ptr<WsClientSession> session,
-        const stratum::capnp::RegisterRequest::Reader& req);
+        const stratum::capnp::RegisterRequest::Reader& req,
+        bool is_json);
 
-    kj::Promise<void> handleSubmitShare(
+    kj::Promise<void> handleSubmitShareCommon(
         kj::WebSocket& ws,
         std::shared_ptr<WsClientSession> session,
-        const stratum::capnp::SubmitShare::Reader& share);
-
-    // Handlers for JSON messages
-    kj::Promise<void> handleRegisterJson(
-        kj::WebSocket& ws,
-        std::shared_ptr<WsClientSession> session,
-        const stratum::capnp::RegisterRequest::Reader& req);
-
-    kj::Promise<void> handleSubmitShareJson(
-        kj::WebSocket& ws,
-        std::shared_ptr<WsClientSession> session,
-        const stratum::capnp::SubmitShare::Reader& share);
+        const stratum::capnp::SubmitShare::Reader& share,
+        bool is_json);
 };
 
 using StratumHttpServer = StratumWsServer;

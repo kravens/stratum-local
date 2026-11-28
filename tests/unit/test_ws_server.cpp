@@ -611,6 +611,134 @@ void test_websocket_binary_share_guards() {
     std::cout << "  [PASS] Binary WebSocket share guards (accept_shares, registration, no-callback fail-closed, invalid/unexpected/duplicate/exhausted close) verified." << std::endl;
 }
 
+void test_websocket_shared_policy_invariants() {
+    std::cout << "[RUN] test_websocket_shared_policy_invariants..." << std::endl;
+
+    // 1. max_hashrate cap rejects registration with nominal-hashrate-exceeds-pool-cap and closes WS (1008)
+    {
+        auto io_context = kj::setupAsyncIo();
+        auto& waitScope = io_context.waitScope;
+        stratum_local::StratumWsServer server(3332, /*accept_shares=*/true);
+        server.setMaxHashrate(1000000000000ULL); // 1 TH/s cap
+
+        auto pipe = kj::newWebSocketPipe();
+        auto server_promise = server.acceptSession(kj::mv(pipe.ends[0])).eagerlyEvaluate(nullptr);
+        auto& client_ws = pipe.ends[1];
+
+        ::capnp::MallocMessageBuilder reg_msg;
+        auto req = reg_msg.initRoot<stratum::capnp::StratumMessage>().initRegisterRequest();
+        req.setUserIdentity("too-big-rig");
+        req.setNominalHashRate(2000000000000ULL); // 2 TH/s > 1 TH/s cap
+        auto flat = capnp::messageToFlatArray(reg_msg);
+        auto send_p = client_ws->send(flat.asBytes());
+
+        auto msg = client_ws->receive(65536).wait(waitScope);
+        send_p.wait(waitScope);
+        assert(msg.is<kj::Array<kj::byte>>());
+        auto& bytes = msg.get<kj::Array<kj::byte>>();
+        kj::ArrayPtr<const capnp::word> words(
+            reinterpret_cast<const capnp::word*>(bytes.begin()), bytes.size() / sizeof(capnp::word));
+        capnp::FlatArrayMessageReader reader(words);
+        auto rr = reader.getRoot<stratum::capnp::StratumMessage>().getRegisterResponse();
+        assert(rr.getStatus() == stratum::capnp::RegisterStatus::REJECTED);
+        assert(std::string(rr.getRejectReason().cStr()) == "nominal-hashrate-exceeds-pool-cap");
+
+        auto close_msg = client_ws->receive(65536).wait(waitScope);
+        assert(close_msg.is<kj::WebSocket::Close>());
+        assert(close_msg.get<kj::WebSocket::Close>().code == 1008);
+        server_promise.wait(waitScope);
+    }
+
+    // 2. Network target clamping on initial SetTarget + SetTarget delivery on share retarget
+    {
+        auto io_context = kj::setupAsyncIo();
+        auto& waitScope = io_context.waitScope;
+        stratum_local::StratumWsServer server(3332, /*accept_shares=*/true);
+        const auto net_target = stratum_local::target_from_difficulty(10.0);
+        const auto retarget_target = stratum_local::target_from_difficulty(4.0);
+        server.setNetworkTarget(net_target);
+        server.setShareCallback([retarget_target](const stratum::capnp::SubmitShare::Reader&,
+                                                  std::shared_ptr<stratum_local::WsClientSession>) {
+            return stratum_local::WsShareResult{
+                stratum::capnp::ShareStatus::ACCEPTED, "", false, retarget_target, 10.0, ""};
+        });
+
+        auto pipe = kj::newWebSocketPipe();
+        auto server_promise = server.acceptSession(kj::mv(pipe.ends[0])).eagerlyEvaluate(nullptr);
+        auto& client_ws = pipe.ends[1];
+
+        // Register with huge nominal hashrate; initial target must be clamped to net_target (diff 10)
+        ::capnp::MallocMessageBuilder reg_msg;
+        auto req = reg_msg.initRoot<stratum::capnp::StratumMessage>().initRegisterRequest();
+        req.setUserIdentity("clamped-ws-rig");
+        req.setNominalHashRate(100000000000000ULL); // 100 TH/s
+        auto flat_reg = capnp::messageToFlatArray(reg_msg);
+        client_ws->send(flat_reg.asBytes()).wait(waitScope);
+
+        auto rr_msg = client_ws->receive(65536).wait(waitScope);
+        assert(rr_msg.is<kj::Array<kj::byte>>());
+
+        auto st_msg = client_ws->receive(65536).wait(waitScope);
+        assert(st_msg.is<kj::Array<kj::byte>>());
+        {
+            auto& bytes = st_msg.get<kj::Array<kj::byte>>();
+            kj::ArrayPtr<const capnp::word> words(
+                reinterpret_cast<const capnp::word*>(bytes.begin()), bytes.size() / sizeof(capnp::word));
+            capnp::FlatArrayMessageReader reader(words);
+            auto sm = reader.getRoot<stratum::capnp::StratumMessage>();
+            assert(sm.isSetTarget());
+            auto t = sm.getSetTarget().getTarget();
+            assert(t.size() == 32);
+            std::array<uint8_t, 32> received{};
+            std::memcpy(received.data(), t.begin(), 32);
+            assert(received == net_target);
+        }
+
+        // Submit share -> callback returns retarget_target -> SetTarget arrives before ShareResponse
+        ::capnp::MallocMessageBuilder share_msg;
+        auto sh = share_msg.initRoot<stratum::capnp::StratumMessage>().initSubmitShare();
+        sh.setShareId(7);
+        sh.setJobId(11);
+        sh.setCoinbaseWeightNeed(2000);
+        auto flat_share = capnp::messageToFlatArray(share_msg);
+        client_ws->send(flat_share.asBytes()).wait(waitScope);
+
+        auto new_st_msg = client_ws->receive(65536).wait(waitScope);
+        assert(new_st_msg.is<kj::Array<kj::byte>>());
+        {
+            auto& bytes = new_st_msg.get<kj::Array<kj::byte>>();
+            kj::ArrayPtr<const capnp::word> words(
+                reinterpret_cast<const capnp::word*>(bytes.begin()), bytes.size() / sizeof(capnp::word));
+            capnp::FlatArrayMessageReader reader(words);
+            auto sm = reader.getRoot<stratum::capnp::StratumMessage>();
+            assert(sm.isSetTarget());
+            auto t = sm.getSetTarget().getTarget();
+            assert(t.size() == 32);
+            std::array<uint8_t, 32> received{};
+            std::memcpy(received.data(), t.begin(), 32);
+            assert(received == retarget_target);
+        }
+
+        auto sr_msg = client_ws->receive(65536).wait(waitScope);
+        assert(sr_msg.is<kj::Array<kj::byte>>());
+        {
+            auto& bytes = sr_msg.get<kj::Array<kj::byte>>();
+            kj::ArrayPtr<const capnp::word> words(
+                reinterpret_cast<const capnp::word*>(bytes.begin()), bytes.size() / sizeof(capnp::word));
+            capnp::FlatArrayMessageReader reader(words);
+            auto sm = reader.getRoot<stratum::capnp::StratumMessage>();
+            assert(sm.isShareResponse());
+            assert(sm.getShareResponse().getShareId() == 7);
+            assert(sm.getShareResponse().getStatus() == stratum::capnp::ShareStatus::ACCEPTED);
+        }
+
+        client_ws->close(1000, "Done").wait(waitScope);
+        server_promise.wait(waitScope);
+    }
+
+    std::cout << "  [PASS] WebSocket shared policy invariants (max_hashrate cap, network target clamp, retarget SetTarget) verified." << std::endl;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Stratum-Local Phase 3 Unit Tests       " << std::endl;
@@ -622,6 +750,7 @@ int main() {
     test_websocket_zero_hashrate_registration();
     test_websocket_json_broadcast();
     test_websocket_binary_share_guards();
+    test_websocket_shared_policy_invariants();
 
     std::cout << "All Stratum-Local Phase 3 tests passed successfully!" << std::endl;
     return 0;

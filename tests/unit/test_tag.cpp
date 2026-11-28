@@ -194,9 +194,9 @@ static void test_intermediary_shared_validation() {
     ClientSession sess;
     sess.session_id = 7;
     sess.session_extranonce = {0x05};
-    sess.target = target_from_difficulty(1e-12);
-    sess.vardiff_state.current_difficulty = 1e-12;
-    sess.vardiff_state.current_target = target_from_difficulty(1e-12);
+    sess.target = target_from_difficulty(1e-30);
+    sess.vardiff_state.current_difficulty = 1e-30;
+    sess.vardiff_state.current_target = target_from_difficulty(1e-30);
 
     auto eval_with = [&](const MiningJobData& job,
                          const std::vector<uint8_t>& miner_en,

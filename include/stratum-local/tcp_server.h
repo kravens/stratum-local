@@ -6,6 +6,7 @@
 #include "stratum-local/validator.h"
 #include "stratum-local/prefix_slicer.h"
 #include "stratum-local/vardiff.h"
+#include "stratum-local/server_session_common.h"
 #include "proto/stratum.capnp.h"
 
 #include <kj/async-io.h>
@@ -35,16 +36,7 @@ kj::Own<kj::ConnectionReceiver> create_reuseport_listener(
     uint16_t port
 );
 
-struct ClientSession {
-    uint32_t session_id{0};
-    bool registered{false};
-    std::string user_identity;
-    uint64_t nominal_hash_rate{0};
-    std::string user_agent;
-    std::vector<uint8_t> session_extranonce;
-    std::optional<SubAllocation> prefix_alloc;
-    std::array<uint8_t, 32> target{};
-    VardiffSessionState vardiff_state;
+struct ClientSession : SessionProtocolState {
     kj::AsyncIoStream* stream{nullptr};
 
     // Serialized per-session outbound write queue (prevents overlapping KJ stream->write() calls)

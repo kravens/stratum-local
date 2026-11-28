@@ -429,78 +429,40 @@ kj::Promise<void> StratumServer::handleRegister(
     std::shared_ptr<ClientSession> session,
     const stratum::capnp::RegisterRequest::Reader& req) {
 
-    if (session->registered) {
+    RegistrationPolicy policy;
+    policy.server_identity = m_server_identity;
+    policy.server_agent = m_server_agent;
+    policy.network_magic = m_network_magic;
+    policy.max_hashrate = m_max_hashrate;
+    policy.initial_target_for_zero_nominal = m_initial_target_for_zero_nominal.load();
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        policy.network_target = m_network_target;
+        policy.vardiff = m_vardiff;
+    }
+
+    auto outcome = evaluate_session_registration(*session, req, *m_slicer, policy);
+    if (outcome.action == RegistrationOutcome::Action::DUPLICATE) {
         SL_LOG_WARN("[CLIENT REGISTER] Ignoring duplicate registration for conn=" << session->session_id);
         return kj::READY_NOW;
     }
 
-    ValidatedRegisterRequest vreq;
-    std::string val_err;
-    MessageValidator::validateRegisterRequest(req, vreq, val_err);
-    session->user_identity = std::move(vreq.user_identity);
-    session->nominal_hash_rate = vreq.nominal_hash_rate;
-    session->user_agent = std::move(vreq.user_agent);
-
-    // Enforce configured pool hashrate cap (BIP §2.1: send REJECTED and close)
-    if (m_max_hashrate > 0 && session->nominal_hash_rate > m_max_hashrate) {
-        SL_LOG_WARN("[CLIENT REGISTER REJECT] conn=" << session->session_id
-                    << " user=" << sanitize_log_field(session->user_identity)
-                    << " nominal hashrate " << format_hashrate(static_cast<double>(session->nominal_hash_rate))
-                    << " exceeds pool cap " << format_hashrate(static_cast<double>(m_max_hashrate)));
-        capnp::MallocMessageBuilder msg;
-        auto root = msg.initRoot<stratum::capnp::StratumMessage>();
-        auto resp = root.initRegisterResponse();
-        resp.setStatus(stratum::capnp::RegisterStatus::REJECTED);
-        if (!m_server_identity.empty()) {
-            resp.setServerIdentity(m_server_identity);
-        }
-        resp.setServerAgent(m_server_agent);
-        resp.setNetworkMagic(m_network_magic);
-        resp.setRejectReason("nominal-hashrate-exceeds-pool-cap");
-        return writeFrame(stream, msg).then([]() -> kj::Promise<void> {
-            return KJ_EXCEPTION(DISCONNECTED, "Registration rejected: nominal-hashrate-exceeds-pool-cap");
-        });
-    }
-
-    if (!session->prefix_alloc.has_value()) {
-        if (auto alloc = m_slicer->allocate()) {
-            session->prefix_alloc = *alloc;
-            session->session_extranonce = alloc->session_extranonce;
+    if (outcome.action == RegistrationOutcome::Action::REJECTED) {
+        if (outcome.reject_reason == "nominal-hashrate-exceeds-pool-cap") {
+            SL_LOG_WARN("[CLIENT REGISTER REJECT] conn=" << session->session_id
+                        << " user=" << sanitize_log_field(session->user_identity)
+                        << " nominal hashrate " << format_hashrate(static_cast<double>(session->nominal_hash_rate))
+                        << " exceeds pool cap " << format_hashrate(static_cast<double>(m_max_hashrate)));
         } else {
-            session->session_extranonce.clear();
+            SL_LOG_WARN("[CLIENT REGISTER REJECT] conn=" << session->session_id
+                        << " reason=" << outcome.reject_reason);
         }
-    }
-
-    if (!session->prefix_alloc.has_value() || session->session_extranonce.empty()) {
-        SL_LOG_WARN("[CLIENT REGISTER REJECT] conn=" << session->session_id
-                    << " no extranonce prefix available");
         capnp::MallocMessageBuilder msg;
-        auto root = msg.initRoot<stratum::capnp::StratumMessage>();
-        auto resp = root.initRegisterResponse();
-        resp.setStatus(stratum::capnp::RegisterStatus::REJECTED);
-        if (!m_server_identity.empty()) {
-            resp.setServerIdentity(m_server_identity);
-        }
-        resp.setServerAgent(m_server_agent);
-        resp.setNetworkMagic(m_network_magic);
-        resp.setRejectReason("extranonce-exhausted");
-        return writeFrame(stream, msg).then([]() -> kj::Promise<void> {
-            return KJ_EXCEPTION(DISCONNECTED, "Registration rejected: extranonce-exhausted");
+        build_register_response_message(
+            msg, policy, stratum::capnp::RegisterStatus::REJECTED, {}, outcome.reject_reason);
+        return writeFrame(stream, msg).then([reason = outcome.reject_reason]() -> kj::Promise<void> {
+            return KJ_EXCEPTION(DISCONNECTED, "Registration rejected: " + reason);
         });
-    }
-
-    session->registered = true;
-
-    std::array<uint8_t, 32> net_target;
-    std::shared_ptr<VardiffEngine> vardiff;
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        net_target = m_network_target;
-        vardiff = m_vardiff;
-    }
-    if (vardiff) {
-        session->vardiff_state = vardiff->initSession(session->session_id, session->nominal_hash_rate, net_target);
-        session->target = session->vardiff_state.current_target;
     }
 
     if (session->nominal_hash_rate > 0) {
@@ -509,14 +471,14 @@ kj::Promise<void> StratumServer::handleRegister(
                     << " user=" << sanitize_log_field(session->user_identity)
                     << " nominal=" << format_hashrate(static_cast<double>(session->nominal_hash_rate))
                     << " agent=" << sanitize_log_field(session->user_agent)
-                    << " initial_diff=" << format_difficulty(vardiff ? session->vardiff_state.current_difficulty : 1.0));
+                    << " initial_diff=" << format_difficulty(policy.vardiff ? session->vardiff_state.current_difficulty : 1.0));
     } else {
         SL_LOG_INFO("[CLIENT REGISTER] conn=" << session->session_id
                     << (session->prefix_alloc ? (" slot=" + std::to_string(session->prefix_alloc->slot_id) + " en=" + to_hex(session->session_extranonce)) : "")
                     << " user=" << sanitize_log_field(session->user_identity)
                     << " nominal=dynamic"
                     << " agent=" << sanitize_log_field(session->user_agent)
-                    << " initial_diff=" << format_difficulty(vardiff ? session->vardiff_state.current_difficulty : 1.0));
+                    << " initial_diff=" << format_difficulty(policy.vardiff ? session->vardiff_state.current_difficulty : 1.0));
     }
 
     if (m_register_callback) {
@@ -525,30 +487,17 @@ kj::Promise<void> StratumServer::handleRegister(
 
     // 1. Construct RegisterResponse conforming to bip-stratum-local
     capnp::MallocMessageBuilder msg;
-    auto root = msg.initRoot<stratum::capnp::StratumMessage>();
-    auto resp = root.initRegisterResponse();
-
-    resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
-    if (!m_server_identity.empty()) {
-        resp.setServerIdentity(m_server_identity);
-    }
-    resp.setServerAgent(m_server_agent);
-    resp.setNetworkMagic(m_network_magic);
-    resp.setSessionExtranonce(capnp::Data::Reader(session->session_extranonce.data(), session->session_extranonce.size()));
+    build_register_response_message(
+        msg, policy, stratum::capnp::RegisterStatus::ACCEPTED, session->session_extranonce);
 
     auto resp_words = capnp::messageToFlatArray(msg);
     auto resp_bytes = resp_words.asBytes();
 
-    // 2. Construct the initial SetTarget frame. With nominalHashRate == 0 the
-    // session target is still the vardiff initial target, already clamped to the
-    // network floor. Sending it is deferred until a real floor is known in that
-    // case, see setInitialTargetForZeroNominal. Dynamic vardiff replaces it later.
+    // 2. Construct the initial SetTarget frame when gated on by RegistrationOutcome.
     std::vector<uint8_t> target_bytes_vec;
-    if (session->nominal_hash_rate > 0 || m_initial_target_for_zero_nominal.load()) {
+    if (outcome.send_initial_target) {
         capnp::MallocMessageBuilder target_msg;
-        auto target_root = target_msg.initRoot<stratum::capnp::StratumMessage>();
-        auto set_target = target_root.initSetTarget();
-        set_target.setTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
+        build_set_target_message(target_msg, session->target);
 
         auto target_words = capnp::messageToFlatArray(target_msg);
         auto target_bytes = target_words.asBytes();
@@ -610,13 +559,9 @@ kj::Promise<void> StratumServer::handleSubmitShare(
         }
         recordRejectedShare();
         capnp::MallocMessageBuilder msg;
-        auto root = msg.initRoot<stratum::capnp::StratumMessage>();
-        auto resp = root.initShareResponse();
-        resp.setShareId(share.getShareId());
-        resp.setJobId(share.getJobId());
-        resp.setStatus(stratum::capnp::ShareStatus::REJECTED);
-        resp.setBlockFound(false);
-        resp.setReason("invalid-session");
+        build_share_response_message(
+            msg, share.getShareId(), share.getJobId(),
+            stratum::capnp::ShareStatus::REJECTED, false, "invalid-session");
         if (session) {
             enqueueSessionMessage(session, msg);
         }
@@ -638,28 +583,31 @@ kj::Promise<void> StratumServer::handleSubmitShare(
             vardiff = m_vardiff;
             net_target = override_net_target.value_or(m_network_target);
         }
-        if (!vardiff) return;
 
-        // Only evaluate if the callback did not already update vardiff_state directly
         if (result.status == stratum::capnp::ShareStatus::ACCEPTED) {
             double share_diff = result.validated_diff > 0.0 ? result.validated_diff : session->vardiff_state.current_difficulty;
             recordAcceptedShare(share_diff);
-            if (session->vardiff_state.total_shares_accepted == prev_accepted && !result.new_target.has_value()) {
-                double old_diff = session->vardiff_state.current_difficulty;
-                result.new_target = vardiff->recordShare(session->vardiff_state, net_target, std::chrono::steady_clock::now(), share_diff);
-                if (result.new_target.has_value()) {
-                    session->target = *result.new_target;
-                    SL_LOG_INFO("[VARDIFF] conn=" << session->session_id
-                                << " worker=" << (session->user_identity.empty() ? "unknown" : sanitize_log_field(session->user_identity))
-                                << " retarget: diff " << format_difficulty(old_diff)
-                                << " -> " << format_difficulty(session->vardiff_state.current_difficulty));
-                }
-            }
         } else {
             recordRejectedShare();
-            if (session->vardiff_state.total_shares_rejected == prev_rejected) {
-                vardiff->recordRejectedShare(session->vardiff_state);
-            }
+        }
+
+        double old_diff = 0.0;
+        auto retarget = apply_session_vardiff_on_share(
+            *session,
+            vardiff,
+            net_target,
+            result.status,
+            result.validated_diff,
+            prev_accepted,
+            prev_rejected,
+            result.new_target.has_value(),
+            old_diff);
+        if (retarget.has_value()) {
+            result.new_target = retarget;
+            SL_LOG_INFO("[VARDIFF] conn=" << session->session_id
+                        << " worker=" << (session->user_identity.empty() ? "unknown" : sanitize_log_field(session->user_identity))
+                        << " retarget: diff " << format_difficulty(old_diff)
+                        << " -> " << format_difficulty(session->vardiff_state.current_difficulty));
         }
     };
 
@@ -668,22 +616,13 @@ kj::Promise<void> StratumServer::handleSubmitShare(
             apply_vardiff(result);
             if (result.new_target.has_value()) {
                 capnp::MallocMessageBuilder target_msg;
-                auto root = target_msg.initRoot<stratum::capnp::StratumMessage>();
-                auto set_target = root.initSetTarget();
-                set_target.setTarget(capnp::Data::Reader(result.new_target->data(), result.new_target->size()));
+                build_set_target_message(target_msg, *result.new_target);
                 enqueueSessionMessage(session, target_msg);
             }
 
             capnp::MallocMessageBuilder msg;
-            auto root = msg.initRoot<stratum::capnp::StratumMessage>();
-            auto resp = root.initShareResponse();
-            resp.setShareId(share_id);
-            resp.setJobId(job_id);
-            resp.setStatus(result.status);
-            resp.setBlockFound(result.block_found);
-            if (!result.reason.empty()) {
-                resp.setReason(result.reason);
-            }
+            build_share_response_message(
+                msg, share_id, job_id, result.status, result.block_found, result.reason);
             enqueueSessionMessage(session, msg);
         });
     }
@@ -752,24 +691,13 @@ kj::Promise<void> StratumServer::handleSubmitShare(
 
     if (result.new_target.has_value()) {
         capnp::MallocMessageBuilder target_msg;
-        auto root = target_msg.initRoot<stratum::capnp::StratumMessage>();
-        auto set_target = root.initSetTarget();
-        set_target.setTarget(capnp::Data::Reader(result.new_target->data(), result.new_target->size()));
+        build_set_target_message(target_msg, *result.new_target);
         enqueueSessionMessage(session, target_msg);
     }
 
     capnp::MallocMessageBuilder msg;
-    auto root = msg.initRoot<stratum::capnp::StratumMessage>();
-    auto resp = root.initShareResponse();
-
-    resp.setShareId(share.getShareId());
-    resp.setJobId(share.getJobId());
-    resp.setStatus(result.status);
-    resp.setBlockFound(result.block_found);
-    if (!result.reason.empty()) {
-        resp.setReason(result.reason);
-    }
-
+    build_share_response_message(
+        msg, share.getShareId(), share.getJobId(), result.status, result.block_found, result.reason);
     enqueueSessionMessage(session, msg);
     return kj::READY_NOW;
 }
@@ -830,9 +758,7 @@ void StratumServer::setTargetForAll(
     }
 
     ::capnp::MallocMessageBuilder msg;
-    auto root = msg.initRoot<stratum::capnp::StratumMessage>();
-    auto set_target = root.initSetTarget();
-    set_target.setTarget(capnp::Data::Reader(new_target.data(), new_target.size()));
+    build_set_target_message(msg, new_target);
     auto words = capnp::messageToFlatArray(msg);
     auto bytes = words.asBytes();
 
@@ -844,31 +770,13 @@ void StratumServer::setTargetForAll(
     std::lock_guard<std::mutex> lock(m_mutex);
     bool any = false;
     auto now = std::chrono::steady_clock::now();
+    const double retarget_s = m_vardiff ? m_vardiff->getConfig().retarget_interval_s : 30.0;
     for (auto& [sid, session] : m_sessions) {
         (void)sid;
         if (!session->registered) {
             continue;
         }
-        // Keep the easiest recent target valid for the retarget window so shares
-        // already in flight are ACKed locally instead of rejected, even across
-        // several consecutive step-ups.
-        auto& state = session->vardiff_state;
-        bool keep_previous = state.previous_target_expiry > now &&
-            difficulty_from_target(state.previous_target) < state.current_difficulty;
-        if (!keep_previous) {
-            state.previous_target = state.current_target;
-        }
-        // Cover several target lifetimes so the previous target does not
-        // expire while the router still sends shares mined under it.
-        double retarget_s = m_vardiff ? m_vardiff->getConfig().retarget_interval_s : 30.0;
-        state.previous_target_expiry = now +
-            std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                std::chrono::duration<double>(std::max(retarget_s, 60.0)));
-        session->vardiff_state.current_difficulty = new_diff;
-        session->vardiff_state.current_target = new_target;
-        session->vardiff_state.window_shares = 0;
-        session->vardiff_state.window_start = now;
-        session->target = new_target;
+        update_session_target_with_grace(*session, new_diff, new_target, retarget_s, now);
         any = true;
     }
     if (any) {
@@ -883,29 +791,18 @@ void StratumServer::clampTargetCeilingForAll(
     }
 
     ::capnp::MallocMessageBuilder msg;
-    auto root = msg.initRoot<stratum::capnp::StratumMessage>();
-    auto set_target = root.initSetTarget();
-    set_target.setTarget(capnp::Data::Reader(min_target.data(), min_target.size()));
+    build_set_target_message(msg, min_target);
     auto frame = frameCapnpMessage(msg);
 
     std::vector<std::shared_ptr<ClientSession>> clamped_sessions;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         auto now = std::chrono::steady_clock::now();
-        const double threshold = max_diff * (1.0 + 1e-6);
         for (auto& [sid, session] : m_sessions) {
             (void)sid;
-            if (!session->registered) {
+            if (!clamp_session_target_ceiling(*session, max_diff, min_target, now)) {
                 continue;
             }
-            if (session->vardiff_state.current_difficulty <= threshold) {
-                continue;
-            }
-            session->vardiff_state.current_difficulty = max_diff;
-            session->vardiff_state.current_target = min_target;
-            session->vardiff_state.window_shares = 0;
-            session->vardiff_state.window_start = now;
-            session->target = min_target;
             if (session->stream != nullptr) {
                 clamped_sessions.push_back(session);
             }

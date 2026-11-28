@@ -339,17 +339,24 @@ kj::Promise<void> StratumWsServer::acceptSession(kj::Own<kj::WebSocket> ws, Sess
     session->session_id = static_cast<uint32_t>(client_num);
     session->type = type;
 
-    std::fill(session->target.begin(), session->target.end(), 0x00);
-    session->target[30] = 0x01; // Initial share target
-
+    std::shared_ptr<VardiffEngine> vardiff;
+    std::array<uint8_t, 32> net_target{};
     uint32_t sid = session->session_id;
     std::shared_ptr<const std::string> initial_job_json;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
+        vardiff = m_vardiff;
+        net_target = m_network_target;
         m_sessions[sid] = session;
         if (type == SessionType::JSON) {
             initial_job_json = m_current_job_json_ptr;
         }
+    }
+    if (vardiff) {
+        session->vardiff_state = vardiff->initSession(session->session_id, 0, net_target);
+        session->target = session->vardiff_state.current_target;
+    } else {
+        session->target = target_from_difficulty(1.0);
     }
 
     auto promise = handleConnection(kj::mv(ws), sid);
@@ -399,6 +406,29 @@ kj::Promise<void> StratumWsServer::enqueueMessage(
         session->outbound_chain = next_step.eagerlyEvaluate(nullptr);
         return kj::READY_NOW;
     }
+}
+
+kj::Promise<void> StratumWsServer::enqueueCapnpMessage(
+    const std::shared_ptr<WsClientSession>& session,
+    capnp::MessageBuilder& msg,
+    bool is_json,
+    bool want_promise) {
+
+    OutboundWsMessage out;
+    out.is_json = is_json;
+    if (is_json) {
+        auto root_reader = msg.getRoot<stratum::capnp::StratumMessage>().asReader();
+        kj::String base_json = m_json_transcoder.encodeMessage(root_reader);
+        std::string enriched_json = m_meta_enricher.enrichMessage(
+            root_reader, std::string(base_json.cStr(), base_json.size()));
+        out.text = std::make_shared<const std::string>(std::move(enriched_json));
+    } else {
+        auto flat = capnp::messageToFlatArray(msg);
+        out.binary = makeJobBuffer(std::vector<uint8_t>(
+            reinterpret_cast<const uint8_t*>(flat.asBytes().begin()),
+            reinterpret_cast<const uint8_t*>(flat.asBytes().end())));
+    }
+    return enqueueMessage(session, std::move(out), want_promise);
 }
 
 kj::Promise<void> StratumWsServer::handleConnection(kj::Own<kj::WebSocket> ws, uint32_t session_id) {
@@ -513,13 +543,13 @@ kj::Promise<void> StratumWsServer::dispatchBinaryMessage(
 
     switch (stratum_msg.which()) {
         case stratum::capnp::StratumMessage::REGISTER_REQUEST:
-            return handleRegister(ws, session, stratum_msg.getRegisterRequest());
+            return handleRegisterCommon(ws, session, stratum_msg.getRegisterRequest(), /*is_json=*/false);
         case stratum::capnp::StratumMessage::SUBMIT_SHARE:
             if (!m_accept_shares) {
                 session->is_closed = true;
                 return ws.close(1008, "Share submissions disabled");
             }
-            return handleSubmitShare(ws, session, stratum_msg.getSubmitShare());
+            return handleSubmitShareCommon(ws, session, stratum_msg.getSubmitShare(), /*is_json=*/false);
         default:
             SL_LOG_WARN("[CLIENT DISPATCH] Closing WS conn=" << session->session_id
                         << " on unexpected binary message type");
@@ -555,13 +585,13 @@ kj::Promise<void> StratumWsServer::dispatchJsonMessage(
 
     switch (root.asReader().which()) {
         case stratum::capnp::StratumMessage::REGISTER_REQUEST:
-            return handleRegisterJson(ws, session, root.asReader().getRegisterRequest());
+            return handleRegisterCommon(ws, session, root.asReader().getRegisterRequest(), /*is_json=*/true);
         case stratum::capnp::StratumMessage::SUBMIT_SHARE:
             if (!m_accept_shares) {
                 session->is_closed = true;
                 return ws.close(1008, "Share submissions disabled; use binary transport or enable acceptshares");
             }
-            return handleSubmitShareJson(ws, session, root.asReader().getSubmitShare());
+            return handleSubmitShareCommon(ws, session, root.asReader().getSubmitShare(), /*is_json=*/true);
         default:
             SL_LOG_WARN("[CLIENT DISPATCH] Closing WS conn=" << session->session_id
                         << " on unexpected JSON message type");
@@ -570,296 +600,187 @@ kj::Promise<void> StratumWsServer::dispatchJsonMessage(
     }
 }
 
-kj::Promise<void> StratumWsServer::handleRegister(
+kj::Promise<void> StratumWsServer::handleRegisterCommon(
     kj::WebSocket& ws,
     std::shared_ptr<WsClientSession> session,
-    const stratum::capnp::RegisterRequest::Reader& req) {
+    const stratum::capnp::RegisterRequest::Reader& req,
+    bool is_json) {
 
-    if (session->registered) {
-        SL_LOG_WARN("[CLIENT REGISTER] Closing WS conn=" << session->session_id
-                    << " on duplicate RegisterRequest");
-        session->is_closed = true;
-        return ws.close(1002, "Duplicate RegisterRequest");
-    }
-
-    ValidatedRegisterRequest vreq;
-    std::string val_err;
-    MessageValidator::validateRegisterRequest(req, vreq, val_err);
-    session->user_identity = std::move(vreq.user_identity);
-    session->nominal_hash_rate = vreq.nominal_hash_rate;
-    session->user_agent = std::move(vreq.user_agent);
-
-    if (!session->prefix_alloc.has_value()) {
-        if (auto alloc = m_slicer.allocate()) {
-            session->prefix_alloc = *alloc;
-            session->session_extranonce = alloc->session_extranonce;
-        } else {
-            session->session_extranonce.clear();
-        }
-    }
-
-    if (!session->prefix_alloc.has_value() || session->session_extranonce.empty()) {
-        SL_LOG_WARN("[CLIENT REGISTER REJECT] WS conn=" << session->session_id
-                    << " no extranonce prefix available");
-        capnp::MallocMessageBuilder msg;
-        auto root = msg.initRoot<stratum::capnp::StratumMessage>();
-        auto resp = root.initRegisterResponse();
-        resp.setStatus(stratum::capnp::RegisterStatus::REJECTED);
-        if (!m_server_identity.empty()) {
-            resp.setServerIdentity(m_server_identity);
-        }
-        resp.setServerAgent(m_server_agent);
-        resp.setNetworkMagic(m_network_magic);
-        resp.setRejectReason("extranonce-exhausted");
-
-        auto flat = capnp::messageToFlatArray(msg);
-        auto bytes_vec = makeJobBuffer(std::vector<uint8_t>(
-            reinterpret_cast<const uint8_t*>(flat.asBytes().begin()),
-            reinterpret_cast<const uint8_t*>(flat.asBytes().end())));
-        OutboundWsMessage out_resp;
-        out_resp.is_json = false;
-        out_resp.binary = bytes_vec;
-        return enqueueMessage(session, std::move(out_resp), true).then([&ws, session]() {
-            session->is_closed = true;
-            return ws.close(1008, "extranonce-exhausted");
-        });
-    }
-
-    session->registered = true;
-
-    capnp::MallocMessageBuilder msg;
-    auto root = msg.initRoot<stratum::capnp::StratumMessage>();
-    auto resp = root.initRegisterResponse();
-
-    resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
-    if (!m_server_identity.empty()) {
-        resp.setServerIdentity(m_server_identity);
-    }
-    resp.setServerAgent(m_server_agent);
-    resp.setNetworkMagic(m_network_magic);
-    resp.setSessionExtranonce(capnp::Data::Reader(session->session_extranonce.data(), session->session_extranonce.size()));
-
-    auto flat = capnp::messageToFlatArray(msg);
-    auto bytes_vec = makeJobBuffer(std::vector<uint8_t>(
-        reinterpret_cast<const uint8_t*>(flat.asBytes().begin()),
-        reinterpret_cast<const uint8_t*>(flat.asBytes().end())
-    ));
-    OutboundWsMessage out_resp;
-    out_resp.is_json = false;
-    out_resp.binary = bytes_vec;
-    enqueueMessage(session, std::move(out_resp), false);
-
-    if (session->nominal_hash_rate > 0) {
-        capnp::MallocMessageBuilder target_msg;
-        auto target_root = target_msg.initRoot<stratum::capnp::StratumMessage>();
-        auto set_target = target_root.initSetTarget();
-        set_target.setTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
-
-        auto target_flat = capnp::messageToFlatArray(target_msg);
-        auto target_bytes = makeJobBuffer(std::vector<uint8_t>(
-            reinterpret_cast<const uint8_t*>(target_flat.asBytes().begin()),
-            reinterpret_cast<const uint8_t*>(target_flat.asBytes().end())
-        ));
-        OutboundWsMessage out_target;
-        out_target.is_json = false;
-        out_target.binary = target_bytes;
-        enqueueMessage(session, std::move(out_target), false);
-    }
-
-    JobBuffer current_job;
+    RegistrationPolicy policy;
+    policy.server_identity = m_server_identity;
+    policy.server_agent = m_server_agent;
+    policy.network_magic = m_network_magic;
+    policy.max_hashrate = m_max_hashrate;
+    policy.initial_target_for_zero_nominal = m_initial_target_for_zero_nominal.load();
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        current_job = m_current_job;
-    }
-    if (current_job && !current_job->empty()) {
-        OutboundWsMessage out_job;
-        out_job.is_json = false;
-        out_job.binary = std::move(current_job);
-        enqueueMessage(session, std::move(out_job), false);
+        policy.network_target = m_network_target;
+        policy.vardiff = m_vardiff;
     }
 
-    return kj::READY_NOW;
-}
-
-kj::Promise<void> StratumWsServer::handleRegisterJson(
-    kj::WebSocket& ws,
-    std::shared_ptr<WsClientSession> session,
-    const stratum::capnp::RegisterRequest::Reader& req) {
-
-    if (session->registered) {
-        SL_LOG_WARN("[CLIENT REGISTER] Closing JSON WS conn=" << session->session_id
-                    << " on duplicate RegisterRequest");
+    auto outcome = evaluate_session_registration(*session, req, m_slicer, policy);
+    if (outcome.action == RegistrationOutcome::Action::DUPLICATE) {
+        SL_LOG_WARN("[CLIENT REGISTER] Closing " << (is_json ? "JSON " : "") << "WS conn="
+                    << session->session_id << " on duplicate RegisterRequest");
         session->is_closed = true;
         return ws.close(1002, "Duplicate RegisterRequest");
     }
 
-    ValidatedRegisterRequest vreq;
-    std::string val_err;
-    MessageValidator::validateRegisterRequest(req, vreq, val_err);
-    session->user_identity = std::move(vreq.user_identity);
-    session->nominal_hash_rate = vreq.nominal_hash_rate;
-    session->user_agent = std::move(vreq.user_agent);
-
-    if (!session->prefix_alloc.has_value()) {
-        if (auto alloc = m_slicer.allocate()) {
-            session->prefix_alloc = *alloc;
-            session->session_extranonce = alloc->session_extranonce;
-        } else {
-            session->session_extranonce.clear();
-        }
-    }
-
-    if (!session->prefix_alloc.has_value() || session->session_extranonce.empty()) {
-        SL_LOG_WARN("[CLIENT REGISTER REJECT] JSON WS conn=" << session->session_id
-                    << " no extranonce prefix available");
+    if (outcome.action == RegistrationOutcome::Action::REJECTED) {
+        SL_LOG_WARN("[CLIENT REGISTER REJECT] " << (is_json ? "JSON " : "") << "WS conn="
+                    << session->session_id << " reason=" << outcome.reject_reason);
         capnp::MallocMessageBuilder msg;
-        auto root = msg.initRoot<stratum::capnp::StratumMessage>();
-        auto resp = root.initRegisterResponse();
-        resp.setStatus(stratum::capnp::RegisterStatus::REJECTED);
-        if (!m_server_identity.empty()) {
-            resp.setServerIdentity(m_server_identity);
-        }
-        resp.setServerAgent(m_server_agent);
-        resp.setNetworkMagic(m_network_magic);
-        resp.setRejectReason("extranonce-exhausted");
-
-        kj::String base_json = m_json_transcoder.encodeMessage(root.asReader());
-        std::string enriched_json = m_meta_enricher.enrichMessage(
-            root.asReader(), std::string(base_json.cStr(), base_json.size()));
-        OutboundWsMessage out_resp;
-        out_resp.is_json = true;
-        out_resp.text = std::make_shared<const std::string>(std::move(enriched_json));
-        return enqueueMessage(session, std::move(out_resp), true).then([&ws, session]() {
-            session->is_closed = true;
-            return ws.close(1008, "extranonce-exhausted");
-        });
+        build_register_response_message(
+            msg, policy, stratum::capnp::RegisterStatus::REJECTED, {}, outcome.reject_reason);
+        return enqueueCapnpMessage(session, msg, is_json, true).then(
+            [&ws, session, reason = outcome.reject_reason]() {
+                session->is_closed = true;
+                return ws.close(1008, reason.c_str());
+            });
     }
-
-    session->registered = true;
 
     capnp::MallocMessageBuilder msg;
-    auto root = msg.initRoot<stratum::capnp::StratumMessage>();
-    auto resp = root.initRegisterResponse();
+    build_register_response_message(
+        msg, policy, stratum::capnp::RegisterStatus::ACCEPTED, session->session_extranonce);
+    enqueueCapnpMessage(session, msg, is_json, false);
 
-    resp.setStatus(stratum::capnp::RegisterStatus::ACCEPTED);
-    if (!m_server_identity.empty()) {
-        resp.setServerIdentity(m_server_identity);
-    }
-    resp.setServerAgent(m_server_agent);
-    resp.setNetworkMagic(m_network_magic);
-    resp.setSessionExtranonce(capnp::Data::Reader(session->session_extranonce.data(), session->session_extranonce.size()));
-
-    kj::String base_json = m_json_transcoder.encodeMessage(root.asReader());
-    std::string enriched_json = m_meta_enricher.enrichMessage(root.asReader(), std::string(base_json.cStr(), base_json.size()));
-
-    OutboundWsMessage out_resp;
-    out_resp.is_json = true;
-    out_resp.text = std::make_shared<const std::string>(std::move(enriched_json));
-    enqueueMessage(session, std::move(out_resp), false);
-
-    if (session->nominal_hash_rate > 0) {
+    if (outcome.send_initial_target) {
         capnp::MallocMessageBuilder target_msg;
-        auto target_root = target_msg.initRoot<stratum::capnp::StratumMessage>();
-        auto set_target = target_root.initSetTarget();
-        set_target.setTarget(capnp::Data::Reader(session->target.data(), session->target.size()));
+        build_set_target_message(target_msg, session->target);
+        enqueueCapnpMessage(session, target_msg, is_json, false);
+    }
 
-        kj::String base_target_json = m_json_transcoder.encodeMessage(target_root.asReader());
-        std::string enriched_target_json = m_meta_enricher.enrichMessage(target_root.asReader(), std::string(base_target_json.cStr(), base_target_json.size()));
-
-        OutboundWsMessage out_target;
-        out_target.is_json = true;
-        out_target.text = std::make_shared<const std::string>(std::move(enriched_target_json));
-        enqueueMessage(session, std::move(out_target), false);
+    if (!is_json) {
+        JobBuffer current_job;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            current_job = m_current_job;
+        }
+        if (current_job && !current_job->empty()) {
+            OutboundWsMessage out_job;
+            out_job.is_json = false;
+            out_job.binary = std::move(current_job);
+            enqueueMessage(session, std::move(out_job), false);
+        }
     }
 
     return kj::READY_NOW;
 }
 
-kj::Promise<void> StratumWsServer::handleSubmitShare(
+kj::Promise<void> StratumWsServer::handleSubmitShareCommon(
     kj::WebSocket& /*ws*/,
     std::shared_ptr<WsClientSession> session,
-    const stratum::capnp::SubmitShare::Reader& share) {
+    const stratum::capnp::SubmitShare::Reader& share,
+    bool is_json) {
 
     stratum::capnp::ShareStatus status = stratum::capnp::ShareStatus::REJECTED;
     std::string reason = "x-shares-not-supported";
     bool block_found = false;
-
-    if (!session || !session->registered) {
-        reason = "invalid-session";
-    } else if (m_share_callback) {
-        auto res = m_share_callback(share, session);
-        status = res.status;
-        reason = res.reason;
-        block_found = res.block_found;
-    }
-
-    capnp::MallocMessageBuilder msg;
-    auto root = msg.initRoot<stratum::capnp::StratumMessage>();
-    auto resp = root.initShareResponse();
-
-    resp.setShareId(share.getShareId());
-    resp.setJobId(share.getJobId());
-    resp.setStatus(status);
-    resp.setBlockFound(block_found);
-    if (!reason.empty()) {
-        resp.setReason(reason);
-    }
-
-    auto flat = capnp::messageToFlatArray(msg);
-    auto bytes_vec = makeJobBuffer(std::vector<uint8_t>(
-        reinterpret_cast<const uint8_t*>(flat.asBytes().begin()),
-        reinterpret_cast<const uint8_t*>(flat.asBytes().end())
-    ));
-    OutboundWsMessage out_resp;
-    out_resp.is_json = false;
-    out_resp.binary = bytes_vec;
-    enqueueMessage(session, std::move(out_resp), false);
-    return kj::READY_NOW;
-}
-
-kj::Promise<void> StratumWsServer::handleSubmitShareJson(
-    kj::WebSocket& /*ws*/,
-    std::shared_ptr<WsClientSession> session,
-    const stratum::capnp::SubmitShare::Reader& share) {
-
-    stratum::capnp::ShareStatus status = stratum::capnp::ShareStatus::REJECTED;
-    std::string reason = "x-shares-not-supported";
-    bool block_found = false;
+    std::optional<std::array<uint8_t, 32>> new_target;
+    double validated_diff = 0.0;
     std::string share_hash_rpc;
 
     if (!session || !session->registered) {
         reason = "invalid-session";
-    } else if (m_share_callback) {
-        auto res = m_share_callback(share, session);
-        status = res.status;
-        reason = res.reason;
-        block_found = res.block_found;
-        share_hash_rpc = res.share_hash_rpc;
+    } else {
+        std::shared_ptr<StratumValidator> validator;
+        std::shared_ptr<VardiffEngine> vardiff;
+        std::array<uint8_t, 32> net_target{};
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            validator = m_validator;
+            vardiff = m_vardiff;
+            net_target = m_network_target;
+        }
+
+        const uint64_t prev_accepted = session->vardiff_state.total_shares_accepted;
+        const uint64_t prev_rejected = session->vardiff_state.total_shares_rejected;
+
+        if (validator && validator->isEnabled()) {
+            auto val = validator->validateShare(
+                share,
+                session->session_extranonce,
+                session->target,
+                &session->vardiff_state,
+                vardiff,
+                m_max_hashrate,
+                nullptr);
+            if (val.status != stratum::capnp::ShareStatus::ACCEPTED) {
+                validator->recordRejectedShare();
+                StratumValidator::logShareReject(share.getShareId(), session->user_identity, val.reason, val.detail);
+                status = val.status;
+                reason = val.reason;
+            } else {
+                net_target = val.net_target;
+                if (m_share_callback) {
+                    auto res = m_share_callback(share, session);
+                    status = res.status;
+                    reason = res.reason;
+                    block_found = res.block_found;
+                    new_target = res.new_target;
+                    validated_diff = res.share_diff > 0.0 ? res.share_diff : val.target_diff;
+                    share_hash_rpc = res.share_hash_rpc;
+                } else {
+                    status = val.status;
+                    reason = val.reason;
+                    block_found = val.meets_network;
+                    validated_diff = val.target_diff;
+                }
+                if (status != stratum::capnp::ShareStatus::ACCEPTED) {
+                    validator->recordRejectedShare();
+                } else {
+                    validator->recordAcceptedShare();
+                }
+            }
+        } else if (m_share_callback) {
+            auto res = m_share_callback(share, session);
+            status = res.status;
+            reason = res.reason;
+            block_found = res.block_found;
+            new_target = res.new_target;
+            validated_diff = res.share_diff;
+            share_hash_rpc = res.share_hash_rpc;
+        }
+
+        double old_diff = 0.0;
+        auto retarget = apply_session_vardiff_on_share(
+            *session,
+            vardiff,
+            net_target,
+            status,
+            validated_diff,
+            prev_accepted,
+            prev_rejected,
+            new_target.has_value(),
+            old_diff);
+        if (retarget.has_value()) {
+            new_target = retarget;
+        }
+    }
+
+    if (new_target.has_value() && session) {
+        capnp::MallocMessageBuilder target_msg;
+        build_set_target_message(target_msg, *new_target);
+        enqueueCapnpMessage(session, target_msg, is_json, false);
     }
 
     capnp::MallocMessageBuilder msg;
-    auto root = msg.initRoot<stratum::capnp::StratumMessage>();
-    auto resp = root.initShareResponse();
+    build_share_response_message(msg, share.getShareId(), share.getJobId(), status, block_found, reason);
 
-    resp.setShareId(share.getShareId());
-    resp.setJobId(share.getJobId());
-    resp.setStatus(status);
-    resp.setBlockFound(block_found);
-    if (!reason.empty()) {
-        resp.setReason(reason);
+    if (is_json) {
+        auto root_reader = msg.getRoot<stratum::capnp::StratumMessage>().asReader();
+        kj::String base_json = m_json_transcoder.encodeMessage(root_reader);
+        std::string enriched_json = m_meta_enricher.enrichShareResponseJson(
+            root_reader.getShareResponse(),
+            std::string(base_json.cStr(), base_json.size()),
+            share_hash_rpc);
+        OutboundWsMessage out_resp;
+        out_resp.is_json = true;
+        out_resp.text = std::make_shared<const std::string>(std::move(enriched_json));
+        enqueueMessage(session, std::move(out_resp), false);
+    } else {
+        enqueueCapnpMessage(session, msg, /*is_json=*/false, false);
     }
-
-    kj::String base_json = m_json_transcoder.encodeMessage(root.asReader());
-    std::string enriched_json = m_meta_enricher.enrichShareResponseJson(
-        resp,
-        std::string(base_json.cStr(), base_json.size()),
-        share_hash_rpc
-    );
-
-    OutboundWsMessage out_resp;
-    out_resp.is_json = true;
-    out_resp.text = std::make_shared<const std::string>(std::move(enriched_json));
-    enqueueMessage(session, std::move(out_resp), false);
     return kj::READY_NOW;
 }
 
