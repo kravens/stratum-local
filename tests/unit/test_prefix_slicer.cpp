@@ -286,6 +286,33 @@ static void test_prefix_quarantine_lifecycle() {
     assert(fresh && fresh->slot_id == 0);
 }
 
+static void test_update_budget_preserves_active_and_quarantined_slots() {
+    PrefixSlicer slicer({}, 8, 1, 0);
+    auto t0 = std::chrono::steady_clock::now();
+
+    // Simulate 3 downstream miners registering before upstream mining.subscribe completes
+    auto s0 = slicer.allocate(std::nullopt, t0);
+    auto s1 = slicer.allocate(std::nullopt, t0);
+    auto s2 = slicer.allocate(std::nullopt, t0);
+    assert(s0 && s0->slot_id == 0);
+    assert(s1 && s1->slot_id == 1);
+    assert(s2 && s2->slot_id == 2);
+    slicer.release(*s1, t0);
+    assert(slicer.active_count() == 2);
+    assert(slicer.quarantined_count() == 1);
+
+    // Upstream subscribe arrives with extranonce2_size=8, min_roll=4
+    slicer.update_budget(8, 4);
+    assert(slicer.active_count() == 2);
+    assert(slicer.quarantined_count() == 1);
+    assert(slicer.base_extranonce2_len() == 8);
+
+    // Next allocation must NOT collide with active slots 0, 2 or quarantined slot 1
+    auto s3 = slicer.allocate(std::nullopt, t0 + std::chrono::seconds(1));
+    assert(s3 && s3->slot_id == 3);
+    assert(s3->extranonce2_len == 7); // 8 - 1 byte prefix >= min_roll(4)
+}
+
 int main() {
     std::cout << "[TEST] Running PrefixSlicer byte-level unit tests..." << std::endl;
     test_high_bit_slot_encode_decode();
@@ -297,6 +324,7 @@ int main() {
     test_byte_combine();
     test_bitmap_multi_word_allocation_and_recycling();
     test_prefix_quarantine_lifecycle();
+    test_update_budget_preserves_active_and_quarantined_slots();
     std::cout << "[PASS] All PrefixSlicer unit tests passed successfully!" << std::endl;
     return 0;
 }

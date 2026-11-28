@@ -688,6 +688,53 @@ void test_network_target_clamp_and_difficulty_sync() {
     std::cout << "  [✓] Verified diff>=1.0 network-target clamp and current_difficulty sync" << std::endl;
 }
 
+void test_consecutive_step_ups_preserve_easier_grace_target() {
+    std::cout << "[TEST] Running test_consecutive_step_ups_preserve_easier_grace_target..." << std::endl;
+
+    stratum_local::VardiffConfig cfg;
+    cfg.target_share_interval_s = 10.0;
+    cfg.retarget_interval_s = 30.0;
+    cfg.min_difficulty = 1.0;
+    cfg.initial_difficulty = 1024.0;
+    cfg.max_difficulty = 1e9;
+    stratum_local::VardiffEngine engine(cfg);
+
+    auto net_target = stratum_local::target_from_difficulty(1e9);
+    auto t0 = std::chrono::steady_clock::now();
+    auto sess = engine.initSession(1, 0, net_target);
+    sess.window_start = t0;
+    const auto initial_target = sess.current_target; // diff 1024
+
+    // First flood step-up at t0 + 1s (1024 -> 4096)
+    std::optional<std::array<uint8_t, 32>> r1;
+    for (int i = 1; i <= 4; ++i) {
+        if (auto r = engine.recordShare(sess, net_target, t0 + std::chrono::milliseconds(i * 250))) {
+            r1 = r;
+        }
+    }
+    assert(r1.has_value());
+    assert(sess.current_difficulty > 1024.0);
+    assert(sess.previous_target == initial_target);
+
+    // Second flood step-up at t0 + 4.1s..4.6s (6 shares in 3.6s since window_start -> avg 0.6s < 1.0s flood,
+    // past the 3.0s flood cooldown, and still well within the 30s grace window of diff 1024)
+    const double diff_after_first = sess.current_difficulty;
+    std::optional<std::array<uint8_t, 32>> r2;
+    for (int i = 1; i <= 6; ++i) {
+        if (auto r = engine.recordShare(sess, net_target, t0 + std::chrono::seconds(4) + std::chrono::milliseconds(i * 100))) {
+            r2 = r;
+        }
+    }
+    assert(r2.has_value());
+    assert(sess.current_difficulty > diff_after_first);
+
+    // An in-flight share meeting initial_target (diff 1024) must STILL be accepted
+    assert(sess.previous_target == initial_target);
+    assert(engine.checkShareTarget(sess, initial_target, net_target, t0 + std::chrono::seconds(6)));
+
+    std::cout << "  [✓] Consecutive flood step-ups preserve easier in-flight grace target" << std::endl;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Running Stratum Local Vardiff Unit Tests" << std::endl;
@@ -713,6 +760,7 @@ int main() {
     test_vardiff_rapid_flood_damping_and_hashrate_stability();
     test_mining_telemetry_ticker();
     test_network_target_clamp_and_difficulty_sync();
+    test_consecutive_step_ups_preserve_easier_grace_target();
 
     std::cout << "========================================" << std::endl;
     std::cout << " 🎉 ALL VARDIFF UNIT TESTS PASSED!" << std::endl;

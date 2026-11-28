@@ -269,7 +269,11 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
         return std::nullopt;
     }
 
-    state.previous_target = state.current_target;
+    const bool keep_previous = state.previous_target_expiry > now &&
+        difficulty_from_target(state.previous_target) < state.current_difficulty;
+    if (!keep_previous) {
+        state.previous_target = state.current_target;
+    }
     state.previous_target_expiry = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
         std::chrono::duration<double>(m_config.retarget_interval_s));
 
@@ -400,7 +404,11 @@ RetargetResult VardiffEngine::evaluateDrought(
     double ema_win = (m_config.ema_window_s > 0.0) ? m_config.ema_window_s : 180.0;
     state.dsps *= std::exp(-silence_since_last_event / ema_win);
 
-    state.previous_target = state.current_target;
+    const bool keep_previous = state.previous_target_expiry > now &&
+        difficulty_from_target(state.previous_target) < state.current_difficulty;
+    if (!keep_previous) {
+        state.previous_target = state.current_target;
+    }
     state.previous_target_expiry = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
         std::chrono::duration<double>(m_config.retarget_interval_s));
 

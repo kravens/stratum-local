@@ -35,6 +35,12 @@ void PrefixSlicer::set_base(
     m_active_count = 0;
 }
 
+void PrefixSlicer::update_budget(uint8_t base_extranonce2_len, uint8_t min_child_budget) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_base_extranonce2_len = base_extranonce2_len;
+    m_min_child_budget = min_child_budget;
+}
+
 void PrefixSlicer::set_quarantine_bucket_interval(std::chrono::seconds interval) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_bucket_interval = interval.count() > 0 ? interval : std::chrono::seconds{0};

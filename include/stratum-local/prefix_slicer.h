@@ -42,6 +42,11 @@ public:
         uint8_t min_child_budget = 1,
         uint8_t slot_bytes = 0);
 
+    // Update the upstream extranonce2 budget without clearing active or
+    // quarantined slot reservations (used when upstream subscribe / set_extranonce
+    // arrives after downstream miners have already registered).
+    void update_budget(uint8_t base_extranonce2_len, uint8_t min_child_budget);
+
     void set_quarantine_bucket_interval(std::chrono::seconds interval);
     std::chrono::seconds quarantine_bucket_interval() const;
 
