@@ -6,6 +6,7 @@
 #include <netinet/in.h>
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <fcntl.h>
 #include <netdb.h>
 #include <unistd.h>
 #include <kj/io.h>
@@ -191,6 +192,9 @@ kj::Promise<void> StratumServer::acceptSession(kj::Own<kj::AsyncIoStream> stream
 #ifdef TCP_KEEPIDLE
         int idle = 60;
         ::setsockopt(*fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+#elif defined(TCP_KEEPALIVE)
+        int idle = 60;
+        ::setsockopt(*fd, IPPROTO_TCP, TCP_KEEPALIVE, &idle, sizeof(idle));
 #endif
 #ifdef TCP_KEEPINTVL
         int intvl = 10;
@@ -939,8 +943,18 @@ kj::Own<kj::ConnectionReceiver> create_reuseport_listener(
 
     int listen_fd = -1;
     for (struct addrinfo* p = res; p != nullptr; p = p->ai_next) {
+#if defined(SOCK_CLOEXEC) && defined(SOCK_NONBLOCK)
         int fd = ::socket(p->ai_family, p->ai_socktype | SOCK_CLOEXEC | SOCK_NONBLOCK, p->ai_protocol);
         if (fd < 0) continue;
+#else
+        int fd = ::socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (fd < 0) continue;
+        ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+        int flags = ::fcntl(fd, F_GETFL, 0);
+        if (flags >= 0) {
+            ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+        }
+#endif
 
         int opt = 1;
         ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
