@@ -248,6 +248,7 @@ void StratumTag::stop() {
         m_upstream.connection->stop();
     }
     m_downstream_receiver = nullptr;
+    m_extra_receivers.clear();
     m_jobs.clear();
 }
 
@@ -258,8 +259,17 @@ kj::Promise<void> StratumTag::start() {
     if (!m_config.payload_file.empty()) {
         m_tasks.add(filePollLoop());
     }
+    for (const auto& ep : m_config.extra_listen_endpoints) {
+        m_tasks.add(ep.listen(m_context).then([this, ep](kj::Own<kj::ConnectionReceiver> receiver) {
+            auto* ptr = receiver.get();
+            m_extra_receivers.push_back(kj::mv(receiver));
+            SL_LOG_INFO("[NET] Listening: peer=" << ep.to_string()
+                        << " role=downstream proto=stratum-local");
+            return runServerAcceptLoop(*ptr, *m_downstream_server, &m_tasks);
+        }));
+    }
     return listen_intermediary_downstream(
-        m_context, m_config.listen_endpoint, m_downstream_receiver, *m_downstream_server);
+        m_context, m_config.listen_endpoint, m_downstream_receiver, *m_downstream_server, &m_tasks);
 }
 
 kj::Promise<void> StratumTag::filePollLoop() {

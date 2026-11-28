@@ -56,7 +56,8 @@ kj::Promise<void> listen_intermediary_downstream(
     kj::AsyncIoContext& context,
     const Endpoint& listen_endpoint,
     kj::Own<kj::ConnectionReceiver>& receiver_slot,
-    StratumTcpServer& server);
+    StratumTcpServer& server,
+    kj::TaskSet* tasks = nullptr);
 
 /**
  * Common per-upstream session state shared by StratumRouter and StratumPool.

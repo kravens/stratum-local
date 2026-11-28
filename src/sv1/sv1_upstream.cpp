@@ -110,7 +110,7 @@ kj::Promise<void> Sv1UpstreamBridge::start() {
         .vardiff = std::make_shared<VardiffEngine>(m_config.vardiff),
         .timer = &m_context.provider->getTimer(),
         .enable_mining_ticker = true,
-        .init_default_slicer = false,
+        .init_default_slicer = true,
     });
 
     m_tcp_server->setAsyncShareCallback(
@@ -146,6 +146,14 @@ kj::Promise<void> Sv1UpstreamBridge::start() {
             SL_LOG_INFO("[NET] Listening: peer=" << listen_ep.to_string()
                         << " role=downstream proto=stratum-local");
             m_tasks.add(runServerAcceptLoop(*receiver_ptr, *m_tcp_server, &m_tasks).attach(kj::mv(receiver)));
+            for (const auto& extra_ep : m_config.extra_listen_endpoints) {
+                m_tasks.add(extra_ep.listen(m_context).then([this, extra_ep](kj::Own<kj::ConnectionReceiver> extra_rx) {
+                    auto* ptr = extra_rx.get();
+                    SL_LOG_INFO("[NET] Listening: peer=" << extra_ep.to_string()
+                                << " role=downstream proto=stratum-local");
+                    return runServerAcceptLoop(*ptr, *m_tcp_server, &m_tasks).attach(kj::mv(extra_rx));
+                }));
+            }
             m_pool_conn->start();
         });
 }
@@ -217,7 +225,7 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                 if (m_tcp_server && m_extranonce2_size > 0) {
                     const uint8_t min_roll = (m_extranonce2_size > 4) ? 4
                         : (m_extranonce2_size > 1 ? 1 : 0);
-                    m_tcp_server->slicer().set_base({}, m_extranonce2_size, min_roll, 0);
+                    m_tcp_server->slicer().update_budget(m_extranonce2_size, min_roll);
                 }
                 SL_LOG_INFO("[UPSTREAM] Pool subscribe accepted: extranonce1="
                             << to_hex(m_extranonce1) << " extranonce2_size="
@@ -351,7 +359,7 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                     if (m_tcp_server) {
                         const uint8_t min_roll = (m_extranonce2_size > 4) ? 4
                             : (m_extranonce2_size > 1 ? 1 : 0);
-                        m_tcp_server->slicer().set_base({}, m_extranonce2_size, min_roll, 0);
+                        m_tcp_server->slicer().update_budget(m_extranonce2_size, min_roll);
                     }
                 }
                 SL_LOG_INFO("[UPSTREAM] Pool updated extranonce: extranonce1="

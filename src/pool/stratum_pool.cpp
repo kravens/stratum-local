@@ -73,7 +73,8 @@ StratumPool::StratumPool(kj::AsyncIoContext& context, PoolConfig config)
     : m_context(context),
       m_config(std::move(config)),
       m_ledger(m_config.pplns),
-      m_jobs(kMaxCachedPoolJobs) {
+      m_jobs(kMaxCachedPoolJobs),
+      m_tasks(m_task_error_handler) {
 
     if (!m_config.state_file_path.empty()) {
         m_ledger.loadState(m_config.state_file_path);
@@ -139,6 +140,7 @@ void StratumPool::stop() {
     if (!m_running.exchange(false)) {
         return;
     }
+    m_tasks.clear();
     if (m_downstream_server) {
         m_downstream_server->disablePeriodicMiningTicker();
     }
@@ -152,6 +154,7 @@ void StratumPool::stop() {
         m_upstream.connection->stop();
     }
     m_downstream_receiver = nullptr;
+    m_extra_receivers.clear();
     m_jobs.clear();
 }
 
@@ -159,8 +162,23 @@ kj::Promise<void> StratumPool::start() {
     if (m_upstream.connection) {
         m_upstream.connection->start();
     }
-    return listen_intermediary_downstream(
-        m_context, m_config.listen_endpoint, m_downstream_receiver, *m_downstream_server);
+    auto primary = listen_intermediary_downstream(
+        m_context, m_config.listen_endpoint, m_downstream_receiver, *m_downstream_server, &m_tasks);
+    if (m_config.extra_listen_endpoints.empty()) {
+        return primary;
+    }
+    kj::Vector<kj::Promise<void>> listeners;
+    listeners.add(kj::mv(primary));
+    for (const auto& ep : m_config.extra_listen_endpoints) {
+        listeners.add(ep.listen(m_context).then([this, ep](kj::Own<kj::ConnectionReceiver> receiver) {
+            auto* ptr = receiver.get();
+            m_extra_receivers.push_back(kj::mv(receiver));
+            SL_LOG_INFO("[NET] Listening: peer=" << ep.to_string()
+                        << " role=downstream proto=stratum-local");
+            return runServerAcceptLoop(*ptr, *m_downstream_server, &m_tasks);
+        }));
+    }
+    return kj::joinPromises(listeners.releaseAsArray());
 }
 
 kj::Promise<void> StratumPool::onUpstreamConnect(kj::AsyncIoStream& stream) {

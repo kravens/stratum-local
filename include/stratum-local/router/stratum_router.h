@@ -214,6 +214,9 @@ private:
     kj::Promise<StratumTcpServer::ShareResult> handleDownstreamShare(
         const stratum::capnp::SubmitShare::Reader& share,
         std::shared_ptr<ClientSession> session);
+
+    LoggingTaskErrorHandler m_task_error_handler;
+    kj::TaskSet m_tasks;
 };
 
 } // namespace stratum_local

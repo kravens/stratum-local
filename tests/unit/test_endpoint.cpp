@@ -384,10 +384,67 @@ void test_endpoint_tls_missing_pinned_ca_fails_closed() {
 }
 #endif
 
+void test_endpoint_inproc_roundtrip() {
+    std::cout << "[RUN] test_endpoint_inproc_roundtrip..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+
+    auto ep = Endpoint::parse("inproc://server.node1");
+    assert(ep.type == EndpointType::IN_PROCESS);
+    assert(ep.host_or_path == "server.node1");
+    assert(ep.port == 0);
+    assert(ep.to_string() == "inproc://server.node1");
+
+    // Connecting before listen() fails cleanly with DISCONNECTED
+    bool threw_before = false;
+    try {
+        (void)ep.connect(io_context).wait(waitScope);
+    } catch (const kj::Exception&) {
+        threw_before = true;
+    }
+    assert(threw_before);
+
+    // Bind in-process listener and exchange bidirectional frames over kj::TwoWayPipe
+    {
+        auto receiver = ep.listen(io_context).wait(waitScope);
+        auto accept_promise = receiver->accept();
+        auto client_stream = ep.connect(io_context).wait(waitScope);
+        auto server_stream = accept_promise.wait(waitScope);
+
+        // kj::newTwoWayPipe() is unbuffered: pair write() with concurrent read().
+        const char ping[] = "hello_inproc";
+        auto write_ping = client_stream->write(ping, sizeof(ping));
+        char buf[32]{};
+        server_stream->read(buf, 1, sizeof(ping)).wait(waitScope);
+        write_ping.wait(waitScope);
+        assert(std::strcmp(buf, ping) == 0);
+
+        const char pong[] = "ack_inproc";
+        auto write_pong = server_stream->write(pong, sizeof(pong));
+        char resp[32]{};
+        client_stream->read(resp, 1, sizeof(pong)).wait(waitScope);
+        write_pong.wait(waitScope);
+        assert(std::strcmp(resp, pong) == 0);
+    }
+
+    // After receiver drops, connecting fails cleanly again
+    bool threw_after = false;
+    try {
+        (void)ep.connect(io_context).wait(waitScope);
+    } catch (const kj::Exception&) {
+        threw_after = true;
+    }
+    assert(threw_after);
+
+    std::cout << "  [PASS] Endpoint inproc:// KJ TwoWayPipe roundtrip passed!" << std::endl;
+}
+
 int main() {
     test_endpoint_parsing();
     test_endpoint_tcp_roundtrip();
     test_endpoint_unix_socket_roundtrip();
+    test_endpoint_inproc_roundtrip();
 #ifdef STRATUM_LOCAL_ENABLE_TLS
     test_endpoint_tls_roundtrip();
     test_endpoint_tls_missing_pinned_ca_fails_closed();

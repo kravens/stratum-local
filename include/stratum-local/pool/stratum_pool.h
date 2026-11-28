@@ -87,6 +87,7 @@ private:
     // Downstream miner server
     std::unique_ptr<StratumTcpServer> m_downstream_server;
     kj::Own<kj::ConnectionReceiver> m_downstream_receiver;
+    std::vector<kj::Own<kj::ConnectionReceiver>> m_extra_receivers;
 
     // Upstream lifecycle
     kj::Promise<void> onUpstreamConnect(kj::AsyncIoStream& stream);
@@ -112,6 +113,9 @@ private:
     kj::Promise<StratumTcpServer::ShareResult> handleDownstreamShare(
         const stratum::capnp::SubmitShare::Reader& share,
         std::shared_ptr<ClientSession> session);
+
+    LoggingTaskErrorHandler m_task_error_handler;
+    kj::TaskSet m_tasks;
 };
 
 } // namespace stratum_local

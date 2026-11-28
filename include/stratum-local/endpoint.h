@@ -9,6 +9,7 @@ namespace stratum_local {
 enum class EndpointType {
     TCP,
     UNIX_SOCKET,
+    IN_PROCESS,
 };
 
 struct Endpoint {

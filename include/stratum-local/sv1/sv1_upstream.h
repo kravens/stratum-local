@@ -32,6 +32,7 @@ struct Sv1UpstreamConfig {
     std::string user{"proxy_worker"};
     std::string pass{"x"};
     Endpoint listen_endpoint;
+    std::vector<Endpoint> extra_listen_endpoints;
     bool listen_set{false};
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};

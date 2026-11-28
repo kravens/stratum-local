@@ -34,13 +34,14 @@ kj::Promise<void> listen_intermediary_downstream(
     kj::AsyncIoContext& context,
     const Endpoint& listen_endpoint,
     kj::Own<kj::ConnectionReceiver>& receiver_slot,
-    StratumTcpServer& server) {
+    StratumTcpServer& server,
+    kj::TaskSet* tasks) {
 
     return listen_endpoint.listen(context)
-        .then([listen_endpoint, &receiver_slot, &server](kj::Own<kj::ConnectionReceiver> receiver) {
+        .then([listen_endpoint, &receiver_slot, &server, tasks](kj::Own<kj::ConnectionReceiver> receiver) {
             receiver_slot = kj::mv(receiver);
             SL_LOG_INFO("[NET] Listening: peer=" << listen_endpoint.to_string() << " role=downstream");
-            return runServerAcceptLoop(*receiver_slot, server);
+            return runServerAcceptLoop(*receiver_slot, server, tasks);
         });
 }
 

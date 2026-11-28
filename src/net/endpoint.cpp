@@ -1,4 +1,5 @@
 #include "stratum-local/endpoint.h"
+#include "stratum-local/inproc_bus.h"
 #include "stratum-local/logging.h"
 
 #include <kj/debug.h>
@@ -79,6 +80,14 @@ Endpoint Endpoint::parse(
         ep.type = EndpointType::TCP;
         ep.host_or_path = default_host;
         ep.port = default_port;
+        return ep;
+    }
+
+    // 0. Process-local KJ TwoWayPipe endpoints (used by sld topologies)
+    if (uri.rfind("inproc://", 0) == 0) {
+        ep.type = EndpointType::IN_PROCESS;
+        ep.host_or_path = uri.substr(9);
+        ep.port = 0;
         return ep;
     }
 
@@ -254,6 +263,9 @@ Endpoint Endpoint::parse(
 }
 
 std::string Endpoint::to_string() const {
+    if (type == EndpointType::IN_PROCESS) {
+        return "inproc://" + host_or_path;
+    }
     if (type == EndpointType::UNIX_SOCKET) {
         return "unix://" + host_or_path;
     }
@@ -280,6 +292,9 @@ kj::Promise<kj::Own<kj::NetworkAddress>> Endpoint::resolve(kj::AsyncIoContext& c
 }
 
 kj::Promise<kj::Own<kj::AsyncIoStream>> Endpoint::connect(kj::AsyncIoContext& context) const {
+    if (type == EndpointType::IN_PROCESS) {
+        return InProcessBus::instance().connect(host_or_path);
+    }
     if (is_tls) {
 #ifdef STRATUM_LOCAL_ENABLE_TLS
         std::string host = host_or_path;
@@ -309,6 +324,9 @@ kj::Promise<kj::Own<kj::AsyncIoStream>> Endpoint::connect(kj::AsyncIoContext& co
 }
 
 kj::Promise<kj::Own<kj::ConnectionReceiver>> Endpoint::listen(kj::AsyncIoContext& context) const {
+    if (type == EndpointType::IN_PROCESS) {
+        return InProcessBus::instance().listen(host_or_path);
+    }
     const bool filesystem_socket =
         type == EndpointType::UNIX_SOCKET && !host_or_path.empty() && host_or_path.front() != '@';
     if (filesystem_socket) {

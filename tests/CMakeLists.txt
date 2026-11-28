@@ -153,3 +153,8 @@ add_test(NAME test_pool_e2e COMMAND test_pool_e2e)
 add_executable(test_tag_e2e integration/test_tag_e2e.cpp)
 target_link_libraries(test_tag_e2e PRIVATE stratum_common stratum_proto)
 add_test(NAME test_tag_e2e COMMAND test_tag_e2e)
+
+# 25. Unified Topology Daemon (sld) Unit & End-to-End Tests
+add_executable(test_sld_e2e integration/test_sld_e2e.cpp)
+target_link_libraries(test_sld_e2e PRIVATE stratum_common stratum_proto)
+add_test(NAME test_sld_e2e COMMAND test_sld_e2e)

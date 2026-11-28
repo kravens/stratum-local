@@ -1,6 +1,7 @@
 #pragma once
 
 #include "stratum-local/common.h"
+#include "stratum-local/config_parser.h"
 #include "stratum-local/logging.h"
 #include "stratum-local/endpoint.h"
 #include "stratum-local/vardiff.h"
@@ -124,6 +125,7 @@ struct RouterConfig {
 struct PoolConfig {
     Endpoint upstream_endpoint;
     Endpoint listen_endpoint;
+    std::vector<Endpoint> extra_listen_endpoints;
     bool listen_set{false};
     bool upstream_set{false};
     PplnsConfig pplns;
@@ -146,6 +148,7 @@ struct PoolConfig {
 struct TagConfig {
     Endpoint upstream_endpoint{Endpoint::parse("tcp://127.0.0.1:3332")};
     Endpoint listen_endpoint{Endpoint::parse("tcp://0.0.0.0:3334")};
+    std::vector<Endpoint> extra_listen_endpoints;
     bool listen_set{false};
     bool upstream_set{false};
     bool payloads_cli_set{false};
@@ -208,5 +211,14 @@ bool load_tag_config(int argc, char* argv[], TagConfig& config, std::string& err
 bool load_sv1_listener_config(int argc, char* argv[], Sv1DownstreamConfig& config, std::string& err_msg);
 bool load_sv1_upstream_config(int argc, char* argv[], Sv1UpstreamConfig& config, std::string& err_msg);
 bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::string& err_msg);
+
+// Per-component INI entry loaders (used by sld topology configuration)
+bool apply_server_config_entries(const std::vector<ConfigEntry>& entries, ServerConfig& config, std::string& err_msg);
+bool apply_router_config_entries(const std::vector<ConfigEntry>& entries, RouterConfig& config, std::string& err_msg);
+bool apply_pool_config_entries(const std::vector<ConfigEntry>& entries, PoolConfig& config, std::string& err_msg);
+bool apply_tag_config_entries(const std::vector<ConfigEntry>& entries, TagConfig& config, std::string& err_msg);
+bool apply_sv1_listener_config_entries(const std::vector<ConfigEntry>& entries, Sv1DownstreamConfig& config, std::string& err_msg);
+bool apply_sv1_upstream_config_entries(const std::vector<ConfigEntry>& entries, Sv1UpstreamConfig& config, std::string& err_msg);
+bool apply_observer_config_entries(const std::vector<ConfigEntry>& entries, ObserverConfig& config, std::string& err_msg);
 
 } // namespace stratum_local

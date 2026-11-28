@@ -1464,4 +1464,85 @@ bool load_observer_config(int argc, char* argv[], ObserverConfig& config, std::s
     return true;
 }
 
+bool apply_server_config_entries(const std::vector<ConfigEntry>& entries, ServerConfig& config, std::string& err_msg) {
+    for (const auto& entry : entries) {
+        if (!handle_server_param(config, entry, err_msg)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool apply_router_config_entries(const std::vector<ConfigEntry>& entries, RouterConfig& config, std::string& err_msg) {
+    RouterParseState state;
+    for (const auto& entry : entries) {
+        if (!handle_router_param(config, entry, /*is_dedicated=*/true, state, err_msg)) {
+            return false;
+        }
+    }
+    if (state.has_weight && state.select_reward) {
+        err_msg = "select=reward cannot be combined with upstream weights";
+        return false;
+    }
+    if (state.has_weight) {
+        config.mode = RouterMode::WEIGHTED;
+    } else if (state.select_reward) {
+        config.mode = RouterMode::HIGHEST_REWARD;
+    } else {
+        config.mode = RouterMode::PRIORITY;
+    }
+    return true;
+}
+
+bool apply_pool_config_entries(const std::vector<ConfigEntry>& entries, PoolConfig& config, std::string& err_msg) {
+    for (const auto& entry : entries) {
+        if (!handle_pool_param(config, entry, /*is_dedicated=*/true, err_msg)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool apply_tag_config_entries(const std::vector<ConfigEntry>& entries, TagConfig& config, std::string& err_msg) {
+    for (const auto& entry : entries) {
+        if (!handle_tag_param(config, entry, /*is_dedicated=*/true, err_msg)) {
+            return false;
+        }
+    }
+    for (const auto& payload : config.payloads) {
+        std::vector<uint8_t> script;
+        if (!build_op_return_script(payload, config.allow_non_standard_payouts, script, err_msg)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool apply_sv1_listener_config_entries(const std::vector<ConfigEntry>& entries, Sv1DownstreamConfig& config, std::string& err_msg) {
+    for (const auto& entry : entries) {
+        if (!handle_sv1_listener_param(config, entry, /*is_dedicated=*/true, err_msg)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool apply_sv1_upstream_config_entries(const std::vector<ConfigEntry>& entries, Sv1UpstreamConfig& config, std::string& err_msg) {
+    for (const auto& entry : entries) {
+        if (!handle_sv1_upstream_param(config, entry, /*is_dedicated=*/true, err_msg)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool apply_observer_config_entries(const std::vector<ConfigEntry>& entries, ObserverConfig& config, std::string& err_msg) {
+    for (const auto& entry : entries) {
+        if (!handle_observer_param(config, entry, /*is_dedicated=*/true, err_msg)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace stratum_local

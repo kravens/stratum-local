@@ -15,7 +15,8 @@ constexpr size_t kNoUpstream = std::numeric_limits<size_t>::max();
 StratumRouter::StratumRouter(kj::AsyncIoContext& context, RouterConfig config)
     : m_context(context),
       m_config(std::move(config)),
-      m_virtual_jobs(kMaxVirtualJobsPerUpstream) {
+      m_virtual_jobs(kMaxVirtualJobsPerUpstream),
+      m_tasks(m_task_error_handler) {
 
     for (size_t i = 0; i < m_config.upstreams.size(); ++i) {
         auto upstream = std::make_unique<UpstreamState>();
@@ -79,6 +80,7 @@ void StratumRouter::stop() {
     if (!m_running.exchange(false)) {
         return;
     }
+    m_tasks.clear();
     if (m_downstream_server) {
         m_downstream_server->disablePeriodicMiningTicker();
     }
@@ -132,7 +134,7 @@ kj::Promise<void> StratumRouter::start() {
             .then([this, endpoint](kj::Own<kj::ConnectionReceiver> receiver) {
                 SL_LOG_INFO("[NET] Listening: peer=" << endpoint.to_string() << " role=downstream");
                 auto& stored = m_downstream_receivers.add(kj::mv(receiver));
-                return runServerAcceptLoop(*stored, *m_downstream_server);
+                return runServerAcceptLoop(*stored, *m_downstream_server, &m_tasks);
             }));
     }
     return kj::joinPromises(binds.releaseAsArray());

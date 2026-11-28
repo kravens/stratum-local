@@ -1,0 +1,56 @@
+# ==============================================================================
+# sld: Stratum Local Unified Topology Daemon Configuration Example
+# ==============================================================================
+# Run with:
+#   sld --config config/sld.conf.example
+# Validate wiring without starting:
+#   sld --check --config config/sld.conf.example
+#
+# Components reference each other by section name (e.g. `upstream = server.node1`
+# or unique short name `upstream = node1`). Internal hops are automatically wired
+# over zero-socket KJ in-memory pipes (`inproc://`).
+# ==============================================================================
+
+[global]
+magic = 0xD9B4BEF9
+loglevel = info
+
+# 1. Local Bitcoin Core IPC node (internal-only; auto-listens on inproc://server.node1)
+[server.node1]
+socket = /run/bitcoind/mining.sock
+graffiti = /home-node/
+
+# 2. Backup SV1 public pool bridge (internal-only; auto-listens on inproc://sv1-upstream.backup)
+[sv1-upstream.backup]
+upstream = stratum+tcp://mine.ocean.xyz:3334
+user = bc1qexampleaddress0000000000000000000000000
+pass = x
+
+# 3. Priority failover router: prefer local Bitcoin Core node, fall back to SV1 pool
+[router.main]
+upstream = server.node1
+upstream = sv1-upstream.backup
+# Exposes native Stratum Local miners on port 3332 AND serves internal inproc:// downstreams
+listen = tcp://0.0.0.0:3332
+
+# 4. Optional OP_RETURN tag injector chained behind the router (internal-only)
+[tag.banner]
+upstream = router.main
+text = stratum-local-sld
+
+# 5. Accountless on-chain PPLNS micro-pool exposed on port 3335
+[pool.friends]
+upstream = tag.banner
+listen = tcp://0.0.0.0:3335
+accounting = ema
+fallback-address = bc1qexampleaddress0000000000000000000000000
+
+# 6. Legacy SV1 ASIC listener bridged to the router on port 3333
+[sv1-listener.asics]
+upstream = router.main
+listen = tcp://0.0.0.0:3333
+
+# 7. HTTP / WebSocket observability gateway on port 8080
+[observer.web]
+upstream = router.main
+listen = tcp://0.0.0.0:8080

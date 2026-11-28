@@ -276,6 +276,7 @@ target_link_libraries(stratum_protocol PUBLIC
 
 # 3c. Network Transports (TCP Server, WebSocket Server, Multicast, Endpoint, Framing)
 add_library(stratum_net STATIC
+    src/net/inproc_bus.cpp
     src/net/server_session_common.cpp
     src/net/tcp_server.cpp
     src/net/ws_server.cpp
@@ -327,12 +328,16 @@ target_link_libraries(stratum_pool_lib PUBLIC
 # 3f. Routing & Translation Services (Router, Tag, SV1 Bridge, Unified Config)
 add_library(stratum_routing STATIC
     src/config.cpp
+    src/server/stratum_server_daemon.cpp
+    src/observer/stratum_observer.cpp
     src/router/stratum_router.cpp
     src/tag/stratum_tag.cpp
     src/sv1/sv1_protocol.cpp
     src/sv1/sv1_downstream.cpp
     src/sv1/sv1_upstream.cpp
     src/sv1/coinbase_splitter.cpp
+    src/sld/topology.cpp
+    src/sld/sld_daemon.cpp
 )
 target_include_directories(stratum_routing PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -340,6 +345,7 @@ target_include_directories(stratum_routing PUBLIC
 )
 target_link_libraries(stratum_routing PUBLIC
     stratum_pool_lib
+    stratum_ipc
     stratum_net
     stratum_protocol
     stratum_core
@@ -433,6 +439,15 @@ target_link_libraries(sl-tag PRIVATE
     stratum_proto
 )
 
+# Unified Multi-Component Topology Daemon (sld)
+add_executable(sld
+    src/sld/sld_main.cpp
+)
+target_link_libraries(sld PRIVATE
+    stratum_common
+    stratum_proto
+)
+
 # ------------------------------------------------------------------------------
 # 4. Testing (CTest)
 # ------------------------------------------------------------------------------
@@ -446,6 +461,7 @@ add_subdirectory(tests)
 include(GNUInstallDirs)
 
 install(TARGETS
+    sld
     sl-server
     sl-observer
     sl-sv1-listener
