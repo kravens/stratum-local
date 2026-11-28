@@ -1789,8 +1789,8 @@ void test_sv1_upstream_mixed_fleet_absorption_e2e() {
     cfg.user = "mixed_user";
     cfg.pass = "x";
     cfg.listen_endpoint = stratum_local::Endpoint::parse("tcp://127.0.0.1:" + std::to_string(bridge_port));
-    cfg.vardiff.min_difficulty = 1e-12;
-    cfg.vardiff.initial_difficulty = 1e-12;
+    cfg.vardiff.min_difficulty = 1e-30;
+    cfg.vardiff.initial_difficulty = 1e-30;
     cfg.vardiff.target_share_interval_s = 10.0;
 
     auto bridge = std::make_unique<stratum_local::Sv1UpstreamBridge>(io_context, cfg);
@@ -1811,7 +1811,7 @@ void test_sv1_upstream_mixed_fleet_absorption_e2e() {
     // Start with D_up = 1000 so nominal=0 small_rig receives initial_diff=1e-12 (0xff..ff)
     // and large_rig (1 TH/s -> ~2328) is clamped to 1000 at registration.
     writeLine(*pool_stream, R"({"id": null, "method": "mining.set_difficulty", "params": [1000.0]})").wait(waitScope);
-    const std::string notify_1 = R"({"id": null, "method": "mining.notify", "params": ["job_1", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1502522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1c2ac4af", "4f4e70e6", true]})";
+    const std::string notify_1 = R"({"id": null, "method": "mining.notify", "params": ["job_1", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1502522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1b0404cb", "4f4e70e6", true]})";
     writeLine(*pool_stream, notify_1).wait(waitScope);
     io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
 
@@ -1852,7 +1852,7 @@ void test_sv1_upstream_mixed_fleet_absorption_e2e() {
     writeLine(*pool_stream, R"({"id": null, "method": "mining.set_difficulty", "params": [500.0]})").wait(waitScope);
     io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
 
-    const std::string notify_2 = R"({"id": null, "method": "mining.notify", "params": ["job_2", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1502522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1c2ac4af", "4f4e70e7", false]})";
+    const std::string notify_2 = R"({"id": null, "method": "mining.notify", "params": ["job_2", "4d16b6f85af6e2198f44ae2a6de67f78487ae0eedf1ccd20ce0ac03200000000", "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1502522c043c", "072f736c7573682f000000000100f2052a010000001976a914979e27c1a2f64121bf668e1a8bbdd8178d8a39a788ac00000000", [], "20000000", "1b0404cb", "4f4e70e7", false]})";
     writeLine(*pool_stream, notify_2).wait(waitScope);
 
     {

@@ -18,10 +18,7 @@
 namespace stratum_local {
 
 StratumServer::StratumServer(uint16_t port)
-    : m_port(port), m_vardiff(std::make_shared<VardiffEngine>()) {
-    // Default network target (diff 1.0 fallback)
-    m_network_target = target_from_difficulty(1.0);
-}
+    : m_port(port), m_vardiff(std::make_shared<VardiffEngine>()) {}
 
 StratumServer::~StratumServer() = default;
 
@@ -71,17 +68,19 @@ void StratumServer::enablePeriodicMiningTicker(std::chrono::seconds interval, st
 
 void StratumServer::disablePeriodicMiningTicker() {
     m_ticker_enabled.store(false);
+    m_ticker_task = kj::READY_NOW;
 }
 
 void StratumServer::startPeriodicTickerLoop() {
     if (!m_timer || !m_ticker_enabled.load()) {
+        m_ticker_task = kj::READY_NOW;
         return;
     }
-    m_timer->afterDelay(60 * kj::SECONDS).then([this]() {
+    m_ticker_task = m_timer->afterDelay(60 * kj::SECONDS).then([this]() {
         if (!m_ticker_enabled.load()) return;
         maybeTickMining();
         startPeriodicTickerLoop();
-    }).detach([](kj::Exception&&) {});
+    }).eagerlyEvaluate([](kj::Exception&&) {});
 }
 
 bool StratumServer::maybeTickMining(uint32_t tip_height) {

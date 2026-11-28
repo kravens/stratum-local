@@ -534,7 +534,7 @@ void test_tcp_server_zero_hashrate_inactivity_exemption() {
     auto& timer = io_context.provider->getTimer();
 
     stratum_local::StratumTcpServer server(3335);
-    server.setNetworkTarget(stratum_local::target_from_difficulty(1.0));
+    server.setNetworkTarget(stratum_local::target_from_difficulty(1000.0));
     stratum_local::VardiffConfig vcfg;
     vcfg.target_share_interval_s = 0.2;
     vcfg.vardiff_trigger_interval_s = 1.0;

@@ -252,7 +252,7 @@ private:
     DisconnectCallback m_disconnect_callback;
     std::shared_ptr<VardiffEngine> m_vardiff{std::make_shared<VardiffEngine>()};
     std::shared_ptr<StratumValidator> m_validator{std::make_shared<StratumValidator>()};
-    std::array<uint8_t, 32> m_network_target{target_from_difficulty(1.0)};
+    std::array<uint8_t, 32> m_network_target{};
     uint32_t m_network_magic{0xD9B4BEF9};
     std::string m_server_identity;
     std::string m_server_agent{"sl-server/0.1.0"};
@@ -288,6 +288,9 @@ private:
         kj::AsyncIoStream& stream,
         std::shared_ptr<ClientSession> session,
         const stratum::capnp::SubmitShare::Reader& share);
+
+    // Owned ticker promise declared last so the timer cancels before member destruction.
+    kj::Promise<void> m_ticker_task{kj::READY_NOW};
 };
 
 using StratumTcpServer = StratumServer;

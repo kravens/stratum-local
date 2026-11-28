@@ -1093,7 +1093,7 @@ void test_router_downstream_one_way_ceiling_e2e() {
     const uint16_t downstream_port = 29797;
 
     stratum_local::StratumTcpServer upstream_server(upstream_port);
-    upstream_server.setCurrentJob(makeJobBuffer(make_job_bytes(401, 312500000ULL, 0x11, 840001, {}, 0, 0, 0x1d00ffff)));
+    upstream_server.setCurrentJob(makeJobBuffer(make_job_bytes(401, 312500000ULL, 0x11, 840001, {}, 0, 0, 0x1b0404cb)));
     auto upstream_addr = io_context.provider->getNetwork()
         .parseAddress("127.0.0.1", upstream_port).wait(wait_scope);
     auto upstream_receiver = upstream_addr->listen();
@@ -1132,7 +1132,7 @@ void test_router_downstream_one_way_ceiling_e2e() {
     io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(wait_scope);
 
     // Broadcast a job so we can observe that small_miner gets MiningJob directly (no SetTarget).
-    upstream_server.queueBroadcast(makeJobBuffer(make_job_bytes(402, 312500000ULL, 0x22, 840002, {}, 0, 0, 0x1d00ffff)));
+    upstream_server.queueBroadcast(makeJobBuffer(make_job_bytes(402, 312500000ULL, 0x22, 840002, {}, 0, 0, 0x1b0404cb)));
     upstream_server.processPendingBroadcasts();
 
     double large_clamped = read_target_diff(*large_miner, wait_scope);
@@ -1150,7 +1150,7 @@ void test_router_downstream_one_way_ceiling_e2e() {
     upstream_server.setTargetForAll(1000.0, stratum_local::target_from_difficulty(1000.0));
     upstream_server.processPendingBroadcasts();
     io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(wait_scope);
-    upstream_server.queueBroadcast(makeJobBuffer(make_job_bytes(403, 312500000ULL, 0x33, 840003, {}, 0, 0, 0x1d00ffff)));
+    upstream_server.queueBroadcast(makeJobBuffer(make_job_bytes(403, 312500000ULL, 0x33, 840003, {}, 0, 0, 0x1b0404cb)));
     upstream_server.processPendingBroadcasts();
 
     auto [small_job2, small_sats2] = read_job(*small_miner, wait_scope);
