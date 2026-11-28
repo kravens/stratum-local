@@ -41,9 +41,7 @@ stratum_local::MiningJobData make_upstream_job_data(
     job.nbits = 0x207fffff;
     job.ntime = 1700000000;
     job.total_sats = total_sats;
-    job.total_reward_sats = total_sats;
     job.unallocated_sats = (total_sats > server_payout_sats) ? (total_sats - server_payout_sats) : 0;
-    job.block_reward_remaining = static_cast<int64_t>(job.unallocated_sats);
     job.coinbase_version = 2;
     job.coinbase_sequence = 0xfffffffe;
     job.coinbase_lock_time = 840099;
@@ -51,7 +49,7 @@ stratum_local::MiningJobData make_upstream_job_data(
     job.graffiti_budget = 32;
     job.script_sig_len = 0;
     job.coinbase_weight_budget = weight_budget_wu;
-    job.max_coinbase_weight = 8000 - stratum_local::kCoinbaseEnvelopeWeightWu;
+    job.root_context.emplace().max_coinbase_weight = 8000 - stratum_local::kCoinbaseEnvelopeWeightWu;
 
     job.script_sig_head = stratum_local::encode_bip34_height(840100);
     job.script_sig_head.push_back(0x53);

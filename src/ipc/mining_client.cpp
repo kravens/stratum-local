@@ -409,10 +409,11 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
 
     MiningJobData job;
     job.job_id = job_id;
-    job.max_coinbase_weight = (m_template_reserve > stratum_local::kCoinbaseEnvelopeWeightWu)
+    auto& root_ctx = job.root_context.emplace();
+    root_ctx.max_coinbase_weight = (m_template_reserve > stratum_local::kCoinbaseEnvelopeWeightWu)
         ? m_template_reserve - stratum_local::kCoinbaseEnvelopeWeightWu
         : 0;
-    job.max_coinbase_sigops_cost = m_template_sigops_reserve;
+    root_ctx.max_coinbase_sigops_cost = m_template_sigops_reserve;
 
     // 1. Extract block header parameters (80 bytes)
     {
@@ -445,9 +446,9 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
         job.script_sig_head.assign(script_sig.begin(), script_sig.end());
 
         auto witness = cb.getWitness();
-        job.witness_reserved.assign(witness.begin(), witness.end());
+        root_ctx.witness_reserved.assign(witness.begin(), witness.end());
 
-        job.block_reward_remaining = cb.getBlockRewardRemaining();
+        const int64_t reward_remaining = cb.getBlockRewardRemaining();
 
         uint64_t initial_required_sats = 0;
         job.template_vouts.clear();
@@ -463,9 +464,8 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
                 initial_required_sats += val;
             }
         }
-        job.total_reward_sats = static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0) + initial_required_sats;
-        job.total_sats = job.total_reward_sats;
-        job.unallocated_sats = static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0);
+        job.unallocated_sats = static_cast<uint64_t>(reward_remaining > 0 ? reward_remaining : 0);
+        job.total_sats = job.unallocated_sats + initial_required_sats;
 
         // Decode BIP 34 height from scriptSigHead before appending push-wrapper
         if (!job.script_sig_head.empty()) {
@@ -504,9 +504,9 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
             job.coinbase_sequence,
             job.coinbase_lock_time
         );
-        size_t base_weight = stratum_local::compute_coinbase_weight(base_cb.size(), job.witness_reserved);
-        job.coinbase_weight_budget = (job.max_coinbase_weight > base_weight)
-            ? static_cast<uint32_t>(job.max_coinbase_weight - base_weight) : 0;
+        size_t base_weight = stratum_local::compute_coinbase_weight(base_cb.size(), root_ctx.witness_reserved);
+        job.coinbase_weight_budget = (root_ctx.max_coinbase_weight > base_weight)
+            ? static_cast<uint32_t>(root_ctx.max_coinbase_weight - base_weight) : 0;
     }
 
     // 3. Extract Merkle Path
@@ -530,54 +530,54 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
         fillContext(req.initContext());
         auto resp = req.send().wait(ws);
         auto block_data = resp.getResult();
-        job.raw_template_block.assign(block_data.begin(), block_data.end());
+        root_ctx.raw_template_block.assign(block_data.begin(), block_data.end());
 
         // Parse total_tx_count and vtx1_offset
-        if (job.raw_template_block.size() >= 80) {
+        if (root_ctx.raw_template_block.size() >= 80) {
             uint64_t tx_count = 0;
             size_t consumed = 0;
-            if (read_compact_size(std::span<const uint8_t>(job.raw_template_block.data() + 80, job.raw_template_block.size() - 80), tx_count, consumed)) {
-                job.total_tx_count = tx_count;
+            if (read_compact_size(std::span<const uint8_t>(root_ctx.raw_template_block.data() + 80, root_ctx.raw_template_block.size() - 80), tx_count, consumed)) {
+                root_ctx.total_tx_count = tx_count;
                 size_t offset = 80 + consumed;
-                if (offset + 4 <= job.raw_template_block.size()) {
+                if (offset + 4 <= root_ctx.raw_template_block.size()) {
                     offset += 4; // version
                     bool has_witness = false;
-                    if (offset < job.raw_template_block.size() && job.raw_template_block[offset] == 0x00) {
+                    if (offset < root_ctx.raw_template_block.size() && root_ctx.raw_template_block[offset] == 0x00) {
                         has_witness = true;
                         offset += 2; // marker + flag
                     }
                     uint64_t vin_count = 0;
                     size_t cs_len = 0;
-                    if (read_compact_size(std::span<const uint8_t>(job.raw_template_block.data() + offset, job.raw_template_block.size() - offset), vin_count, cs_len)) {
+                    if (read_compact_size(std::span<const uint8_t>(root_ctx.raw_template_block.data() + offset, root_ctx.raw_template_block.size() - offset), vin_count, cs_len)) {
                         offset += cs_len;
-                        for (uint64_t i = 0; i < vin_count && offset < job.raw_template_block.size(); ++i) {
+                        for (uint64_t i = 0; i < vin_count && offset < root_ctx.raw_template_block.size(); ++i) {
                             offset += 36; // outpoint
                             uint64_t ss_len = 0;
-                            if (read_compact_size(std::span<const uint8_t>(job.raw_template_block.data() + offset, job.raw_template_block.size() - offset), ss_len, cs_len)) {
+                            if (read_compact_size(std::span<const uint8_t>(root_ctx.raw_template_block.data() + offset, root_ctx.raw_template_block.size() - offset), ss_len, cs_len)) {
                                 offset += cs_len + ss_len;
                                 offset += 4; // sequence
                             }
                         }
                     }
                     uint64_t vout_count = 0;
-                    if (read_compact_size(std::span<const uint8_t>(job.raw_template_block.data() + offset, job.raw_template_block.size() - offset), vout_count, cs_len)) {
+                    if (read_compact_size(std::span<const uint8_t>(root_ctx.raw_template_block.data() + offset, root_ctx.raw_template_block.size() - offset), vout_count, cs_len)) {
                         offset += cs_len;
-                        for (uint64_t i = 0; i < vout_count && offset < job.raw_template_block.size(); ++i) {
+                        for (uint64_t i = 0; i < vout_count && offset < root_ctx.raw_template_block.size(); ++i) {
                             offset += 8; // value
                             uint64_t spk_len = 0;
-                            if (read_compact_size(std::span<const uint8_t>(job.raw_template_block.data() + offset, job.raw_template_block.size() - offset), spk_len, cs_len)) {
+                            if (read_compact_size(std::span<const uint8_t>(root_ctx.raw_template_block.data() + offset, root_ctx.raw_template_block.size() - offset), spk_len, cs_len)) {
                                 offset += cs_len + spk_len;
                             }
                         }
                     }
                     if (has_witness) {
-                        for (uint64_t i = 0; i < vin_count && offset < job.raw_template_block.size(); ++i) {
+                        for (uint64_t i = 0; i < vin_count && offset < root_ctx.raw_template_block.size(); ++i) {
                             uint64_t stack_count = 0;
-                            if (read_compact_size(std::span<const uint8_t>(job.raw_template_block.data() + offset, job.raw_template_block.size() - offset), stack_count, cs_len)) {
+                            if (read_compact_size(std::span<const uint8_t>(root_ctx.raw_template_block.data() + offset, root_ctx.raw_template_block.size() - offset), stack_count, cs_len)) {
                                 offset += cs_len;
-                                for (uint64_t j = 0; j < stack_count && offset < job.raw_template_block.size(); ++j) {
+                                for (uint64_t j = 0; j < stack_count && offset < root_ctx.raw_template_block.size(); ++j) {
                                     uint64_t item_len = 0;
-                                    if (read_compact_size(std::span<const uint8_t>(job.raw_template_block.data() + offset, job.raw_template_block.size() - offset), item_len, cs_len)) {
+                                    if (read_compact_size(std::span<const uint8_t>(root_ctx.raw_template_block.data() + offset, root_ctx.raw_template_block.size() - offset), item_len, cs_len)) {
                                         offset += cs_len + item_len;
                                     }
                                 }
@@ -585,29 +585,17 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
                         }
                     }
                     offset += 4; // locktime
-                    job.vtx1_offset = offset;
+                    root_ctx.vtx1_offset = offset;
                 }
             }
         }
     } catch (const kj::Exception&) {
-        job.total_tx_count = 1;
-        job.vtx1_offset = job.raw_template_block.size();
+        root_ctx.total_tx_count = 1;
+        root_ctx.vtx1_offset = root_ctx.raw_template_block.size();
     }
 
-    // 5. Extract transaction fees and transaction count
-    job.tx_count = static_cast<uint16_t>(job.total_tx_count > 0 ? job.total_tx_count : 1);
-    try {
-        auto req = block_template.getTxFeesRequest();
-        fillContext(req.initContext());
-        auto resp = req.send().wait(ws);
-        uint64_t total_fees = 0;
-        for (auto fee : resp.getResult()) {
-            if (fee > 0) total_fees += static_cast<uint64_t>(fee);
-        }
-        job.fees_sats = total_fees;
-    } catch (const kj::Exception&) {
-        job.fees_sats = 0;
-    }
+    // 5. Populate wire transaction count from parsed block template
+    job.tx_count = static_cast<uint16_t>(root_ctx.total_tx_count > 0 ? root_ctx.total_tx_count : 1);
 
     return job;
 }

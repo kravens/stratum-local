@@ -44,9 +44,9 @@ struct ValidatedShare {
 struct CoreShareValidationOptions {
     bool allow_unallocated{false};
     bool allow_non_standard_payouts{false};
-    // Root servers enforce max_coinbase_weight (or DEFAULT_BLOCK_RESERVED_WEIGHT - 332 WU).
-    // Intermediaries do not receive blockReservedWeight over the wire and enforce
-    // coinbaseWeightBudget (plus max_coinbase_weight only if explicitly populated).
+    // Root servers enforce root_context->max_coinbase_weight (or DEFAULT_BLOCK_RESERVED_WEIGHT - 332 WU).
+    // Intermediaries do not receive blockReservedWeight over the wire (root_context is nullopt)
+    // and enforce coinbaseWeightBudget (plus root_context->max_coinbase_weight only if explicitly populated).
     bool enforce_default_max_cb_weight{true};
     std::function<void(uint32_t session_id, uint32_t coinbase_weight)> observed_coinbase_weight_cb;
 };

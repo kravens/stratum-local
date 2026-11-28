@@ -265,9 +265,7 @@ void apply_server_policy(const ServerConfig& config, MiningJobData& job) {
     if (!config.payouts.empty()) {
         ServerPayoutPlan plan;
         std::string err;
-        uint64_t total_sats = job.total_reward_sats > 0
-            ? job.total_reward_sats
-            : static_cast<uint64_t>(job.block_reward_remaining > 0 ? job.block_reward_remaining : 0);
+        uint64_t total_sats = (job.total_sats > 0) ? job.total_sats : job.unallocated_sats;
         if (calculate_server_payouts(total_sats, config.payouts, plan, err)) {
             if (static_cast<uint64_t>(job.template_vout_count) + plan.server_txouts.size() > UINT16_MAX) {
                 SL_LOG_ERROR("[PAYOUT] server payout count (" << plan.server_txouts.size()
@@ -280,7 +278,6 @@ void apply_server_policy(const ServerConfig& config, MiningJobData& job) {
                 combined_vouts.insert(combined_vouts.end(), job.template_vouts.begin(), job.template_vouts.end());
                 job.template_vouts = std::move(combined_vouts);
                 job.template_vout_count += static_cast<uint16_t>(plan.server_txouts.size());
-                job.block_reward_remaining = static_cast<int64_t>(plan.miner_remaining_sats);
                 job.unallocated_sats = plan.miner_remaining_sats;
             }
         } else {
@@ -318,9 +315,12 @@ void apply_server_policy(const ServerConfig& config, MiningJobData& job) {
             job.coinbase_sequence,
             job.coinbase_lock_time
         );
-        size_t base_weight = compute_coinbase_weight(base_cb.size(), job.witness_reserved);
-        uint32_t ceiling = (job.max_coinbase_weight > 0)
-            ? job.max_coinbase_weight
+        const std::span<const uint8_t> witness_reserved = job.root_context.has_value()
+            ? std::span<const uint8_t>(job.root_context->witness_reserved)
+            : std::span<const uint8_t>{};
+        size_t base_weight = compute_coinbase_weight(base_cb.size(), witness_reserved);
+        uint32_t ceiling = (job.root_context.has_value() && job.root_context->max_coinbase_weight > 0)
+            ? job.root_context->max_coinbase_weight
             : DEFAULT_BLOCK_RESERVED_WEIGHT - kCoinbaseEnvelopeWeightWu;
         job.coinbase_weight_budget = (ceiling > base_weight) ? static_cast<uint32_t>(ceiling - base_weight) : 0;
     }

@@ -1052,15 +1052,14 @@ void test_apply_server_policy_on_job() {
         job.job_id = 42;
         job.height = 840000;
         job.script_sig_head = stratum_local::encode_bip34_height(840000);
-        job.witness_reserved.assign(32, 0x00);
-        job.total_reward_sats = 313203057ULL;
+        auto& root = job.root_context.emplace();
+        root.witness_reserved.assign(32, 0x00);
+        root.max_coinbase_weight = 8000;
         job.total_sats = 313203057ULL;
-        job.block_reward_remaining = 313203057LL;
         job.unallocated_sats = 313203057ULL;
         job.template_vouts = op_return_txout;
         job.template_vout_count = 1;
         job.graffiti_budget = 32;
-        job.max_coinbase_weight = 8000;
         job.coinbase_weight_budget = 7580;
         return job;
     };
@@ -1081,8 +1080,7 @@ void test_apply_server_policy_on_job() {
         assert(job.script_sig_head == stratum_local::encode_bip34_height(840000));
         assert(std::string(job.template_graffiti.begin(), job.template_graffiti.end()) == cfg.graffiti);
 
-        // 1a. Both block_reward_remaining and unallocated_sats MUST be 0 so miners don't double-claim
-        assert(job.block_reward_remaining == 0);
+        // 1a. unallocated_sats MUST be 0 so miners don't double-claim
         assert(job.unallocated_sats == 0);
 
         // 1b. Template vout count is 2: Output 0 is server payout, Output 1 (last) is OP_RETURN
@@ -1115,7 +1113,6 @@ void test_apply_server_policy_on_job() {
         uint64_t expected_fee = (313203057ULL * 10000ULL) / 1000000ULL;
         uint64_t expected_remaining = 313203057ULL - expected_fee;
         assert(job.unallocated_sats == expected_remaining);
-        assert(static_cast<uint64_t>(job.block_reward_remaining) == expected_remaining);
         assert(job.template_vout_count == 2);
         // OP_RETURN is still last in template_vouts
         size_t payout_len = job.template_vouts.size() - op_return_txout.size();

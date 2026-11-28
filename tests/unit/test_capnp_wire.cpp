@@ -325,7 +325,7 @@ void test_bip_canonical_wire_vectors() {
     assert(unpacked_job.job_id == 101);
     assert(unpacked_job.height == 840000);
     assert(unpacked_job.coinbase_weight_budget == 8000);
-    assert(unpacked_job.max_coinbase_sigops_cost >= stratum_local::DEFAULT_COINBASE_SIGOPS_COST);
+    assert(!unpacked_job.root_context.has_value());
     std::vector<uint8_t> expected_head = {0x03, 0x20, 0xa1, 0x07, 0x53, 0x4c, 0xff};
     assert(unpacked_job.script_sig_head == expected_head);
 

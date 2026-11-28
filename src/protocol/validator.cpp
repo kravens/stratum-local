@@ -190,9 +190,7 @@ CoreShareValidationResult validate_share_core(
     auto miner_vouts_capnp = share.getMinerVouts();
     std::span<const uint8_t> miner_vouts(
         reinterpret_cast<const uint8_t*>(miner_vouts_capnp.begin()), miner_vouts_capnp.size());
-    const uint64_t unallocated_reward = (job.unallocated_sats > 0 || job.block_reward_remaining <= 0)
-        ? job.unallocated_sats
-        : static_cast<uint64_t>(job.block_reward_remaining);
+    const uint64_t unallocated_reward = job.unallocated_sats;
 
     bool payout_cached = false;
     uint64_t payout_total_sats = 0;
@@ -251,7 +249,10 @@ CoreShareValidationResult validate_share_core(
     );
 
     // 6. BIP 141 Coinbase Weight Budget & Ceiling (BIP Section 4.3)
-    const size_t cb_weight = compute_coinbase_weight(out.pow.legacy_coinbase.size(), job.witness_reserved);
+    const std::span<const uint8_t> witness_reserved = job.root_context.has_value()
+        ? std::span<const uint8_t>(job.root_context->witness_reserved)
+        : std::span<const uint8_t>{};
+    const size_t cb_weight = compute_coinbase_weight(out.pow.legacy_coinbase.size(), witness_reserved);
     out.coinbase_weight = static_cast<uint32_t>(cb_weight);
     if (session != nullptr && opts.observed_coinbase_weight_cb) {
         opts.observed_coinbase_weight_cb(session->session_id, out.coinbase_weight);
@@ -268,9 +269,10 @@ CoreShareValidationResult validate_share_core(
     }
 
     if (opts.enforce_default_max_cb_weight) {
-        const uint32_t effective_max_cb_weight = (job.max_coinbase_weight > 0)
-            ? job.max_coinbase_weight
-            : DEFAULT_BLOCK_RESERVED_WEIGHT - kCoinbaseEnvelopeWeightWu;
+        const uint32_t effective_max_cb_weight =
+            (job.root_context.has_value() && job.root_context->max_coinbase_weight > 0)
+                ? job.root_context->max_coinbase_weight
+                : DEFAULT_BLOCK_RESERVED_WEIGHT - kCoinbaseEnvelopeWeightWu;
         if (cb_weight > effective_max_cb_weight) {
             return reject("coinbase-weight-exceeded",
                           "weight=" + std::to_string(cb_weight) +
@@ -283,12 +285,24 @@ CoreShareValidationResult validate_share_core(
     if (!cb_sigops_cost.has_value()) {
         return reject("malformed-payout-output", "malformed candidate coinbase serialization");
     }
-    const uint32_t effective_max_cb_weight_for_sigops = (job.max_coinbase_weight > 0)
-        ? job.max_coinbase_weight
-        : DEFAULT_BLOCK_RESERVED_WEIGHT - kCoinbaseEnvelopeWeightWu;
-    const uint32_t effective_max_sigops_cost = (job.max_coinbase_sigops_cost > 0)
-        ? job.max_coinbase_sigops_cost
-        : derive_coinbase_sigops_reserve(effective_max_cb_weight_for_sigops + kCoinbaseEnvelopeWeightWu);
+    uint32_t effective_max_sigops_cost = DEFAULT_COINBASE_SIGOPS_COST;
+    if (job.root_context.has_value() && job.root_context->max_coinbase_sigops_cost > 0) {
+        effective_max_sigops_cost = job.root_context->max_coinbase_sigops_cost;
+    } else if (job.root_context.has_value() && job.root_context->max_coinbase_weight > 0) {
+        effective_max_sigops_cost = derive_coinbase_sigops_reserve(
+            job.root_context->max_coinbase_weight + kCoinbaseEnvelopeWeightWu);
+    } else {
+        // Unpacked wire job (no root_context): derive the implied node reservation
+        // from base coinbase weight + remaining coinbaseWeightBudget + block envelope.
+        const uint64_t base_cb_wu = (cb_weight > miner_additions_wu)
+            ? (cb_weight - miner_additions_wu) : 0;
+        const uint64_t implied_reserve =
+            base_cb_wu + 36ULL + job.coinbase_weight_budget + kCoinbaseEnvelopeWeightWu;
+        const uint32_t clamped_reserve = (implied_reserve > MAX_BLOCK_RESERVED_WEIGHT)
+            ? MAX_BLOCK_RESERVED_WEIGHT
+            : static_cast<uint32_t>(implied_reserve);
+        effective_max_sigops_cost = derive_coinbase_sigops_reserve(clamped_reserve);
+    }
     if (*cb_sigops_cost > effective_max_sigops_cost) {
         return reject("coinbase-sigops-exceeded",
                       "sigops_cost=" + std::to_string(*cb_sigops_cost) +
@@ -420,6 +434,9 @@ ValidatedShare StratumValidator::validateShare(
         }
     }
 
+    const std::span<const uint8_t> witness_reserved = job.root_context.has_value()
+        ? std::span<const uint8_t>(job.root_context->witness_reserved)
+        : std::span<const uint8_t>{};
     out.extended_cb = assemble_extended_coinbase(
         job.coinbase_version,
         job.script_sig_head,
@@ -431,7 +448,7 @@ ValidatedShare StratumValidator::validateShare(
         miner_vout_count,
         job.template_vouts,
         job.template_vout_count,
-        job.witness_reserved,
+        witness_reserved,
         job.coinbase_sequence,
         job.coinbase_lock_time
     );

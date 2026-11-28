@@ -277,12 +277,11 @@ void test_stratum_server_6_layer_validation() {
     job.nbits = 0x207fffff;
     job.ntime = 1700000000;
     job.height = 840000;
-    job.block_reward_remaining = 312500000;
     job.unallocated_sats = 312500000;
     job.script_sig_head = {0x03, 0x00, 0xd1, 0x0c};
     job.graffiti_budget = 16;
     job.coinbase_weight_budget = 4000;
-    job.max_coinbase_weight = 8000;
+    job.root_context.emplace().max_coinbase_weight = 8000;
     validator->upsertJob(job);
     assert(validator->isEnabled());
 
@@ -379,7 +378,7 @@ void test_stratum_server_6_layer_validation() {
         // weight still reaches the callback.
         auto tight_job = job;
         tight_job.job_id = 503;
-        tight_job.max_coinbase_weight = res.coinbase_weight - 1;
+        tight_job.root_context.emplace().max_coinbase_weight = res.coinbase_weight - 1;
         validator->upsertJob(tight_job);
         auto over_msg = make_share(503, valid_miner_en, job.version, job.ntime, 0x43434343U);
         auto over = validator->validateShare(

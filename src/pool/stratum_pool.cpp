@@ -441,8 +441,7 @@ void StratumPool::recordWinningBlock(
         finder_addr = fallback_identity;
     }
 
-    uint64_t reward_sats = job_snapshot.total_reward_sats > 0
-        ? job_snapshot.total_reward_sats : job_snapshot.total_sats;
+    uint64_t reward_sats = job_snapshot.total_sats;
     uint64_t pool_fee_sats = 0;
     if (m_config.pplns.pool_fee_percent > 0.0) {
         pool_fee_sats = static_cast<uint64_t>(

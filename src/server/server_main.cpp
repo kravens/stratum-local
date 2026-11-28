@@ -654,14 +654,15 @@ int main(int argc, char* argv[]) {
             for (auto& task : tasks) {
                 std::vector<uint8_t> candidate_raw_block;
                 bool job_active = false;
-                if (auto job_opt = shared_validator->getJob(task.job_id)) {
+                if (auto job_opt = shared_validator->getJob(task.job_id);
+                    job_opt && job_opt->root_context.has_value()) {
                     job_active = true;
                     candidate_raw_block = stratum_local::assemble_raw_block(
                         task.header,
-                        job_opt->total_tx_count,
+                        job_opt->root_context->total_tx_count,
                         task.extended_cb,
-                        job_opt->raw_template_block,
-                        job_opt->vtx1_offset
+                        job_opt->root_context->raw_template_block,
+                        job_opt->root_context->vtx1_offset
                     );
                 }
 
@@ -779,19 +780,19 @@ int main(int argc, char* argv[]) {
             if (is_new_tip && update_reason != "initial") {
                 SL_LOG_INFO("[IPC] Template update received: height=" << job.height
                             << " job_id=" << job.job_id
-                            << " reward=" << job.block_reward_remaining << " sats (NEW BLOCK TIP)");
+                            << " reward=" << job.unallocated_sats << " sats (NEW BLOCK TIP)");
             } else if (update_reason == "initial") {
                 SL_LOG_INFO("[IPC] Initial block template: height=" << job.height
-                            << " reward=" << job.block_reward_remaining << " sats ("
+                            << " reward=" << job.unallocated_sats << " sats ("
                             << job_bytes.size() << " bytes)");
             } else if (update_reason.empty() || update_reason == "fee-increase") {
                 SL_LOG_INFO("[IPC] Template update received: height=" << job.height
                             << " job_id=" << job.job_id
-                            << " reward=" << job.block_reward_remaining << " sats (FEE INCREASE >= 50k sats)");
+                            << " reward=" << job.unallocated_sats << " sats (FEE INCREASE >= 50k sats)");
             } else {
                 SL_LOG_DEBUG("[IPC] " << update_reason << ": height=" << job.height
                              << " job_id=" << job.job_id
-                             << " reward=" << job.block_reward_remaining << " sats");
+                             << " reward=" << job.unallocated_sats << " sats");
             }
 
             auto tip_target = stratum_local::target_from_nbits(job.nbits);
@@ -830,12 +831,13 @@ int main(int argc, char* argv[]) {
                         apply_server_policy(*job_opt);
 
                         // If server payouts are configured, verify candidate coinbase with Bitcoin Core checkBlock!
-                        if (!config.payouts.empty()) {
+                        if (!config.payouts.empty() && job_opt->root_context.has_value()) {
+                            const auto& rctx = *job_opt->root_context;
                             std::vector<uint8_t> dummy_miner_vouts;
                             uint16_t dummy_miner_vout_count = 0;
-                            if (job_opt->block_reward_remaining > 0) {
+                            if (job_opt->unallocated_sats > 0) {
                                 dummy_miner_vout_count = 1;
-                                uint64_t miner_sats = static_cast<uint64_t>(job_opt->block_reward_remaining);
+                                uint64_t miner_sats = job_opt->unallocated_sats;
                                 for (int b = 0; b < 8; ++b) dummy_miner_vouts.push_back(static_cast<uint8_t>((miner_sats >> (8 * b)) & 0xff));
                                 dummy_miner_vouts.push_back(22); // CompactSize len
                                 dummy_miner_vouts.push_back(0x00); dummy_miner_vouts.push_back(0x14); // P2WPKH
@@ -853,7 +855,7 @@ int main(int argc, char* argv[]) {
                                 dummy_miner_vout_count,
                                 job_opt->template_vouts,
                                 job_opt->template_vout_count,
-                                job_opt->witness_reserved,
+                                rctx.witness_reserved,
                                 job_opt->coinbase_sequence,
                                 job_opt->coinbase_lock_time
                             );
@@ -883,10 +885,10 @@ int main(int argc, char* argv[]) {
                             );
                             auto test_block = stratum_local::assemble_raw_block(
                                 header,
-                                job_opt->total_tx_count,
+                                rctx.total_tx_count,
                                 ext_cb,
-                                job_opt->raw_template_block,
-                                job_opt->vtx1_offset
+                                rctx.raw_template_block,
+                                rctx.vtx1_offset
                             );
 
                             auto res = templateClient.checkBlock(test_block, /*check_pow=*/false);

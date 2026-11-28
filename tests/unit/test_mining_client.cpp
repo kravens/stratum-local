@@ -294,20 +294,21 @@ void test_mining_client_ipc_flow() {
         expected_head.insert(expected_head.end(), {0x53, 0x4c, 0xff});
         assert(job.script_sig_head == expected_head);
     }
+    assert(job.root_context.has_value());
     assert(client.getTemplateSigopsReserve() == stratum_local::DEFAULT_COINBASE_SIGOPS_COST);
-    assert(job.max_coinbase_sigops_cost == stratum_local::DEFAULT_COINBASE_SIGOPS_COST);
+    assert(job.root_context->max_coinbase_sigops_cost == stratum_local::DEFAULT_COINBASE_SIGOPS_COST);
     assert(job.version == 0x20000000);
-    assert(job.block_reward_remaining == 312500000LL);
-    assert(job.total_reward_sats == 312500000ULL);
+    assert(job.unallocated_sats == 312500000ULL);
+    assert(job.total_sats == 312500000ULL);
     assert(job.template_vout_count == 1);
     assert(job.template_vouts.size() == 38);
     assert(job.merkle_path.size() == 2);
     // The reservation covers the block header and tx-count envelope, so the job
     // carries the coinbase ceiling rather than the raw reservation.
     assert(client.getTemplateReserve() == stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT);
-    assert(job.max_coinbase_weight ==
+    assert(job.root_context->max_coinbase_weight ==
            stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT - stratum_local::kCoinbaseEnvelopeWeightWu);
-    assert(job.coinbase_weight_budget <= job.max_coinbase_weight);
+    assert(job.coinbase_weight_budget <= job.root_context->max_coinbase_weight);
     std::cout << "  [PASS] createNewBlock() extracted structured MiningJobData." << std::endl;
 
     // Verify checkBlock (consensus pre-validation)
@@ -362,23 +363,26 @@ void test_mining_client_ipc_flow() {
     auto lagged = client.waitNext(0.0, 0);
     assert(lagged.has_value());
     assert(lagged->job_id == job.job_id + 1);
+    assert(lagged->root_context.has_value());
     assert(client.getTemplateReserve() == stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT);
-    assert(lagged->max_coinbase_weight ==
+    assert(lagged->root_context->max_coinbase_weight ==
            stratum_local::DEFAULT_BLOCK_RESERVED_WEIGHT - stratum_local::kCoinbaseEnvelopeWeightWu);
 
     auto rebuilt = client.createNewBlock();
     assert(rebuilt.has_value());
+    assert(rebuilt->root_context.has_value());
     assert(client.getTemplateReserve() == stratum_local::MIN_BLOCK_RESERVED_WEIGHT);
-    assert(rebuilt->max_coinbase_weight ==
+    assert(rebuilt->root_context->max_coinbase_weight ==
            stratum_local::MIN_BLOCK_RESERVED_WEIGHT - stratum_local::kCoinbaseEnvelopeWeightWu);
 
     // Large reservation scales coinbaseOutputMaxAdditionalSigops smoothly
     client.setBlockReservedWeight(100000);
     auto scaled = client.createNewBlock();
     assert(scaled.has_value());
+    assert(scaled->root_context.has_value());
     assert(client.getTemplateSigopsReserve() == stratum_local::derive_coinbase_sigops_reserve(100000));
-    assert(scaled->max_coinbase_sigops_cost == stratum_local::derive_coinbase_sigops_reserve(100000));
-    assert(scaled->max_coinbase_sigops_cost > stratum_local::DEFAULT_COINBASE_SIGOPS_COST);
+    assert(scaled->root_context->max_coinbase_sigops_cost == stratum_local::derive_coinbase_sigops_reserve(100000));
+    assert(scaled->root_context->max_coinbase_sigops_cost > stratum_local::DEFAULT_COINBASE_SIGOPS_COST);
     std::cout << "  [PASS] Reservation changes take effect on the next createNewBlock only." << std::endl;
 
     client.disconnect();

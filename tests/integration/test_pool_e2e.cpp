@@ -878,7 +878,8 @@ void test_pool_full_block_payouts_e2e() {
     upstream_job.coinbase_lock_time = 840009;
     upstream_job.script_sig_head = stratum_local::encode_bip34_height(840010);
     upstream_job.script_sig_head.insert(upstream_job.script_sig_head.end(), {0x53, 0x4c, 0xff});
-    upstream_job.witness_reserved.assign(32, 0x00);
+    auto& upstream_root = upstream_job.root_context.emplace();
+    upstream_root.witness_reserved.assign(32, 0x00);
 
     std::vector<uint8_t> segwit_script = {0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed};
     segwit_script.resize(38, 0xaa);
@@ -887,12 +888,10 @@ void test_pool_full_block_payouts_e2e() {
     upstream_job.template_vouts.assign(seg_buf, seg_buf + seg_len);
     upstream_job.template_vout_count = 1;
     upstream_job.total_sats = 312500000ULL;
-    upstream_job.total_reward_sats = 312500000ULL;
     upstream_job.unallocated_sats = 312500000ULL;
-    upstream_job.block_reward_remaining = 312500000LL;
-    upstream_job.max_coinbase_weight =
+    upstream_root.max_coinbase_weight =
         stratum_local::MAX_BLOCK_RESERVED_WEIGHT - stratum_local::kCoinbaseEnvelopeWeightWu;
-    upstream_job.max_coinbase_sigops_cost =
+    upstream_root.max_coinbase_sigops_cost =
         stratum_local::derive_coinbase_sigops_reserve(stratum_local::MAX_BLOCK_RESERVED_WEIGHT);
 
     auto base_cb = stratum_local::assemble_legacy_coinbase(
@@ -908,8 +907,8 @@ void test_pool_full_block_payouts_e2e() {
         upstream_job.template_vout_count,
         upstream_job.coinbase_sequence,
         upstream_job.coinbase_lock_time);
-    size_t base_wu = stratum_local::compute_coinbase_weight(base_cb.size(), upstream_job.witness_reserved);
-    upstream_job.coinbase_weight_budget = upstream_job.max_coinbase_weight - static_cast<uint32_t>(base_wu);
+    size_t base_wu = stratum_local::compute_coinbase_weight(base_cb.size(), upstream_root.witness_reserved);
+    upstream_job.coinbase_weight_budget = upstream_root.max_coinbase_weight - static_cast<uint32_t>(base_wu);
     upstream_job.graffiti_budget = 32;
 
     uint32_t validated_cb_weight = 0;
@@ -1048,10 +1047,10 @@ void test_pool_full_block_payouts_e2e() {
     }
 
     assert(validated_miner_vout_count == down_job.template_vout_count); // 1 miner + (template_vout_count - 1) pool
-    assert(validated_cb_weight > 3999000 && validated_cb_weight <= upstream_job.max_coinbase_weight);
+    assert(validated_cb_weight > 3999000 && validated_cb_weight <= upstream_root.max_coinbase_weight);
     std::cout << "  [PASS] Full-block payout E2E verified: frame=" << received_job_bytes
               << " bytes, vouts=" << (validated_miner_vout_count + 1)
-              << ", cb_weight=" << validated_cb_weight << "/" << upstream_job.max_coinbase_weight << " WU!" << std::endl;
+              << ", cb_weight=" << validated_cb_weight << "/" << upstream_root.max_coinbase_weight << " WU!" << std::endl;
 
     pool->stop();
 }
