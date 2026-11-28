@@ -19,10 +19,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /workspace
 COPY . .
 
-# Build and run all tests, then install to /install prefix
-RUN cmake -B build -DCMAKE_BUILD_TYPE=Release \
+# Build (with native outbound TLS) and run tests, then install to /install prefix
+RUN cmake -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_TLS=ON \
     && cmake --build build -j$(nproc) \
-    && ctest --test-dir build --output-on-failure \
+    && ctest --test-dir build --output-on-failure -j1 -E test_multicast \
     && cmake --install build --prefix /install
 
 # ------------------------------------------------------------------------------

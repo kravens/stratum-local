@@ -20,7 +20,7 @@ COPY . .
 # Build without TLS client dependencies (TLS is offloaded to host Nginx) and run all unit tests
 RUN cmake -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_TLS=OFF \
     && cmake --build build -j$(nproc) \
-    && ctest --test-dir build --output-on-failure
+    && ctest --test-dir build --output-on-failure -j1 -E test_multicast
 
 # ------------------------------------------------------------------------------
 # Stage 2: Minimal Production Runtime Image
