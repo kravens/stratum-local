@@ -82,7 +82,7 @@ def run_test():
             assert resp.status == 200, f"Expected 200 OK, got {resp.status}"
             assert "application/json" in resp.headers.get("Content-Type", "")
             status_data = json.loads(resp.read().decode('utf-8'))
-            assert status_data.get("service") == "sl-server"
+            assert status_data.get("service") == "sl-observer"
             assert status_data.get("accept_shares") is True
             log_pass(f"GET / verified: service={status_data['service']}, version={status_data['version']}")
 

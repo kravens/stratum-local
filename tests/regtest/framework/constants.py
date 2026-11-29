@@ -94,11 +94,31 @@ def get_sl_router_bin() -> str:
     """Resolves sl-router binary path via CLI arg, env var, or build directory."""
     return _component_bin("sl-router", "--sl-router", "SL_ROUTER_PATH")
 
+def get_sl_tag_bin() -> str:
+    """Resolves sl-tag binary path via CLI arg, env var, or build directory."""
+    return _component_bin("sl-tag", "--sl-tag", "SL_TAG_PATH")
+
+def get_sl_sv1_listener_bin() -> str:
+    """Resolves sl-sv1-listener binary path via CLI arg, env var, or build directory."""
+    return _component_bin("sl-sv1-listener", "--sl-sv1-listener", "SL_SV1_LISTENER_PATH")
+
+def get_sl_sv1_upstream_bin() -> str:
+    """Resolves sl-sv1-upstream binary path via CLI arg, env var, or build directory."""
+    return _component_bin("sl-sv1-upstream", "--sl-sv1-upstream", "SL_SV1_UPSTREAM_PATH")
+
+def get_sld_bin() -> str:
+    """Resolves sld binary path via CLI arg, env var, or build directory."""
+    return _component_bin("sld", "--sld", "SLD_PATH")
+
 BITCOIND_BIN = get_bitcoind_bin()
 SL_SERVER_BIN = get_sl_server_bin()
 SL_OBSERVER_BIN = get_sl_observer_bin()
 SL_POOL_BIN = get_sl_pool_bin()
 SL_ROUTER_BIN = get_sl_router_bin()
+SL_TAG_BIN = get_sl_tag_bin()
+SL_SV1_LISTENER_BIN = get_sl_sv1_listener_bin()
+SL_SV1_UPSTREAM_BIN = get_sl_sv1_upstream_bin()
+SLD_BIN = get_sld_bin()
 
 # Regtest Network Ports
 RPC_USER = "regtest"
@@ -108,6 +128,9 @@ P2P_PORT = 19444
 TCP_PORT = 13332
 POOL_PORT = 13399
 ROUTER_PORT = 13398
+TAG_PORT = 13397
+SV1_UPSTREAM_PORT = 13396
+SV1_LISTENER_PORT = 17333
 WS_PORT = TCP_PORT
 HTTP_PORT = 18080
 

@@ -21,9 +21,12 @@ tests/regtest/
 ├── 01_solo_mining_regtest.py                   # Test 1: Solo Mining Regtest Verification (Bitcoin Core IPC + sl-server)
 ├── 02_adversarial_and_policy_guards.py         # Test 2: Adversarial defenses, consensus pre-validation & policy boundaries
 ├── 03_vardiff_retargeting.py                   # Test 3: Dynamic vardiff retargeting & BIP Section 5 compliance
+├── 04_sv1_bridge_regtest.py                    # Test 4: SV1 round-trip bridge (sl-sv1-upstream -> sl-sv1-listener -> sl-server)
 ├── 05_json_observability_regtest.py            # Test 5: Companion HTTP REST & JSON observability stream
 ├── 06_inconclusive_handling_regtest.py         # Test 6: Inconclusive IPC & non-blocking ACK verification
 ├── 07_pool_regtest.py                          # Test 7: PPLNS pool template synthesis and payout
+├── 08_tag_regtest.py                           # Test 8: sl-tag static & watched-file OP_RETURN coinbase injection
+├── 09_sld_regtest.py                           # Test 9: sld unified single-process topology over inproc:// KJ pipes
 └── run_all_regtest.py                          # Master test runner
 ```
 
@@ -126,6 +129,9 @@ python3 tests/regtest/02_adversarial_and_policy_guards.py
 # Scenario 3: Dynamic Vardiff Retargeting
 python3 tests/regtest/03_vardiff_retargeting.py
 
+# Test 4: SV1 Bridge Round-Trip
+python3 tests/regtest/04_sv1_bridge_regtest.py
+
 # Topology 5: Companion HTTP REST & JSON Observability Stream
 python3 tests/regtest/05_json_observability_regtest.py
 
@@ -134,4 +140,10 @@ python3 tests/regtest/06_inconclusive_handling_regtest.py
 
 # Topology 7: PPLNS Pool Regtest Verification
 python3 tests/regtest/07_pool_regtest.py
+
+# Test 8: sl-tag Coinbase OP_RETURN Injector
+python3 tests/regtest/08_tag_regtest.py
+
+# Test 9: sld Unified Topology Daemon (inproc://)
+python3 tests/regtest/09_sld_regtest.py
 ```
