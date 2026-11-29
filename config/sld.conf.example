@@ -26,26 +26,27 @@ upstream = stratum+tcp://mine.ocean.xyz:3334
 user = bc1qexampleaddress0000000000000000000000000
 pass = x
 
-# 3. Priority failover router: prefer local Bitcoin Core node, fall back to SV1 pool
-[router.main]
-upstream = server.node1
-upstream = sv1-upstream.backup
-# Exposes native Stratum Local miners on port 3332 AND serves internal inproc:// downstreams
-listen = tcp://0.0.0.0:3332
-
-# 4. Optional OP_RETURN tag injector chained behind the router (internal-only)
+# 3. Optional OP_RETURN tag injector chained directly on the Open Mode local node
 [tag.banner]
-upstream = router.main
+upstream = server.node1
 text = stratum-local-sld
 
-# 5. Accountless on-chain PPLNS micro-pool exposed on port 3335
+# 4. Accountless on-chain PPLNS micro-pool (requires Open Mode unallocatedSats > 0)
 [pool.friends]
 upstream = tag.banner
 listen = tcp://0.0.0.0:3335
 accounting = ema
 fallback-address = bc1qexampleaddress0000000000000000000000000
 
+# 5. Priority failover router: prefer local PPLNS pool, fall back to external SV1 pool
+[router.main]
+upstream = pool.friends
+upstream = sv1-upstream.backup
+# Exposes native Stratum Local miners on port 3332 AND serves internal inproc:// downstreams
+listen = tcp://0.0.0.0:3332
+
 # 6. Legacy SV1 ASIC listener bridged to the router on port 3333
+# (leave payout unset so each SV1 ASIC's mining.authorize address is credited in pool.friends)
 [sv1-listener.asics]
 upstream = router.main
 listen = tcp://0.0.0.0:3333

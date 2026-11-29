@@ -135,6 +135,10 @@ Given an upstream `MiningJob` with `available_sats = base_job.unallocatedSats`:
 5. **Deterministic Output Ordering**:
    - Contributor outputs in `V_pool` are sorted descending by `amount_sats` (tie-broken lexicographically by `scriptPubKey`), followed by the pool fee output, followed by `T_up` (keeping the BIP 141 witness commitment at the highest output index).
 
+### Topology Composition Notes
+- **Requires an Open Mode upstream (`unallocatedSats > 0`):** `sl-pool` cannot sit downstream of `sl-sv1-upstream` (or a `sl-server` with `payout=...:100%`), because Closed Mode jobs leave `unallocatedSats == 0` and are rejected by `sl-pool`. If you want pool miners to fail over to an external SV1 pool when your local Bitcoin Core node is unavailable, place `sl-router` **below** `sl-pool` (`sl-server -> sl-pool -> sl-router <- sl-sv1-upstream`) rather than above it.
+- **Supports `sl-sv1-listener` downstream:** Stock SV1 ASICs can mine on `sl-pool` through `sl-sv1-listener`. Leave `--payout` unset on `sl-sv1-listener` so each SV1 ASIC's `mining.authorize` address (`bc1q....rig1`) is encoded into `SubmitShare.minerVouts` and credited individually in the PPLNS ledger.
+
 ---
 
 ## Configuration & CLI Usage
