@@ -83,6 +83,10 @@ private:
     std::atomic<bool> m_was_reconnected{false};
     std::atomic<uint32_t> m_next_job_id{1};
     bool m_legacy_submit{false}; // Bitcoin Core 31.x implements submitSolution @7 only
+    // Latched true if <socket_dir>/.cookie existed during a successful connect().
+    // When true, reconnects wait for .cookie to reappear so sl-server does not
+    // reconnect to a shutting-down bitcoin-node and block its IPC server drain.
+    bool m_cookie_observed{false};
 
     std::unique_ptr<capnp::EzRpcClient> m_rpc_client;
     mp::ThreadMap::Client m_our_threadmap{nullptr};

@@ -38,9 +38,27 @@ public:
 };
 #pragma GCC diagnostic pop
 
-bool isSocketReady(const std::string& socket_path) {
+std::string cookiePathForSocket(const std::string& socket_path) {
+    const auto last_slash = socket_path.find_last_of('/');
+    if (last_slash != std::string::npos) {
+        return socket_path.substr(0, last_slash) + "/.cookie";
+    }
+    return ".cookie";
+}
+
+bool fileExists(const std::string& path) {
     struct stat st{};
-    return (stat(socket_path.c_str(), &st) == 0);
+    return (stat(path.c_str(), &st) == 0);
+}
+
+bool isSocketReady(const std::string& socket_path, bool require_cookie) {
+    if (!fileExists(socket_path)) {
+        return false;
+    }
+    if (require_cookie && !fileExists(cookiePathForSocket(socket_path))) {
+        return false;
+    }
+    return true;
 }
 
 uint32_t readU32LE(const uint8_t* p) {
@@ -94,11 +112,11 @@ MiningClient::~MiningClient() {
 }
 
 bool MiningClient::connect() {
-    if (m_connected.load()) {
+    if (isConnected()) {
         return true;
     }
 
-    if (!isSocketReady(m_socket_path)) {
+    if (!isSocketReady(m_socket_path, m_cookie_observed)) {
         return false;
     }
 
@@ -133,7 +151,18 @@ bool MiningClient::connect() {
         return false;
     }
 
-    return obtainMining();
+    if (!obtainMining()) {
+        // Release the half-open IPC transport immediately so we never wedge in
+        // (m_connected=true, m_have_mining=false) or hold bitcoin-node's IPC
+        // server drain open during shutdown.
+        disconnect();
+        return false;
+    }
+
+    if (!m_cookie_observed && fileExists(cookiePathForSocket(m_socket_path))) {
+        m_cookie_observed = true;
+    }
+    return true;
 }
 
 void MiningClient::disconnect() {

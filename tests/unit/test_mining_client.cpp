@@ -4,6 +4,8 @@
 #include <capnp/ez-rpc.h>
 #include <kj/async-io.h>
 #include <cassert>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <unistd.h>
 #include <sys/wait.h>
@@ -186,7 +188,8 @@ private:
 
 class MockInitServer final : public ipc::capnp::messages::Init::Server {
 public:
-    explicit MockInitServer(bool legacy) : m_legacy(legacy) {}
+    explicit MockInitServer(bool legacy, int fail_make_mining_count = 0)
+        : m_legacy(legacy), m_fail_make_mining_remaining(fail_make_mining_count) {}
 
 protected:
     kj::Promise<void> construct(ConstructContext context) override {
@@ -196,13 +199,17 @@ protected:
     }
 
     kj::Promise<void> makeMining(MakeMiningContext context) override {
-        (void)context;
+        if (m_fail_make_mining_remaining > 0) {
+            --m_fail_make_mining_remaining;
+            return KJ_EXCEPTION(FAILED, "node still starting up");
+        }
         context.getResults().setResult(ipc::capnp::messages::Mining::Client(kj::heap<MockMiningServer>(m_legacy)));
         return kj::READY_NOW;
     }
 
 private:
     bool m_legacy;
+    int m_fail_make_mining_remaining{0};
 };
 
 #pragma GCC diagnostic pop
@@ -214,15 +221,14 @@ struct MockServerProcess {
     std::string socket_path;
 };
 
-MockServerProcess spawn_mock_server(bool legacy) {
+MockServerProcess spawn_mock_server_at(std::string socket_path, bool legacy, int fail_make_mining_count = 0) {
     MockServerProcess proc;
-    proc.socket_path = "/tmp/test_mining_ipc_" + std::to_string(getpid()) +
-                       (legacy ? "_legacy.sock" : "_modern.sock");
+    proc.socket_path = std::move(socket_path);
     ::unlink(proc.socket_path.c_str());
 
     proc.pid = fork();
     if (proc.pid == 0) {
-        capnp::EzRpcServer server(kj::heap<MockInitServer>(legacy), "unix:" + proc.socket_path);
+        capnp::EzRpcServer server(kj::heap<MockInitServer>(legacy, fail_make_mining_count), "unix:" + proc.socket_path);
         kj::NEVER_DONE.wait(server.getWaitScope());
         _exit(0);
     }
@@ -235,6 +241,12 @@ MockServerProcess spawn_mock_server(bool legacy) {
         usleep(20000); // 20ms
     }
     return proc;
+}
+
+MockServerProcess spawn_mock_server(bool legacy) {
+    std::string path = "/tmp/test_mining_ipc_" + std::to_string(getpid()) +
+                       (legacy ? "_legacy.sock" : "_modern.sock");
+    return spawn_mock_server_at(std::move(path), legacy, 0);
 }
 
 void stop_mock_server(MockServerProcess& proc) {
@@ -420,6 +432,69 @@ void test_mining_client_legacy_fallback() {
     stop_mock_server(mock);
 }
 
+void test_mining_client_obtain_mining_failure_teardown() {
+    std::cout << "[RUN] test_mining_client_obtain_mining_failure_teardown..." << std::endl;
+
+    std::string sock_path = "/tmp/test_mining_ipc_" + std::to_string(getpid()) + "_fail_mining.sock";
+    auto mock = spawn_mock_server_at(sock_path, /*legacy=*/false, /*fail_make_mining_count=*/1);
+
+    stratum_local::MiningClient client(mock.socket_path);
+    // First connect fails inside obtainMining(); must tear down cleanly and NOT wedge in m_connected=true.
+    assert(!client.connect());
+    assert(!client.isConnected());
+
+    // Second connect must actually retry and succeed once makeMining() is ready.
+    assert(client.connect());
+    assert(client.isConnected());
+    std::cout << "  [PASS] Failed obtainMining() tore down cleanly and subsequent connect() succeeded." << std::endl;
+
+    client.disconnect();
+    stop_mock_server(mock);
+}
+
+void test_mining_client_cookie_shutdown_guard() {
+    std::cout << "[RUN] test_mining_client_cookie_shutdown_guard..." << std::endl;
+
+    namespace fs = std::filesystem;
+    std::string dir = "/tmp/test_mining_cookie_" + std::to_string(getpid());
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::string sock_path = dir + "/node.sock";
+    std::string cookie_path = dir + "/.cookie";
+
+    {
+        std::ofstream f(cookie_path);
+        f << "__cookie__:secret";
+    }
+
+    auto mock = spawn_mock_server_at(sock_path, /*legacy=*/false);
+    stratum_local::MiningClient client(mock.socket_path);
+
+    // Initial connect observes .cookie next to node.sock and latches the guard.
+    assert(client.connect());
+    assert(client.isConnected());
+    client.disconnect();
+
+    // Simulate bitcoin-node deleting .cookie at the start of shutdown while node.sock still exists.
+    fs::remove(cookie_path);
+    assert(!client.connect());
+    assert(!client.isConnected());
+    std::cout << "  [PASS] Reconnect blocked while .cookie is absent during shutdown." << std::endl;
+
+    // Simulate bitcoin-node restarting and recreating .cookie.
+    {
+        std::ofstream f(cookie_path);
+        f << "__cookie__:newsecret";
+    }
+    assert(client.connect());
+    assert(client.isConnected());
+    std::cout << "  [PASS] Reconnect succeeded once .cookie reappeared." << std::endl;
+
+    client.disconnect();
+    stop_mock_server(mock);
+    fs::remove_all(dir);
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Stratum-Local Phase 4 IPC Unit Tests   " << std::endl;
@@ -428,6 +503,8 @@ int main() {
     test_classifier();
     test_mining_client_ipc_flow();
     test_mining_client_legacy_fallback();
+    test_mining_client_obtain_mining_failure_teardown();
+    test_mining_client_cookie_shutdown_guard();
 
     std::cout << "All Stratum-Local Phase 4 tests passed successfully!" << std::endl;
     return 0;
