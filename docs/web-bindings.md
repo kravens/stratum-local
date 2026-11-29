@@ -1,8 +1,8 @@
 # Stratum Local Web & Monitoring Bindings (Informative)
 
-This document specifies optional browser WebSocket transports and companion HTTP/JSON interfaces for the **Stratum Local** protocol ([BIP Stratum Local](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md)).
+This document specifies optional browser WebSocket transports and companion HTTP/JSON interfaces for the **Stratum Local** protocol ([BIP Stratum Local](../spec/bip-stratum-local.md)).
 
-Production mining hardware communicates strictly via unpacked binary Cap'n Proto over Direct Framed TCP (`stratum-local://`, `stratum-local+tls://`) or UDP Multicast (`stratum-local+mcast://`) ([Appendix A of the BIP](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md#appendix-a-optional-transport-bindings--uri-schemes)). This auxiliary specification enables web browsers, monitoring dashboards (such as Umbrel, Start9, Bitaxe WebUI), mobile applications, and development scripts to interface with companion daemons (`sl-server`) without requiring native raw TCP sockets or binary Cap'n Proto compilation.
+Production mining hardware communicates strictly via unpacked binary Cap'n Proto over Direct Framed TCP (`stratum-local://`, `stratum-local+tls://`) or UDP Multicast (`stratum-local+mcast://`) ([Appendix A of the BIP](../spec/bip-stratum-local.md#appendix-a-optional-transport-bindings--uri-schemes)). This auxiliary specification enables web browsers, monitoring dashboards (such as Umbrel, Start9, Bitaxe WebUI), mobile applications, and development scripts to interface with companion daemons (`sl-server`) without requiring native raw TCP sockets or binary Cap'n Proto compilation.
 
 > **Audience:** Dashboard, node-appliance UI (Umbrel, Start9), and web-app developers integrating with `sl-observer` (`ws://`, REST, Prometheus). Hardware miner firmware uses Direct Framed TCP instead ([Minimal Embedded Profile](embedded-profile.md)).
 
@@ -17,9 +17,9 @@ For web browsers, monitoring dashboards, proxy gateways, and environments where 
 | `stratum-local+ws://[user@]host[:port][/path]` | Binary WebSocket | `80` | Cleartext WebSocket transport for local web browsers and proxies. |
 | `stratum-local+wss://[user@]host[:port][/path]` | Binary WebSocket (TLS) | `443` | Secure WebSocket transport for remote web dashboards and WAN proxies. |
 
-* **Default URI Ports:** The default ports above match [BIP Appendix A.0](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md#a0-uri-schemes--transport-identification) and apply when a URI omits the port.
+* **Default URI Ports:** The default ports above match [BIP Appendix A.0](../spec/bip-stratum-local.md#a0-uri-schemes--transport-identification) and apply when a URI omits the port.
 * **Gateway Listener Ports:** The standalone dashboard gateway (`sl-observer`) listens on port `8080` by default, so local URIs normally name the port explicitly (for example `stratum-local+ws://umbrel.local:8080/ws/capnp`). Secure WebSocket connections are typically terminated by a reverse proxy on port `443` that forwards to the gateway.
-* **Subprotocol Negotiation:** Clients MUST initiate an HTTP/1.1 Upgrade handshake requesting subprotocol `stratum-local` ([BIP Appendix A.3](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md#a3-optional-web--gateway-distribution-websocket-transport-stratum-localws-stratum-localwss)). Servers MUST verify and echo this subprotocol token:
+* **Subprotocol Negotiation:** Clients MUST initiate an HTTP/1.1 Upgrade handshake requesting subprotocol `stratum-local` ([BIP Appendix A.3](../spec/bip-stratum-local.md#a3-optional-web--gateway-distribution-websocket-transport-stratum-localws-stratum-localwss)). Servers MUST verify and echo this subprotocol token:
   ```http
   Sec-WebSocket-Protocol: stratum-local
   ```
@@ -104,7 +104,7 @@ Because WebSockets bypass browser Same-Origin Policy, daemons implementing `/ws/
 
 ## 6. JSON Companion Test Vectors (Informative)
 
-This section provides canonical JSON representations and annotated downstream `_meta` payloads corresponding to the binary test vectors in [`test-vectors.md`](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local/test-vectors.md).
+This section provides canonical JSON representations and annotated downstream `_meta` payloads corresponding to the binary test vectors in [`test-vectors.md`](../spec/bip-stratum-local/test-vectors.md).
 
 ### 6.1 MiningJob JSON (Corresponds to Binary Test Vector 3)
 

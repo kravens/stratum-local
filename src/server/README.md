@@ -2,7 +2,7 @@
 
 > **Reference Server for Bitcoin Core multiprocess IPC (`interfaces::Mining`) with Cap'n Proto Serialization & Consensus Pre-Validation**
 
-`sl-server` is the core reference server for the **Stratum Local** protocol specified in [BIP: Stratum Local](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md).
+`sl-server` is the core reference server for the **Stratum Local** protocol specified in [BIP: Stratum Local](../../spec/bip-stratum-local.md).
 
 It bridges Bitcoin Core v32+ (and v31.1) multiprocess Cap'n Proto IPC (`interfaces::Mining` via `mining.capnp`) to autonomous local miners (such as the Bitaxe, ESP32 microcontrollers, and ASIC control boards) using a lightweight, zero-allocation binary wire protocol.
 

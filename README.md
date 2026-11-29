@@ -2,7 +2,7 @@
 
 > **Binary Mining Protocol for Local Networks**
 
-`stratum-local` is the reference implementation and companion daemon suite for the **Stratum Local** mining protocol specified in [BIP: Stratum Local](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md).
+`stratum-local` is the reference implementation and companion daemon suite for the **Stratum Local** mining protocol specified in [BIP: Stratum Local](spec/bip-stratum-local.md).
 
 It bridges Bitcoin Core v31.1 and v32.x multiprocess Cap'n Proto IPC (`interfaces::Mining` via `mining.capnp`) to autonomous local miners (such as the Bitaxe, ESP32 microcontrollers, and ASIC control boards) using a lightweight, zero-allocation binary wire protocol.
 
@@ -174,7 +174,7 @@ Thread multicast removes per-miner job transfers outright. BLE broadcast scales 
 
 ## Specification & Auxiliary References
 
-* **Protocol Specification:** [bip-stratum-local.md](https://git.mutatrum.com/mutatrum/bips/src/branch/stratum-local/bip-stratum-local.md)
+* **Protocol Specification:** [spec/bip-stratum-local.md](spec/bip-stratum-local.md)
 * **Minimal Embedded Profile & Buffer Sizing:** [docs/embedded-profile.md](docs/embedded-profile.md)
 * **Protocol Glossary:** [docs/glossary.md](docs/glossary.md)
 * **Protocol Translation Reference:** [docs/translation-reference.md](docs/translation-reference.md)
