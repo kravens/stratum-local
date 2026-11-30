@@ -40,6 +40,7 @@ struct Sv1UpstreamConfig {
     // connected; these values are restored on disconnect.
     VardiffConfig vardiff;
     uint32_t version_rolling_mask{0x1fffffe0}; // Requested nVersion rolling mask; pool may narrow it
+    uint32_t upstream_timeout_seconds{90}; // Read-silence watchdog for upstream SV1 pool (0 = disabled)
     std::string identity{"sl-sv1-upstream"};
     std::string server_agent{"sl-sv1-upstream/0.1.0"};
 

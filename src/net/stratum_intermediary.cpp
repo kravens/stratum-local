@@ -80,7 +80,14 @@ kj::Promise<void> IntermediaryUpstreamPeer::runMessageLoop(
         stream,
         std::string(peer_name),
         [this, &running]() { return running.load() && isStreamOpen(); },
-        std::move(on_message));
+        [this, cb = std::move(on_message)](const stratum::capnp::StratumMessage::Reader& msg) {
+            if (connection) {
+                connection->notifyActivity();
+            }
+            if (cb) {
+                cb(msg);
+            }
+        });
 }
 
 IntermediaryShareEvaluation evaluate_intermediary_share(

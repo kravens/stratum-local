@@ -30,7 +30,9 @@ StratumRouter::StratumRouter(kj::AsyncIoContext& context, RouterConfig config)
                 .on_connect = [this, i](kj::AsyncIoStream& stream) { return onUpstreamConnect(i, stream); },
                 .read_loop = [this, i](kj::AsyncIoStream& stream) { return upstreamReadLoop(i, stream); },
                 .on_disconnect = [this, i](bool was_connected) { onUpstreamDisconnect(i, was_connected); },
-            });
+            },
+            2 * kj::SECONDS,
+            m_config.upstream_timeout_seconds * kj::SECONDS);
         m_upstreams.push_back(std::move(upstream));
     }
     m_work_delivered.assign(m_upstreams.size(), 0.0);

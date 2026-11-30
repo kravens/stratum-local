@@ -1174,6 +1174,70 @@ void test_router_downstream_one_way_ceiling_e2e() {
     router->stop();
 }
 
+void test_router_silent_primary_watchdog_failover_e2e() {
+    std::cout << "[RUN] test_router_silent_primary_watchdog_failover_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& wait_scope = io_context.waitScope;
+    auto& timer = io_context.provider->getTimer();
+
+    const uint16_t p1_port = 29821;
+    const uint16_t p2_port = 29822;
+    const uint16_t router_port = 29823;
+
+    stratum_local::StratumTcpServer p1_server(p1_port);
+    p1_server.setCurrentJob(makeJobBuffer(make_job_bytes(1, 111000000ULL)));
+    auto p1_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", p1_port).wait(wait_scope);
+    auto p1_receiver = p1_addr->listen();
+    runServerAcceptLoop(*p1_receiver, p1_server).detach([](kj::Exception&&) {});
+
+    stratum_local::StratumTcpServer p2_server(p2_port);
+    p2_server.setCurrentJob(makeJobBuffer(make_job_bytes(2, 222000000ULL)));
+    auto p2_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", p2_port).wait(wait_scope);
+    auto p2_receiver = p2_addr->listen();
+    runServerAcceptLoop(*p2_receiver, p2_server).detach([](kj::Exception&&) {});
+
+    stratum_local::RouterConfig config;
+    config.upstreams = {
+        upstream("tcp://127.0.0.1:" + std::to_string(p1_port)),
+        upstream("tcp://127.0.0.1:" + std::to_string(p2_port)),
+    };
+    config.listen_endpoints = {stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(router_port))};
+    config.mode = stratum_local::RouterMode::PRIORITY;
+    config.upstream_timeout_seconds = 1;
+
+    auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
+    router->start().detach([](kj::Exception&&) {});
+    timer.afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
+
+    auto client_addr = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", router_port).wait(wait_scope);
+    auto miner = client_addr->connect().wait(wait_scope);
+
+    // Initially routed to primary p1 (111000000 sats)
+    auto init_job = register_miner(*miner, "watchdog_miner", 100000000000ULL, wait_scope);
+    assert(init_job.total_sats == 111000000ULL);
+
+    // Keep backup p2 alive with periodic jobs while primary p1 stays silent
+    timer.afterDelay(500 * kj::MILLISECONDS).wait(wait_scope);
+    p2_server.queueBroadcast(makeJobBuffer(make_job_bytes(3, 222000000ULL)));
+    p2_server.processPendingBroadcasts();
+
+    timer.afterDelay(700 * kj::MILLISECONDS).wait(wait_scope);
+    p2_server.queueBroadcast(makeJobBuffer(make_job_bytes(4, 222000000ULL)));
+    p2_server.processPendingBroadcasts();
+
+    // Primary p1's 1s watchdog should have fired, failing the miner over to p2
+    auto [failover_job_id, failover_sats] = read_job(*miner, wait_scope);
+    (void)failover_job_id;
+    assert(failover_sats == 222000000ULL);
+    std::cout << "  [PASS] Silent primary upstream triggered watchdog disconnect and failover to backup"
+              << std::endl;
+
+    router->stop();
+}
+
 int main() {
     test_router_priority_e2e();
     test_router_highest_reward_policy();
@@ -1186,6 +1250,7 @@ int main() {
     test_router_weighted_mid_session_failover_e2e();
     test_router_downstream_floor_from_upstream_target();
     test_router_downstream_one_way_ceiling_e2e();
+    test_router_silent_primary_watchdog_failover_e2e();
     std::cout << "\n>>> ALL ROUTER TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }

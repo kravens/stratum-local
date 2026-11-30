@@ -435,7 +435,8 @@ CommonParamResult handle_common_param(
     std::string& err_msg,
     std::string* identity = nullptr,
     std::string* server_agent = nullptr,
-    std::string* graffiti = nullptr) {
+    std::string* graffiti = nullptr,
+    uint32_t* upstream_timeout = nullptr) {
 
     const auto& key = entry.key;
     const auto& val = entry.val;
@@ -491,6 +492,19 @@ CommonParamResult handle_common_param(
     } else if (key == "timeout") {
         try { timeout_sec = static_cast<uint32_t>(std::stoul(val)); } catch (...) {}
         return CommonParamResult::OK;
+    } else if (key == "upstreamtimeout") {
+        if (upstream_timeout) {
+            auto parsed = parse_uint32(val, true);
+            if (!parsed) {
+                err_msg = "invalid upstream-timeout: " + val;
+                if (entry.lineno > 0) {
+                    err_msg = "config file line " + std::to_string(entry.lineno) + ": " + err_msg;
+                }
+                return CommonParamResult::ERROR;
+            }
+            *upstream_timeout = *parsed;
+            return CommonParamResult::OK;
+        }
     } else if (key == "useragent") {
         user_agent = val;
         return CommonParamResult::OK;
@@ -588,10 +602,10 @@ bool handle_server_param(
     } else if (key == "templateinterval") {
         try {
             double ti = std::stod(val);
-            if (ti >= 5.0 && ti <= 300.0) {
+            if (ti >= 5.0 && ti <= 60.0) {
                 config.template_interval_s = ti;
             } else {
-                err_msg = "template-interval must be between 5.0 and 300.0 seconds: " + val;
+                err_msg = "template-interval must be between 5.0 and 60.0 seconds: " + val;
                 return false;
             }
         } catch (...) {
@@ -695,7 +709,7 @@ bool handle_router_param(
     auto common_res = handle_common_param(
         config.vardiff, config.inactivity_timeout_seconds, config.user_agent,
         config.magic, config.log_level, entry, err_msg, &config.identity,
-        &config.server_agent, &config.graffiti);
+        &config.server_agent, &config.graffiti, &config.upstream_timeout_seconds);
     if (common_res != CommonParamResult::UNHANDLED) {
         return common_res == CommonParamResult::OK;
     }
@@ -793,7 +807,7 @@ bool handle_pool_param(
     auto common_res = handle_common_param(
         config.vardiff, config.inactivity_timeout_seconds, config.user_agent,
         config.magic, config.log_level, entry, err_msg, &config.identity,
-        &config.server_agent, &config.graffiti);
+        &config.server_agent, &config.graffiti, &config.upstream_timeout_seconds);
     if (common_res != CommonParamResult::UNHANDLED) {
         if (common_res == CommonParamResult::OK) {
             config.vardiff_min_diff = config.vardiff.min_difficulty;
@@ -861,7 +875,7 @@ bool handle_tag_param(
     auto common_res = handle_common_param(
         config.vardiff, config.inactivity_timeout_seconds, config.user_agent,
         config.magic, config.log_level, entry, err_msg, &config.identity,
-        &config.server_agent, &config.graffiti);
+        &config.server_agent, &config.graffiti, &config.upstream_timeout_seconds);
     if (common_res != CommonParamResult::UNHANDLED) {
         return common_res == CommonParamResult::OK;
     }
@@ -938,7 +952,7 @@ bool handle_sv1_listener_param(
     auto common_res = handle_common_param(
         config.vardiff, config.inactivity_timeout_seconds, config.user_agent,
         config.magic, config.log_level, entry, err_msg, &config.identity,
-        nullptr, &config.graffiti);
+        nullptr, &config.graffiti, &config.upstream_timeout_seconds);
     if (common_res != CommonParamResult::UNHANDLED) {
         if (common_res == CommonParamResult::OK) {
             config.initial_difficulty = config.vardiff.initial_difficulty;
@@ -991,7 +1005,8 @@ bool handle_sv1_upstream_param(
     uint32_t dummy_magic = 0;
     auto common_res = handle_common_param(
         config.vardiff, dummy_inactivity, config.user, dummy_magic,
-        config.log_level, entry, err_msg, &config.identity, &config.server_agent);
+        config.log_level, entry, err_msg, &config.identity, &config.server_agent,
+        nullptr, &config.upstream_timeout_seconds);
     if (common_res != CommonParamResult::UNHANDLED) {
         return common_res == CommonParamResult::OK;
     }
@@ -1038,7 +1053,7 @@ bool handle_observer_param(
     auto common_res = handle_common_param(
         dummy_vardiff, dummy_timeout, dummy_user_agent,
         config.magic, config.log_level, entry, err_msg, &config.identity,
-        &dummy_server_agent, nullptr);
+        &dummy_server_agent, nullptr, &config.upstream_timeout_seconds);
     if (common_res != CommonParamResult::UNHANDLED) {
         return common_res == CommonParamResult::OK;
     }

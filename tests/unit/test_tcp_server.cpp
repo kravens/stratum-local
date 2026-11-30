@@ -1,5 +1,6 @@
 #include "stratum-local/tcp_server.h"
 #include "stratum-local/endpoint.h"
+#include "stratum-local/upstream_connection.h"
 #include "proto/stratum.capnp.h"
 
 #include <capnp/message.h>
@@ -1065,6 +1066,151 @@ static void test_invalid_frames_close_connection() {
     std::cout << "  [PASS] Invalid frames, bad coinbaseWeightNeed, unexpected types, unknown union tags, and multi-segment streams close TCP connections." << std::endl;
 }
 
+void test_validator_outage_clear_and_hard_expiry() {
+    std::cout << "[RUN] test_validator_outage_clear_and_hard_expiry..." << std::endl;
+
+    stratum_local::StratumValidator validator;
+    validator.setEnabled(true);
+    validator.setMaxJobAge(std::chrono::seconds(60));
+
+    stratum_local::MiningJobData job;
+    job.job_id = 77;
+    job.prev_hash.fill(0x42);
+    job.nbits = 0x1d00ffff;
+    job.ntime = 1700000000;
+    job.created_at = std::chrono::steady_clock::now();
+    validator.upsertJob(job);
+    assert(validator.getJob(77).has_value());
+
+    // 1. clearJobs() immediately purges active jobs so shares reject as stale-job
+    validator.clearJobs();
+    assert(!validator.getJob(77).has_value());
+
+    ::capnp::MallocMessageBuilder share_msg;
+    auto share = share_msg.initRoot<stratum::capnp::StratumMessage>().initSubmitShare();
+    share.setJobId(77);
+    share.setShareId(1);
+    std::array<uint8_t, 32> easy_target{};
+    easy_target.fill(0xff);
+    auto res1 = validator.validateShare(share.asReader(), {}, easy_target, nullptr, nullptr);
+    assert(res1.status == stratum::capnp::ShareStatus::STALE);
+    assert(res1.reason == "stale-job");
+
+    // 2. Hard max job age rejects even the latest job if created_at exceeds max_job_age
+    stratum_local::MiningJobData aged_job = job;
+    aged_job.job_id = 78;
+    aged_job.created_at = std::chrono::steady_clock::now() - std::chrono::seconds(120);
+    validator.upsertJob(aged_job);
+    assert(validator.getJob(78).has_value());
+
+    share.setJobId(78);
+    auto res2 = validator.validateShare(share.asReader(), {}, easy_target, nullptr, nullptr);
+    assert(res2.status == stratum::capnp::ShareStatus::STALE);
+    assert(res2.reason == "stale-job");
+
+    std::cout << "  [PASS] StratumValidator clearJobs() and hard max job age verified." << std::endl;
+}
+
+void test_upstream_connection_silence_watchdog() {
+    std::cout << "[RUN] test_upstream_connection_silence_watchdog..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& waitScope = io_context.waitScope;
+    auto& timer = io_context.provider->getTimer();
+
+    auto ep = stratum_local::Endpoint::parse("inproc://watchdog-silence-test");
+    auto receiver = ep.listen(io_context).wait(waitScope);
+
+    // Silent server: accepts connections and keeps the stream open without sending anything.
+    std::vector<kj::Own<kj::AsyncIoStream>> server_streams;
+    kj::Function<kj::Promise<void>()> accept_loop;
+    accept_loop = [&]() -> kj::Promise<void> {
+        return receiver->accept().then([&](kj::Own<kj::AsyncIoStream> s) {
+            server_streams.push_back(kj::mv(s));
+            return accept_loop();
+        });
+    };
+    auto accept_task = accept_loop().eagerlyEvaluate([](kj::Exception&&) {});
+
+    // 1. Silent upstream triggers watchdog disconnect
+    {
+        int disconnects = 0;
+        bool saw_was_connected = false;
+        stratum_local::UpstreamConnection conn(
+            io_context,
+            ep,
+            stratum_local::UpstreamConnection::Callbacks{
+                .display_name = []() { return "silent-peer"; },
+                .on_connect = [](kj::AsyncIoStream&) { return kj::READY_NOW; },
+                .read_loop = [](kj::AsyncIoStream& stream) {
+                    auto buf = kj::heapArray<uint8_t>(64);
+                    auto ptr = buf.begin();
+                    return stream.read(ptr, 1, 64)
+                        .attach(kj::mv(buf))
+                        .then([](size_t) {});
+                },
+                .on_disconnect = [&](bool was_connected) {
+                    ++disconnects;
+                    if (was_connected) {
+                        saw_was_connected = true;
+                    }
+                },
+            },
+            50 * kj::MILLISECONDS,
+            150 * kj::MILLISECONDS);
+
+        conn.start();
+        timer.afterDelay(320 * kj::MILLISECONDS).wait(waitScope);
+        conn.stop();
+
+        assert(disconnects >= 1);
+        assert(saw_was_connected);
+    }
+
+    // 2. Active upstream calling notifyActivity() stays connected past the watchdog timeout
+    {
+        int mid_run_disconnects = 0;
+        bool stopping = false;
+        stratum_local::UpstreamConnection conn(
+            io_context,
+            ep,
+            stratum_local::UpstreamConnection::Callbacks{
+                .display_name = []() { return "active-peer"; },
+                .on_connect = [](kj::AsyncIoStream&) { return kj::READY_NOW; },
+                .read_loop = [](kj::AsyncIoStream& stream) {
+                    auto buf = kj::heapArray<uint8_t>(64);
+                    auto ptr = buf.begin();
+                    return stream.read(ptr, 1, 64)
+                        .attach(kj::mv(buf))
+                        .then([](size_t) {});
+                },
+                .on_disconnect = [&](bool was_connected) {
+                    if (!stopping && was_connected) {
+                        ++mid_run_disconnects;
+                    }
+                },
+            },
+            50 * kj::MILLISECONDS,
+            180 * kj::MILLISECONDS);
+
+        conn.start();
+        for (int i = 0; i < 4; ++i) {
+            timer.afterDelay(80 * kj::MILLISECONDS).wait(waitScope);
+            conn.notifyActivity();
+        }
+        assert(conn.isConnected());
+        assert(mid_run_disconnects == 0);
+        stopping = true;
+        conn.stop();
+    }
+
+    accept_task = kj::READY_NOW;
+    server_streams.clear();
+    receiver = nullptr;
+
+    std::cout << "  [PASS] UpstreamConnection read-silence watchdog disconnects silent peers and preserves active peers." << std::endl;
+}
+
 int main() {
     test_tcp_server_lifecycle();
     test_tcp_server_hashrate_cap();
@@ -1076,6 +1222,8 @@ int main() {
     test_serialized_concurrent_writes();
     test_unregistered_session_guards();
     test_invalid_frames_close_connection();
+    test_validator_outage_clear_and_hard_expiry();
+    test_upstream_connection_silence_watchdog();
     std::cout << "[SUCCESS] test_tcp_server completed successfully." << std::endl;
     return 0;
 }

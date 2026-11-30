@@ -7,6 +7,7 @@
 #include <capnp/message.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -58,7 +59,8 @@ public:
         kj::AsyncIoContext& context,
         Endpoint endpoint,
         Callbacks callbacks,
-        kj::Duration retry_delay = 2 * kj::SECONDS);
+        kj::Duration retry_delay = 2 * kj::SECONDS,
+        kj::Duration read_timeout = 90 * kj::SECONDS);
 
     ~UpstreamConnection();
 
@@ -74,6 +76,13 @@ public:
 
     // Tears down the current outbound write chain & stream and invokes `on_disconnect(was_connected)`.
     void disconnect();
+
+    // Configure read-silence watchdog timeout (0 disables). Effective on next connect or immediately if lowered.
+    void setReadTimeout(kj::Duration timeout) { m_read_timeout = timeout; }
+    kj::Duration readTimeout() const { return m_read_timeout; }
+
+    // Records incoming protocol activity from upstream to reset the read-silence watchdog.
+    void notifyActivity() { m_last_activity = std::chrono::steady_clock::now(); }
 
     bool isRunning() const { return m_running.load(); }
     bool isConnected() const { return m_connected.load(); }
@@ -101,12 +110,15 @@ public:
 private:
     std::string resolveDisplayName() const;
     kj::Promise<void> connectOnce();
+    kj::Promise<void> runWatchdog(uint64_t expected_gen);
     void scheduleReconnect();
 
     kj::AsyncIoContext& m_context;
     Endpoint m_endpoint;
     Callbacks m_callbacks;
     kj::Duration m_retry_delay;
+    kj::Duration m_read_timeout;
+    std::chrono::steady_clock::time_point m_last_activity{};
 
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_connected{false};

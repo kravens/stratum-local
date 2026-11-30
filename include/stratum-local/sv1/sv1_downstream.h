@@ -43,6 +43,7 @@ struct Sv1DownstreamConfig {
         .initial_difficulty = 1024.0
     };
     uint32_t inactivity_timeout_seconds{180};
+    uint32_t upstream_timeout_seconds{90}; // Read-silence watchdog for upstream (0 = disabled)
     uint32_t magic{0}; // 0 = unconstrained; if non-zero, expected upstream magic
     std::string identity{"sl-sv1-listener"};
     std::string user_agent{"sl-sv1-listener/0.1.0"};

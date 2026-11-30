@@ -1720,7 +1720,58 @@ void test_template_interval_config() {
         std::filesystem::remove(test_conf);
     }
 
-    std::cout << "  [✓] template_interval_s and derived max(120s, 3x) expiry window verified" << std::endl;
+    // 4. Bounds check: 60.0s accepted, >60.0s and <5.0s rejected
+    {
+        stratum_local::ServerConfig config;
+        std::string err;
+        const char* argv[] = {"sl-server", "--template-interval", "60.0"};
+        assert(stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
+        assert(config.template_interval_s == 60.0);
+        assert(config.template_expiry_seconds() == 180);
+    }
+    {
+        stratum_local::ServerConfig config;
+        std::string err;
+        const char* argv[] = {"sl-server", "--template-interval", "61.0"};
+        assert(!stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
+    }
+    {
+        stratum_local::ServerConfig config;
+        std::string err;
+        const char* argv[] = {"sl-server", "--template-interval", "4.9"};
+        assert(!stratum_local::load_server_config(3, const_cast<char**>(argv), config, err));
+    }
+
+    // 5. --upstream-timeout defaults, overrides, 0 (disable), and invalid rejection
+    {
+        stratum_local::RouterConfig config;
+        std::string err;
+        const char* argv[] = {"sl-router", "--upstream", "tcp://127.0.0.1:3332", "--listen", "tcp://127.0.0.1:3333"};
+        assert(stratum_local::load_router_config(5, const_cast<char**>(argv), config, err));
+        assert(config.upstream_timeout_seconds == 90);
+    }
+    {
+        stratum_local::RouterConfig config;
+        std::string err;
+        const char* argv[] = {"sl-router", "--upstream", "tcp://127.0.0.1:3332", "--listen", "tcp://127.0.0.1:3333", "--upstream-timeout", "45"};
+        assert(stratum_local::load_router_config(7, const_cast<char**>(argv), config, err));
+        assert(config.upstream_timeout_seconds == 45);
+    }
+    {
+        stratum_local::RouterConfig config;
+        std::string err;
+        const char* argv[] = {"sl-router", "--upstream", "tcp://127.0.0.1:3332", "--listen", "tcp://127.0.0.1:3333", "--upstream-timeout", "0"};
+        assert(stratum_local::load_router_config(7, const_cast<char**>(argv), config, err));
+        assert(config.upstream_timeout_seconds == 0);
+    }
+    {
+        stratum_local::RouterConfig config;
+        std::string err;
+        const char* argv[] = {"sl-router", "--upstream", "tcp://127.0.0.1:3332", "--listen", "tcp://127.0.0.1:3333", "--upstream-timeout", "abc"};
+        assert(!stratum_local::load_router_config(7, const_cast<char**>(argv), config, err));
+    }
+
+    std::cout << "  [✓] template_interval_s bounds and upstream_timeout_seconds verified" << std::endl;
 }
 
 void test_server_identity_and_agent_config() {

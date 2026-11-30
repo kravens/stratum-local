@@ -91,6 +91,8 @@ public:
 
     // Cache latest block template for instant delivery to new registrants
     void setCurrentJob(JobBuffer job);
+    // Clear cached block template and pending broadcasts (e.g. during upstream/IPC outage)
+    void clearCurrentJob();
 
     // Set global network target for difficulty clamping
     void setNetworkTarget(std::array<uint8_t, 32> net_target);
@@ -223,8 +225,9 @@ public:
 
     static void resetClientIdCounter(uint64_t start_id = 1) { s_next_client_id.store(start_id); }
 
-    // Forcibly disconnects all active sessions (e.g. server shutdown or failover testing)
-    void disconnectAllSessions();
+    // Forcibly disconnects all active sessions (e.g. server shutdown, upstream outage, or failover testing).
+    // Pass disable_ticker = false when dropping sessions for a recoverable upstream outage.
+    void disconnectAllSessions(bool disable_ticker = true);
 
 private:
     uint16_t m_port;

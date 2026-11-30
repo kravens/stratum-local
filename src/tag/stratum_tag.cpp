@@ -228,7 +228,9 @@ StratumTag::StratumTag(kj::AsyncIoContext& context, TagConfig config)
             .on_connect = [this](kj::AsyncIoStream& stream) { return onUpstreamConnect(stream); },
             .read_loop = [this](kj::AsyncIoStream& stream) { return upstreamReadLoop(stream); },
             .on_disconnect = [this](bool was_connected) { onUpstreamDisconnect(was_connected); },
-        });
+        },
+        2 * kj::SECONDS,
+        m_config.upstream_timeout_seconds * kj::SECONDS);
 }
 
 StratumTag::~StratumTag() {

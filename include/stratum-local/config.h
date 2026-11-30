@@ -116,6 +116,7 @@ struct RouterConfig {
     std::string user_agent{"sl-router/0.1.0"};
     VardiffConfig vardiff;
     uint32_t inactivity_timeout_seconds{180};
+    uint32_t upstream_timeout_seconds{90}; // Read-silence watchdog for upstreams (0 = disabled)
     uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet
     bool allow_non_standard_payouts{false};
     std::string graffiti;
@@ -132,6 +133,7 @@ struct PoolConfig {
     PplnsConfig pplns;
     VardiffConfig vardiff;
     uint32_t inactivity_timeout_seconds{180};
+    uint32_t upstream_timeout_seconds{90}; // Read-silence watchdog for upstream (0 = disabled)
     std::string identity{"sl-pool"};
     std::string server_agent{"sl-pool/0.1.0"};
     std::string user_agent{"sl-pool/0.1.0"};
@@ -159,6 +161,7 @@ struct TagConfig {
     uint32_t poll_interval_ms{1000};            // Watch interval for payload_file (ms)
     VardiffConfig vardiff;
     uint32_t inactivity_timeout_seconds{180};
+    uint32_t upstream_timeout_seconds{90}; // Read-silence watchdog for upstream (0 = disabled)
     std::string identity{"sl-tag"};
     std::string server_agent{"sl-tag/0.1.0"};
     std::string user_agent{"sl-tag/0.1.0"};
@@ -177,6 +180,7 @@ struct ObserverConfig {
     bool upstream_set{false};
     bool reuse_port{false};
     bool accept_shares = false;
+    uint32_t upstream_timeout_seconds{90}; // Read-silence watchdog for upstream (0 = disabled)
     std::vector<std::string> allowed_origins;
     uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet
     std::string identity{"sl-observer"};

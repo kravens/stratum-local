@@ -53,6 +53,13 @@ void StratumValidator::upsertJob(const MiningJobData& job) {
     (void)upsertAndPruneJobs(job);
 }
 
+void StratumValidator::clearJobs() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_active_jobs.clear();
+    m_stale_tip_job_ids.clear();
+    m_seen_share_hashes.clear();
+}
+
 std::optional<MiningJobData> StratumValidator::getJob(uint32_t job_id) const {
     std::lock_guard<std::mutex> lock(m_mutex);
     auto it = m_active_jobs.find(job_id);
@@ -343,6 +350,13 @@ ValidatedShare StratumValidator::validateShare(
         }
         if (it->second.prev_hash != m_active_tip_prev_hash) {
             return reject(stratum::capnp::ShareStatus::STALE, "stale-prevhash", "job=" + std::to_string(job_id));
+        }
+        if (m_max_job_age.count() > 0 && it->second.created_at != std::chrono::steady_clock::time_point{}) {
+            auto age = std::chrono::steady_clock::now() - it->second.created_at;
+            if (age > m_max_job_age) {
+                return reject(stratum::capnp::ShareStatus::STALE, "stale-job",
+                              "job=" + std::to_string(job_id) + " expired");
+            }
         }
         out.job = it->second;
     }

@@ -173,7 +173,9 @@ Sv1DownstreamGateway::Sv1DownstreamGateway(
             .on_connect = [this](kj::AsyncIoStream& stream) { return onUpstreamConnect(stream); },
             .read_loop = [this](kj::AsyncIoStream& stream) { return upstreamReadLoop(stream); },
             .on_disconnect = [this](bool was_connected) { onUpstreamDisconnect(was_connected); },
-        });
+        },
+        2 * kj::SECONDS,
+        m_config.upstream_timeout_seconds * kj::SECONDS);
 }
 
 Sv1DownstreamGateway::~Sv1DownstreamGateway() {
@@ -364,6 +366,9 @@ kj::Promise<void> Sv1DownstreamGateway::upstreamReadLoop(kj::AsyncIoStream& stre
     return runFramedMessageLoop(stream, upstream_name(), [this]() {
         return m_running.load() && m_upstream && m_upstream->isConnected();
     }, [this](const stratum::capnp::StratumMessage::Reader& msg) {
+        if (m_upstream) {
+            m_upstream->notifyActivity();
+        }
         handleUpstreamMessage(msg);
     });
 }

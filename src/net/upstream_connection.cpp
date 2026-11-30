@@ -41,11 +41,13 @@ UpstreamConnection::UpstreamConnection(
     kj::AsyncIoContext& context,
     Endpoint endpoint,
     Callbacks callbacks,
-    kj::Duration retry_delay)
+    kj::Duration retry_delay,
+    kj::Duration read_timeout)
     : m_context(context),
       m_endpoint(std::move(endpoint)),
       m_callbacks(std::move(callbacks)),
       m_retry_delay(retry_delay),
+      m_read_timeout(read_timeout),
       m_tasks(m_task_error_handler) {}
 
 UpstreamConnection::~UpstreamConnection() {
@@ -103,6 +105,28 @@ void UpstreamConnection::scheduleReconnect() {
     );
 }
 
+kj::Promise<void> UpstreamConnection::runWatchdog(uint64_t expected_gen) {
+    if (!m_running.load() || !m_connected.load() || m_generation != expected_gen ||
+        m_read_timeout <= 0 * kj::SECONDS) {
+        return kj::NEVER_DONE;
+    }
+
+    auto elapsed_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - m_last_activity).count();
+    kj::Duration elapsed = (elapsed_ns > 0) ? (static_cast<int64_t>(elapsed_ns) * kj::NANOSECONDS)
+                                            : (static_cast<int64_t>(0) * kj::NANOSECONDS);
+    if (elapsed >= m_read_timeout) {
+        int64_t timeout_s = m_read_timeout / kj::SECONDS;
+        return KJ_EXCEPTION(DISCONNECTED, "Upstream read-silence timeout", timeout_s);
+    }
+
+    kj::Duration remaining = m_read_timeout - elapsed;
+    return m_context.provider->getTimer().afterDelay(remaining)
+        .then([this, expected_gen]() -> kj::Promise<void> {
+            return runWatchdog(expected_gen);
+        });
+}
+
 kj::Promise<void> UpstreamConnection::connectOnce() {
     if (!m_running.load() || m_connected.load() || m_connecting || m_stream.get() != nullptr) {
         return kj::READY_NOW;
@@ -131,12 +155,19 @@ kj::Promise<void> UpstreamConnection::connectOnce() {
             }
             m_connecting = false;
             m_connected.store(true);
+            m_last_activity = std::chrono::steady_clock::now();
 
             if (!m_callbacks.read_loop) {
                 return kj::READY_NOW;
             }
 
-            return m_callbacks.read_loop(*m_stream).then([this]() {
+            uint64_t expected_gen = m_generation;
+            auto loop_promise = m_callbacks.read_loop(*m_stream);
+            if (m_read_timeout > 0 * kj::SECONDS) {
+                loop_promise = loop_promise.exclusiveJoin(runWatchdog(expected_gen));
+            }
+
+            return loop_promise.then([this]() {
                 if (!m_running.load()) {
                     return;
                 }

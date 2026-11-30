@@ -29,7 +29,9 @@ Sv1UpstreamBridge::Sv1UpstreamBridge(
             .on_connect = [this](kj::AsyncIoStream&) { return onPoolConnect(); },
             .read_loop = [this](kj::AsyncIoStream& stream) { return poolReadLoop(stream); },
             .on_disconnect = [this](bool was_connected) { onPoolDisconnect(was_connected); },
-        });
+        },
+        2 * kj::SECONDS,
+        m_config.upstream_timeout_seconds * kj::SECONDS);
 }
 
 Sv1UpstreamBridge::~Sv1UpstreamBridge() {
@@ -193,6 +195,9 @@ kj::Promise<void> Sv1UpstreamBridge::poolReadLoop(kj::AsyncIoStream& stream) {
                     line.pop_back();
                 }
                 if (!line.empty()) {
+                    if (m_pool_conn) {
+                        m_pool_conn->notifyActivity();
+                    }
                     processPoolLine(std::move(line));
                 }
             }

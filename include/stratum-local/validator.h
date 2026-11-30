@@ -97,6 +97,12 @@ public:
     void setMaxHashrate(uint64_t max_hashrate) { m_max_hashrate = max_hashrate; }
     uint64_t getMaxHashrate() const { return m_max_hashrate; }
 
+    // Hard maximum age for accepting shares on any job, including the latest job.
+    // Prevents accepting stale work indefinitely if the template source stalls.
+    // Set to 0s to disable.
+    void setMaxJobAge(std::chrono::seconds max_age) { m_max_job_age = max_age; }
+    std::chrono::seconds getMaxJobAge() const { return m_max_job_age; }
+
     // Reports the measured coinbase weight of every share that reaches coinbase
     // assembly. The server uses it as a per-session floor on the block
     // reservation so an under-reported need cannot shrink the reservation below
@@ -114,6 +120,7 @@ public:
         std::chrono::seconds expiry_dur = std::chrono::seconds(180));
 
     void upsertJob(const MiningJobData& job);
+    void clearJobs();
     std::optional<MiningJobData> getJob(uint32_t job_id) const;
 
     // Execute the 6-layer protocol share validation pipeline:
@@ -150,6 +157,7 @@ private:
     bool m_allow_non_standard_payouts{false};
     double m_min_difficulty{1.0};
     uint64_t m_max_hashrate{0};
+    std::chrono::seconds m_max_job_age{std::chrono::seconds(180)};
 
     mutable std::mutex m_mutex;
     std::map<uint32_t, MiningJobData> m_active_jobs;

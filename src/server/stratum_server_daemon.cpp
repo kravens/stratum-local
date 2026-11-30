@@ -134,6 +134,7 @@ StratumServerDaemon::StratumServerDaemon(
     m_validator->setAllowNonStandardPayouts(m_config.allow_non_standard_payouts);
     m_validator->setMinDifficulty(m_config.vardiff.min_difficulty);
     m_validator->setMaxHashrate(m_config.max_hashrate);
+    m_validator->setMaxJobAge(std::chrono::seconds(m_config.template_expiry_seconds()));
     m_validator->setObservedCoinbaseWeightCallback(
         [this](uint32_t session_id, uint32_t coinbase_weight) {
             noteSessionNeed(session_id, coinbase_weight);
@@ -779,7 +780,27 @@ void StratumServerDaemon::runTemplateThread() {
         }
     };
 
+    auto drop_downstreams_for_outage = [this]() {
+        m_validator->clearJobs();
+        for (auto& worker : m_workers) {
+            worker->server->clearCurrentJob();
+            KJ_IF_MAYBE(exec, worker->executor) {
+                if ((*exec)->isLive()) {
+                    try {
+                        (*exec)->executeAsync([s = worker->server.get()]() {
+                            s->disconnectAllSessions(/*disable_ticker=*/false);
+                        }).detach([](kj::Exception&&) {});
+                    } catch (...) {}
+                }
+            }
+        }
+    };
+
     std::deque<SubmissionTask> active_solution_queue;
+    bool had_ipc_session = false;
+    bool outage_notified = false;
+    std::chrono::steady_clock::time_point ipc_disconnected_since{};
+    constexpr auto kIpcOutageGrace = std::chrono::seconds(3);
 
     auto handle_new_template = [&](MiningJobData& job, const std::string& update_reason, bool policy_already_applied = false) {
         if (!policy_already_applied) {
@@ -839,6 +860,18 @@ void StratumServerDaemon::runTemplateThread() {
             {
                 std::lock_guard<std::mutex> lock(m_template_handle->mutex);
                 m_template_handle->executor = nullptr;
+            }
+            if (had_ipc_session && !outage_notified) {
+                auto now_disc = std::chrono::steady_clock::now();
+                if (ipc_disconnected_since == std::chrono::steady_clock::time_point{}) {
+                    ipc_disconnected_since = now_disc;
+                } else if (now_disc - ipc_disconnected_since >= kIpcOutageGrace) {
+                    SL_LOG_WARN("[IPC] Bitcoin Core disconnected for >= "
+                                << kIpcOutageGrace.count()
+                                << "s; clearing active jobs and disconnecting downstream sessions");
+                    drop_downstreams_for_outage();
+                    outage_notified = true;
+                }
             }
             if (templateClient.connect()) {
                 SL_LOG_INFO("[IPC] Connected to Bitcoin Core!");
@@ -926,6 +959,9 @@ void StratumServerDaemon::runTemplateThread() {
                         }
                     }
 
+                    had_ipc_session = true;
+                    outage_notified = false;
+                    ipc_disconnected_since = {};
                     handle_new_template(*job_opt, "initial", /*policy_already_applied=*/true);
                     clear_raise_pending();
                 } else {

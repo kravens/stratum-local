@@ -1007,11 +1007,21 @@ void StratumServer::broadcastToFilter(
     }
 }
 
-void StratumServer::disconnectAllSessions() {
-    m_ticker_enabled.store(false);
+void StratumServer::clearCurrentJob() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_current_job.reset();
+    m_pending_broadcasts.clear();
+    m_pending_frames.clear();
+}
+
+void StratumServer::disconnectAllSessions(bool disable_ticker) {
+    if (disable_ticker) {
+        m_ticker_enabled.store(false);
+    }
     std::lock_guard<std::mutex> lock(m_mutex);
     for (auto& [id, sess] : m_sessions) {
         if (sess && sess->stream) {
+            sess->stream->shutdownWrite();
             KJ_IF_MAYBE(fd, sess->stream->getFd()) {
                 ::shutdown(*fd, SHUT_RDWR);
             }

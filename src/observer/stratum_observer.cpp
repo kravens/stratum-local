@@ -38,7 +38,9 @@ StratumObserver::StratumObserver(kj::AsyncIoContext& context, ObserverConfig con
             .on_connect = [this](kj::AsyncIoStream& stream) { return onUpstreamConnect(stream); },
             .read_loop = [this](kj::AsyncIoStream& stream) { return upstreamReadLoop(stream); },
             .on_disconnect = [](bool) {},
-        });
+        },
+        2 * kj::SECONDS,
+        m_config.upstream_timeout_seconds * kj::SECONDS);
 }
 
 StratumObserver::~StratumObserver() {
@@ -108,6 +110,9 @@ kj::Promise<void> StratumObserver::upstreamReadLoop(kj::AsyncIoStream& stream) {
         if (!MessageValidator::validateReader(reader, msg, err)) {
             SL_LOG_ERROR("[UPSTREAM] Invalid message, closing connection: " << err);
             return KJ_EXCEPTION(DISCONNECTED, "Invalid upstream message: " + err);
+        }
+        if (m_upstream) {
+            m_upstream->notifyActivity();
         }
 
         if (msg.isMiningJob()) {
