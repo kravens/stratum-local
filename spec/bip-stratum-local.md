@@ -60,7 +60,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ## Specification
 
-Sections 1–5 specify the baseline deployment: miners connected directly to a local mining server beside the operator's Bitcoin Core node (`bitcoin-node`). Miner firmware speaks this exact protocol regardless of topology; additional rules for optional intermediaries are in [Section 6](#6-intermediary-proxies--chaining).
+Sections 1–5 specify the minimal baseline deployment: one Bitcoin Core node (`bitcoin-node` with `-ipcbind=unix`), one local mining server listening on Direct Framed TCP (`stratum-local://`, port `3332`), and one or more miners. Everything outside Sections 1–5 (intermediary proxies in [Section 6](#6-intermediary-proxies--chaining), TLS, UDP multicast, Unix domain sockets, WebSockets, observer gateways, and SV1 bridges in [Appendix A](#appendix-a-optional-transport-bindings--uri-schemes)) is strictly optional; miner firmware speaks the exact same baseline protocol regardless of topology.
 
 Each miner receives a unique `sessionExtranonce` prefix at registration and appends its rolling counter, keeping `MiningJob` broadcasts free of per-miner state:
 

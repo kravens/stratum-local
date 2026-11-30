@@ -2,6 +2,9 @@
 
 This document shows how to deploy **Stratum Local** and its companion suite (`sl-server`, `sl-observer`, `sl-sv1-listener`, `sl-sv1-upstream`, `sl-router`, and `sl-pool`). For the complete INI/CLI option reference, see [Comprehensive Configuration Guide](configuration.md).
 
+> [!TIP]
+> **Absolute Minimal Setup:** You only need `bitcoin-node -ipcbind=unix` and `sl-server --socket ~/.bitcoin/node.sock` (port `3332`, Open Mode, zero config file required; see [Topology 1](#topology-1-sovereign-solo-mining-bitaxe--esp32--asic)). Every other daemon (`sl-sv1-listener`, `sl-router`, `sl-pool`, `sl-tag`, `sl-observer`, `sld`) and transport (TLS, multicast, Unix sockets, WebSockets) is strictly optional.
+
 The topologies are grouped by audience:
 
 * **Home / Solo Miners ([Part A, Topologies 1–5](#part-a--home--small-scale-setups)):** Start with **Topology 1** (`sl-server` straight to your personal Bitcoin Core node), add **Topology 2** if you have a stock SV1 space-heater/ASIC, and add **Topologies 3–5** only if you want backup-node failover or public-pool rotation. You can skip everything else.
