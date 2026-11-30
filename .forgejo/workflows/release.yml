@@ -100,4 +100,84 @@ jobs:
               "${API_URL}/repos/${REPO}/releases/${RELEASE_ID}/assets?name=${FILENAME}" > /dev/null
           done
 
-          echo "All release assets uploaded successfully!"
+          echo "All Forgejo release assets uploaded successfully!"
+
+      - name: Mirror Release & Identical Assets to GitHub
+        env:
+          GH_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}
+          GH_REPO: ${{ vars.GH_RELEASE_REPO || github.repository }}
+        run: |
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "GH_RELEASE_TOKEN not set; skipping GitHub Release mirror."
+            exit 0
+          fi
+
+          TAG="${GITHUB_REF_NAME:-v0.1.0}"
+          API_URL="https://api.github.com"
+          UPLOAD_URL="https://uploads.github.com"
+          echo "Mirroring release ${TAG} to GitHub repo ${GH_REPO}..."
+
+          # Check if a GitHub release for this tag already exists
+          REL_RESP=$(curl -sS \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "${API_URL}/repos/${GH_REPO}/releases/tags/${TAG}" || true)
+          GH_RELEASE_ID=$(echo "${REL_RESP}" | jq -r '.id // empty' 2>/dev/null || true)
+
+          if [ -z "${GH_RELEASE_ID}" ] || [ "${GH_RELEASE_ID}" = "null" ]; then
+            echo "Creating GitHub release for ${TAG}..."
+            CREATE_PAYLOAD=$(jq -n \
+              --arg tag "${TAG}" \
+              --arg name "Stratum Local ${TAG}" \
+              --arg body "### Stratum Local ${TAG} Release\n\n- Pre-compiled binaries for \`x86_64\` and \`aarch64\` Linux (Ubuntu 24.04 / glibc, requires \`libcapnp-1.0.1\` and \`libssl3\`).\n- OCI container image available at \`git.mutatrum.com/${GITHUB_REPOSITORY}:${TAG}\`.\n- Built once on Forgejo and mirrored verbatim here; verify archive integrity using \`SHA256SUMS\`." \
+              '{tag_name: $tag, name: $name, body: $body, draft: false, prerelease: false}')
+
+            REL_RESP=$(curl -sS -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              -H "Content-Type: application/json" \
+              -d "${CREATE_PAYLOAD}" \
+              "${API_URL}/repos/${GH_REPO}/releases")
+            GH_RELEASE_ID=$(echo "${REL_RESP}" | jq -r '.id // empty' 2>/dev/null || true)
+          fi
+
+          if [ -z "${GH_RELEASE_ID}" ] || [ "${GH_RELEASE_ID}" = "null" ]; then
+            echo "Error: Failed to obtain or create GitHub release"
+            echo "Response: ${REL_RESP}"
+            exit 1
+          fi
+
+          # Fetch existing asset IDs so re-runs can replace assets cleanly
+          EXISTING_ASSETS=$(curl -sS \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "${API_URL}/repos/${GH_REPO}/releases/${GH_RELEASE_ID}/assets")
+
+          for asset in dist/stratum-local-*.tar.gz dist/SHA256SUMS; do
+            [ -f "${asset}" ] || continue
+            FILENAME=$(basename "${asset}")
+
+            OLD_ID=$(echo "${EXISTING_ASSETS}" | jq -r --arg name "${FILENAME}" '.[] | select(.name == $name) | .id' 2>/dev/null || true)
+            if [ -n "${OLD_ID}" ]; then
+              echo "--> Replacing existing GitHub asset ${FILENAME} (id=${OLD_ID})..."
+              curl -fsS -X DELETE \
+                -H "Authorization: Bearer ${GH_TOKEN}" \
+                -H "Accept: application/vnd.github+json" \
+                -H "X-GitHub-Api-Version: 2022-11-28" \
+                "${API_URL}/repos/${GH_REPO}/releases/assets/${OLD_ID}" > /dev/null
+            fi
+
+            echo "--> Uploading ${FILENAME} to GitHub..."
+            curl -fsS -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary @"${asset}" \
+              "${UPLOAD_URL}/repos/${GH_REPO}/releases/${GH_RELEASE_ID}/assets?name=${FILENAME}" > /dev/null
+          done
+
+          echo "All GitHub release assets mirrored successfully!"
