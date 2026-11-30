@@ -71,7 +71,7 @@ jobs:
             CREATE_PAYLOAD=$(jq -n \
               --arg tag "${TAG}" \
               --arg name "Stratum Local ${TAG}" \
-              --arg body "### Stratum Local ${TAG} Release\n\n- Pre-compiled binaries for \`x86_64\` and \`aarch64\` Linux (Ubuntu 24.04 / glibc, requires \`libcapnp-1.0.1\` and \`libssl3\`).\n- OCI container image available at \`git.mutatrum.com/${REPO}:${TAG}\`.\n\nVerify archive integrity using \`SHA256SUMS\`." \
+              --arg body "### Stratum Local ${TAG} Release\n\n- Pre-compiled binaries for \`x86_64\` and \`aarch64\` Linux (statically linked Cap'n Proto, OpenSSL, and libstdc++; requires only glibc >= 2.38).\n- OCI container image available at \`git.mutatrum.com/${REPO}:${TAG}\`.\n\nVerify archive integrity using \`SHA256SUMS\`." \
               '{tag_name: $tag, name: $name, body: $body, draft: false, prerelease: false}')
 
             REL_RESP=$(curl -s -X POST \
@@ -130,7 +130,7 @@ jobs:
             CREATE_PAYLOAD=$(jq -n \
               --arg tag "${TAG}" \
               --arg name "Stratum Local ${TAG}" \
-              --arg body "### Stratum Local ${TAG} Release\n\n- Pre-compiled binaries for \`x86_64\` and \`aarch64\` Linux (Ubuntu 24.04 / glibc, requires \`libcapnp-1.0.1\` and \`libssl3\`).\n- OCI container image available at \`git.mutatrum.com/${GITHUB_REPOSITORY}:${TAG}\`.\n- Built once on Forgejo and mirrored verbatim here; verify archive integrity using \`SHA256SUMS\`." \
+              --arg body "### Stratum Local ${TAG} Release\n\n- Pre-compiled binaries for \`x86_64\` and \`aarch64\` Linux (statically linked Cap'n Proto, OpenSSL, and libstdc++; requires only glibc >= 2.38).\n- OCI container image available at \`git.mutatrum.com/${GITHUB_REPOSITORY}:${TAG}\`.\n- Built once on Forgejo and mirrored verbatim here; verify archive integrity using \`SHA256SUMS\`." \
               '{tag_name: $tag, name: $name, body: $body, draft: false, prerelease: false}')
 
             REL_RESP=$(curl -sS -X POST \

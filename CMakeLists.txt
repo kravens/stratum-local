@@ -26,6 +26,9 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(CAPNP REQUIRED IMPORTED_TARGET capnp capnp-rpc capnp-json kj kj-async kj-http)
 find_package(Threads REQUIRED)
 
+# Optional static linking of Cap'n Proto, KJ, OpenSSL, libstdc++, and libgcc (keeps glibc dynamic for NSS/DNS)
+option(STATIC_LINK "Statically link Cap'n Proto, KJ, OpenSSL, libstdc++, and libgcc" OFF)
+
 # Optional TLS client support via kj-tls
 option(ENABLE_TLS "Enable native TLS client support via kj-tls" OFF)
 if(ENABLE_TLS)
@@ -35,6 +38,63 @@ if(ENABLE_TLS)
         add_compile_definitions(STRATUM_LOCAL_ENABLE_TLS=1)
     else()
         message(WARNING "ENABLE_TLS is ON but kj-tls was not found. Native TLS client support will be disabled.")
+    endif()
+endif()
+
+add_library(stratum_capnp_deps INTERFACE)
+add_library(stratum_tls_deps INTERFACE)
+
+if(STATIC_LINK)
+    message(STATUS "Static dependency linking enabled (Cap'n Proto, KJ, OpenSSL, libstdc++, libgcc)")
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        add_link_options(-static-libstdc++ -static-libgcc)
+    endif()
+
+    set(_saved_suffixes "${CMAKE_FIND_LIBRARY_SUFFIXES}")
+    set(CMAKE_FIND_LIBRARY_SUFFIXES ".a")
+
+    find_library(CAPNP_RPC_STATIC_LIB NAMES capnp-rpc REQUIRED)
+    find_library(CAPNP_JSON_STATIC_LIB NAMES capnp-json REQUIRED)
+    find_library(CAPNP_STATIC_LIB NAMES capnp REQUIRED)
+    find_library(KJ_HTTP_STATIC_LIB NAMES kj-http REQUIRED)
+    find_library(KJ_ASYNC_STATIC_LIB NAMES kj-async REQUIRED)
+    find_library(KJ_STATIC_LIB NAMES kj REQUIRED)
+    find_library(ZLIB_STATIC_LIB NAMES z REQUIRED)
+
+    target_include_directories(stratum_capnp_deps INTERFACE ${CAPNP_INCLUDE_DIRS})
+    target_link_libraries(stratum_capnp_deps INTERFACE
+        ${CAPNP_RPC_STATIC_LIB}
+        ${CAPNP_JSON_STATIC_LIB}
+        ${CAPNP_STATIC_LIB}
+        ${KJ_HTTP_STATIC_LIB}
+        ${KJ_ASYNC_STATIC_LIB}
+        ${KJ_STATIC_LIB}
+        ${ZLIB_STATIC_LIB}
+        Threads::Threads
+        ${CMAKE_DL_LIBS}
+    )
+
+    if(ENABLE_TLS AND KJ_TLS_FOUND)
+        find_library(KJ_TLS_STATIC_LIB NAMES kj-tls REQUIRED)
+        find_library(OPENSSL_SSL_STATIC_LIB NAMES ssl REQUIRED)
+        find_library(OPENSSL_CRYPTO_STATIC_LIB NAMES crypto REQUIRED)
+        target_include_directories(stratum_tls_deps INTERFACE ${KJ_TLS_INCLUDE_DIRS})
+        target_link_libraries(stratum_tls_deps INTERFACE
+            ${KJ_TLS_STATIC_LIB}
+            ${KJ_ASYNC_STATIC_LIB}
+            ${KJ_STATIC_LIB}
+            ${OPENSSL_SSL_STATIC_LIB}
+            ${OPENSSL_CRYPTO_STATIC_LIB}
+            Threads::Threads
+            ${CMAKE_DL_LIBS}
+        )
+    endif()
+
+    set(CMAKE_FIND_LIBRARY_SUFFIXES "${_saved_suffixes}")
+else()
+    target_link_libraries(stratum_capnp_deps INTERFACE PkgConfig::CAPNP)
+    if(ENABLE_TLS AND KJ_TLS_FOUND)
+        target_link_libraries(stratum_tls_deps INTERFACE PkgConfig::KJ_TLS)
     endif()
 endif()
 
@@ -108,7 +168,7 @@ add_custom_command(
 )
 
 add_library(stratum_proto STATIC ${CAPNP_SRCS} ${BITCOIN_IPC_GEN_SRCS})
-target_link_libraries(stratum_proto PUBLIC PkgConfig::CAPNP)
+target_link_libraries(stratum_proto PUBLIC stratum_capnp_deps)
 target_include_directories(stratum_proto PUBLIC
     ${CMAKE_CURRENT_BINARY_DIR}
     ${CMAKE_CURRENT_BINARY_DIR}/proto
@@ -254,7 +314,7 @@ target_link_libraries(stratum_core PUBLIC
     stratum_compat
     stratum_crypto
     stratum_proto
-    PkgConfig::CAPNP
+    stratum_capnp_deps
 )
 
 # 3b. Protocol & Share Validation Engine (Validator, Prefix Slicer, Vardiff, Codecs)
@@ -295,7 +355,7 @@ target_link_libraries(stratum_net PUBLIC
     stratum_core
 )
 if(ENABLE_TLS AND KJ_TLS_FOUND)
-    target_link_libraries(stratum_net PUBLIC PkgConfig::KJ_TLS)
+    target_link_libraries(stratum_net PUBLIC stratum_tls_deps)
 endif()
 
 # 3d. Bitcoin Node Multiprocess IPC Client

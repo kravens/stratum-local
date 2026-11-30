@@ -13,17 +13,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     capnproto \
     libcapnp-dev \
     libssl-dev \
+    zlib1g-dev \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /workspace
 COPY . .
 
-# Build (with native outbound TLS) and run tests, then install to /install prefix
-RUN cmake -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_TLS=ON \
+# Build (with native outbound TLS and static Cap'n Proto / OpenSSL / libstdc++) and run tests, then install stripped binaries
+RUN cmake -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_TLS=ON -DSTATIC_LINK=ON \
     && cmake --build build -j$(nproc) \
     && ctest --test-dir build --output-on-failure -j1 -E test_multicast \
-    && cmake --install build --prefix /install
+    && cmake --install build --prefix /install --strip
 
 # ------------------------------------------------------------------------------
 # Stage 2: Minimal Production Runtime Image
@@ -33,8 +34,6 @@ FROM ubuntu:24.04 AS runtime
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libcapnp-1.0.1 \
-    libssl3 \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && (userdel -r ubuntu 2>/dev/null || true) \
