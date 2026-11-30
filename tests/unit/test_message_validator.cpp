@@ -539,6 +539,27 @@ void test_validate_reader_hook() {
         assert(err.find("exactly 32 bytes (got 16)") != std::string::npos);
     }
 
+    // 3. Unknown union tag: rejected by servers (default), ignored by clients (BIP §1.2)
+    {
+        ::capnp::MallocMessageBuilder msg;
+        msg.initRoot<stratum::capnp::StratumMessage>().initRegisterRequest();
+        auto words = capnp::messageToFlatArray(msg);
+        auto raw = words.asBytes();
+        assert(raw.size() >= 18);
+        std::vector<capnp::word> tampered(words.begin(), words.end());
+        uint16_t unknown_tag = 99;
+        std::memcpy(reinterpret_cast<uint8_t*>(tampered.data()) + 16, &unknown_tag, sizeof(unknown_tag));
+
+        capnp::FlatArrayMessageReader reader(kj::arrayPtr(tampered.data(), tampered.size()));
+        stratum::capnp::StratumMessage::Reader out_msg;
+        std::string err;
+        assert(!MessageValidator::validateReader(reader, out_msg, err));
+        assert(err.find("Unknown StratumMessage union discriminant") != std::string::npos);
+
+        err.clear();
+        assert(MessageValidator::validateReader(reader, out_msg, err, /*allow_unknown_union_tag=*/true));
+    }
+
     std::cout << "  -> test_validate_reader_hook passed!" << std::endl;
 }
 

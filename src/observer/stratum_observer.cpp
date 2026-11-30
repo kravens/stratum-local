@@ -107,7 +107,7 @@ kj::Promise<void> StratumObserver::upstreamReadLoop(kj::AsyncIoStream& stream) {
         capnp::FlatArrayMessageReader reader(words);
         stratum::capnp::StratumMessage::Reader msg;
         std::string err;
-        if (!MessageValidator::validateReader(reader, msg, err)) {
+        if (!MessageValidator::validateReader(reader, msg, err, /*allow_unknown_union_tag=*/true)) {
             SL_LOG_ERROR("[UPSTREAM] Invalid message, closing connection: " << err);
             return KJ_EXCEPTION(DISCONNECTED, "Invalid upstream message: " + err);
         }

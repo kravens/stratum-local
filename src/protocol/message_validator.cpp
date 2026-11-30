@@ -496,7 +496,8 @@ bool MessageValidator::validateSubmitShareWire(
 
 bool MessageValidator::validateMessage(
     const stratum::capnp::StratumMessage::Reader& msg,
-    std::string& err) {
+    std::string& err,
+    bool allow_unknown_union_tag) {
 
     switch (msg.which()) {
         case stratum::capnp::StratumMessage::REGISTER_REQUEST: {
@@ -522,6 +523,9 @@ bool MessageValidator::validateMessage(
             return validateSubmitShareWire(msg.getSubmitShare(), out, err);
         }
         default:
+            if (allow_unknown_union_tag) {
+                return true;
+            }
             err = "Unknown StratumMessage union discriminant";
             return false;
     }
@@ -561,10 +565,11 @@ bool MessageValidator::validateSingleSegmentWords(
 bool MessageValidator::validateReader(
     capnp::MessageReader& reader,
     stratum::capnp::StratumMessage::Reader& out_msg,
-    std::string& err) {
+    std::string& err,
+    bool allow_unknown_union_tag) {
     try {
         out_msg = reader.getRoot<stratum::capnp::StratumMessage>();
-        return validateMessage(out_msg, err);
+        return validateMessage(out_msg, err, allow_unknown_union_tag);
     } catch (const kj::Exception& e) {
         err = std::string("Malformed Cap'n Proto frame: ") + e.getDescription().cStr();
         return false;

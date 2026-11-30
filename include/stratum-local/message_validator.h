@@ -139,10 +139,13 @@ public:
 
     /**
      * Validates top-level StratumMessage envelope based on its active union tag.
+     * Per BIP §1.2, clients (inbound server messages) MUST ignore unknown union tags
+     * (allow_unknown_union_tag = true), while servers MUST reject them (default false).
      */
     static bool validateMessage(
         const stratum::capnp::StratumMessage::Reader& msg,
-        std::string& err);
+        std::string& err,
+        bool allow_unknown_union_tag = false);
 
     /**
      * Pre-deserialization check for BIP Section 1.1 single-segment invariant:
@@ -156,11 +159,13 @@ public:
      * Post-deserialization hook: validates a deserialized MessageReader's StratumMessage root.
      * Catches any Cap'n Proto traversal/corrupt pointer exceptions and validates all BIP Section 1.1 bounds.
      * Returns true and populates out_msg on success; returns false and populates err on failure.
+     * Pass allow_unknown_union_tag = true on client-side inbound readers (BIP §1.2).
      */
     static bool validateReader(
         capnp::MessageReader& reader,
         stratum::capnp::StratumMessage::Reader& out_msg,
-        std::string& err);
+        std::string& err,
+        bool allow_unknown_union_tag = false);
 };
 
 /**
