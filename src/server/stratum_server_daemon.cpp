@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <ctime>
 #include <iomanip>
 #include <limits>
 #include <sstream>
@@ -797,6 +798,9 @@ void StratumServerDaemon::runTemplateThread() {
     };
 
     std::deque<SubmissionTask> active_solution_queue;
+    std::optional<MiningJobData> last_template_job;
+    uint32_t quiet_watchdog_ticks = 0;
+    constexpr uint32_t kMaxQuietWatchdogTicksBeforeRebuild = 2;
     bool had_ipc_session = false;
     bool outage_notified = false;
     std::chrono::steady_clock::time_point ipc_disconnected_since{};
@@ -811,6 +815,7 @@ void StratumServerDaemon::runTemplateThread() {
         m_last_tip_height.store(job.height, std::memory_order_relaxed);
         last_prev_hash = job.prev_hash;
         last_watchdog = std::chrono::steady_clock::now();
+        last_template_job = job;
 
         auto keep_ids = m_validator->upsertAndPruneJobs(
             job, std::chrono::seconds(m_config.template_expiry_seconds()));
@@ -870,6 +875,8 @@ void StratumServerDaemon::runTemplateThread() {
                                 << kIpcOutageGrace.count()
                                 << "s; clearing active jobs and disconnecting downstream sessions");
                     drop_downstreams_for_outage();
+                    last_template_job.reset();
+                    quiet_watchdog_ticks = 0;
                     outage_notified = true;
                 }
             }
@@ -962,6 +969,7 @@ void StratumServerDaemon::runTemplateThread() {
                     had_ipc_session = true;
                     outage_notified = false;
                     ipc_disconnected_since = {};
+                    quiet_watchdog_ticks = 0;
                     handle_new_template(*job_opt, "initial", /*policy_already_applied=*/true);
                     clear_raise_pending();
                 } else {
@@ -1044,6 +1052,7 @@ void StratumServerDaemon::runTemplateThread() {
             templateClient.setBlockReservedWeight(reserve_used);
             auto fresh_job = templateClient.createNewBlock();
             if (fresh_job) {
+                quiet_watchdog_ticks = 0;
                 handle_new_template(*fresh_job,
                                     raised ? "Coinbase weight raise" : "Coinbase weight change");
                 clear_raise_pending();
@@ -1053,17 +1062,55 @@ void StratumServerDaemon::runTemplateThread() {
             auto next_job = templateClient.waitNext(wait_timeout, m_config.fee_threshold);
             if (next_job) {
                 last_watchdog = std::chrono::steady_clock::now();
+                quiet_watchdog_ticks = 0;
                 handle_new_template(*next_job, "fee-increase");
                 clear_raise_pending();
             } else if (templateClient.isConnected()) {
                 auto now = std::chrono::steady_clock::now();
                 if (now - last_watchdog >= std::chrono::duration<double>(m_config.template_interval_s)) {
                     last_watchdog = now;
-                    templateClient.setBlockReservedWeight(adopt_needed_reserve());
-                    auto fresh_job = templateClient.createNewBlock();
-                    if (fresh_job) {
-                        handle_new_template(*fresh_job, "Periodic watchdog refresh broadcasted");
-                        clear_raise_pending();
+                    const uint32_t needed_reserve = adopt_needed_reserve();
+                    bool need_full_rebuild =
+                        (needed_reserve != templateClient.getTemplateReserve()) ||
+                        !last_template_job.has_value() ||
+                        (quiet_watchdog_ticks >= kMaxQuietWatchdogTicksBeforeRebuild);
+
+                    if (!need_full_rebuild) {
+                        auto tip_opt = templateClient.getTip();
+                        if (!tip_opt) {
+                            // IPC disconnect or node has no tip yet; let outer loop handle outage/reconnect.
+                            continue;
+                        }
+                        if (tip_opt->hash != last_prev_hash) {
+                            need_full_rebuild = true;
+                        } else {
+                            uint32_t new_jid = templateClient.cloneLatestTemplateJobId();
+                            if (new_jid != 0) {
+                                MiningJobData refreshed = *last_template_job;
+                                refreshed.job_id = new_jid;
+                                refreshed.created_at = now;
+                                uint32_t now_unix = static_cast<uint32_t>(std::time(nullptr));
+                                if (now_unix > refreshed.ntime) {
+                                    refreshed.ntime = now_unix;
+                                }
+                                ++quiet_watchdog_ticks;
+                                handle_new_template(refreshed,
+                                                    "Periodic lightweight watchdog refresh broadcasted",
+                                                    /*policy_already_applied=*/true);
+                                continue;
+                            }
+                            need_full_rebuild = true;
+                        }
+                    }
+
+                    if (need_full_rebuild) {
+                        quiet_watchdog_ticks = 0;
+                        templateClient.setBlockReservedWeight(needed_reserve);
+                        auto fresh_job = templateClient.createNewBlock();
+                        if (fresh_job) {
+                            handle_new_template(*fresh_job, "Periodic watchdog refresh broadcasted");
+                            clear_raise_pending();
+                        }
                     }
                 }
             }

@@ -35,6 +35,11 @@ struct SubmitSolutionResult {
     std::string debug;
 };
 
+struct ChainTip {
+    std::array<uint8_t, 32> hash{};
+    int32_t height{0};
+};
+
 // Maps a BlockTemplate.submitSolution @10 result to a queue-friendly status.
 SubmitSolutionResult classify_submit_response(bool accepted, std::string reason, std::string debug);
 
@@ -50,10 +55,16 @@ public:
 
     // Node state inquiry
     bool isInitialBlockDownload();
+    // Lightweight tip inquiry (no block assembly or mempool lock).
+    // Returns std::nullopt on IPC error (disconnecting) or if the node has no tip yet.
+    std::optional<ChainTip> getTip();
 
     // Template generation and streaming
     std::optional<MiningJobData> createNewBlock();
     std::optional<MiningJobData> waitNext(double timeout_seconds = 25.0, int64_t fee_threshold = 50000);
+    // Allocates a fresh job_id aliasing the latest retained BlockTemplate handle
+    // for lightweight quiet-mempool ntime refreshes (returns 0 if no template is retained).
+    uint32_t cloneLatestTemplateJobId();
     void interruptWait();
 
     // Solution verification and submission

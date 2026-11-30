@@ -164,6 +164,17 @@ protected:
         return kj::READY_NOW;
     }
 
+    kj::Promise<void> getTip(GetTipContext context) override {
+        auto results = context.getResults();
+        results.setHasResult(true);
+        auto ref = results.initResult();
+        std::array<uint8_t, 32> tip_hash{};
+        tip_hash.fill(0xaa);
+        ref.setHash(kj::arrayPtr(reinterpret_cast<const capnp::byte*>(tip_hash.data()), tip_hash.size()));
+        ref.setHeight(839999);
+        return kj::READY_NOW;
+    }
+
     kj::Promise<void> createNewBlock(CreateNewBlockContext context) override {
         auto opts = context.getParams().getOptions();
         uint64_t expected_sigops = stratum_local::derive_coinbase_sigops_reserve(
@@ -397,8 +408,27 @@ void test_mining_client_ipc_flow() {
     assert(scaled->root_context->max_coinbase_sigops_cost > stratum_local::DEFAULT_COINBASE_SIGOPS_COST);
     std::cout << "  [PASS] Reservation changes take effect on the next createNewBlock only." << std::endl;
 
+    // Verify getTip() and cloneLatestTemplateJobId() for lightweight quiet-mempool refreshes
+    auto tip_opt = client.getTip();
+    assert(tip_opt.has_value());
+    assert(tip_opt->height == 839999);
+    assert(tip_opt->hash == job.prev_hash);
+
+    uint32_t cloned_id = client.cloneLatestTemplateJobId();
+    assert(cloned_id != 0 && cloned_id != scaled->job_id);
+    auto cloned_submit = client.submitSolution(
+        cloned_id, scaled->version, scaled->ntime + 25, kNonceAccepted, dummy_coinbase);
+    assert(cloned_submit.status == stratum_local::SubmitStatus::ACCEPTED);
+    client.retainTemplates({cloned_id});
+    assert(client.submitSolution(
+        cloned_id, scaled->version, scaled->ntime + 25, kNonceAccepted, dummy_coinbase).status ==
+           stratum_local::SubmitStatus::ACCEPTED);
+    std::cout << "  [PASS] getTip() and cloneLatestTemplateJobId() verified." << std::endl;
+
     client.disconnect();
     assert(!client.isConnected());
+    assert(!client.getTip().has_value());
+    assert(client.cloneLatestTemplateJobId() == 0);
     std::cout << "  [PASS] Disconnected cleanly." << std::endl;
 
     stop_mock_server(mock);

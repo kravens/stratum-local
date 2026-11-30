@@ -227,6 +227,51 @@ bool MiningClient::isInitialBlockDownload() {
     }
 }
 
+std::optional<ChainTip> MiningClient::getTip() {
+    if (!isConnected()) {
+        return std::nullopt;
+    }
+
+    try {
+        auto& ws = m_rpc_client->getWaitScope();
+        auto req = m_mining.getTipRequest();
+        fillContext(req.initContext());
+        auto resp = req.send().wait(ws);
+        if (!resp.getHasResult()) {
+            return std::nullopt;
+        }
+        auto ref = resp.getResult();
+        auto hash_data = ref.getHash();
+        if (hash_data.size() != 32) {
+            return std::nullopt;
+        }
+        ChainTip tip;
+        std::memcpy(tip.hash.data(), hash_data.begin(), 32);
+        tip.height = ref.getHeight();
+        return tip;
+    } catch (const kj::Exception&) {
+        disconnect();
+        return std::nullopt;
+    }
+}
+
+uint32_t MiningClient::cloneLatestTemplateJobId() {
+    if (!isConnected() || !m_has_template.load() || m_latest_job_id == 0) {
+        return 0;
+    }
+    auto it = m_templates.find(m_latest_job_id);
+    if (it == m_templates.end()) {
+        return 0;
+    }
+    uint32_t job_id = m_next_job_id.fetch_add(1);
+    if (job_id == 0) {
+        job_id = m_next_job_id.fetch_add(1);
+    }
+    m_templates.insert_or_assign(job_id, it->second);
+    m_latest_job_id = job_id;
+    return job_id;
+}
+
 std::optional<MiningJobData> MiningClient::createNewBlock() {
     if (!isConnected()) {
         if (!connect()) return std::nullopt;
