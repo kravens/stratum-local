@@ -12,7 +12,7 @@ jobs:
   # ----------------------------------------------------------------------------
   publish-container:
     name: Build & Publish OCI Images
-    runs-on: ubuntu-latest
+    runs-on: podman-builder
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -23,7 +23,9 @@ jobs:
           REPO_LOWER=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
 
           # Also update local production image
-          podman build -f Containerfile -t localhost/stratum-local:latest -t "localhost/stratum-local:${TAG}" .
+          podman build -f Containerfile -t 127.0.0.1:5000/stratum-local:latest -t "127.0.0.1:5000/stratum-local:${TAG}" .
+          podman push 127.0.0.1:5000/stratum-local:latest
+          podman push "127.0.0.1:5000/stratum-local:${TAG}"
 
           # Build release image (with TLS support) and push to Forgejo Container Registry
           podman build -f Dockerfile --target runtime \
@@ -40,7 +42,7 @@ jobs:
   # ----------------------------------------------------------------------------
   publish-binaries:
     name: Build & Upload Release Binaries
-    runs-on: ubuntu-latest
+    runs-on: podman-builder
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

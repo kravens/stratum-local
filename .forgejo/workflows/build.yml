@@ -9,12 +9,13 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: podman-builder
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Build local Podman image
         run: |
-          podman build -t localhost/stratum-local:latest -f Containerfile .
-          podman image inspect localhost/stratum-local:latest --format '{{.Id}} {{.RepoTags}}'
+          podman build -t 127.0.0.1:5000/stratum-local:latest -f Containerfile .
+          podman push 127.0.0.1:5000/stratum-local:latest
+          podman image prune -f
