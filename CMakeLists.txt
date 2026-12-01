@@ -53,13 +53,13 @@ if(STATIC_LINK)
     set(_saved_suffixes "${CMAKE_FIND_LIBRARY_SUFFIXES}")
     set(CMAKE_FIND_LIBRARY_SUFFIXES ".a")
 
-    find_library(CAPNP_RPC_STATIC_LIB NAMES capnp-rpc REQUIRED)
-    find_library(CAPNP_JSON_STATIC_LIB NAMES capnp-json REQUIRED)
-    find_library(CAPNP_STATIC_LIB NAMES capnp REQUIRED)
-    find_library(KJ_HTTP_STATIC_LIB NAMES kj-http REQUIRED)
-    find_library(KJ_ASYNC_STATIC_LIB NAMES kj-async REQUIRED)
-    find_library(KJ_STATIC_LIB NAMES kj REQUIRED)
-    find_library(ZLIB_STATIC_LIB NAMES z REQUIRED)
+    find_library(CAPNP_RPC_STATIC_LIB NAMES capnp-rpc HINTS ${CAPNP_LIBRARY_DIRS} REQUIRED)
+    find_library(CAPNP_JSON_STATIC_LIB NAMES capnp-json HINTS ${CAPNP_LIBRARY_DIRS} REQUIRED)
+    find_library(CAPNP_STATIC_LIB NAMES capnp HINTS ${CAPNP_LIBRARY_DIRS} REQUIRED)
+    find_library(KJ_HTTP_STATIC_LIB NAMES kj-http HINTS ${CAPNP_LIBRARY_DIRS} REQUIRED)
+    find_library(KJ_ASYNC_STATIC_LIB NAMES kj-async HINTS ${CAPNP_LIBRARY_DIRS} REQUIRED)
+    find_library(KJ_STATIC_LIB NAMES kj HINTS ${CAPNP_LIBRARY_DIRS} REQUIRED)
+    find_library(ZLIB_STATIC_LIB NAMES z HINTS ${CAPNP_LIBRARY_DIRS} REQUIRED)
 
     target_include_directories(stratum_capnp_deps INTERFACE ${CAPNP_INCLUDE_DIRS})
     target_link_libraries(stratum_capnp_deps INTERFACE
@@ -75,9 +75,9 @@ if(STATIC_LINK)
     )
 
     if(ENABLE_TLS AND KJ_TLS_FOUND)
-        find_library(KJ_TLS_STATIC_LIB NAMES kj-tls REQUIRED)
-        find_library(OPENSSL_SSL_STATIC_LIB NAMES ssl REQUIRED)
-        find_library(OPENSSL_CRYPTO_STATIC_LIB NAMES crypto REQUIRED)
+        find_library(KJ_TLS_STATIC_LIB NAMES kj-tls HINTS ${KJ_TLS_LIBRARY_DIRS} ${CAPNP_LIBRARY_DIRS} REQUIRED)
+        find_library(OPENSSL_SSL_STATIC_LIB NAMES ssl HINTS ${KJ_TLS_LIBRARY_DIRS} ${CAPNP_LIBRARY_DIRS} REQUIRED)
+        find_library(OPENSSL_CRYPTO_STATIC_LIB NAMES crypto HINTS ${KJ_TLS_LIBRARY_DIRS} ${CAPNP_LIBRARY_DIRS} REQUIRED)
         target_include_directories(stratum_tls_deps INTERFACE ${KJ_TLS_INCLUDE_DIRS})
         target_link_libraries(stratum_tls_deps INTERFACE
             ${KJ_TLS_STATIC_LIB}

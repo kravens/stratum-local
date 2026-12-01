@@ -1,0 +1,50 @@
+# syntax=docker/dockerfile:1
+# ------------------------------------------------------------------------------
+# Native x86_64 -> aarch64 cross-compilation builder (Ubuntu 24.04 multiarch).
+# Avoids QEMU-emulated g++ compilation (~5-10x faster than --platform linux/arm64).
+# ------------------------------------------------------------------------------
+FROM ubuntu:24.04 AS builder
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN dpkg --add-architecture arm64 \
+    && sed -i '/^Types:/a Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources \
+    && printf 'Types: deb\nArchitectures: arm64\nURIs: http://ports.ubuntu.com/ubuntu-ports/\nSuites: noble noble-updates noble-security\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+       > /etc/apt/sources.list.d/ubuntu-arm64.sources \
+    && apt-get update && apt-get install -y --no-install-recommends \
+        build-essential \
+        cmake \
+        pkg-config \
+        file \
+        capnproto \
+        g++-aarch64-linux-gnu \
+        libcapnp-dev:arm64 \
+        libssl-dev:arm64 \
+        zlib1g-dev:arm64 \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /workspace
+COPY . .
+
+# Cross-compile release binaries statically (Cap'n Proto, KJ, OpenSSL, zlib, libstdc++, libgcc)
+RUN cmake -B build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-aarch64-linux-gnu.cmake \
+        -DENABLE_TLS=ON \
+        -DSTATIC_LINK=ON \
+    && cmake --build build -j$(nproc) --target \
+        sl-server \
+        sl-router \
+        sl-pool \
+        sl-tag \
+        sl-sv1-listener \
+        sl-sv1-upstream \
+        sl-observer \
+        sl-miner-sim \
+        sld \
+    && cmake --install build --prefix /install --strip \
+    && file /install/bin/sl-server | grep -q "ARM aarch64"
+
+FROM scratch AS artifacts
+COPY --from=builder /install/ /

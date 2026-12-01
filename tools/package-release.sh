@@ -46,11 +46,22 @@ build_tarball() {
     rm -rf "${STAGE_DIR}"
     mkdir -p "${STAGE_DIR}"
 
+    local HOST_ARCH
+    HOST_ARCH="$(uname -m)"
+    local DOCKERFILE="${REPO_ROOT}/Dockerfile"
+    local PLATFORM_ARGS=("--platform" "${PLATFORM}")
+
+    if [ "${ARCH}" = "aarch64" ] && [ "${HOST_ARCH}" = "x86_64" ] && [ -f "${REPO_ROOT}/Dockerfile.cross-arm64" ]; then
+        DOCKERFILE="${REPO_ROOT}/Dockerfile.cross-arm64"
+        PLATFORM_ARGS=("--platform" "linux/amd64")
+        echo "Using native x86_64 -> aarch64 cross-compilation (${DOCKERFILE})"
+    fi
+
     if command -v docker >/dev/null 2>&1; then
         # Build and extract only the installed artifacts via Docker Buildx
         docker buildx build \
-            -f "${REPO_ROOT}/Dockerfile" \
-            --platform "${PLATFORM}" \
+            -f "${DOCKERFILE}" \
+            "${PLATFORM_ARGS[@]}" \
             --target artifacts \
             --output type=local,dest="${STAGE_DIR}" \
             "${REPO_ROOT}"
@@ -59,8 +70,8 @@ build_tarball() {
         local TEMP_IMAGE="localhost/stratum-local-builder:${VERSION}-${ARCH}"
         local TEMP_CONTAINER="stratum-local-extract-${ARCH}-$$"
         podman build \
-            -f "${REPO_ROOT}/Dockerfile" \
-            --platform "${PLATFORM}" \
+            -f "${DOCKERFILE}" \
+            "${PLATFORM_ARGS[@]}" \
             --target builder \
             -t "${TEMP_IMAGE}" \
             "${REPO_ROOT}"
