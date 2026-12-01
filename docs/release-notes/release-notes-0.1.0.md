@@ -1,5 +1,3 @@
-# Stratum Local v0.1.0
-
 First public release of **Stratum Local**: a compact, 6-message Cap'n Proto mining protocol and C++20 reference implementation built directly on Bitcoin Core's multiprocess Mining IPC (`bitcoin-node` / `interfaces::Mining`).
 
 > **Status:** Early release / draft BIP. Suitable for home solo mining, regtest/testnet4/signet experiments, and LAN topologies. Feedback and review are very welcome.
