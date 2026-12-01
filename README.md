@@ -37,6 +37,11 @@ Building this repository (`cmake --build build`) produces the following componen
 | **`sld`** | [`src/sld/`](src/sld/README.md) | Unified Topology Daemon | Optional single-process daemon that hosts any combination of the components above (`[server.*]`, `[router.*]`, `[pool.*]`, `[tag.*]`, `[observer.*]`, `[sv1-listener.*]`, `[sv1-upstream.*]`) from one INI file (`config/sld.conf.example`), wiring internal hops over zero-socket KJ in-memory pipes (`inproc://`). Supports `--check` for offline topology validation. |
 | **`sl-miner-sim`** | [`tools/sl-miner-sim.cpp`](tools/sl-miner-sim.cpp) | Test Harness | Headless simulated miner client for benchmarking, automated testing, and network verification. It searches a real nonce range against the delivered target, so point it at an upstream with a low `mindiff` when a share would otherwise need more hashes than a CPU can do. |
 
+### Native Miner Firmware
+
+* **Bitaxe / ESP32 (`ESP-Miner`):** <https://github.com/mutatrum/ESP-Miner/tree/stratum-local>
+* **Canaan Avalon (`canaan_sdk_for_linux`, experimental / untested on hardware):** <https://github.com/mutatrum/canaan_sdk_for_linux/tree/stratum-local>
+
 ---
 
 ## Key Features

@@ -64,7 +64,8 @@ jobs:
           REPO="${GITHUB_REPOSITORY}"
           if [ "$(git cat-file -t "refs/tags/${TAG}" 2>/dev/null || true)" = "tag" ]; then
             echo "Using annotated tag message for ${TAG} as release notes."
-            git for-each-ref --format='%(contents)' "refs/tags/${TAG}" > /tmp/release-body.md
+            git for-each-ref --format='%(contents)' "refs/tags/${TAG}" \
+              | sed '/^-----BEGIN \(PGP\|SSH\) SIGNATURE-----$/,$d' > /tmp/release-body.md
           else
             echo "Tag ${TAG} is lightweight; using default release notes."
             cat > /tmp/release-body.md <<EOF
