@@ -61,6 +61,38 @@ void test_parse_tx_out() {
     assert(decoded.value_btc == "0.00000000");
     assert(decoded.commitment == "00000000000000000000000000000000000000000000000000000000deadbeef");
 
+    // 2. Generic OP_RETURN with printable ASCII direct push ("Hello") -> decoded in commitment
+    // Script: 6a 05 48 65 6c 6c 6f (7 bytes)
+    {
+        const char* opret_ascii_hex = "0000000000000000076a0548656c6c6f";
+        auto raw = from_hex_string(kj::arrayPtr(opret_ascii_hex, strlen(opret_ascii_hex)));
+        auto d = enricher.parseTxOut(raw.data(), raw.size());
+        assert(d.type == "op_return");
+        assert(d.commitment == "Hello");
+    }
+
+    // 3. Generic OP_RETURN with OP_PUSHDATA1 printable ASCII (76 bytes of 'A')
+    {
+        std::vector<uint8_t> raw(8, 0x00); // 0 sats
+        raw.push_back(79); // script len: 6a + 4c + 4c + 76
+        raw.push_back(0x6a);
+        raw.push_back(0x4c);
+        raw.push_back(76);
+        raw.insert(raw.end(), 76, 'A');
+        auto d = enricher.parseTxOut(raw.data(), raw.size());
+        assert(d.type == "op_return");
+        assert(d.commitment == std::string(76, 'A'));
+    }
+
+    // 4. Generic OP_RETURN with non-printable binary payload falls back to hex in commitment
+    {
+        const char* opret_bin_hex = "0000000000000000066a04deadbeef";
+        auto raw = from_hex_string(kj::arrayPtr(opret_bin_hex, strlen(opret_bin_hex)));
+        auto d = enricher.parseTxOut(raw.data(), raw.size());
+        assert(d.type == "op_return");
+        assert(d.commitment == "04deadbeef");
+    }
+
     std::cout << "[PASS] test_parse_tx_out" << std::endl;
 }
 

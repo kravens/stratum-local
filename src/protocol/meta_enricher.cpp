@@ -230,7 +230,40 @@ DecodedOutputInfo MetaEnricher::parseTxOut(const uint8_t* data, size_t len) cons
     if (script_len > 0 && script[0] == 0x6a) {
         out.type = "op_return";
         if (script_len > 1) {
-            out.commitment = to_hex_string(kj::arrayPtr(script + 1, static_cast<size_t>(script_len - 1)));
+            const uint8_t* raw = script + 1;
+            size_t raw_len = static_cast<size_t>(script_len - 1);
+            const uint8_t* payload = raw;
+            size_t payload_len = raw_len;
+
+            // Unwrap a single canonical pushdata opcode if it spans the full remainder.
+            if (payload_len >= 2) {
+                uint8_t op = payload[0];
+                if (op >= 0x01 && op <= 0x4b && payload_len == 1 + static_cast<size_t>(op)) {
+                    payload += 1;
+                    payload_len = op;
+                } else if (op == 0x4c && payload_len >= 2 &&
+                           payload_len == 2 + static_cast<size_t>(payload[1])) {
+                    payload_len = payload[1];
+                    payload += 2;
+                } else if (op == 0x4d && payload_len >= 3) {
+                    size_t n = static_cast<size_t>(payload[1]) | (static_cast<size_t>(payload[2]) << 8);
+                    if (payload_len == 3 + n) {
+                        payload += 3;
+                        payload_len = n;
+                    }
+                } else if (op == 0x4e && payload_len >= 5) {
+                    size_t n = static_cast<size_t>(payload[1]) |
+                               (static_cast<size_t>(payload[2]) << 8) |
+                               (static_cast<size_t>(payload[3]) << 16) |
+                               (static_cast<size_t>(payload[4]) << 24);
+                    if (payload_len == 5 + n) {
+                        payload += 5;
+                        payload_len = n;
+                    }
+                }
+            }
+            std::string ascii = printableGraffiti(kj::arrayPtr(payload, payload_len));
+            out.commitment = !ascii.empty() ? std::move(ascii) : to_hex_string(kj::arrayPtr(raw, raw_len));
         }
         return out;
     }
@@ -311,7 +344,7 @@ std::string MetaEnricher::enrichMiningJobJson(const stratum::capnp::MiningJob::R
             meta << ",\"address\":\"" << decoded.address << "\"";
         }
         if (!decoded.commitment.empty()) {
-            meta << ",\"commitment\":\"" << decoded.commitment << "\"";
+            meta << ",\"commitment\":\"" << escape_json_string(decoded.commitment) << "\"";
         }
         meta << "}";
         ptr += txout_size;
