@@ -5,13 +5,11 @@
 # ------------------------------------------------------------------------------
 FROM ubuntu:24.04 AS builder
 
-ARG APT_MIRROR=archive.ubuntu.com
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN if [ "${APT_MIRROR}" != "archive.ubuntu.com" ]; then \
-        sed -i "s|archive.ubuntu.com|${APT_MIRROR}|g" /etc/apt/sources.list.d/ubuntu.sources; \
-    fi \
-    && dpkg --add-architecture arm64 \
+# Keep both amd64 (archive/security.ubuntu.com) and arm64 (ports.ubuntu.com) on
+# Canonical's official mirrors so multiarch package versions never drift apart.
+RUN dpkg --add-architecture arm64 \
     && sed -i '/^Types:/a Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources \
     && printf 'Types: deb\nArchitectures: arm64\nURIs: http://ports.ubuntu.com/ubuntu-ports/\nSuites: noble noble-updates noble-security\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
        > /etc/apt/sources.list.d/ubuntu-arm64.sources \

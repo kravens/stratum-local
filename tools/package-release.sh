@@ -58,7 +58,7 @@ build_tarball() {
     fi
 
     local BUILD_ARGS=()
-    if [ -n "${APT_MIRROR:-}" ]; then
+    if [ -n "${APT_MIRROR:-}" ] && [ "${DOCKERFILE}" = "${REPO_ROOT}/Dockerfile" ]; then
         BUILD_ARGS+=("--build-arg" "APT_MIRROR=${APT_MIRROR}")
     fi
 
