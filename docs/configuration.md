@@ -1,12 +1,12 @@
 # Stratum Local: Comprehensive Configuration Guide
 
-This document provides a complete reference for configuring **Stratum Local** (`sl-server`) and all companion daemons (`sl-observer`, `sl-sv1-listener`, `sl-sv1-upstream`, `sl-router`, and `sl-pool`). For end-to-end network diagrams and multi-daemon `sl.conf` examples, see [Deployment Topologies & Network Architectures](topologies.md).
+This document provides a complete reference for configuring **Stratum Local** (`sl-server`) and all companion daemons (`sl-router`, `sl-pool`, `sl-tag`, `sl-observer`, `sl-sv1-listener`, and `sl-sv1-upstream`). For end-to-end network diagrams and multi-daemon `sl.conf` examples, see [Deployment Topologies & Network Architectures](topologies.md).
 
 > [!TIP]
 > **Which sections do I need?**
-> * **Home / Solo Miners:** Configure [`[server]`](#31-core-server-sl-server) (`ipcsocket` + `payout=...:100%`), plus [`[observer]`](#32-observability-gateway-sl-observer) for web dashboards or [`[sv1-listener]`](#33-sv1-listener-sl-sv1-listener) for stock SV1 ASICs. You can ignore the rest.
-> * **Micro-Pool Operators:** Configure [`[server]`](#31-core-server-sl-server) (omitting `payout`) + [`[pool]`](#36-pplns-micro-pool-sl-pool).
-> * **Farm / Warehouse Operators:** Add [`[router]`](#35-multi-upstream-router-sl-router), [`[sv1-upstream]`](#34-sv1-upstream-sl-sv1-upstream), multi-thread `workers`, and [UDP multicast](#udp-multicast-job-distribution-bip-appendix-a2) as needed.
+> * **Home / Solo Miners:** Configure [`[server]`](#31-core-server-sl-server) (`ipcsocket` + optional `payout=...`), plus [`[observer]`](#35-observability-gateway-sl-observer) for web dashboards or [`[sv1-listener]`](#36-sv1-listener-sl-sv1-listener) for stock SV1 ASICs. You can ignore the rest.
+> * **Micro-Pool Operators:** Configure [`[server]`](#31-core-server-sl-server) (omitting `payout`) + [`[pool]`](#33-pplns-micro-pool-sl-pool).
+> * **Farm / Warehouse Operators:** Add [`[router]`](#32-multi-upstream-router-sl-router), [`[sv1-upstream]`](#37-sv1-upstream-sl-sv1-upstream), multi-thread `workers`, and [UDP multicast](#udp-multicast-job-distribution-bip-appendix-a1) as needed.
 
 ---
 
@@ -19,11 +19,12 @@ This document provides a complete reference for configuring **Stratum Local** (`
 2. [Shared Companion Settings (`[common]`)](#2-shared-companion-settings-common)
 3. [Component Configuration Reference](#3-component-configuration-reference)
    - [Core Server (`sl-server`)](#31-core-server-sl-server)
-   - [Observability Gateway (`sl-observer`)](#32-observability-gateway-sl-observer)
-   - [SV1 Listener (`sl-sv1-listener`)](#33-sv1-listener-sl-sv1-listener)
-   - [SV1 Upstream (`sl-sv1-upstream`)](#34-sv1-upstream-sl-sv1-upstream)
-   - [Multi-Upstream Router (`sl-router`)](#35-multi-upstream-router-sl-router)
-   - [PPLNS Micro-Pool (`sl-pool`)](#36-pplns-micro-pool-sl-pool)
+   - [Multi-Upstream Router (`sl-router`)](#32-multi-upstream-router-sl-router)
+   - [PPLNS Micro-Pool (`sl-pool`)](#33-pplns-micro-pool-sl-pool)
+   - [Coinbase `OP_RETURN` Injector (`sl-tag`)](#34-coinbase-op_return-injector-sl-tag)
+   - [Observability Gateway (`sl-observer`)](#35-observability-gateway-sl-observer)
+   - [SV1 Listener (`sl-sv1-listener`)](#36-sv1-listener-sl-sv1-listener)
+   - [SV1 Upstream (`sl-sv1-upstream`)](#37-sv1-upstream-sl-sv1-upstream)
 
 ---
 
@@ -59,7 +60,7 @@ When launched without an explicit path, each daemon searches for its dedicated c
 
 ## 2. Shared Companion Settings (`[common]`)
 
-Options specified under `[common]` apply as defaults across all companion services (`sl-sv1-listener`, `sl-sv1-upstream`, `sl-router`, and `sl-pool`) unless explicitly overridden in that service's specific section:
+Options specified under `[common]` apply as defaults across all companion services (`sl-router`, `sl-pool`, `sl-tag`, `sl-sv1-listener`, and `sl-sv1-upstream`) unless explicitly overridden in that service's specific section:
 
 | INI Key | CLI Flag | Type | Default | Description |
 | :--- | :--- | :--- | :--- | :--- |
@@ -174,63 +175,11 @@ Section header: `[server]` (or top-level directives).
 * `mcastttl=<ttl>` (CLI: `--mcast-ttl`): Multicast time-to-live datagram hop count (default: `1`).
 
 > [!NOTE]
-> HTTP, REST polling (`/job.json`, `/status`), Prometheus metrics (`/metrics`), and WebSocket streaming (`/ws/capnp`, `/ws/json`) are handled exclusively by the companion gateway daemon [sl-observer](#32-observability-gateway-sl-observer), keeping `sl-server` free of web server dependencies.
+> HTTP, REST polling (`/job.json`, `/status`), Prometheus metrics (`/metrics`), and WebSocket streaming (`/ws/capnp`, `/ws/json`) are handled exclusively by the companion gateway daemon [sl-observer](#35-observability-gateway-sl-observer), keeping `sl-server` free of web server dependencies.
 
 ---
 
-### 3.2 Observability Gateway (`sl-observer`)
-Section header: `[observer]`.
-
-`sl-observer` exposes JSON, binary WebSocket (`/ws/capnp`), REST (`/job.json`), status (`/status`), and Prometheus metrics (`/metrics`).
-
-| INI Key | CLI Flag | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `upstream` | `-u, --upstream <endpoint>` | *(required)* | Upstream `sl-server` endpoint (TCP host:port or `unix:///...`). |
-| `listen` | `--listen <endpoint>` | `tcp://0.0.0.0:8080` | HTTP / WebSocket listener endpoint (`tcp://` or `unix://`). |
-| `acceptshares` | `--accept-shares` | `false` | Accept shares over WebSocket (default: broadcast-only). |
-| `allowedorigins` | `--allowed-origins <list>` | *(empty)* | Comma-separated allowed HTTP origins for CSWSH protection. |
-| `loglevel` | `--loglevel <level>` | `info` | Log verbosity (`debug`, `info`, `warn`, `error`). |
-
----
-
-### 3.3 SV1 Listener (`sl-sv1-listener`)
-Section header: `[sv1-listener]`.
-
-`sl-sv1-listener` connects legacy Stratum V1 miners (ASICs, Bitaxe, ESP32) to an upstream `sl-server`.
-
-| INI Key | CLI Flag | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `upstream` | `--upstream <endpoint>` | *(required)* | Upstream `sl-server` endpoint (TCP or `unix:///...`). |
-| `listen` | `--listen <endpoint>` | `tcp://0.0.0.0:3333` | Downstream listener for legacy SV1 ASIC hardware. |
-| `payout` | `--payout <address>` | *(worker address)* | Lock all SV1 payouts to this address (default: derived from SV1 worker username when `unallocatedSats > 0`). |
-| `extranonce2size` | `--extranonce2-size <bytes>` | `2` | Extranonce2 length in bytes allocated to SV1 miners (`2` or `4`). |
-| `versionmask` | `--version-mask <mask>` | `0x1fffffe0` | Fallback rolling mask advertised in `mining.configure` before the first upstream job arrives. Once a job is known, its `versionRollingMask` takes precedence. If a later job changes the mask, the listener pushes `mining.set_version_mask`, intersected with the client's requested mask. |
-| `initial_diff` | `--initial-diff <diff>` | `1024.0` | Initial share difficulty assigned to SV1 workers. |
-| `graffiti` | `--graffiti <text>` | *(none)* | Custom operator/miner tag injected into candidate coinbase scriptSig on open templates (`scriptSigLen == 0`). It occupies the miner graffiti slot, after any template graffiti. |
-| `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
-
----
-
-### 3.4 SV1 Upstream (`sl-sv1-upstream`)
-Section header: `[sv1-upstream]`.
-
-`sl-sv1-upstream` connects native Stratum Local miners to legacy external Stratum V1 mining pools.
-
-| INI Key | CLI Flag | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `upstream` | `--upstream <uri>` | `127.0.0.1:3333` | Upstream legacy SV1 pool endpoint (e.g. `stratum+tcp://pool:3333`). |
-| `listen` | `--listen <endpoint>` | *(required)* | Downstream listener for Stratum Local miners. |
-| `user` | `--user <username>` | `proxy_worker` | Upstream pool username / worker identifier. |
-| `pass` | `--pass <password>` | `x` | Upstream pool worker password. |
-| `versionmask` | `--version-mask <mask>` | `0x1fffffe0` | Rolling mask requested during the upstream's `mining.configure` handshake. The pool's response is intersected with this value; if the pool does not negotiate, this value is used as-is. The result is set on downstream `MiningJob.versionRollingMask`. |
-| `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
-
-> [!NOTE]
-> `sl-sv1-upstream` connects upstream to legacy SV1 mining pools that dictate rigid Closed Mode (`scriptSigLen > 0`) coinbase chunks (`coinb1`/`coinb2`). The legacy Stratum V1 protocol provides no mechanism for miner-supplied graffiti, and altering coinbase bytes would invalidate the upstream pool's Merkle root. Therefore, `sl-sv1-upstream` does not support custom `graffiti`.
-
----
-
-### 3.5 Multi-Upstream Router (`sl-router`)
+### 3.2 Multi-Upstream Router (`sl-router`)
 Section header: `[router]`. *Audience: Home miners adding backup-node or pool failover, and farm/warehouse operators running multi-node HA or weighted job-stream rotation.*
 
 `sl-router` maintains connections to multiple upstreams (for example your home node, a backup node, and a pool bridge) and picks one active upstream for all connected miners according to a selectable mode.
@@ -260,7 +209,7 @@ When the active upstream disconnects, all connected miners move to a healthy ups
 
 ---
 
-### 3.6 PPLNS Micro-Pool (`sl-pool`)
+### 3.3 PPLNS Micro-Pool (`sl-pool`)
 Section header: `[pool]`. *Audience: Community / micro-pool operators pooling hashrate across multiple contributors; solo miners do not need `sl-pool`.*
 
 `sl-pool` is an accountless, non-custodial PPLNS micro-pool coordinator settling payouts directly on-chain within candidate block coinbase outputs.
@@ -273,7 +222,7 @@ Section header: `[pool]`. *Audience: Community / micro-pool operators pooling ha
 | `window_multiplier` | `--window-multiplier <m>` | `720.0` | Auto-scaling EMA window depth in share intervals ($N = M \times \sum D_{\text{clients}}$). |
 | `window_diff` | `--window-diff <diff>` | `10000.0` | Discrete FIFO sliding window cumulative difficulty capacity $N$. |
 | `state_file` | `--state-file <path>` | *(none)* | Path for atomic on-disk JSON state persistence (saved on block found and clean shutdown). Refused at startup when the file was written by another accounting mode or is unreadable. |
-| — | `--reset-state` | *(off)* | Command-line only. Move a mismatched or unreadable state file to `<path>.pre-<mode>.<epoch>` and start with an empty ledger. |
+| *(CLI only)* | `--reset-state` | *(off)* | Command-line only. Move a mismatched or unreadable state file to `<path>.pre-<mode>.<epoch>` and start with an empty ledger. |
 | `fee` | `--fee <percent>` | `0.0` | Pool fee percentage deducted from available unallocated satoshis. |
 | `fee_address` | `--fee-address <addr>` | *(none)* | Bitcoin address for pool fee output (Bech32/Bech32m/Base58). |
 | `fallback_address` | `--fallback-address <addr>`| *(none)* | Optional payout address for 100% coinbase reward on cold start. |
@@ -282,7 +231,7 @@ Section header: `[pool]`. *Audience: Community / micro-pool operators pooling ha
 
 ---
 
-### 3.7 Coinbase `OP_RETURN` Injector (`sl-tag`)
+### 3.4 Coinbase `OP_RETURN` Injector (`sl-tag`)
 Section header: `[tag]`.
 
 `sl-tag` is a lightweight demonstration intermediary that prepends 0-satoshi `OP_RETURN` outputs to `templateVouts` (`V_miner || V_tag || T_up`) with zero Merkle recalculation.
@@ -299,5 +248,54 @@ Section header: `[tag]`.
 | `graffiti` | `--graffiti <text>` | *(none)* | Optional coinbase `scriptSig` graffiti tag on open templates (`scriptSigLen == 0`). |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 
+---
 
+### 3.5 Observability Gateway (`sl-observer`)
+Section header: `[observer]`.
 
+`sl-observer` exposes the embedded web dashboard (`/`), JSON and binary WebSocket (`/ws/capnp`, `/ws/json`), REST (`/job.json`), status (`/status`), and Prometheus metrics (`/metrics`).
+
+| INI Key | CLI Flag | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `upstream` | `-u, --upstream <endpoint>` | *(required)* | Upstream `sl-server` endpoint (TCP host:port or `unix:///...`). |
+| `listen` | `--listen <endpoint>` | `tcp://0.0.0.0:8080` | HTTP / WebSocket listener endpoint (`tcp://` or `unix://`). |
+| `acceptshares` | `--accept-shares` | `false` | Accept shares over WebSocket (default: broadcast-only). |
+| `allowedorigins` | `--allowed-origins <list>` | *(empty)* | Comma-separated allowed HTTP origins for CSWSH protection. |
+| `loglevel` | `--loglevel <level>` | `info` | Log verbosity (`debug`, `info`, `warn`, `error`). |
+
+---
+
+### 3.6 SV1 Listener (`sl-sv1-listener`)
+Section header: `[sv1-listener]`.
+
+`sl-sv1-listener` connects legacy Stratum V1 miners (ASICs, Bitaxe, ESP32) to an upstream `sl-server`.
+
+| INI Key | CLI Flag | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `upstream` | `--upstream <endpoint>` | *(required)* | Upstream `sl-server` endpoint (TCP or `unix:///...`). |
+| `listen` | `--listen <endpoint>` | `tcp://0.0.0.0:3333` | Downstream listener for legacy SV1 ASIC hardware. |
+| `payout` | `--payout <address>` | *(worker address)* | Lock all SV1 payouts to this address (default: derived from SV1 worker username when `unallocatedSats > 0`). |
+| `extranonce2size` | `--extranonce2-size <bytes>` | `2` | Extranonce2 length in bytes allocated to SV1 miners (`2` or `4`). |
+| `versionmask` | `--version-mask <mask>` | `0x1fffffe0` | Fallback rolling mask advertised in `mining.configure` before the first upstream job arrives. Once a job is known, its `versionRollingMask` takes precedence. If a later job changes the mask, the listener pushes `mining.set_version_mask`, intersected with the client's requested mask. |
+| `initial_diff` | `--initial-diff <diff>` | `1024.0` | Initial share difficulty assigned to SV1 workers. |
+| `graffiti` | `--graffiti <text>` | *(none)* | Custom operator/miner tag injected into candidate coinbase scriptSig on open templates (`scriptSigLen == 0`). It occupies the miner graffiti slot, after any template graffiti. |
+| `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
+
+---
+
+### 3.7 SV1 Upstream (`sl-sv1-upstream`)
+Section header: `[sv1-upstream]`.
+
+`sl-sv1-upstream` connects native Stratum Local miners to legacy external Stratum V1 mining pools.
+
+| INI Key | CLI Flag | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `upstream` | `--upstream <uri>` | `127.0.0.1:3333` | Upstream legacy SV1 pool endpoint (e.g. `stratum+tcp://pool:3333`). |
+| `listen` | `--listen <endpoint>` | *(required)* | Downstream listener for Stratum Local miners. |
+| `user` | `--user <username>` | `proxy_worker` | Upstream pool username / worker identifier. |
+| `pass` | `--pass <password>` | `x` | Upstream pool worker password. |
+| `versionmask` | `--version-mask <mask>` | `0x1fffffe0` | Rolling mask requested during the upstream's `mining.configure` handshake. The pool's response is intersected with this value; if the pool does not negotiate, this value is used as-is. The result is set on downstream `MiningJob.versionRollingMask`. |
+| `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
+
+> [!NOTE]
+> `sl-sv1-upstream` connects upstream to legacy SV1 mining pools that dictate rigid Closed Mode (`scriptSigLen > 0`) coinbase chunks (`coinb1`/`coinb2`). The legacy Stratum V1 protocol provides no mechanism for miner-supplied graffiti, and altering coinbase bytes would invalidate the upstream pool's Merkle root. Therefore, `sl-sv1-upstream` does not support custom `graffiti`.

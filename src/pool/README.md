@@ -143,7 +143,7 @@ Given an upstream `MiningJob` with `available_sats = base_job.unallocatedSats`:
 
 ## Configuration & CLI Usage
 
-For all `[pool]` INI keys and CLI flags, see [Comprehensive Configuration Guide — §3.6 PPLNS Micro-Pool (`sl-pool`)](../../docs/configuration.md#36-pplns-micro-pool-sl-pool).
+For all `[pool]` INI keys and CLI flags, see [Comprehensive Configuration Guide: §3.3 PPLNS Micro-Pool (`sl-pool`)](../../docs/configuration.md#33-pplns-micro-pool-sl-pool).
 
 ```bash
 sl-pool \

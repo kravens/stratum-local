@@ -35,7 +35,7 @@ For WebSocket subprotocol negotiation, downstream `_meta` enrichment fields, and
 
 ## Configuration & Command-Line Usage
 
-For all `[observer]` INI keys and CLI flags, see [Comprehensive Configuration Guide — §3.2 Observability Gateway (`sl-observer`)](../../docs/configuration.md#32-observability-gateway-sl-observer).
+For all `[observer]` INI keys and CLI flags, see [Comprehensive Configuration Guide: §3.5 Observability Gateway (`sl-observer`)](../../docs/configuration.md#35-observability-gateway-sl-observer).
 
 ### Examples:
 

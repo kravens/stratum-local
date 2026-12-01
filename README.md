@@ -16,7 +16,7 @@ Most home solo setups only need **`sl-server`**; the remaining companions and sp
 | :--- | :--- | :--- |
 | **Home / Solo Miner** | `sl-server` *(+ optional `sl-observer` dashboard, `sl-sv1-listener` for stock SV1 ASICs)* | [Topologies 1–2](docs/topologies.md#topology-1-sovereign-solo-mining-bitaxe--esp32--asic), [`[server]` Config](docs/configuration.md#31-core-server-sl-server) |
 | **Firmware / Hardware Developer** *(Bitaxe, ESP32, control boards, web UIs)* | `sl-miner-sim` (test harness), `sl-observer` (WS/REST) | [BIP Spec](spec/bip-stratum-local.md), [Embedded Profile](docs/embedded-profile.md), [Test Vectors](spec/bip-stratum-local/test-vectors.md), [Web Bindings](docs/web-bindings.md) |
-| **Micro-Pool / Community Pool Operator** | `sl-server` + `sl-pool` | [Topology 6](docs/topologies.md#topology-6-accountless-on-chain-pplns-micro-pool), [`sl-pool` Design](src/pool/README.md), [`[pool]` Config](docs/configuration.md#36-pplns-micro-pool-sl-pool) |
+| **Micro-Pool / Community Pool Operator** | `sl-server` + `sl-pool` | [Topology 6](docs/topologies.md#topology-6-accountless-on-chain-pplns-micro-pool), [`sl-pool` Design](src/pool/README.md), [`[pool]` Config](docs/configuration.md#33-pplns-micro-pool-sl-pool) |
 | **Farm / Warehouse / Hosting Operator** | `sl-server` + `sl-router`, `sl-sv1-listener`, `sl-sv1-upstream` | [Topologies 3–5 & 7–8](docs/topologies.md#part-b--scale-out--advanced-architectures), [`sl-router` Design](src/router/README.md), [Translation Reference](docs/translation-reference.md) |
 
 ---

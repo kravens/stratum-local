@@ -71,7 +71,7 @@ For the complete wire field mappings, endianness rules, and error code translati
 
 ## Configuration & Command-Line Usage
 
-For all `[sv1-listener]` and `[sv1-upstream]` INI keys and CLI flags, see [Comprehensive Configuration Guide — §§3.3–3.4](../../docs/configuration.md#33-sv1-listener-sl-sv1-listener).
+For all `[sv1-listener]` and `[sv1-upstream]` INI keys and CLI flags, see [Comprehensive Configuration Guide: §§3.6–3.7](../../docs/configuration.md#36-sv1-listener-sl-sv1-listener).
 
 ### `sl-sv1-listener`
 

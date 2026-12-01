@@ -102,8 +102,8 @@ workers=0
 
 # ==============================================================================
 # Common Shared Settings across Companion Services
-# Options placed under [common] apply to all companion services (sl-sv1-listener,
-# sl-sv1-upstream, sl-router, sl-pool) unless explicitly overridden
+# Options placed under [common] apply to all companion services (sl-router,
+# sl-pool, sl-tag, sl-sv1-listener, sl-sv1-upstream) unless explicitly overridden
 # in their specific service section.
 # ==============================================================================
 
@@ -142,54 +142,6 @@ timeout=180
 # Companion daemons share this configuration file and consume settings from their
 # corresponding section block.
 # ==============================================================================
-
-[observer]
-# Stratum Local Observability & Telemetry Gateway (sl-observer)
-# Upstream target to monitor (required). Can point to the core server
-# (127.0.0.1:3332 or unix:///run/sl/sl.sock), a pool coordinator
-# (e.g. 127.0.0.1:3333 or 'pool'), or an external Stratum Local node.
-upstream=127.0.0.1:3332
-# upstream=unix:///run/sl/sl.sock
-# HTTP / WebSocket server listening IP and port (default: 0.0.0.0:8080)
-listen=0.0.0.0:8080
-# Permit mining share submissions from downstream WebSocket clients (true/false, 1/0, y/n; default: false)
-acceptshares=0
-# Allowed HTTP Origin headers for Cross-Site WebSocket Hijacking (CSWSH) protection
-# allowedorigins=umbrel.lan,start9.local,mynode.local
-loglevel=info
-
-[sv1-listener]
-# SV1 Listener (sl-sv1-listener)
-# Translates stock SV1 miners into high-efficiency Stratum Local binary streams.
-# Upstream target (required; sl-server TCP or UNIX domain socket, e.g. unix:///run/sl/sl.sock)
-upstream=127.0.0.1:3332
-# upstream=unix:///run/sl/sl.sock
-# Downstream listening address/port or UNIX domain socket for SV1 miners
-listen=0.0.0.0:3333
-# listen=unix:///run/sl/sv1-listener.sock
-# Extranonce2 byte size allocated to SV1 miners: 2 or 4 (default: 2)
-extranonce2size=4
-initial_diff=1.0
-# Optional bridge graffiti tag for open block templates (e.g. /BitaxeGateway/)
-# graffiti=/BitaxeGateway/
-# Fallback nVersion rolling mask advertised before the first upstream job arrives (default: 0x1fffffe0)
-# versionmask=0x1fffffe0
-loglevel=info
-
-[sv1-upstream]
-# SV1 Upstream (sl-sv1-upstream)
-# Bridges local Stratum Local miners to legacy external Stratum V1 pools.
-# Upstream legacy SV1 pool host:port or stratum+tcp:// endpoint
-upstream=stratum+tcp://pool.example.com:3333
-# Downstream listening address/port or UNIX domain socket for Stratum Local miners (required)
-listen=0.0.0.0:3332
-# listen=unix:///run/sl/sl.sock
-# Upstream pool worker username and password
-user=miner01.worker1
-pass=x
-# Requested nVersion rolling mask; the pool may narrow it during BIP 310 negotiation (default: 0x1fffffe0)
-# versionmask=0x1fffffe0
-loglevel=info
 
 [router]
 # Stratum Local Multi-Upstream Router (sl-router)
@@ -250,4 +202,52 @@ upstream=tcp://127.0.0.1:3332
 # file=/run/sl/tags.txt
 # File watch poll interval in milliseconds (default: 1000)
 # poll_interval_ms=1000
+loglevel=info
+
+[observer]
+# Stratum Local Observability & Telemetry Gateway (sl-observer)
+# Upstream target to monitor (required). Can point to the core server
+# (127.0.0.1:3332 or unix:///run/sl/sl.sock), a pool coordinator
+# (e.g. 127.0.0.1:3333 or 'pool'), or an external Stratum Local node.
+upstream=127.0.0.1:3332
+# upstream=unix:///run/sl/sl.sock
+# HTTP / WebSocket server listening IP and port (default: 0.0.0.0:8080)
+listen=0.0.0.0:8080
+# Permit mining share submissions from downstream WebSocket clients (true/false, 1/0, y/n; default: false)
+acceptshares=0
+# Allowed HTTP Origin headers for Cross-Site WebSocket Hijacking (CSWSH) protection
+# allowedorigins=umbrel.lan,start9.local,mynode.local
+loglevel=info
+
+[sv1-listener]
+# SV1 Listener (sl-sv1-listener)
+# Translates stock SV1 miners into high-efficiency Stratum Local binary streams.
+# Upstream target (required; sl-server TCP or UNIX domain socket, e.g. unix:///run/sl/sl.sock)
+upstream=127.0.0.1:3332
+# upstream=unix:///run/sl/sl.sock
+# Downstream listening address/port or UNIX domain socket for SV1 miners
+listen=0.0.0.0:3333
+# listen=unix:///run/sl/sv1-listener.sock
+# Extranonce2 byte size allocated to SV1 miners: 2 or 4 (default: 2)
+extranonce2size=4
+initial_diff=1.0
+# Optional bridge graffiti tag for open block templates (e.g. /BitaxeGateway/)
+# graffiti=/BitaxeGateway/
+# Fallback nVersion rolling mask advertised before the first upstream job arrives (default: 0x1fffffe0)
+# versionmask=0x1fffffe0
+loglevel=info
+
+[sv1-upstream]
+# SV1 Upstream (sl-sv1-upstream)
+# Bridges local Stratum Local miners to legacy external Stratum V1 pools.
+# Upstream legacy SV1 pool host:port or stratum+tcp:// endpoint
+upstream=stratum+tcp://pool.example.com:3333
+# Downstream listening address/port or UNIX domain socket for Stratum Local miners (required)
+listen=0.0.0.0:3332
+# listen=unix:///run/sl/sl.sock
+# Upstream pool worker username and password
+user=miner01.worker1
+pass=x
+# Requested nVersion rolling mask; the pool may narrow it during BIP 310 negotiation (default: 0x1fffffe0)
+# versionmask=0x1fffffe0
 loglevel=info

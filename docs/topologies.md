@@ -1,9 +1,9 @@
 # Stratum Local: Deployment Topologies & Network Architectures
 
-This document shows how to deploy **Stratum Local** and its companion suite (`sl-server`, `sl-observer`, `sl-sv1-listener`, `sl-sv1-upstream`, `sl-router`, and `sl-pool`). For the complete INI/CLI option reference, see [Comprehensive Configuration Guide](configuration.md).
+This document shows how to deploy **Stratum Local** and its companion suite (`sl-server`, `sl-router`, `sl-pool`, `sl-tag`, `sl-observer`, `sl-sv1-listener`, `sl-sv1-upstream`, and `sld`). For the complete INI/CLI option reference, see [Comprehensive Configuration Guide](configuration.md).
 
 > [!TIP]
-> **Absolute Minimal Setup:** You only need `bitcoin-node -ipcbind=unix` and `sl-server --socket ~/.bitcoin/node.sock` (port `3332`, Open Mode, zero config file required; see [Topology 1](#topology-1-sovereign-solo-mining-bitaxe--esp32--asic)). Every other daemon (`sl-sv1-listener`, `sl-router`, `sl-pool`, `sl-tag`, `sl-observer`, `sld`) and transport (TLS, multicast, Unix sockets, WebSockets) is strictly optional.
+> **Absolute Minimal Setup:** You only need `bitcoin-node -ipcbind=unix` and `sl-server --socket ~/.bitcoin/node.sock` (port `3332`, Open Mode, zero config file required; see [Topology 1](#topology-1-sovereign-solo-mining-bitaxe--esp32--asic)). Every other daemon (`sl-router`, `sl-pool`, `sl-tag`, `sl-observer`, `sl-sv1-listener`, `sl-sv1-upstream`, `sld`) and transport (TLS, multicast, Unix sockets, WebSockets) is strictly optional.
 
 The topologies are grouped by audience:
 
