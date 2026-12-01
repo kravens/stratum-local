@@ -28,13 +28,13 @@ Building this repository (`cmake --build build`) produces the following componen
 | Binary | Source Location | Role | Description |
 | :--- | :--- | :--- | :--- |
 | **`sl-server`** | [`src/server/`](src/server/README.md) | Core Daemon | Reference Bitcoin Core companion mining daemon. Interfaces node IPC (`createNewBlock` / `submitSolution`), serves Direct Framed TCP on port `3332`, performs consensus pre-validation (`checkBlock`), and broadcasts UDP Multicast templates. |
-| **`sl-observer`** | [`src/observer/`](src/observer/README.md) | Web & Observability | Telemetry, Prometheus, and WebSocket gateway (formerly `ws-proxy`). Serves binary WebSockets (`/ws/capnp`), real-time JSON event streams (`/ws/json`), REST polling (`/job.json`), status telemetry (`/status`), and Prometheus metrics (`/metrics`). |
-| **`sl-sv1-listener`** | [`src/sv1/`](src/sv1/README.md) | SV1 Listener | SV1 listener for legacy miners. Translates legacy SV1 miners (ASICs, Bitaxe, ESP32) into high-efficiency Stratum Local binary streams. |
-| **`sl-sv1-upstream`** | [`src/sv1/`](src/sv1/README.md) | SV1 Upstream | SV1 upstream client for legacy pools. Connects native Stratum Local miners to external legacy SV1 mining pools. |
 | **`sl-router`** | [`src/router/`](src/router/README.md) | Traffic Management | Unified multi-upstream router. Selects an active upstream by priority or highest reward, or rotates one shared job stream by weight, with mid-session failover and virtual job IDs. |
 | **`sl-pool`** | [`src/pool/`](src/pool/README.md) | Micro-Pool | Accountless on-chain PPLNS pool coordinator. Reserves an `unallocatedSats` finder slot so miners self-declare PoW-committed `scriptPubKey`s via `SubmitShare.minerVouts` from share #1 while keeping `MiningJob` broadcasts byte-identical. |
 | **`sl-tag`** | [`src/tag/`](src/tag/README.md) | `OP_RETURN` Injector | Lightweight demonstration intermediary that prepends static or file-watched 0-satoshi `OP_RETURN` outputs to `templateVouts` (`V_miner \|\| V_tag \|\| T_up`) with zero Merkle recalculation. |
-| **`sld`** | [`src/sld/`](src/sld/README.md) | Unified Topology Daemon | Optional single-process daemon that hosts any combination of the components above (`[server.*]`, `[router.*]`, `[pool.*]`, `[tag.*]`, `[sv1-listener.*]`, `[sv1-upstream.*]`, `[observer.*]`) from one INI file (`config/sld.conf.example`), wiring internal hops over zero-socket KJ in-memory pipes (`inproc://`). Supports `--check` for offline topology validation. |
+| **`sl-observer`** | [`src/observer/`](src/observer/README.md) | Web & Observability | Telemetry, Prometheus, and WebSocket gateway (formerly `ws-proxy`). Serves the embedded web dashboard (`/`, built from `web/index.html`), binary WebSockets (`/ws/capnp`), real-time JSON event streams (`/ws/json`), REST polling (`/job.json`), status telemetry (`/status`), and Prometheus metrics (`/metrics`). |
+| **`sl-sv1-listener`** | [`src/sv1/`](src/sv1/README.md) | SV1 Listener | SV1 listener for legacy miners. Translates legacy SV1 miners (ASICs, Bitaxe, ESP32) into high-efficiency Stratum Local binary streams. |
+| **`sl-sv1-upstream`** | [`src/sv1/`](src/sv1/README.md) | SV1 Upstream | SV1 upstream client for legacy pools. Connects native Stratum Local miners to external legacy SV1 mining pools. |
+| **`sld`** | [`src/sld/`](src/sld/README.md) | Unified Topology Daemon | Optional single-process daemon that hosts any combination of the components above (`[server.*]`, `[router.*]`, `[pool.*]`, `[tag.*]`, `[observer.*]`, `[sv1-listener.*]`, `[sv1-upstream.*]`) from one INI file (`config/sld.conf.example`), wiring internal hops over zero-socket KJ in-memory pipes (`inproc://`). Supports `--check` for offline topology validation. |
 | **`sl-miner-sim`** | [`tools/sl-miner-sim.cpp`](tools/sl-miner-sim.cpp) | Test Harness | Headless simulated miner client for benchmarking, automated testing, and network verification. It searches a real nonce range against the delivered target, so point it at an upstream with a low `mindiff` when a share would otherwise need more hashes than a CPU can do. |
 
 ---
@@ -80,10 +80,10 @@ stratum-local/
 ├── include/stratum-local/     # Public C++ headers
 ├── src/
 │   ├── server/                # sl-server (core companion mining daemon)
-│   ├── pool/                  # sl-pool (accountless PPLNS micro-pool coordinator)
-│   ├── observer/              # sl-observer (observability, Prometheus metrics, REST, WS)
 │   ├── router/                # sl-router (multi-upstream failover & weighted job rotation)
+│   ├── pool/                  # sl-pool (accountless PPLNS micro-pool coordinator)
 │   ├── tag/                   # sl-tag (coinbase OP_RETURN output injector)
+│   ├── observer/              # sl-observer (observability, Prometheus metrics, REST, WS)
 │   ├── sv1/                   # sl-sv1-listener & sl-sv1-upstream (SV1 listener & upstream)
 │   ├── sld/                   # sld (optional unified single-process topology daemon)
 │   ├── protocol/              # Wire & validation logic (validator, prefix slicer, vardiff, codecs)

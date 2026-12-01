@@ -17,8 +17,9 @@ int main(int argc, char* argv[]) {
             SL_LOG_STARTUP("  http / ws     : " << config.listen_endpoint.to_string());
             SL_LOG_STARTUP("  binary ws     : /ws/capnp (stratum-local)");
             SL_LOG_STARTUP("  json ws       : /ws/json (text JSON stream)");
+            SL_LOG_STARTUP("  web dashboard : /");
             SL_LOG_STARTUP("  rest polling  : /job.json");
-            SL_LOG_STARTUP("  rest status   : / or /status");
+            SL_LOG_STARTUP("  rest status   : /status");
             SL_LOG_STARTUP("  rest metrics  : /metrics");
             SL_LOG_STARTUP("  shares        : " << (config.accept_shares ? "ENABLED (shares accepted)" : "DISABLED (broadcast-only)"));
             if (!config.allowed_origins.empty()) {

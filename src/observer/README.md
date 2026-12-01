@@ -22,11 +22,12 @@ A lightweight, asynchronous WebSocket and HTTP observability gateway bridging we
 
 | Endpoint | Protocol | Description |
 | :--- | :--- | :--- |
+| `/` or `/index.html` | HTTP HTML | Embedded real-time candidate block template dashboard (built from `web/index.html`). |
+| `/status` | HTTP REST | JSON telemetry status (active clients, tip height, accepted/rejected share counters). |
+| `/job.json` | HTTP REST | On-demand HTTP GET returning the active candidate block template in human-readable JSON. |
+| `/metrics` | HTTP REST | Prometheus-compatible metrics endpoint for Grafana and cluster scraping. |
 | `/ws/capnp` | Binary WebSocket | Full duplex binary Cap'n Proto stream (`Sec-WebSocket-Protocol: stratum-local`). |
 | `/ws/json` | Text WebSocket | Real-time JSON text stream broadcasting incoming `MiningJob`, `SetTarget`, and block notifications. |
-| `/job.json` | HTTP REST | On-demand HTTP GET returning the active candidate block template in human-readable JSON. |
-| `/` or `/status` | HTTP REST | JSON telemetry status (active clients, tip height, accepted/rejected share counters). |
-| `/metrics` | HTTP REST | Prometheus-compatible metrics endpoint for Grafana and cluster scraping. |
 
 For WebSocket subprotocol negotiation, downstream `_meta` enrichment fields, and Cross-Site WebSocket Hijacking (CSWSH) `Origin` validation rules, see [Web & Monitoring Bindings](../../docs/web-bindings.md).
 

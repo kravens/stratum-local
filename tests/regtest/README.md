@@ -74,7 +74,7 @@ tests/regtest/
 * **Focus:** Web observability, telemetry endpoints, and CSWSH origin security.
 * **Flow:**
   - Starts `sl-server` and `sl-observer` with companion HTTP & WebSockets enabled.
-  - Verifies HTTP REST endpoints: `GET /` (status JSON), `GET /metrics` (Prometheus), `GET /job.json` (annotated template with `_meta`).
+  - Verifies HTTP endpoints: `GET /` (embedded HTML dashboard), `GET /status` (status JSON), `GET /metrics` (Prometheus), `GET /job.json` (annotated template with `_meta`).
   - Validates CSWSH allowed origin policy and rejection of untrusted third-party origins.
 
 ### 5. Topology 6: Inconclusive IPC & Non-Blocking ACK Verification ([`06_inconclusive_handling_regtest.py`](06_inconclusive_handling_regtest.py))

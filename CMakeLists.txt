@@ -340,6 +340,19 @@ target_link_libraries(stratum_protocol PUBLIC
 )
 
 # 3c. Network Transports (TCP Server, WebSocket Server, Multicast, Endpoint, Framing)
+set(WEB_DASHBOARD_HEADER ${CMAKE_CURRENT_BINARY_DIR}/web_dashboard_html.h)
+add_custom_command(
+    OUTPUT ${WEB_DASHBOARD_HEADER}
+    COMMAND ${CMAKE_COMMAND}
+            -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/web/index.html
+            -DOUTPUT=${WEB_DASHBOARD_HEADER}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_web.cmake
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/web/index.html
+            ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_web.cmake
+    COMMENT "Embedding web/index.html into web_dashboard_html.h"
+    VERBATIM
+)
+
 add_library(stratum_net STATIC
     src/net/inproc_bus.cpp
     src/net/server_session_common.cpp
@@ -350,6 +363,7 @@ add_library(stratum_net STATIC
     src/net/framing.cpp
     src/net/upstream_connection.cpp
     src/net/stratum_intermediary.cpp
+    ${WEB_DASHBOARD_HEADER}
 )
 target_include_directories(stratum_net PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include

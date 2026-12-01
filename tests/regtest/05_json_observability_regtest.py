@@ -73,18 +73,27 @@ def run_test():
         time.sleep(0.5)
         log_pass(f"sl-observer gateway is live on HTTP/WS port {HTTP_PORT}!")
 
-        # Step 3: Test HTTP REST Endpoints
-        log_step(3, "Testing HTTP REST Endpoints (GET /, /metrics, /job.json)")
+        # Step 3: Test HTTP Endpoints
+        log_step(3, "Testing HTTP Endpoints (GET /, /status, /metrics, /job.json)")
 
-        # 3.1 Status Endpoint (GET /)
-        url_status = f"http://127.0.0.1:{HTTP_PORT}/"
+        # 3.0 Embedded Web Dashboard (GET /)
+        url_web = f"http://127.0.0.1:{HTTP_PORT}/"
+        with urllib.request.urlopen(url_web, timeout=3.0) as resp:
+            assert resp.status == 200, f"Expected 200 OK, got {resp.status}"
+            assert "text/html" in resp.headers.get("Content-Type", "")
+            html_body = resp.read().decode('utf-8')
+            assert "Stratum Local" in html_body and "/ws/json" in html_body
+            log_pass(f"GET / verified: embedded HTML dashboard ({len(html_body)} bytes)")
+
+        # 3.1 Status Endpoint (GET /status)
+        url_status = f"http://127.0.0.1:{HTTP_PORT}/status"
         with urllib.request.urlopen(url_status, timeout=3.0) as resp:
             assert resp.status == 200, f"Expected 200 OK, got {resp.status}"
             assert "application/json" in resp.headers.get("Content-Type", "")
             status_data = json.loads(resp.read().decode('utf-8'))
             assert status_data.get("service") == "sl-observer"
             assert status_data.get("accept_shares") is True
-            log_pass(f"GET / verified: service={status_data['service']}, version={status_data['version']}")
+            log_pass(f"GET /status verified: service={status_data['service']}, version={status_data['version']}")
 
         # 3.2 Prometheus Metrics (GET /metrics)
         url_metrics = f"http://127.0.0.1:{HTTP_PORT}/metrics"

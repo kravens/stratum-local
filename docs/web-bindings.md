@@ -35,8 +35,10 @@ To eliminate client-side Cap'n Proto dependencies for web dashboards, companion 
 
 | Protocol | Route / Endpoint | Framing & Opcode | Subprotocol Token | Direction | Purpose |
 | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Web Dashboard** | `GET /` (or `/index.html`) | HTTP `200 OK`<br>`text/html` | N/A | Server → Browser (GET) | Embedded minimal block template dashboard built from `web/index.html`. |
 | **JSON WebSocket** | `ws://host:8080/ws/json`<br>(or `wss://host/ws/json` via a TLS reverse proxy) | Opcode `0x1` (UTF-8 Text Frame) | Optional (e.g. `stratum-local-json` or `stratum-local.json.v1`) | Bidirectional (Server-broadcast default) | Real-time candidate block templates, difficulty updates, and share submission responses. |
 | **REST Polling** | `GET /job.json` | HTTP `200 OK`<br>`application/json` | N/A | Server → Client (GET) | Periodic template polling, healthchecks, and CLI scraping (`curl`). |
+| **Status Telemetry** | `GET /status` | HTTP `200 OK`<br>`application/json` | N/A | Server → Client (GET) | Service telemetry (active clients, tip height, accepted/rejected shares). |
 
 ### 2.1 Transcoding Rules
 

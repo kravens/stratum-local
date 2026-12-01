@@ -1,5 +1,6 @@
 #include "stratum-local/ws_server.h"
 #include "stratum-local/message_validator.h"
+#include "web_dashboard_html.h"
 
 #include <capnp/serialize.h>
 #include <kj/debug.h>
@@ -280,8 +281,16 @@ kj::Promise<void> StratumWsServer::request(
             return out->write(slice.begin(), slice.size()).attach(kj::mv(out), kj::mv(metrics));
         }
 
-        // C. Service Status (/ or /status)
-        if (url == "/" || url == "/status") {
+        // C. Embedded Web Dashboard (/ or /index.html)
+        if (url == "/" || url == "/index.html") {
+            kj::HttpHeaders resp_headers(*m_header_table);
+            resp_headers.set(kj::HttpHeaderId::CONTENT_TYPE, "text/html; charset=utf-8");
+            auto out = response.send(200, "OK", resp_headers, static_cast<uint64_t>(kWebDashboardHtml.size()));
+            return out->write(kWebDashboardHtml.data(), kWebDashboardHtml.size()).attach(kj::mv(out));
+        }
+
+        // D. Service Status (/status)
+        if (url == "/status") {
             ServerTelemetryStats stats;
             StatsProvider provider;
             {
