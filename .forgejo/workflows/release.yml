@@ -54,6 +54,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          fetch-tags: true
 
       - name: Build x86_64 and aarch64 Release Tarballs
         env:
@@ -62,17 +63,22 @@ jobs:
           VERSION="${GITHUB_REF_NAME:?GITHUB_REF_NAME is required}"
           ./tools/package-release.sh "${VERSION}" all
 
-      - name: Extract Release Notes from Annotated Tag
+      - name: Prepare Release Notes
         run: |
           TAG="${GITHUB_REF_NAME:?GITHUB_REF_NAME is required}"
           REPO="${GITHUB_REPOSITORY}"
-          if [ "$(git cat-file -t "refs/tags/${TAG}" 2>/dev/null || true)" = "tag" ]; then
+          NOTES_FILE="docs/release-notes/release-notes-${TAG#v}.md"
+          mkdir -p dist
+          if [ -f "${NOTES_FILE}" ]; then
+            echo "Using ${NOTES_FILE} as release notes."
+            cp "${NOTES_FILE}" dist/release-body.md
+          elif [ "$(git cat-file -t "refs/tags/${TAG}" 2>/dev/null || true)" = "tag" ]; then
             echo "Using annotated tag message for ${TAG} as release notes."
             git for-each-ref --format='%(contents)' "refs/tags/${TAG}" \
-              | sed '/^-----BEGIN \(PGP\|SSH\) SIGNATURE-----$/,$d' > /tmp/release-body.md
+              | sed '/^-----BEGIN \(PGP\|SSH\) SIGNATURE-----$/,$d' > dist/release-body.md
           else
-            echo "Tag ${TAG} is lightweight; using default release notes."
-            cat > /tmp/release-body.md <<EOF
+            echo "No release notes file or annotated tag for ${TAG}; using default release notes."
+            cat > dist/release-body.md <<EOF
           ### Stratum Local ${TAG} Release
 
           - Pre-compiled binaries for \`x86_64\` and \`aarch64\` Linux (statically linked Cap'n Proto, OpenSSL, and libstdc++; requires only glibc >= 2.38).
@@ -101,7 +107,7 @@ jobs:
             CREATE_PAYLOAD=$(jq -n \
               --arg tag "${TAG}" \
               --arg name "Stratum Local ${TAG}" \
-              --rawfile body /tmp/release-body.md \
+              --rawfile body dist/release-body.md \
               '{tag_name: $tag, name: $name, body: $body, draft: false, prerelease: false}')
 
             REL_RESP=$(curl -s -X POST \
@@ -112,7 +118,7 @@ jobs:
             RELEASE_ID=$(echo "${REL_RESP}" | jq -r '.id')
           else
             echo "Updating existing Forgejo release (id=${RELEASE_ID}) body..."
-            PATCH_PAYLOAD=$(jq -n --rawfile body /tmp/release-body.md '{body: $body}')
+            PATCH_PAYLOAD=$(jq -n --rawfile body dist/release-body.md '{body: $body}')
             curl -s -X PATCH \
               -H "Authorization: token ${TOKEN}" \
               -H "Content-Type: application/json" \
@@ -178,7 +184,7 @@ jobs:
             CREATE_PAYLOAD=$(jq -n \
               --arg tag "${TAG}" \
               --arg name "Stratum Local ${TAG}" \
-              --rawfile body /tmp/release-body.md \
+              --rawfile body dist/release-body.md \
               '{tag_name: $tag, name: $name, body: $body, draft: false, prerelease: false}')
 
             REL_RESP=$(curl -sS -X POST \
@@ -191,7 +197,7 @@ jobs:
             GH_RELEASE_ID=$(echo "${REL_RESP}" | jq -r '.id // empty' 2>/dev/null || true)
           else
             echo "Updating existing GitHub release (id=${GH_RELEASE_ID}) body..."
-            PATCH_PAYLOAD=$(jq -n --rawfile body /tmp/release-body.md '{body: $body}')
+            PATCH_PAYLOAD=$(jq -n --rawfile body dist/release-body.md '{body: $body}')
             curl -fsS -X PATCH \
               -H "Authorization: Bearer ${GH_TOKEN}" \
               -H "Accept: application/vnd.github+json" \
