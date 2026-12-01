@@ -18,6 +18,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Build & Push Container Image via Podman
+        env:
+          REGISTRY_TOKEN: ${{ secrets.FORGEJO_REGISTRY_TOKEN || secrets.GITHUB_TOKEN }}
+          REGISTRY_USER: ${{ github.actor }}
         run: |
           TAG="${GITHUB_REF_NAME:-latest}"
           REPO_LOWER=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
@@ -33,9 +36,10 @@ jobs:
             -t "git.mutatrum.com/${REPO_LOWER}:latest" \
             .
 
-          echo "${{ secrets.GITHUB_TOKEN }}" | podman login git.mutatrum.com -u "${{ github.actor }}" --password-stdin
+          printf '%s\n' "${REGISTRY_TOKEN}" | podman login git.mutatrum.com -u "${REGISTRY_USER}" --password-stdin
           podman push "git.mutatrum.com/${REPO_LOWER}:${TAG}"
           podman push "git.mutatrum.com/${REPO_LOWER}:latest"
+          podman image prune -f
 
   # ----------------------------------------------------------------------------
   # 2. Binary Tarballs & Release Assets
