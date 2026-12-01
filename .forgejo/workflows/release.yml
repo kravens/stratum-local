@@ -19,7 +19,7 @@ jobs:
 
       - name: Build & Push Container Image via Podman
         env:
-          REGISTRY_TOKEN: ${{ secrets.FORGEJO_REGISTRY_TOKEN || secrets.GITHUB_TOKEN }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN || secrets.GITHUB_TOKEN }}
           REGISTRY_USER: ${{ github.actor }}
         run: |
           TAG="${GITHUB_REF_NAME:-latest}"
