@@ -55,6 +55,7 @@ StratumRouter::StratumRouter(kj::AsyncIoContext& context, RouterConfig config)
             .timer = &m_context.provider->getTimer(),
             .enable_mining_ticker = true,
             .init_default_slicer = true,
+            .stats_file = m_config.stats_file,
         },
         IntermediaryDownstreamCallbacks{
             .on_register = [this](std::shared_ptr<ClientSession> session,
@@ -760,6 +761,7 @@ void StratumRouter::publishJob(size_t idx) {
                 << " height=" << cached.height
                 << " reward=" << cached.total_sats << " sats"
                 << " upstream=" << upstream.name());
+    m_downstream_server->setTipHeight(cached.height);
     m_downstream_server->setNetworkTarget(target_from_nbits(cached.nbits));
     m_downstream_server->setCurrentJob(payload);
     broadcastToUpstreamSessions(idx, payload);

@@ -110,6 +110,7 @@ StratumServerDaemon::StratumServerDaemon(
       m_use_host_io_context(use_host_io_context),
       m_val_cache(m_config.val_cache_size),
       m_template_handle(std::make_shared<TemplateThreadHandle>()),
+      m_stats_writer(m_config.stats_file),
       m_tasks(m_task_error_handler) {
 
     // Any inproc:// listener must live on the host KJ event loop so kj::TwoWayPipe
@@ -593,6 +594,18 @@ kj::Promise<void> StratumServerDaemon::tickerAndBroadcastLoop() {
                 m_validator->totalSharesRejected(),
                 m_last_tip_height.load(std::memory_order_relaxed),
                 total_diff);
+
+            if (m_stats_writer.enabled()) {
+                UpstreamTelemetrySnapshot snap;
+                snap.active_miners = total_miners;
+                snap.active_observers = total_observers;
+                snap.active_workers = total_miners + total_observers;
+                snap.estimated_hashrate_h_s = total_hashrate;
+                snap.total_shares_accepted = m_validator->totalSharesAccepted();
+                snap.total_shares_rejected = m_validator->totalSharesRejected();
+                snap.tip_height = m_last_tip_height.load(std::memory_order_relaxed);
+                m_stats_writer.maybeWrite(snap);
+            }
 
             return tickerAndBroadcastLoop();
         });

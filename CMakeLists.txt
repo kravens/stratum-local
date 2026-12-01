@@ -310,6 +310,7 @@ add_library(stratum_core STATIC
     src/json_utils.cpp
     src/logging.cpp
     src/config_parser.cpp
+    src/stats_file.cpp
 )
 target_include_directories(stratum_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include

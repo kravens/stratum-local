@@ -1,6 +1,7 @@
 #pragma once
 
 #include "stratum-local/common.h"
+#include "stratum-local/stats_file.h"
 #include "stratum-local/job.h"
 #include "stratum-local/job_buffer.h"
 #include "stratum-local/validator.h"
@@ -138,6 +139,10 @@ public:
     void disablePeriodicMiningTicker();
     bool maybeTickMining(uint32_t tip_height = 0);
 
+    // Optional periodic JSON stats file snapshot (written every 2s when timer is set)
+    void setStatsFile(std::string path);
+    void writeStatsSnapshot();
+
     void setTipHeight(uint32_t height) { m_tip_height.store(height, std::memory_order_relaxed); }
     uint32_t getTipHeight() const { return m_tip_height.load(std::memory_order_relaxed); }
     void recordAcceptedShare(double diff = 1.0) {
@@ -263,6 +268,8 @@ private:
     std::atomic<bool> m_ticker_enabled{false};
     MiningTickerTracker m_ticker;
     void startPeriodicTickerLoop();
+    StatsFileWriter m_stats_writer;
+    void startStatsFileLoop();
 
     // Serialized per-session outbound frame dispatch
     void enqueueSessionFrame(std::shared_ptr<ClientSession> session, JobBuffer framed_bytes);
@@ -284,8 +291,9 @@ private:
         std::shared_ptr<ClientSession> session,
         const stratum::capnp::SubmitShare::Reader& share);
 
-    // Owned ticker promise declared last so the timer cancels before member destruction.
+    // Owned ticker promises declared last so timers cancel before member destruction.
     kj::Promise<void> m_ticker_task{kj::READY_NOW};
+    kj::Promise<void> m_stats_task{kj::READY_NOW};
 };
 
 using StratumTcpServer = StratumServer;
@@ -302,6 +310,7 @@ struct ServerInitOptions {
     kj::Timer* timer{nullptr};
     bool enable_mining_ticker{true};
     bool init_default_slicer{false};
+    std::string stats_file;
 };
 
 /**

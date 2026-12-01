@@ -58,6 +58,47 @@ void StratumServer::setTimer(kj::Timer* timer) {
     if (m_ticker_enabled.load()) {
         startPeriodicTickerLoop();
     }
+    if (m_stats_writer.enabled()) {
+        startStatsFileLoop();
+    }
+}
+
+void StratumServer::setStatsFile(std::string path) {
+    m_stats_writer = StatsFileWriter(std::move(path));
+    if (m_stats_writer.enabled()) {
+        writeStatsSnapshot();
+        startStatsFileLoop();
+    } else {
+        m_stats_task = kj::READY_NOW;
+    }
+}
+
+void StratumServer::writeStatsSnapshot() {
+    if (!m_stats_writer.enabled()) {
+        return;
+    }
+    auto stats = getMiningStats();
+    UpstreamTelemetrySnapshot snap;
+    snap.active_workers = stats.active_workers;
+    snap.active_miners = stats.active_miners;
+    snap.active_observers = stats.active_observers;
+    snap.estimated_hashrate_h_s = stats.estimated_hashrate_h_s;
+    snap.total_shares_accepted = stats.total_shares_accepted;
+    snap.total_shares_rejected = stats.total_shares_rejected;
+    snap.tip_height = stats.tip_height;
+    m_stats_writer.forceWrite(snap);
+}
+
+void StratumServer::startStatsFileLoop() {
+    if (!m_timer || !m_stats_writer.enabled()) {
+        m_stats_task = kj::READY_NOW;
+        return;
+    }
+    m_stats_task = m_timer->afterDelay(2 * kj::SECONDS).then([this]() {
+        if (!m_stats_writer.enabled()) return;
+        writeStatsSnapshot();
+        startStatsFileLoop();
+    }).eagerlyEvaluate([](kj::Exception&&) {});
 }
 
 void StratumServer::enablePeriodicMiningTicker(std::chrono::seconds interval, std::string prefix) {
@@ -1056,6 +1097,9 @@ void init_stratum_server(StratumServer& server, const ServerInitOptions& opts) {
     }
     if (opts.enable_mining_ticker) {
         server.enablePeriodicMiningTicker();
+    }
+    if (!opts.stats_file.empty()) {
+        server.setStatsFile(opts.stats_file);
     }
     if (opts.slicer) {
         server.setPrefixSlicer(opts.slicer);

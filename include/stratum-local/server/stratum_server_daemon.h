@@ -132,6 +132,7 @@ private:
     std::thread m_val_thread;
     std::thread m_template_thread;
     MiningTickerTracker m_mining_ticker{std::chrono::seconds(60)};
+    StatsFileWriter m_stats_writer;
 
     uint32_t maxSessionNeedLocked() const;
     uint32_t reserveForNeedLocked(uint32_t max_need) const;

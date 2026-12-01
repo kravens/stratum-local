@@ -87,6 +87,7 @@ struct ServerConfig {
     uint16_t http_port = 8080; // 0 to disable
     bool accept_shares = false;
     std::vector<std::string> allowed_origins;
+    std::string stats_file; // Optional JSON stats snapshot path
 };
 
 // ==============================================================================
@@ -120,6 +121,7 @@ struct RouterConfig {
     uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet
     bool allow_non_standard_payouts{false};
     std::string graffiti;
+    std::string stats_file;
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};
 };
@@ -143,6 +145,7 @@ struct PoolConfig {
     std::string graffiti;
     std::string state_file_path;
     bool reset_state{false}; // CLI-only: rename an unreadable or other-mode state file
+    std::string stats_file;
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};
 };
@@ -168,6 +171,7 @@ struct TagConfig {
     uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet
     bool allow_non_standard_payouts{false};
     std::string graffiti;
+    std::string stats_file;
     std::string config_file_path;
     LogLevel log_level{LogLevel::INFO};
 };

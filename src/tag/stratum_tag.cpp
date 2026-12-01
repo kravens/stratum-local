@@ -202,6 +202,7 @@ StratumTag::StratumTag(kj::AsyncIoContext& context, TagConfig config)
             .timer = &m_context.provider->getTimer(),
             .enable_mining_ticker = true,
             .init_default_slicer = true,
+            .stats_file = m_config.stats_file,
         },
         IntermediaryDownstreamCallbacks{
             .on_register = [this](std::shared_ptr<ClientSession> session,
@@ -557,6 +558,7 @@ void StratumTag::synthesizeAndBroadcastJob(const MiningJobData& upstream_job) {
     const uint16_t broadcast_vout_count = job_data.template_vout_count;
     const uint32_t broadcast_budget = job_data.coinbase_weight_budget;
 
+    const uint32_t tip_height = job_data.height;
     auto cached = std::make_shared<const CachedTagJob>(CachedTagJob{
         .upstream_job_id = upstream_job_id,
         .downstream_job = std::move(job_data),
@@ -568,6 +570,7 @@ void StratumTag::synthesizeAndBroadcastJob(const MiningJobData& upstream_job) {
     });
     m_jobs.insert(downstream_job_id, std::move(cached));
 
+    m_downstream_server->setTipHeight(tip_height);
     m_downstream_server->setCurrentJob(job_shared);
     m_downstream_server->queueBroadcast(std::move(job_shared));
     m_downstream_server->processPendingBroadcasts();
