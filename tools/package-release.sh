@@ -57,11 +57,17 @@ build_tarball() {
         echo "Using native x86_64 -> aarch64 cross-compilation (${DOCKERFILE})"
     fi
 
+    local BUILD_ARGS=()
+    if [ -n "${APT_MIRROR:-}" ]; then
+        BUILD_ARGS+=("--build-arg" "APT_MIRROR=${APT_MIRROR}")
+    fi
+
     if command -v docker >/dev/null 2>&1; then
         # Build and extract only the installed artifacts via Docker Buildx
         docker buildx build \
             -f "${DOCKERFILE}" \
             "${PLATFORM_ARGS[@]}" \
+            "${BUILD_ARGS[@]}" \
             --target artifacts \
             --output type=local,dest="${STAGE_DIR}" \
             "${REPO_ROOT}"
@@ -72,6 +78,7 @@ build_tarball() {
         podman build \
             -f "${DOCKERFILE}" \
             "${PLATFORM_ARGS[@]}" \
+            "${BUILD_ARGS[@]}" \
             --target builder \
             -t "${TEMP_IMAGE}" \
             "${REPO_ROOT}"

@@ -4,9 +4,13 @@
 # ------------------------------------------------------------------------------
 FROM ubuntu:24.04 AS builder
 
+ARG APT_MIRROR=archive.ubuntu.com
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN if [ "${APT_MIRROR}" != "archive.ubuntu.com" ]; then \
+        sed -i "s|archive.ubuntu.com|${APT_MIRROR}|g; s|security.ubuntu.com|${APT_MIRROR}|g" /etc/apt/sources.list.d/ubuntu.sources; \
+    fi \
+    && apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     cmake \
     pkg-config \
@@ -31,9 +35,13 @@ RUN cmake -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_TLS=ON -DSTATIC_LINK=ON \
 # ------------------------------------------------------------------------------
 FROM ubuntu:24.04 AS runtime
 
+ARG APT_MIRROR=archive.ubuntu.com
 ENV DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN if [ "${APT_MIRROR}" != "archive.ubuntu.com" ]; then \
+        sed -i "s|archive.ubuntu.com|${APT_MIRROR}|g; s|security.ubuntu.com|${APT_MIRROR}|g" /etc/apt/sources.list.d/ubuntu.sources; \
+    fi \
+    && apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && (userdel -r ubuntu 2>/dev/null || true) \

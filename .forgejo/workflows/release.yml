@@ -21,17 +21,19 @@ jobs:
         env:
           REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN || secrets.GITHUB_TOKEN }}
           REGISTRY_USER: ${{ github.actor }}
+          APT_MIRROR: ${{ secrets.APT_MIRROR }}
         run: |
           TAG="${GITHUB_REF_NAME:-latest}"
           REPO_LOWER=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
 
           # Also update local production image
-          podman build -f Containerfile -t 127.0.0.1:5000/stratum-local:latest -t "127.0.0.1:5000/stratum-local:${TAG}" .
+          podman build -f Containerfile ${APT_MIRROR:+--build-arg APT_MIRROR="${APT_MIRROR}"} -t 127.0.0.1:5000/stratum-local:latest -t "127.0.0.1:5000/stratum-local:${TAG}" .
           podman push 127.0.0.1:5000/stratum-local:latest
           podman push "127.0.0.1:5000/stratum-local:${TAG}"
 
           # Build release image (with TLS support) and push to Forgejo Container Registry
           podman build -f Dockerfile --target runtime \
+            ${APT_MIRROR:+--build-arg APT_MIRROR="${APT_MIRROR}"} \
             -t "git.mutatrum.com/${REPO_LOWER}:${TAG}" \
             -t "git.mutatrum.com/${REPO_LOWER}:latest" \
             .
@@ -54,6 +56,8 @@ jobs:
           fetch-depth: 0
 
       - name: Build x86_64 and aarch64 Release Tarballs
+        env:
+          APT_MIRROR: ${{ secrets.APT_MIRROR }}
         run: |
           VERSION="${GITHUB_REF_NAME:?GITHUB_REF_NAME is required}"
           ./tools/package-release.sh "${VERSION}" all
