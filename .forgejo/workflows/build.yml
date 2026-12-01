@@ -18,6 +18,6 @@ jobs:
         env:
           APT_MIRROR: ${{ secrets.APT_MIRROR }}
         run: |
-          podman build ${APT_MIRROR:+--build-arg APT_MIRROR="${APT_MIRROR}"} -t 127.0.0.1:5000/stratum-local:latest -f Containerfile .
+          podman build -f Dockerfile --target runtime ${APT_MIRROR:+--build-arg APT_MIRROR="${APT_MIRROR}"} -t 127.0.0.1:5000/stratum-local:latest .
           podman push 127.0.0.1:5000/stratum-local:latest
           podman image prune -f

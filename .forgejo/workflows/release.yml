@@ -26,17 +26,17 @@ jobs:
           TAG="${GITHUB_REF_NAME:-latest}"
           REPO_LOWER=$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
 
-          # Also update local production image
-          podman build -f Containerfile ${APT_MIRROR:+--build-arg APT_MIRROR="${APT_MIRROR}"} -t 127.0.0.1:5000/stratum-local:latest -t "127.0.0.1:5000/stratum-local:${TAG}" .
-          podman push 127.0.0.1:5000/stratum-local:latest
-          podman push "127.0.0.1:5000/stratum-local:${TAG}"
-
-          # Build release image (with TLS support) and push to Forgejo Container Registry
+          # Build single static release image (with TLS support) and tag for both local and public registries
           podman build -f Dockerfile --target runtime \
             ${APT_MIRROR:+--build-arg APT_MIRROR="${APT_MIRROR}"} \
+            -t 127.0.0.1:5000/stratum-local:latest \
+            -t "127.0.0.1:5000/stratum-local:${TAG}" \
             -t "git.mutatrum.com/${REPO_LOWER}:${TAG}" \
             -t "git.mutatrum.com/${REPO_LOWER}:latest" \
             .
+
+          podman push 127.0.0.1:5000/stratum-local:latest
+          podman push "127.0.0.1:5000/stratum-local:${TAG}"
 
           printf '%s\n' "${REGISTRY_TOKEN}" | podman login git.mutatrum.com -u "${REGISTRY_USER}" --password-stdin
           podman push "git.mutatrum.com/${REPO_LOWER}:${TAG}"

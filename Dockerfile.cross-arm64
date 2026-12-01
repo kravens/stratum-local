@@ -9,7 +9,7 @@ ARG APT_MIRROR=archive.ubuntu.com
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN if [ "${APT_MIRROR}" != "archive.ubuntu.com" ]; then \
-        sed -i "s|archive.ubuntu.com|${APT_MIRROR}|g; s|security.ubuntu.com|${APT_MIRROR}|g" /etc/apt/sources.list.d/ubuntu.sources; \
+        sed -i "s|archive.ubuntu.com|${APT_MIRROR}|g" /etc/apt/sources.list.d/ubuntu.sources; \
     fi \
     && dpkg --add-architecture arm64 \
     && sed -i '/^Types:/a Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources \
