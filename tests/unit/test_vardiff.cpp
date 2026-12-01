@@ -568,8 +568,8 @@ void test_flood_ceiling_for_declared_hashrate() {
     // A probe connect plus queued shares deliver a burst well inside one second.
     auto t0 = std::chrono::steady_clock::now();
     std::optional<std::array<uint8_t, 32>> retarget;
-    for (int i = 1; i <= stratum_local::VardiffConfig{}.min_shares_for_retarget; ++i) {
-        retarget = engine.recordShare(session, net_target, t0 + std::chrono::milliseconds(i * 20), 1.0);
+    for (size_t i = 1; i <= stratum_local::VardiffConfig{}.min_shares_for_retarget; ++i) {
+        retarget = engine.recordShare(session, net_target, t0 + std::chrono::milliseconds(static_cast<int64_t>(i * 20)), 1.0);
     }
     assert(retarget.has_value());
     assert(session.current_difficulty <= nominal_diff * stratum_local::VardiffConfig{}.max_step_up * 1.01);

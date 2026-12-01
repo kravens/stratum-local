@@ -128,6 +128,7 @@ add_custom_command(
             --src-prefix=${CAPNP_SCHEMA_DIR}
             -oc++:${CMAKE_CURRENT_BINARY_DIR}/proto
             ${CAPNP_SCHEMA_DIR}/stratum.capnp
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     DEPENDS ${CAPNP_SCHEMA_DIR}/stratum.capnp
     COMMENT "Compiling Cap'n Proto schema: stratum.capnp"
     VERBATIM
@@ -162,6 +163,7 @@ add_custom_command(
             --src-prefix=${CAPNP_SCHEMA_DIR}
             -oc++:${CMAKE_CURRENT_BINARY_DIR}/proto
             ${BITCOIN_IPC_SCHEMAS}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     DEPENDS ${BITCOIN_IPC_SCHEMAS}
     COMMENT "Compiling Bitcoin Core IPC Cap'n Proto schemas"
     VERBATIM
