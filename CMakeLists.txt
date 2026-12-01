@@ -296,6 +296,9 @@ target_link_libraries(stratum_compat PUBLIC
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(stratum_compat PRIVATE -Wno-conversion -Wno-sign-conversion -Wno-unused-parameter)
 endif()
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(stratum_compat PRIVATE -Wno-maybe-uninitialized)
+endif()
 
 # ------------------------------------------------------------------------------
 # 3. Core Domain & Infrastructure Libraries
