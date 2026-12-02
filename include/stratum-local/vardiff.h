@@ -7,6 +7,7 @@
 #include <chrono>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace stratum_local {
 
@@ -51,7 +52,7 @@ struct VardiffConfig {
     size_t min_shares_for_retarget{4};      // Minimum shares in window before evaluating retarget
     double max_step_up{4.0};                // Maximum multiplier increase per retarget
     double max_step_down{0.25};             // Maximum multiplier decrease per retarget
-    double retarget_interval_s{30.0};       // Minimum interval between retargets and grace window for in-flight shares (default: 30s)
+    double retarget_interval_s{30.0};       // Minimum interval (cooldown) between retargets (default: 30s)
     double dampening_factor{0.50};          // Dampening coefficient (0.0 to 1.0) to smooth adjustments
     double ema_window_s{180.0};             // Continuous EMA smoothing window (default 180s = 3 min)
     double vardiff_trigger_interval_s{60.0}; // Silence interval in seconds before triggering vardiff step-down (default: 60s)
@@ -67,14 +68,34 @@ struct RetargetResult {
     RetargetAction action{RetargetAction::NONE};
     std::array<uint8_t, 32> new_target{};
     double new_difficulty{0.0};
+    uint8_t target_id{0};
+};
+
+struct ActiveTargetEntry {
+    uint8_t target_id{0};
+    std::array<uint8_t, 32> target{};
+    double difficulty{1.0};
+    std::chrono::steady_clock::time_point superseded_at{}; // Non-zero once a newer targetId is issued
+};
+
+enum class ShareTargetStatus {
+    ACCEPTED,       // Header hash satisfies the target identified by targetId (or network target)
+    LOW_DIFFICULTY, // Known targetId, but header hash does not satisfy its target
+    STALE_TARGET    // Unknown or already-purged targetId (and does not satisfy network target)
+};
+
+struct ShareTargetResolution {
+    ShareTargetStatus status{ShareTargetStatus::LOW_DIFFICULTY};
+    double target_diff{1.0};
+    bool purged_older{false};
 };
 
 struct VardiffSessionState {
     uint32_t session_id{0};
     double current_difficulty{1.0};
     std::array<uint8_t, 32> current_target{};
-    std::array<uint8_t, 32> previous_target{};
-    std::chrono::steady_clock::time_point previous_target_expiry{};
+    uint8_t current_target_id{0};
+    std::vector<ActiveTargetEntry> active_targets; // Ordered oldest -> newest; back is current target
 
     // Session timestamps
     std::chrono::steady_clock::time_point session_start{};
@@ -108,12 +129,38 @@ public:
         uint64_t nominal_hashrate,
         const std::array<uint8_t, 32>& max_target);
 
-    // Verify share PoW against current target, previous target (if grace period active), or network target
-    bool checkShareTarget(
-        const VardiffSessionState& state,
+    static constexpr size_t MAX_RETAINED_TARGETS = 16;
+    static constexpr std::chrono::seconds SUPERSEDED_TARGET_MAX_AGE{60};
+
+    // Next session-scoped targetId (1..255 wrapping; 0 is reserved for the initial default target).
+    static uint8_t nextTargetId(uint8_t current_id);
+
+    // Promote the session's initial default target (id=0) to id=1 when an initial SetTarget is sent.
+    static uint8_t promoteInitialTarget(VardiffSessionState& state);
+
+    // Push a newly issued target onto the session's active target history and return its assigned targetId.
+    static uint8_t pushTarget(
+        VardiffSessionState& state,
+        double new_diff,
+        const std::array<uint8_t, 32>& new_target,
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+
+    // Resolve and validate a share against the target identified by target_id (clamped to network_target).
+    // Evicts superseded targets past SUPERSEDED_TARGET_MAX_AGE and purges any older retained targets
+    // once a share referencing a newer target_id arrives.
+    static ShareTargetResolution resolveShareTarget(
+        VardiffSessionState& state,
+        uint8_t target_id,
         const std::array<uint8_t, 32>& header_hash,
         const std::array<uint8_t, 32>& network_target,
-        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) const;
+        std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+
+    // Verify share PoW against the target identified by target_id (or network target).
+    bool checkShareTarget(
+        VardiffSessionState& state,
+        uint8_t target_id,
+        const std::array<uint8_t, 32>& header_hash,
+        const std::array<uint8_t, 32>& network_target) const;
 
     // Record accepted share, update telemetry, and evaluate if retarget is needed (timerless / event-driven)
     // Returns new 32-byte target if retarget was triggered, otherwise std::nullopt

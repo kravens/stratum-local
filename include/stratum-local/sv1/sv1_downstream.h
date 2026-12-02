@@ -152,6 +152,7 @@ private:
     std::array<uint8_t, 32> m_active_prev_hash{};
     std::unordered_set<std::string> m_seen_share_hashes;
     std::array<uint8_t, 32> m_upstream_target{target_from_difficulty(1.0)};
+    uint8_t m_upstream_target_id{0};
     bool m_has_upstream_target{false};
 
     // Downstream sessions

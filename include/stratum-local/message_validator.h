@@ -30,6 +30,7 @@ struct ValidatedRegisterResponse {
 
 struct ValidatedSetTarget {
     std::array<uint8_t, 32> target{};
+    uint8_t target_id{0};
 };
 
 struct ValidatedShareResponse {
@@ -51,6 +52,7 @@ struct ValidatedSubmitShareWire {
     uint16_t miner_vout_count{0};
     std::vector<uint8_t> miner_vouts;
     uint32_t coinbase_weight_need{0};
+    uint8_t target_id{0};
 };
 
 /**

@@ -153,11 +153,13 @@ void test_validate_set_target() {
         std::array<uint8_t, 32> tgt{};
         tgt.fill(0x77);
         st.setTarget(::capnp::Data::Reader(tgt.data(), tgt.size()));
+        st.setTargetId(7);
 
         ValidatedSetTarget out;
         std::string err;
         assert(MessageValidator::validateSetTarget(st, out, err));
         assert(out.target == tgt);
+        assert(out.target_id == 7);
     }
 
     // Invalid length (empty or != 32 bytes)
@@ -436,6 +438,7 @@ void test_validate_submit_share_wire() {
         uint8_t en[8] = {1, 2, 3, 4, 5, 6, 7, 8};
         share.setMinerExtranonce(::capnp::Data::Reader(en, 8));
         share.setCoinbaseWeightNeed(2436);
+        share.setTargetId(3);
 
         ValidatedSubmitShareWire out;
         std::string err;
@@ -445,6 +448,7 @@ void test_validate_submit_share_wire() {
         assert(out.nonce == 0x12345678);
         assert(out.miner_extranonce.size() == 8);
         assert(out.coinbase_weight_need == 2436);
+        assert(out.target_id == 3);
     }
 
     // Empty extranonce -> valid (miner does not roll coinbase extranonce)

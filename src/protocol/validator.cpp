@@ -321,7 +321,7 @@ ValidatedShare StratumValidator::validateShare(
     const stratum::capnp::SubmitShare::Reader& share,
     std::span<const uint8_t> session_extranonce,
     const std::array<uint8_t, 32>& session_target,
-    const VardiffSessionState* vardiff_state,
+    VardiffSessionState* vardiff_state,
     const std::shared_ptr<VardiffEngine>& vardiff,
     uint64_t max_hashrate_override,
     ClientSession* session) {
@@ -371,24 +371,18 @@ ValidatedShare StratumValidator::validateShare(
 
     auto evaluate_pow_target = [&](const std::array<uint8_t, 32>& header_hash,
                                    const std::array<uint8_t, 32>& net_target,
-                                   double& effective_target_diff) -> bool {
+                                   double& effective_target_diff,
+                                   bool& stale_target) -> bool {
+        stale_target = false;
         if (vardiff && vardiff_state) {
-            auto now = std::chrono::steady_clock::now();
-            if (check_target(header_hash, vardiff_state->current_target)) {
-                effective_target_diff = vardiff_state->current_difficulty;
-                return true;
+            auto res = VardiffEngine::resolveShareTarget(
+                *vardiff_state, share.getTargetId(), header_hash, net_target);
+            if (res.status == ShareTargetStatus::STALE_TARGET) {
+                stale_target = true;
+                return false;
             }
-            if (now < vardiff_state->previous_target_expiry &&
-                check_target(header_hash, vardiff_state->previous_target)) {
-                effective_target_diff = difficulty_from_target(vardiff_state->previous_target);
-                return true;
-            }
-            if (check_target(header_hash, net_target)) {
-                effective_target_diff = difficulty_from_target(net_target);
-                return true;
-            }
-            effective_target_diff = vardiff_state->current_difficulty;
-            return false;
+            effective_target_diff = res.target_diff;
+            return res.status == ShareTargetStatus::ACCEPTED;
         }
         effective_target_diff = difficulty_from_target(session_target);
         return check_target(header_hash, session_target) || check_target(header_hash, net_target);
@@ -398,7 +392,9 @@ ValidatedShare StratumValidator::validateShare(
         if (core.reason == "coinbase-weight-exceeded" &&
             session != nullptr && m_observed_coinbase_weight_cb && core.coinbase_weight > 0) {
             double ignored_diff = 1.0;
-            if (evaluate_pow_target(core.pow.header_hash, core.pow.net_target, ignored_diff)) {
+            bool ignored_stale = false;
+            if (evaluate_pow_target(core.pow.header_hash, core.pow.net_target, ignored_diff, ignored_stale) ||
+                check_target(core.pow.header_hash, core.pow.net_target)) {
                 m_observed_coinbase_weight_cb(session->session_id, core.coinbase_weight);
             }
         }
@@ -420,7 +416,12 @@ ValidatedShare StratumValidator::validateShare(
     out.net_target = core.pow.net_target;
 
     double effective_target_diff = 1.0;
-    bool meets_worker = evaluate_pow_target(out.header_hash, out.net_target, effective_target_diff);
+    bool stale_target = false;
+    bool meets_worker = evaluate_pow_target(out.header_hash, out.net_target, effective_target_diff, stale_target);
+    if (stale_target) {
+        return reject(stratum::capnp::ShareStatus::STALE, "stale-target",
+                      "targetId=" + std::to_string(static_cast<unsigned int>(share.getTargetId())));
+    }
     out.meets_network = check_target(out.header_hash, out.net_target);
     out.share_diff = difficulty_from_target(out.header_hash);
     out.target_diff = effective_target_diff;

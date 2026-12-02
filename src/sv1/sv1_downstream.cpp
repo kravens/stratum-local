@@ -281,6 +281,7 @@ void Sv1DownstreamGateway::onUpstreamDisconnect(bool) {
     {
         std::lock_guard<std::mutex> lock(m_job_mutex);
         m_has_upstream_target = false;
+        m_upstream_target_id = 0;
         m_has_job = false;
         m_recent_jobs.clear();
         m_seen_share_hashes.clear();
@@ -511,6 +512,7 @@ void Sv1DownstreamGateway::handleUpstreamMessage(const stratum::capnp::StratumMe
         {
             std::lock_guard<std::mutex> lock(m_job_mutex);
             m_upstream_target = target;
+            m_upstream_target_id = st.getTargetId();
             m_has_upstream_target = true;
         }
         SL_LOG_INFO("[UPSTREAM] " << upstream_name() << " set target: diff " << format_difficulty(diff));
@@ -1035,16 +1037,14 @@ void Sv1DownstreamGateway::processClientLine(const std::shared_ptr<Sv1Session>& 
                 auto now = std::chrono::steady_clock::now();
                 auto new_target = target_from_difficulty(clamped, net_target);
                 if (session->authorized) {
-                    session->vardiff_state.previous_target = session->vardiff_state.current_target;
-                    session->vardiff_state.previous_target_expiry = now +
-                        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                            std::chrono::duration<double>(vcfg.retarget_interval_s));
+                    VardiffEngine::pushTarget(session->vardiff_state, clamped, new_target, now);
                 } else {
-                    session->vardiff_state.previous_target = new_target;
-                    session->vardiff_state.previous_target_expiry = now;
+                    session->vardiff_state.current_difficulty = clamped;
+                    session->vardiff_state.current_target = new_target;
+                    session->vardiff_state.current_target_id = 0;
+                    session->vardiff_state.active_targets = {
+                        ActiveTargetEntry{0, new_target, clamped, {}}};
                 }
-                session->vardiff_state.current_difficulty = clamped;
-                session->vardiff_state.current_target = new_target;
                 session->vardiff_state.window_shares = 0;
                 session->vardiff_state.shares_since_diff_change = 0;
                 session->vardiff_state.window_start = now;
@@ -1137,10 +1137,12 @@ void Sv1DownstreamGateway::processClientLine(const std::shared_ptr<Sv1Session>& 
         bool found_job = false;
         bool stale_prevhash = false;
         std::array<uint8_t, 32> upstream_target{};
+        uint8_t upstream_target_id = 0;
         bool has_upstream_target = false;
         {
             std::lock_guard<std::mutex> lock(m_job_mutex);
             upstream_target = m_upstream_target;
+            upstream_target_id = m_upstream_target_id;
             has_upstream_target = m_has_upstream_target;
             for (const auto& entry : m_recent_jobs) {
                 if (entry.job_data.job_id == job_id) {
@@ -1246,13 +1248,23 @@ void Sv1DownstreamGateway::processClientLine(const std::shared_ptr<Sv1Session>& 
             if (check_target(pow.header_hash, vs.current_target)) {
                 meets_worker = true;
                 effective_target_diff = vs.current_difficulty;
-            } else if (now < vs.previous_target_expiry &&
-                       check_target(pow.header_hash, vs.previous_target)) {
-                meets_worker = true;
-                effective_target_diff = difficulty_from_target(vs.previous_target);
-            } else if (pow.block_found) {
-                meets_worker = true;
-                effective_target_diff = difficulty_from_target(pow.net_target);
+            } else {
+                for (size_t i = vs.active_targets.size(); i > 0; --i) {
+                    const auto& entry = vs.active_targets[i - 1];
+                    if (entry.superseded_at != std::chrono::steady_clock::time_point{} &&
+                        now < entry.superseded_at + VardiffEngine::SUPERSEDED_TARGET_MAX_AGE &&
+                        check_target(pow.header_hash, entry.target)) {
+                        meets_worker = true;
+                        effective_target_diff = entry.difficulty > 0.0
+                            ? entry.difficulty
+                            : difficulty_from_target(entry.target);
+                        break;
+                    }
+                }
+                if (!meets_worker && pow.block_found) {
+                    meets_worker = true;
+                    effective_target_diff = difficulty_from_target(pow.net_target);
+                }
             }
         }
 
@@ -1381,6 +1393,7 @@ void Sv1DownstreamGateway::processClientLine(const std::shared_ptr<Sv1Session>& 
         auto sub = root.initSubmitShare();
         sub.setShareId(share_id);
         sub.setJobId(job_id);
+        sub.setTargetId(upstream_target_id);
         sub.setMinerExtranonce(capnp::Data::Reader(miner_en.data(), miner_en.size()));
         sub.setNonce(nonce);
         sub.setNtime(ntime);

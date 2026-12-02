@@ -73,7 +73,8 @@ void build_register_response_message(
 
 void build_set_target_message(
     capnp::MessageBuilder& msg,
-    const std::array<uint8_t, 32>& target);
+    const std::array<uint8_t, 32>& target,
+    uint8_t target_id);
 
 void build_share_response_message(
     capnp::MessageBuilder& msg,
@@ -97,17 +98,16 @@ std::optional<std::array<uint8_t, 32>> apply_session_vardiff_on_share(
     double& out_old_diff,
     std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
 
-// Updates session target with a retarget grace window preserving the easiest
-// recent target so in-flight shares are not falsely rejected.
-void update_session_target_with_grace(
+// Updates session target, pushing a new session-scoped targetId onto the
+// session's active target history, and returns the newly assigned targetId.
+uint8_t update_session_target(
     SessionProtocolState& session,
     double new_diff,
     const std::array<uint8_t, 32>& new_target,
-    double retarget_interval_s,
     std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
 
 // One-way difficulty ceiling clamp (D_down <= max_diff).
-// Returns true if the session was clamped and should receive SetTarget(min_target).
+// Returns true if the session was clamped and should receive SetTarget(min_target, current_target_id).
 bool clamp_session_target_ceiling(
     SessionProtocolState& session,
     double max_diff,

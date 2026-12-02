@@ -243,7 +243,7 @@ private:
     std::unordered_map<uint32_t, std::shared_ptr<ClientSession>> m_sessions;
     JobBuffer m_current_job;
     std::vector<JobBuffer> m_pending_broadcasts;
-    std::vector<std::vector<uint8_t>> m_pending_frames; // raw length-prefixed frames
+    std::vector<std::pair<std::shared_ptr<ClientSession>, JobBuffer>> m_pending_frames; // per-session length-prefixed frames
     ShareCallback m_share_callback;
     ValidatedShareCallback m_validated_share_callback;
     AsyncShareCallback m_async_share_callback;

@@ -71,7 +71,7 @@ void StratumServerDaemon::logStartupBanner(const ServerConfig& config, const std
                    << " WU (sized from reported need + 332 WU)");
     SL_LOG_STARTUP("  Min PoW Difficulty        : " << format_difficulty(config.vardiff.min_difficulty));
     SL_LOG_STARTUP("  Target Share Interval     : " << config.vardiff.target_share_interval_s << "s");
-    SL_LOG_STARTUP("  Retarget Interval         : " << config.vardiff.retarget_interval_s << "s (cooldown & grace)");
+    SL_LOG_STARTUP("  Retarget Interval         : " << config.vardiff.retarget_interval_s << "s (retarget cooldown)");
     SL_LOG_STARTUP("  Vardiff Trigger Interval  : " << config.vardiff.vardiff_trigger_interval_s << "s");
     SL_LOG_STARTUP("  Initial Difficulty        : " << format_difficulty(config.vardiff.initial_difficulty));
     if (config.max_hashrate > 0) {

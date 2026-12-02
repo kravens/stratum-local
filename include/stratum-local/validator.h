@@ -133,7 +133,7 @@ public:
         const stratum::capnp::SubmitShare::Reader& share,
         std::span<const uint8_t> session_extranonce,
         const std::array<uint8_t, 32>& session_target,
-        const VardiffSessionState* vardiff_state,
+        VardiffSessionState* vardiff_state,
         const std::shared_ptr<VardiffEngine>& vardiff,
         uint64_t max_hashrate_override = 0,
         ClientSession* session = nullptr);

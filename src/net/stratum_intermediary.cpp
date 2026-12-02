@@ -60,9 +60,11 @@ void IntermediaryUpstreamPeer::applySetTarget(
     auto tgt = st.getTarget();
     if (tgt.size() == 32) {
         std::memcpy(upstream_target.data(), tgt.begin(), 32);
+        upstream_target_id = st.getTargetId();
         has_upstream_target = true;
-        SL_LOG_INFO("[UPSTREAM] " << peer_name << " set target: diff "
-                    << format_difficulty(difficulty_from_target(upstream_target)));
+        SL_LOG_INFO("[UPSTREAM] " << peer_name << " set target: id="
+                    << static_cast<unsigned int>(upstream_target_id)
+                    << " diff " << format_difficulty(difficulty_from_target(upstream_target)));
     }
 }
 
@@ -130,22 +132,18 @@ IntermediaryShareEvaluation evaluate_intermediary_share(
         : 1.0;
 
     if (session != nullptr) {
-        auto now = std::chrono::steady_clock::now();
-        if (check_target(out.pow.header_hash, session->vardiff_state.current_target)) {
-            meets_worker = true;
-            effective_target_diff = session->vardiff_state.current_difficulty;
-        } else if (session->vardiff_state.previous_target_expiry != std::chrono::steady_clock::time_point{} &&
-                   now < session->vardiff_state.previous_target_expiry &&
-                   check_target(out.pow.header_hash, session->vardiff_state.previous_target)) {
-            meets_worker = true;
-            effective_target_diff = difficulty_from_target(session->vardiff_state.previous_target);
-        } else if (check_target(out.pow.header_hash, session->target)) {
-            meets_worker = true;
-            effective_target_diff = difficulty_from_target(session->target);
-        } else if (out.pow.block_found) {
-            meets_worker = true;
-            effective_target_diff = difficulty_from_target(out.pow.net_target);
+        auto res = VardiffEngine::resolveShareTarget(
+            session->vardiff_state, share.getTargetId(), out.pow.header_hash, out.pow.net_target);
+        if (res.status == ShareTargetStatus::STALE_TARGET) {
+            out.decision = IntermediaryShareDecision::REJECT;
+            out.immediate_result.status = stratum::capnp::ShareStatus::STALE;
+            out.immediate_result.reason = "stale-target";
+            out.immediate_result.block_found = false;
+            out.immediate_result.validated_diff = 0.0;
+            return out;
         }
+        meets_worker = (res.status == ShareTargetStatus::ACCEPTED);
+        effective_target_diff = res.target_diff;
     } else {
         meets_worker = meets_upstream;
     }
@@ -177,6 +175,7 @@ void populate_forwarded_submit_share(
     capnp::MallocMessageBuilder& out_msg,
     uint8_t upstream_share_id,
     uint32_t upstream_job_id,
+    uint8_t upstream_target_id,
     const stratum::capnp::SubmitShare::Reader& downstream_share,
     uint32_t ntime,
     uint32_t version,
@@ -200,6 +199,7 @@ void populate_forwarded_submit_share(
     auto forwarded = root.initSubmitShare();
     forwarded.setShareId(upstream_share_id);
     forwarded.setJobId(upstream_job_id);
+    forwarded.setTargetId(upstream_target_id);
     forwarded.setNonce(downstream_share.getNonce());
     forwarded.setNtime(ntime);
     forwarded.setVersion(version);
@@ -290,6 +290,7 @@ kj::Promise<StratumServer::ShareResult> forward_intermediary_share_upstream(
         forward_msg,
         upstream_share_id,
         upstream_job_id,
+        upstream_peer.upstream_target_id,
         downstream_share,
         eval.resolved_ntime,
         eval.resolved_version,

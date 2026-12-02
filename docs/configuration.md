@@ -66,7 +66,7 @@ Options specified under `[common]` apply as defaults across all companion servic
 | :--- | :--- | :--- | :--- | :--- |
 | `magic` | `--magic <hex\|dec>` | Uint32 | `0xD9B4BEF9` | 4-byte Bitcoin P2P network magic (mainnet: `0xD9B4BEF9`, testnet4: `0x283F161C`, signet: `0x40CF030A`, regtest: `0xDAB5BFFA`). |
 | `target_interval` | `--target-interval <sec>` | Float | `10.0` | Target share submission cadence in seconds for dynamic vardiff adjustment. |
-| `retarget_interval` | `--retarget-interval <sec>` | Float | `30.0` | Minimum interval between difficulty retargets and grace window for previous targets. |
+| `retarget_interval` | `--retarget-interval <sec>` | Float | `30.0` | Minimum interval (cooldown) between difficulty retargets. |
 | `vardiff_trigger` | `--vardiff-trigger <sec>` | Float | `60.0` | Silence window before triggering a vardiff step-down. |
 | `min_diff` | `--min-diff <diff>` | Float | `1.0` | Minimum allowed share difficulty floor and valid PoW cutoff. |
 | `max_diff` | `--max-diff <diff>` | Float | `1e12` (or `1e15`) | Maximum allowed share difficulty ceiling. |

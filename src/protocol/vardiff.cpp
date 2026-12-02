@@ -122,8 +122,9 @@ VardiffSessionState VardiffEngine::initSession(
             state.current_difficulty = net_diff;
         }
     }
-    state.previous_target = state.current_target;
-    state.previous_target_expiry = now;
+    state.current_target_id = 0;
+    state.active_targets.clear();
+    state.active_targets.push_back(ActiveTargetEntry{0, state.current_target, state.current_difficulty});
 
     state.shares_since_diff_change = 0;
     state.window_shares = 0;
@@ -136,28 +137,126 @@ VardiffSessionState VardiffEngine::initSession(
     return state;
 }
 
-bool VardiffEngine::checkShareTarget(
-    const VardiffSessionState& state,
+uint8_t VardiffEngine::nextTargetId(uint8_t current_id) {
+    return (current_id == 255) ? 1 : static_cast<uint8_t>(current_id + 1);
+}
+
+uint8_t VardiffEngine::promoteInitialTarget(VardiffSessionState& state) {
+    state.current_target_id = 1;
+    state.active_targets.clear();
+    state.active_targets.push_back(ActiveTargetEntry{1, state.current_target, state.current_difficulty});
+    return 1;
+}
+
+uint8_t VardiffEngine::pushTarget(
+    VardiffSessionState& state,
+    double new_diff,
+    const std::array<uint8_t, 32>& new_target,
+    std::chrono::steady_clock::time_point now) {
+
+    const uint8_t next_id = nextTargetId(state.current_target_id);
+    if (state.active_targets.empty()) {
+        // Preserve any prior implicit target if state was manually initialized without active_targets
+        bool has_current = false;
+        for (uint8_t b : state.current_target) {
+            if (b != 0) { has_current = true; break; }
+        }
+        if (has_current) {
+            state.active_targets.push_back(
+                ActiveTargetEntry{state.current_target_id, state.current_target, state.current_difficulty, now});
+        }
+    } else if (state.active_targets.back().superseded_at == std::chrono::steady_clock::time_point{}) {
+        state.active_targets.back().superseded_at = now;
+    }
+    state.current_target_id = next_id;
+    state.current_target = new_target;
+    state.current_difficulty = new_diff;
+    state.active_targets.push_back(ActiveTargetEntry{next_id, new_target, new_diff, {}});
+    if (state.active_targets.size() > MAX_RETAINED_TARGETS) {
+        state.active_targets.erase(
+            state.active_targets.begin(),
+            state.active_targets.begin() +
+                static_cast<std::ptrdiff_t>(state.active_targets.size() - MAX_RETAINED_TARGETS));
+    }
+    return next_id;
+}
+
+ShareTargetResolution VardiffEngine::resolveShareTarget(
+    VardiffSessionState& state,
+    uint8_t target_id,
     const std::array<uint8_t, 32>& header_hash,
     const std::array<uint8_t, 32>& network_target,
-    std::chrono::steady_clock::time_point now) const {
+    std::chrono::steady_clock::time_point now) {
 
-    // 1. Meets current target
-    if (check_target(header_hash, state.current_target)) {
-        return true;
+    const double net_diff = difficulty_from_target(network_target);
+    const bool meets_network = check_target(header_hash, network_target);
+
+    if (state.active_targets.empty()) {
+        // Fallback for manually constructed VardiffSessionState in tests
+        state.active_targets.push_back(
+            ActiveTargetEntry{state.current_target_id, state.current_target, state.current_difficulty, {}});
     }
 
-    // 2. Meets previous target within retarget interval grace window
-    if (now < state.previous_target_expiry && check_target(header_hash, state.previous_target)) {
-        return true;
+    // Backstop eviction: drop superseded targets older than SUPERSEDED_TARGET_MAX_AGE
+    // (never evict the current target at active_targets.back()).
+    while (state.active_targets.size() > 1) {
+        const auto& oldest = state.active_targets.front();
+        if (oldest.superseded_at != std::chrono::steady_clock::time_point{} &&
+            now >= oldest.superseded_at + SUPERSEDED_TARGET_MAX_AGE) {
+            state.active_targets.erase(state.active_targets.begin());
+        } else {
+            break;
+        }
     }
 
-    // 3. Meets global network target
-    if (check_target(header_hash, network_target)) {
-        return true;
+    // Search newest -> oldest by equality (BIP Section 5 rule 3)
+    size_t found_idx = state.active_targets.size();
+    for (size_t i = state.active_targets.size(); i > 0; --i) {
+        if (state.active_targets[i - 1].target_id == target_id) {
+            found_idx = i - 1;
+            break;
+        }
     }
 
-    return false;
+    if (found_idx == state.active_targets.size()) {
+        if (meets_network) {
+            return {ShareTargetStatus::ACCEPTED, net_diff, false};
+        }
+        return {ShareTargetStatus::STALE_TARGET, 0.0, false};
+    }
+
+    const ActiveTargetEntry entry = state.active_targets[found_idx];
+    const bool purged_older = (found_idx > 0);
+    if (purged_older) {
+        state.active_targets.erase(
+            state.active_targets.begin(),
+            state.active_targets.begin() + static_cast<std::ptrdiff_t>(found_idx));
+    }
+
+    // Clamp entry target to the job's network target on production networks (net_diff >= 1.0)
+    std::array<uint8_t, 32> effective_target = entry.target;
+    double effective_diff = (entry.difficulty > 0.0)
+        ? entry.difficulty
+        : difficulty_from_target(entry.target);
+    if (net_diff >= 1.0 && check_target(entry.target, network_target)) {
+        effective_target = network_target;
+        effective_diff = net_diff;
+    }
+
+    if (check_target(header_hash, effective_target) || meets_network) {
+        return {ShareTargetStatus::ACCEPTED, effective_diff, purged_older};
+    }
+    return {ShareTargetStatus::LOW_DIFFICULTY, effective_diff, purged_older};
+}
+
+bool VardiffEngine::checkShareTarget(
+    VardiffSessionState& state,
+    uint8_t target_id,
+    const std::array<uint8_t, 32>& header_hash,
+    const std::array<uint8_t, 32>& network_target) const {
+
+    auto res = resolveShareTarget(state, target_id, header_hash, network_target);
+    return res.status == ShareTargetStatus::ACCEPTED;
 }
 
 std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
@@ -269,19 +368,11 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
         return std::nullopt;
     }
 
-    const bool keep_previous = state.previous_target_expiry > now &&
-        difficulty_from_target(state.previous_target) < state.current_difficulty;
-    if (!keep_previous) {
-        state.previous_target = state.current_target;
-    }
-    state.previous_target_expiry = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-        std::chrono::duration<double>(m_config.retarget_interval_s));
-
-    state.current_target = target_from_difficulty(new_diff, max_target);
-    if (net_diff >= 1.0 && state.current_target == max_target && new_diff > net_diff) {
+    std::array<uint8_t, 32> new_target = target_from_difficulty(new_diff, max_target);
+    if (net_diff >= 1.0 && new_target == max_target && new_diff > net_diff) {
         new_diff = net_diff;
     }
-    state.current_difficulty = new_diff;
+    pushTarget(state, new_diff, new_target, now);
 
     state.window_shares = 0;
     state.shares_since_diff_change = 0;
@@ -404,16 +495,8 @@ RetargetResult VardiffEngine::evaluateDrought(
     double ema_win = (m_config.ema_window_s > 0.0) ? m_config.ema_window_s : 180.0;
     state.dsps *= std::exp(-silence_since_last_event / ema_win);
 
-    const bool keep_previous = state.previous_target_expiry > now &&
-        difficulty_from_target(state.previous_target) < state.current_difficulty;
-    if (!keep_previous) {
-        state.previous_target = state.current_target;
-    }
-    state.previous_target_expiry = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-        std::chrono::duration<double>(m_config.retarget_interval_s));
-
-    state.current_difficulty = new_diff;
-    state.current_target = target_from_difficulty(new_diff, max_target);
+    std::array<uint8_t, 32> new_target = target_from_difficulty(new_diff, max_target);
+    uint8_t target_id = pushTarget(state, new_diff, new_target, now);
 
     state.window_shares = 0;
     state.shares_since_diff_change = 0;
@@ -424,7 +507,7 @@ RetargetResult VardiffEngine::evaluateDrought(
         state.at_min_diff_drought = true;
     }
 
-    return {RetargetAction::UPDATE_TARGET, state.current_target, state.current_difficulty};
+    return {RetargetAction::UPDATE_TARGET, state.current_target, state.current_difficulty, target_id};
 }
 
 void VardiffEngine::recordRejectedShare(VardiffSessionState& state) {

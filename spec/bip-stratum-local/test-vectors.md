@@ -167,7 +167,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 
 ```hex
 00000058000000000a0000000000000001000100030000000000000000000000
-030003005300000065000000785634120af1536500200020e801000009000000
+030003005301000065000000785634120af1536500200020e801000009000000
 42000000000000000000000000000000000000000102030400000201
 ```
 
@@ -180,7 +180,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 | Word  1 |   8.. 15 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **Root Struct Pointer**: points to `StratumMessage` (data=1, ptr=1, offset=0) |
 | Word  2 |  16.. 23 | `0x0000000000000003` | `03 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `3` (`submitShare`) |
 | Word  3 |  24.. 31 | `0x0003000300000000` | `00 00 00 00 03 00 03 00` | **StratumMessage Struct Pointer**: points to `SubmitShare` struct (data=3, ptr=3, offset=0) |
-| Word  4 |  32.. 39 | `0x0000006500000053` | `53 00 00 00 65 00 00 00` | **SubmitShare Data Word 0**: `shareId = 83` (uint8, byte 0), padding (byte 1), `minerVoutCount = 0` (uint16, bytes 2..3), `jobId = 101` (uint32, bytes 4..7) |
+| Word  4 |  32.. 39 | `0x0000006500000153` | `53 01 00 00 65 00 00 00` | **SubmitShare Data Word 0**: `shareId = 83` (uint8, byte 0), `targetId = 1` (uint8, byte 1), `minerVoutCount = 0` (uint16, bytes 2..3), `jobId = 101` (uint32, bytes 4..7) |
 | Word  5 |  40.. 47 | `0x6553f10a12345678` | `78 56 34 12 0a f1 53 65` | **SubmitShare Data Word 1**: `nonce = 0x12345678` (bytes 0..3), `ntime = 1700000010` (bytes 4..7) |
 | Word  6 |  48.. 55 | `0x000001e820002000` | `00 20 00 20 e8 01 00 00` | **SubmitShare Data Word 2**: `version = 0x20002000` (bytes 0..3), `coinbaseWeightNeed = 488` (bytes 4..7, `0x000001e8` = 113B legacy × 4 + 36 WU witness) |
 | Word  7 |  56.. 63 | `0x0000004200000009` | `09 00 00 00 42 00 00 00` | **minerExtranonce Pointer**: List(1-byte, Data, len=8), offset=2 (Word 10) |
@@ -199,7 +199,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 
 ```hex
 0000008800000000100000000000000001000100030000000000000000000000
-030003005400010065000000795634120af15365002000208402000009000000
+030003005401010065000000795634120af15365002000208402000009000000
 42000000090000002a0000000900000012010000010203040000020161786530
 31000000a04f9b15000000001976a91411111111111111111111111111111111
 1111111188ac000000000000
@@ -214,7 +214,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 | Word  1 |   8.. 15 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **Root Struct Pointer**: points to `StratumMessage` (data=1, ptr=1, offset=0) |
 | Word  2 |  16.. 23 | `0x0000000000000003` | `03 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `3` (`submitShare`) |
 | Word  3 |  24.. 31 | `0x0003000300000000` | `00 00 00 00 03 00 03 00` | **StratumMessage Struct Pointer**: points to `SubmitShare` struct (data=3, ptr=3, offset=0) |
-| Word  4 |  32.. 39 | `0x0000006500010054` | `54 00 01 00 65 00 00 00` | **SubmitShare Data Word 0**: `shareId = 84` (uint8, byte 0), padding (byte 1), `minerVoutCount = 1` (uint16, bytes 2..3), `jobId = 101` (uint32, bytes 4..7) |
+| Word  4 |  32.. 39 | `0x0000006500010154` | `54 01 01 00 65 00 00 00` | **SubmitShare Data Word 0**: `shareId = 84` (uint8, byte 0), `targetId = 1` (uint8, byte 1), `minerVoutCount = 1` (uint16, bytes 2..3), `jobId = 101` (uint32, bytes 4..7) |
 | Word  5 |  40.. 47 | `0x6553f10a12345679` | `79 56 34 12 0a f1 53 65` | **SubmitShare Data Word 1**: `nonce = 0x12345679` (bytes 0..3), `ntime = 1700000010` (bytes 4..7) |
 | Word  6 |  48.. 55 | `0x0000028420002000` | `00 20 00 20 84 02 00 00` | **SubmitShare Data Word 2**: `version = 0x20002000` (bytes 0..3), `coinbaseWeightNeed = 644` (bytes 4..7, `0x00000284` = 152B legacy × 4 + 36 WU witness) |
 | Word  7 |  56.. 63 | `0x0000004200000009` | `09 00 00 00 42 00 00 00` | **minerExtranonce Pointer**: List(1-byte, Data, len=8), offset=2 (Word 10) |
@@ -257,32 +257,33 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 ---
 ## 7. SetTarget
 
-- **Payload Size**: 72 bytes (9 words)
-- **4-Byte BE Length Prefix**: `0x00000048` (`00000048`)
-- **Total Framed Wire Size**: 76 bytes
+- **Payload Size**: 80 bytes (10 words)
+- **4-Byte BE Length Prefix**: `0x00000050` (`00000050`)
+- **Total Framed Wire Size**: 84 bytes
 
 ### Full Framed Wire Hex
 
 ```hex
-0000004800000000080000000000000001000100050000000000000000000000
-0000010001000000020100000000000000000000000000000000000000000000
-000000000000000000000100
+0000005000000000090000000000000001000100050000000000000000000000
+0100010001000000000000000100000002010000000000000000000000000000
+0000000000000000000000000000000000000100
 ```
 
 ### Deconstructed Word-by-Word Breakdown
 
 | Word | Bytes | 64-bit Hex (LE) | Byte Sequence | Annotation |
 |:---:|:---:|:---|:---|:---|
-| Prefix | -4..-1 | `0x00000048` | `00 00 00 48` | **Transport Frame Length Prefix** (Big-Endian `72` bytes) |
-| Word  0 |   0..  7 | `0x0000000800000000` | `00 00 00 00 08 00 00 00` | **Stream Header**: Single segment, `seg0_words = 8` (0x08) |
+| Prefix | -4..-1 | `0x00000050` | `00 00 00 50` | **Transport Frame Length Prefix** (Big-Endian `80` bytes) |
+| Word  0 |   0..  7 | `0x0000000900000000` | `00 00 00 00 09 00 00 00` | **Stream Header**: Single segment, `seg0_words = 9` (0x09) |
 | Word  1 |   8.. 15 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **Root Struct Pointer**: points to `StratumMessage` (data=1, ptr=1, offset=0) |
 | Word  2 |  16.. 23 | `0x0000000000000005` | `05 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `5` (`setTarget`) |
-| Word  3 |  24.. 31 | `0x0001000000000000` | `00 00 00 00 00 00 01 00` | **StratumMessage Struct Pointer**: points to `SetTarget` struct (data=0, ptr=1, offset=0) |
-| Word  4 |  32.. 39 | `0x0000010200000001` | `01 00 00 00 02 01 00 00` | **target Pointer**: List(1-byte, Data, len=32), offset=0 (Word 5) |
-| Word  5 |  40.. 47 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **target Data (bytes 0..7)** |
-| Word  6 |  48.. 55 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **target Data (bytes 8..15)** |
-| Word  7 |  56.. 63 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **target Data (bytes 16..23)** |
-| Word  8 |  64.. 71 | `0x0001000000000000` | `00 00 00 00 00 00 01 00` | **target Data (bytes 24..31)**: byte 30 = `0x01` |
+| Word  3 |  24.. 31 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **StratumMessage Struct Pointer**: points to `SetTarget` struct (data=1, ptr=1, offset=0) |
+| Word  4 |  32.. 39 | `0x0000000000000001` | `01 00 00 00 00 00 00 00` | **SetTarget Data Word 0**: `targetId = 1` (uint8, byte 0), padding (bytes 1..7) |
+| Word  5 |  40.. 47 | `0x0000010200000001` | `01 00 00 00 02 01 00 00` | **target Pointer**: List(1-byte, Data, len=32), offset=0 (Word 6) |
+| Word  6 |  48.. 55 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **target Data (bytes 0..7)** |
+| Word  7 |  56.. 63 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **target Data (bytes 8..15)** |
+| Word  8 |  64.. 71 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **target Data (bytes 16..23)** |
+| Word  9 |  72.. 79 | `0x0001000000000000` | `00 00 00 00 00 00 01 00` | **target Data (bytes 24..31)**: byte 30 = `0x01` |
 
 ---
 ## 8. End-to-End Coinbase, Merkle Root & Block Header Derivation

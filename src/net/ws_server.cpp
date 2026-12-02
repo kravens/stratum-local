@@ -655,7 +655,7 @@ kj::Promise<void> StratumWsServer::handleRegisterCommon(
 
     if (outcome.send_initial_target) {
         capnp::MallocMessageBuilder target_msg;
-        build_set_target_message(target_msg, session->target);
+        build_set_target_message(target_msg, session->target, session->vardiff_state.current_target_id);
         enqueueCapnpMessage(session, target_msg, is_json, false);
     }
 
@@ -768,8 +768,12 @@ kj::Promise<void> StratumWsServer::handleSubmitShareCommon(
     }
 
     if (new_target.has_value() && session) {
+        if (session->vardiff_state.current_target != *new_target) {
+            update_session_target(
+                *session, difficulty_from_target(*new_target), *new_target);
+        }
         capnp::MallocMessageBuilder target_msg;
-        build_set_target_message(target_msg, *new_target);
+        build_set_target_message(target_msg, *new_target, session->vardiff_state.current_target_id);
         enqueueCapnpMessage(session, target_msg, is_json, false);
     }
 

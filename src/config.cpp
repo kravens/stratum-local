@@ -1183,7 +1183,7 @@ static constexpr const char* SERVER_HELP_TEXT =
     "\n"
     "Mining Difficulty & Policy:\n"
     "  --target-interval <sec>      Target share submission cadence for vardiff (default: 10.0s)\n"
-    "  --retarget-interval <sec>    Minimum interval between retargets and grace window for prior targets (default: 30.0s)\n"
+    "  --retarget-interval <sec>    Minimum interval (cooldown) between retargets (default: 30.0s)\n"
     "  --vardiff-trigger <sec>      Silence interval before triggering vardiff step-down (default: 60.0s)\n"
     "  --min-diff <d>               Minimum allowed difficulty & valid PoW cutoff (default: 1.0)\n"
     "  --initial-diff <d>           Initial difficulty for miners without declared nominal hashrate (default: 1.0)\n"

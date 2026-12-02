@@ -121,6 +121,7 @@ struct SubmitShare {
                                        # intended payout output, including the received base coinbase and
                                        # every output this submitter or an upstream hop already added.
                                        # Restated on every submission; MUST be > 0.
+    targetId          @10 :UInt8;      # Echoes SetTarget.targetId this share was mined against (0 = initial default target)
 }
 
 # ==============================================================================
@@ -147,5 +148,6 @@ enum ShareStatus {
 
 struct SetTarget {
     target            @0 :Data;        # Exact 32-byte difficulty boundary (LE)
+    targetId          @1 :UInt8;       # Session-scoped target identifier (0 = implicit default; emitted SetTarget starts at 1)
 }
 

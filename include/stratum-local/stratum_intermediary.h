@@ -71,6 +71,7 @@ struct IntermediaryUpstreamPeer {
     uint32_t network_magic{0};
     std::vector<uint8_t> session_extranonce;
     std::array<uint8_t, 32> upstream_target{target_from_difficulty(1.0)};
+    uint8_t upstream_target_id{0};
     bool has_upstream_target{false};
 
     bool isConnected() const { return connection && connection->isConnected(); }
@@ -83,6 +84,7 @@ struct IntermediaryUpstreamPeer {
     void resetBeforeConnect() {
         has_upstream_target = false;
         upstream_target = target_from_difficulty(1.0);
+        upstream_target_id = 0;
     }
 
     void applyRegistration(UpstreamSessionInfo info) {
@@ -97,6 +99,7 @@ struct IntermediaryUpstreamPeer {
     void resetOnDisconnect() {
         session_extranonce.clear();
         has_upstream_target = false;
+        upstream_target_id = 0;
     }
 
     kj::Promise<void> runMessageLoop(
@@ -277,6 +280,7 @@ void populate_forwarded_submit_share(
     capnp::MallocMessageBuilder& out_msg,
     uint8_t upstream_share_id,
     uint32_t upstream_job_id,
+    uint8_t upstream_target_id,
     const stratum::capnp::SubmitShare::Reader& downstream_share,
     uint32_t ntime,
     uint32_t version,

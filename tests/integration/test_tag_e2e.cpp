@@ -188,6 +188,7 @@ stratum::capnp::ShareStatus submit_and_read_response(
     auto sh = root.initSubmitShare();
     sh.setShareId(share_id);
     sh.setJobId(job.job_id);
+    sh.setTargetId(1);
     sh.setNonce(nonce);
     sh.setNtime(job.ntime);
     sh.setVersion(job.version);

@@ -216,6 +216,7 @@ stratum::capnp::ShareStatus submit_share_status(
     auto sub = root.initSubmitShare();
     sub.setShareId(static_cast<uint8_t>(share_id));
     sub.setJobId(job_id);
+    sub.setTargetId(1);
     sub.setCoinbaseWeightNeed(coinbase_weight_need);
     sub.setMinerExtranonce(capnp::Data::Reader(en_ptr, en_len));
     if (!graffiti.empty()) {

@@ -94,6 +94,7 @@ bool MessageValidator::validateSetTarget(
     }
 
     std::memcpy(out.target.data(), st.getTarget().begin(), 32);
+    out.target_id = st.getTargetId();
     return true;
 }
 
@@ -487,6 +488,7 @@ bool MessageValidator::validateSubmitShareWire(
     }
 
     out.coinbase_weight_need = share.getCoinbaseWeightNeed();
+    out.target_id = share.getTargetId();
     if (out.coinbase_weight_need == 0) {
         err = "Invalid coinbaseWeightNeed: 0 (every share must report its absolute coinbase weight)";
         return false;

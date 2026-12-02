@@ -268,6 +268,7 @@ void test_pool_pplns_onchain_payouts_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(1);
         sub.setJobId(1);
+        sub.setTargetId(1);
         sub.setNonce(nonce);
         sub.setNtime(job1_data.ntime);
         sub.setVersion(job1_data.version);
@@ -295,6 +296,7 @@ void test_pool_pplns_onchain_payouts_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(static_cast<uint8_t>(2 + i));
         sub.setJobId(1);
+        sub.setTargetId(1);
         sub.setNonce(nonce);
         sub.setNtime(job1_data.ntime);
         sub.setVersion(job1_data.version);
@@ -368,6 +370,7 @@ void test_pool_pplns_onchain_payouts_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(10);
         sub.setJobId(2);
+        sub.setTargetId(1);
         sub.setMinerExtranonce(capnp::Data::Reader(full_en.data(), full_en.size()));
         sub.setNonce(nonce);
         sub.setNtime(job2_data.ntime);
@@ -509,6 +512,7 @@ void test_pool_vardiff_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(1);
         sub.setJobId(high_job.job_id);
+        sub.setTargetId(1);
         sub.setMinerExtranonce(capnp::Data::Reader(full_en.data(), full_en.size()));
         sub.setNonce(bad_nonce);
         sub.setNtime(high_job.ntime);
@@ -591,6 +595,7 @@ void test_pool_vardiff_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(static_cast<uint8_t>(i));
         sub.setJobId(job_data.job_id);
+        sub.setTargetId(1);
         sub.setMinerExtranonce(capnp::Data::Reader(full_en.data(), full_en.size()));
         sub.setNonce(valid_nonce);
         sub.setNtime(job_data.ntime);
@@ -744,6 +749,7 @@ void test_pool_job_history_and_upstream_response_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(1);
         sub.setJobId(1);
+        sub.setTargetId(1);
         sub.setCoinbaseWeightNeed(2000);
         sub.setNonce(nonce);
         sub.setNtime(job1_data.ntime);
@@ -777,6 +783,7 @@ void test_pool_job_history_and_upstream_response_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(2);
         sub.setJobId(2);
+        sub.setTargetId(1);
         sub.setCoinbaseWeightNeed(2000);
         sub.setNonce(nonce);
         sub.setNtime(job2_data.ntime);
@@ -816,6 +823,7 @@ void test_pool_job_history_and_upstream_response_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(3);
         sub.setJobId(1);
+        sub.setTargetId(1);
         sub.setCoinbaseWeightNeed(2000);
         sub.setNonce(0x22222222U);
         sub.setMinerVoutCount(1);
@@ -1023,6 +1031,7 @@ void test_pool_full_block_payouts_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(1);
         sub.setJobId(down_job.job_id);
+        sub.setTargetId(1);
         sub.setMinerExtranonce(capnp::Data::Reader(full_en.data(), full_en.size()));
         sub.setNonce(valid_nonce);
         sub.setNtime(down_job.ntime);

@@ -377,9 +377,7 @@ kj::Promise<void> StratumServer::handleConnection(kj::Own<kj::AsyncIoStream> str
                                         << " -> " << format_difficulty(res.new_difficulty));
 
                             ::capnp::MallocMessageBuilder msg;
-                            auto root = msg.initRoot<stratum::capnp::StratumMessage>();
-                            auto set_target = root.initSetTarget();
-                            set_target.setTarget(capnp::Data::Reader(res.new_target.data(), res.new_target.size()));
+                            build_set_target_message(msg, res.new_target, res.target_id);
 
                             server->enqueueSessionMessage(session, msg);
                             return loop();
@@ -542,7 +540,7 @@ kj::Promise<void> StratumServer::handleRegister(
     std::vector<uint8_t> target_bytes_vec;
     if (outcome.send_initial_target) {
         capnp::MallocMessageBuilder target_msg;
-        build_set_target_message(target_msg, session->target);
+        build_set_target_message(target_msg, session->target, session->vardiff_state.current_target_id);
 
         auto target_words = capnp::messageToFlatArray(target_msg);
         auto target_bytes = target_words.asBytes();
@@ -660,8 +658,12 @@ kj::Promise<void> StratumServer::handleSubmitShare(
         return m_async_share_callback(share, session).then([this, session, apply_vardiff, share_id = share.getShareId(), job_id = share.getJobId()](ShareResult result) mutable {
             apply_vardiff(result);
             if (result.new_target.has_value()) {
+                if (session->vardiff_state.current_target != *result.new_target) {
+                    update_session_target(
+                        *session, difficulty_from_target(*result.new_target), *result.new_target);
+                }
                 capnp::MallocMessageBuilder target_msg;
-                build_set_target_message(target_msg, *result.new_target);
+                build_set_target_message(target_msg, *result.new_target, session->vardiff_state.current_target_id);
                 enqueueSessionMessage(session, target_msg);
             }
 
@@ -735,8 +737,12 @@ kj::Promise<void> StratumServer::handleSubmitShare(
     }
 
     if (result.new_target.has_value()) {
+        if (session->vardiff_state.current_target != *result.new_target) {
+            update_session_target(
+                *session, difficulty_from_target(*result.new_target), *result.new_target);
+        }
         capnp::MallocMessageBuilder target_msg;
-        build_set_target_message(target_msg, *result.new_target);
+        build_set_target_message(target_msg, *result.new_target, session->vardiff_state.current_target_id);
         enqueueSessionMessage(session, target_msg);
     }
 
@@ -802,30 +808,17 @@ void StratumServer::setTargetForAll(
         return;
     }
 
-    ::capnp::MallocMessageBuilder msg;
-    build_set_target_message(msg, new_target);
-    auto words = capnp::messageToFlatArray(msg);
-    auto bytes = words.asBytes();
-
-    uint32_t len_be = htonl(static_cast<uint32_t>(bytes.size()));
-    std::vector<uint8_t> frame(4 + bytes.size());
-    std::memcpy(frame.data(), &len_be, 4);
-    std::memcpy(frame.data() + 4, bytes.begin(), bytes.size());
-
     std::lock_guard<std::mutex> lock(m_mutex);
-    bool any = false;
     auto now = std::chrono::steady_clock::now();
-    const double retarget_s = m_vardiff ? m_vardiff->getConfig().retarget_interval_s : 30.0;
     for (auto& [sid, session] : m_sessions) {
         (void)sid;
         if (!session->registered) {
             continue;
         }
-        update_session_target_with_grace(*session, new_diff, new_target, retarget_s, now);
-        any = true;
-    }
-    if (any) {
-        m_pending_frames.push_back(std::move(frame));
+        const uint8_t target_id = update_session_target(*session, new_diff, new_target, now);
+        ::capnp::MallocMessageBuilder msg;
+        build_set_target_message(msg, new_target, target_id);
+        m_pending_frames.emplace_back(session, frameCapnpMessage(msg));
     }
 }
 
@@ -835,11 +828,7 @@ void StratumServer::clampTargetCeilingForAll(
         return;
     }
 
-    ::capnp::MallocMessageBuilder msg;
-    build_set_target_message(msg, min_target);
-    auto frame = frameCapnpMessage(msg);
-
-    std::vector<std::shared_ptr<ClientSession>> clamped_sessions;
+    std::vector<std::pair<std::shared_ptr<ClientSession>, JobBuffer>> clamped_frames;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         auto now = std::chrono::steady_clock::now();
@@ -849,19 +838,21 @@ void StratumServer::clampTargetCeilingForAll(
                 continue;
             }
             if (session->stream != nullptr) {
-                clamped_sessions.push_back(session);
+                ::capnp::MallocMessageBuilder msg;
+                build_set_target_message(msg, min_target, session->vardiff_state.current_target_id);
+                clamped_frames.emplace_back(session, frameCapnpMessage(msg));
             }
         }
     }
 
-    for (const auto& session : clamped_sessions) {
-        enqueueSessionFrame(session, frame);
+    for (auto& [session, frame] : clamped_frames) {
+        enqueueSessionFrame(std::move(session), std::move(frame));
     }
 }
 
 void StratumServer::processPendingBroadcasts() {
     std::vector<JobBuffer> pending;
-    std::vector<std::vector<uint8_t>> pending_frames;
+    std::vector<std::pair<std::shared_ptr<ClientSession>, JobBuffer>> pending_frames;
     std::vector<std::shared_ptr<ClientSession>> sessions_snapshot;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -895,10 +886,9 @@ void StratumServer::processPendingBroadcasts() {
         }
     }
 
-    for (auto& raw : pending_frames) {
-        auto frame = makeJobBuffer(std::move(raw));
-        for (const auto& session : sessions_snapshot) {
-            enqueueSessionFrame(session, frame);
+    for (auto& [session, frame] : pending_frames) {
+        if (session && session->registered && session->stream != nullptr) {
+            enqueueSessionFrame(std::move(session), std::move(frame));
         }
     }
 }

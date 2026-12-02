@@ -197,41 +197,121 @@ void test_vardiff_deadband_stability() {
     std::cout << "  [✓] Verified deadband stability: Poisson fluctuation at 7.0s did not trip vardiff" << std::endl;
 }
 
-void test_grace_period_bip_section_8() {
-    std::cout << "[TEST] Running test_grace_period_bip_section_8..." << std::endl;
+void test_target_id_resolution_and_purge() {
+    std::cout << "[TEST] Running test_target_id_resolution_and_purge..." << std::endl;
 
     stratum_local::VardiffConfig config;
     config.retarget_interval_s = 30.0;
     stratum_local::VardiffEngine engine(config);
 
-    auto net_target = stratum_local::target_from_nbits(0x207fffff);
-    auto session = engine.initSession(1, 0.0f, net_target);
-
-    // Initial diff 10.0
-    session.current_difficulty = 10.0;
-    session.current_target = stratum_local::target_from_difficulty(10.0);
-
-    // Step up to diff 50.0
-    auto now = std::chrono::steady_clock::now();
-    session.previous_target = session.current_target; // old target (diff 10)
-    session.previous_target_expiry = now + std::chrono::seconds(30);
-    session.current_difficulty = 50.0;
-    session.current_target = stratum_local::target_from_difficulty(50.0); // harder new target
-
-    std::array<uint8_t, 32> share_hash = session.previous_target;
-
-    // Case 1: Share submitted at T+10s (within 30s grace window)
-    auto time_t10 = now + std::chrono::seconds(10);
-    bool accepted_within_grace = engine.checkShareTarget(session, share_hash, net_target, time_t10);
-    assert(accepted_within_grace); // MUST BE ACCEPTED
-
-    // Case 2: Share submitted at T+35s (after 30s grace window expires)
-    auto time_t35 = now + std::chrono::seconds(35);
     auto mainnet_net_target = stratum_local::target_from_difficulty(100.0);
-    bool accepted_after_grace = engine.checkShareTarget(session, share_hash, mainnet_net_target, time_t35);
-    assert(!accepted_after_grace); // MUST BE REJECTED
+    auto session = engine.initSession(1, 0, mainnet_net_target);
 
-    std::cout << "  [✓] Unified retarget interval (cooldown & grace) 30-second target grace period verified" << std::endl;
+    // Initial implicit target (id = 0) at diff 10.0
+    auto target_d10 = stratum_local::target_from_difficulty(10.0);
+    session.current_difficulty = 10.0;
+    session.current_target = target_d10;
+    session.current_target_id = 0;
+    session.active_targets = {{0, target_d10, 10.0}};
+
+    // Push targetId = 1 (diff 50.0) and targetId = 2 (diff 200.0, clamped to mainnet diff 100.0)
+    auto target_d50 = stratum_local::target_from_difficulty(50.0);
+    uint8_t id1 = stratum_local::VardiffEngine::pushTarget(session, 50.0, target_d50);
+    assert(id1 == 1);
+
+    auto target_d200 = stratum_local::target_from_difficulty(200.0);
+    uint8_t id2 = stratum_local::VardiffEngine::pushTarget(session, 200.0, target_d200);
+    assert(id2 == 2);
+    assert(session.active_targets.size() == 3);
+
+    // 1. In-flight share mined against id=0 (diff 10) is accepted and credited at 10.0
+    {
+        auto res = stratum_local::VardiffEngine::resolveShareTarget(session, 0, target_d10, mainnet_net_target);
+        assert(res.status == stratum_local::ShareTargetStatus::ACCEPTED);
+        assert(std::abs(res.target_diff - 10.0) < 1e-6);
+        assert(!res.purged_older);
+        assert(session.active_targets.size() == 3);
+    }
+
+    // 2. Share referencing id=1 with hash only meeting diff 10 is rejected as LOW_DIFFICULTY (not stale),
+    //    and purges id=0 since the client has moved on to id=1.
+    {
+        auto res = stratum_local::VardiffEngine::resolveShareTarget(session, 1, target_d10, mainnet_net_target);
+        assert(res.status == stratum_local::ShareTargetStatus::LOW_DIFFICULTY);
+        assert(res.purged_older);
+        assert(session.active_targets.size() == 2);
+    }
+
+    // 3. Subsequent share referencing purged id=0 returns STALE_TARGET
+    {
+        auto res = stratum_local::VardiffEngine::resolveShareTarget(session, 0, target_d10, mainnet_net_target);
+        assert(res.status == stratum_local::ShareTargetStatus::STALE_TARGET);
+    }
+
+    // 4. Share referencing id=2 (diff 200, harder than net diff 100) is clamped to net target (diff 100)
+    //    and purges id=1.
+    {
+        auto res = stratum_local::VardiffEngine::resolveShareTarget(session, 2, mainnet_net_target, mainnet_net_target);
+        assert(res.status == stratum_local::ShareTargetStatus::ACCEPTED);
+        assert(std::abs(res.target_diff - 100.0) < 1e-3);
+        assert(res.purged_older);
+        assert(session.active_targets.size() == 1);
+    }
+
+    // 5. Purged id=1 now returns STALE_TARGET
+    {
+        auto res = stratum_local::VardiffEngine::resolveShareTarget(session, 1, target_d50, mainnet_net_target);
+        assert(res.status == stratum_local::ShareTargetStatus::STALE_TARGET);
+    }
+
+    // 6. Wraparound check: 255 -> 1 (0 is reserved for pre-SetTarget implicit default)
+    session.current_target_id = 255;
+    session.active_targets = {{255, target_d50, 50.0}};
+    uint8_t wrapped_id = stratum_local::VardiffEngine::pushTarget(session, 10.0, target_d10);
+    assert(wrapped_id == 1);
+    {
+        // Older id=255 is still valid until a share with id=1 arrives
+        auto res_old = stratum_local::VardiffEngine::resolveShareTarget(session, 255, target_d50, mainnet_net_target);
+        assert(res_old.status == stratum_local::ShareTargetStatus::ACCEPTED);
+        assert(std::abs(res_old.target_diff - 50.0) < 1e-6);
+
+        // Share with wrapped id=1 purges id=255
+        auto res_new = stratum_local::VardiffEngine::resolveShareTarget(session, 1, target_d10, mainnet_net_target);
+        assert(res_new.status == stratum_local::ShareTargetStatus::ACCEPTED);
+        assert(res_new.purged_older);
+        assert(session.active_targets.size() == 1);
+
+        auto res_purged = stratum_local::VardiffEngine::resolveShareTarget(session, 255, target_d50, mainnet_net_target);
+        assert(res_purged.status == stratum_local::ShareTargetStatus::STALE_TARGET);
+    }
+
+    // 7. Backstop eviction: superseded target older than SUPERSEDED_TARGET_MAX_AGE is evicted
+    {
+        auto t0 = std::chrono::steady_clock::now();
+        session.current_target_id = 10;
+        session.current_target = target_d10;
+        session.current_difficulty = 10.0;
+        session.active_targets = {{10, target_d10, 10.0, {}}};
+
+        uint8_t id11 = stratum_local::VardiffEngine::pushTarget(session, 50.0, target_d50, t0);
+        assert(id11 == 11);
+
+        // Before 60s, id=10 is still accepted
+        auto res_before = stratum_local::VardiffEngine::resolveShareTarget(
+            session, 10, target_d10, mainnet_net_target, t0 + std::chrono::seconds(30));
+        assert(res_before.status == stratum_local::ShareTargetStatus::ACCEPTED);
+
+        // After 60s, superseded id=10 is evicted -> STALE_TARGET (while current id=11 stays valid forever)
+        auto res_after = stratum_local::VardiffEngine::resolveShareTarget(
+            session, 10, target_d10, mainnet_net_target, t0 + std::chrono::seconds(61));
+        assert(res_after.status == stratum_local::ShareTargetStatus::STALE_TARGET);
+
+        auto res_current = stratum_local::VardiffEngine::resolveShareTarget(
+            session, 11, target_d50, mainnet_net_target, t0 + std::chrono::seconds(3600));
+        assert(res_current.status == stratum_local::ShareTargetStatus::ACCEPTED);
+    }
+
+    std::cout << "  [✓] Session-scoped targetId resolution, exact credit, clamping, wraparound, purging, and backstop eviction verified" << std::endl;
 }
 
 void test_format_difficulty() {
@@ -688,8 +768,8 @@ void test_network_target_clamp_and_difficulty_sync() {
     std::cout << "  [✓] Verified diff>=1.0 network-target clamp and current_difficulty sync" << std::endl;
 }
 
-void test_consecutive_step_ups_preserve_easier_grace_target() {
-    std::cout << "[TEST] Running test_consecutive_step_ups_preserve_easier_grace_target..." << std::endl;
+void test_consecutive_step_ups_retain_earlier_targets() {
+    std::cout << "[TEST] Running test_consecutive_step_ups_retain_earlier_targets..." << std::endl;
 
     stratum_local::VardiffConfig cfg;
     cfg.target_share_interval_s = 10.0;
@@ -705,7 +785,7 @@ void test_consecutive_step_ups_preserve_easier_grace_target() {
     sess.window_start = t0;
     const auto initial_target = sess.current_target; // diff 1024
 
-    // First flood step-up at t0 + 1s (1024 -> 4096)
+    // First flood step-up at t0 + 1s (1024 -> 4096, targetId 0 -> 1)
     std::optional<std::array<uint8_t, 32>> r1;
     for (int i = 1; i <= 4; ++i) {
         if (auto r = engine.recordShare(sess, net_target, t0 + std::chrono::milliseconds(i * 250))) {
@@ -714,10 +794,10 @@ void test_consecutive_step_ups_preserve_easier_grace_target() {
     }
     assert(r1.has_value());
     assert(sess.current_difficulty > 1024.0);
-    assert(sess.previous_target == initial_target);
+    assert(sess.current_target_id == 1);
+    assert(sess.active_targets.size() == 2);
 
-    // Second flood step-up at t0 + 4.1s..4.6s (6 shares in 3.6s since window_start -> avg 0.6s < 1.0s flood,
-    // past the 3.0s flood cooldown, and still well within the 30s grace window of diff 1024)
+    // Second flood step-up at t0 + 4.1s..4.6s (targetId 1 -> 2)
     const double diff_after_first = sess.current_difficulty;
     std::optional<std::array<uint8_t, 32>> r2;
     for (int i = 1; i <= 6; ++i) {
@@ -727,12 +807,13 @@ void test_consecutive_step_ups_preserve_easier_grace_target() {
     }
     assert(r2.has_value());
     assert(sess.current_difficulty > diff_after_first);
+    assert(sess.current_target_id == 2);
+    assert(sess.active_targets.size() == 3);
 
-    // An in-flight share meeting initial_target (diff 1024) must STILL be accepted
-    assert(sess.previous_target == initial_target);
-    assert(engine.checkShareTarget(sess, initial_target, net_target, t0 + std::chrono::seconds(6)));
+    // An in-flight share referencing targetId=0 meeting initial_target (diff 1024) must STILL be accepted
+    assert(engine.checkShareTarget(sess, 0, initial_target, net_target));
 
-    std::cout << "  [✓] Consecutive flood step-ups preserve easier in-flight grace target" << std::endl;
+    std::cout << "  [✓] Consecutive flood step-ups retain earlier unpurged targetIds" << std::endl;
 }
 
 int main() {
@@ -750,7 +831,7 @@ int main() {
     test_vardiff_deadband_stability();
     test_share_accounting_metrics();
     test_adaptive_ewma_statistics();
-    test_grace_period_bip_section_8();
+    test_target_id_resolution_and_purge();
     test_micro_miner_pool_vardiff();
     test_high_hashrate_pool_vardiff();
     test_vardiff_drought_decay_lifeline();
@@ -760,7 +841,7 @@ int main() {
     test_vardiff_rapid_flood_damping_and_hashrate_stability();
     test_mining_telemetry_ticker();
     test_network_target_clamp_and_difficulty_sync();
-    test_consecutive_step_ups_preserve_easier_grace_target();
+    test_consecutive_step_ups_retain_earlier_targets();
 
     std::cout << "========================================" << std::endl;
     std::cout << " 🎉 ALL VARDIFF UNIT TESTS PASSED!" << std::endl;

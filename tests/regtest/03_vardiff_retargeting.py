@@ -7,7 +7,7 @@ Tests:
   2. Default Worker Registration with nominalHashRate = 0 (no initial SetTarget; downstream target management).
   3. Dynamic Retarget Step-Up: Rapid share submissions trigger server-side SetTarget frame.
   4. Client Target Updating: Worker updates comparison target upon receipt of SetTarget.
-  5. BIP Section 8 30-Second Grace Period: Shares meeting old target during propagation are accepted.
+  5. BIP Section 5 Session-Scoped targetId: In-flight shares on previous targetId accepted; purged after newer targetId.
   6. Solution Relay under Retargeted Difficulty: Winning block relayed and connected on-chain.
 """
 
@@ -97,6 +97,7 @@ def run_test():
 
         log_info("Submitting rapid shares at low difficulty to trigger Vardiff step-up...")
         active_job = job_default
+        initial_target_id = miner_default.target_id
         for i in range(1, 6):
             nonce, h, _ = miner_default.solve_job(active_job, local_counter=i, use_network_target=True)
             ack = miner_default.submit_share(
@@ -122,36 +123,38 @@ def run_test():
                 break
 
         assert retarget_received, "Failed to receive SetTarget frame after rapid shares!"
+        assert miner_default.target_id != initial_target_id, "Expected new SetTarget to advance targetId"
         net_target_int = target_from_nbits(job_default["nbits"])
         assert miner_default.target_int < net_target_int, "New target must be harder (smaller) than network target"
         diff_new = diff1_target / miner_default.target_int if miner_default.target_int > 0 else 0
-        log_pass(f"Verified: Server issued SetTarget step-up frame upon rapid share arrival (diff: {diff_new:.2f})!")
+        log_pass(f"Verified: Server issued SetTarget step-up frame upon rapid share arrival (targetId={miner_default.target_id}, diff: {diff_new:.2f})!")
 
-        log_step(6, "BIP Section 8 30-Second Grace Period Verification")
-        # Submit another share generated immediately under the previous target
-        # The daemon must accept this share under the 30-second grace window!
-        nonce_grace, h_grace, _ = miner_default.solve_job(
+        log_step(6, "BIP Section 5 Session-Scoped targetId Retention & Purging Verification")
+        # Submit an in-flight share referencing the previous targetId before any share on the new targetId.
+        # The daemon must accept and credit it against the previous target!
+        nonce_prev, h_prev, _ = miner_default.solve_job(
             active_job,
             local_counter=0x99,
             use_network_target=True
         )
-        ack_grace = miner_default.submit_share(
+        ack_prev = miner_default.submit_share(
             share_id=10,
             job_id=active_job["jobId"],
-            nonce=nonce_grace,
+            nonce=nonce_prev,
             ntime=active_job["minNtime"],
             version=active_job["version"],
-            local_counter=0x99
+            local_counter=0x99,
+            target_id=initial_target_id,
         )
-        assert ack_grace["status"] == 0, f"Grace period share rejected: {ack_grace['reason']}"
-        log_pass("Verified: Share submitted under previous target accepted during 30s grace window!")
-        if ack_grace.get("blockFound"):
+        assert ack_prev["status"] == 0, f"In-flight share on previous targetId rejected: {ack_prev['reason']}"
+        log_pass(f"Verified: In-flight share referencing previous targetId={initial_target_id} accepted!")
+        if ack_prev.get("blockFound"):
             active_job = miner_default.recv_job()
-        elif ack_grace.get("newJob") is not None:
-            active_job = ack_grace["newJob"]
+        elif ack_prev.get("newJob") is not None:
+            active_job = ack_prev["newJob"]
 
-        log_step(7, "Solution Relay under Retargeted Difficulty")
-        # Worker solves block for network target
+        log_step(7, "Solution Relay under Retargeted targetId (Purges Previous targetId)")
+        # Worker solves block for network target under the new targetId, purging initial_target_id.
         nonce_win, h_win, _ = miner_default.solve_job(
             active_job,
             local_counter=0xaa,
@@ -167,7 +170,24 @@ def run_test():
         )
         assert ack_win["status"] == 0, f"Winning share rejected: {ack_win['reason']}"
         assert ack_win["blockFound"] is True, "Expected blockFound=True for network solution"
-        log_pass("Companion daemon relayed winning solution to Bitcoin Core under vardiff session!")
+        log_pass("Companion daemon relayed winning solution to Bitcoin Core under new targetId!")
+
+        # After a share with the new targetId is accepted, the purged initial_target_id
+        # must be rejected as STALE ("stale-target") for non-block shares.
+        active_job = miner_default.recv_job()
+        ack_stale = miner_default.submit_share(
+            share_id=12,
+            job_id=active_job["jobId"],
+            nonce=0,
+            ntime=active_job["minNtime"],
+            version=active_job["version"],
+            local_counter=0xbb,
+            target_id=initial_target_id,
+        )
+        if not ack_stale.get("blockFound"):
+            assert ack_stale["status"] == 1, f"Expected STALE for purged targetId, got status={ack_stale['status']} reason={ack_stale['reason']}"
+            assert ack_stale["reason"] == "stale-target", f"Expected reason='stale-target', got '{ack_stale['reason']}'"
+            log_pass(f"Verified: Purged targetId={initial_target_id} rejected with STALE ('stale-target')!")
 
         time.sleep(0.5)
         new_height = node.get_block_count()

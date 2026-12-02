@@ -334,7 +334,7 @@ void test_bip_canonical_wire_vectors() {
     // Test Vector 4: SubmitShare (92 bytes framed = 4B BE prefix + 88B / 11 words)
     auto tv4_framed = decode_hex(
         "00000058000000000a0000000000000001000100030000000000000000000000"
-        "030003005300000065000000785634120af1536500200020e801000009000000"
+        "030003005301000065000000785634120af1536500200020e801000009000000"
         "42000000000000000000000000000000000000000102030400000201"
     );
     assert(tv4_framed.size() == 92);
@@ -356,6 +356,7 @@ void test_bip_canonical_wire_vectors() {
     stratum_local::ValidatedSubmitShareWire tv4_share;
     assert(stratum_local::MessageValidator::validateSubmitShareWire(tv4_msg.getSubmitShare(), tv4_share, err));
     assert(tv4_share.share_id == 83);
+    assert(tv4_share.target_id == 1);
     assert(tv4_share.job_id == 101);
     assert(tv4_share.nonce == 0x12345678);
     assert(tv4_share.ntime == 1700000010);
@@ -366,7 +367,7 @@ void test_bip_canonical_wire_vectors() {
     // Test Vector 5: SubmitShare with minerVouts and minerGraffiti (140B framed = 4B + 136B / 17 words)
     auto tv5_framed = decode_hex(
         "0000008800000000100000000000000001000100030000000000000000000000"
-        "030003005400010065000000795634120af15365002000208402000009000000"
+        "030003005401010065000000795634120af15365002000208402000009000000"
         "42000000090000002a0000000900000012010000010203040000020161786530"
         "31000000a04f9b15000000001976a91411111111111111111111111111111111"
         "1111111188ac000000000000"
@@ -390,6 +391,7 @@ void test_bip_canonical_wire_vectors() {
     stratum_local::ValidatedSubmitShareWire tv5_share;
     assert(stratum_local::MessageValidator::validateSubmitShareWire(tv5_msg.getSubmitShare(), tv5_share, err));
     assert(tv5_share.share_id == 84);
+    assert(tv5_share.target_id == 1);
     assert(tv5_share.job_id == 101);
     assert(tv5_share.nonce == 0x12345679);
     assert(tv5_share.ntime == 1700000010);
@@ -400,7 +402,33 @@ void test_bip_canonical_wire_vectors() {
     assert(tv5_share.miner_vout_count == 1);
     assert(tv5_share.miner_vouts.size() == 34);
 
-    std::cout << "  -> BIP canonical TV3, TV4 & TV5 wire vectors verified!" << std::endl;
+    // Test Vector 7: SetTarget (84 bytes framed = 4B BE prefix + 80B / 10 words)
+    auto tv7_framed = decode_hex(
+        "0000005000000000090000000000000001000100050000000000000000000000"
+        "0100010001000000000000000100000002010000000000000000000000000000"
+        "0000000000000000000000000000000000000100"
+    );
+    assert(tv7_framed.size() == 84);
+    uint32_t tv7_len = (static_cast<uint32_t>(tv7_framed[0]) << 24) |
+                       (static_cast<uint32_t>(tv7_framed[1]) << 16) |
+                       (static_cast<uint32_t>(tv7_framed[2]) << 8) |
+                       static_cast<uint32_t>(tv7_framed[3]);
+    assert(tv7_len == 80);
+
+    std::vector<::capnp::word> tv7_words(tv7_len / sizeof(::capnp::word));
+    std::memcpy(tv7_words.data(), tv7_framed.data() + 4, tv7_len);
+    ::capnp::FlatArrayMessageReader tv7_reader(
+        kj::ArrayPtr<const ::capnp::word>(tv7_words.data(), tv7_words.size()));
+
+    stratum::capnp::StratumMessage::Reader tv7_msg;
+    assert(stratum_local::MessageValidator::validateReader(tv7_reader, tv7_msg, err));
+    assert(tv7_msg.isSetTarget());
+    stratum_local::ValidatedSetTarget tv7_target;
+    assert(stratum_local::MessageValidator::validateSetTarget(tv7_msg.getSetTarget(), tv7_target, err));
+    assert(tv7_target.target_id == 1);
+    assert(tv7_target.target[30] == 0x01);
+
+    std::cout << "  -> BIP canonical TV3, TV4, TV5 & TV7 wire vectors verified!" << std::endl;
 }
 
 void test_full_block_single_segment_mining_job() {

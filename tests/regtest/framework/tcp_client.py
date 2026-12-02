@@ -133,6 +133,7 @@ class StratumLocalTcpClient:
         self.extra_nonce2_len: int = 0
         self.target: bytes = b""
         self.target_int: int = 0
+        self.target_id: int = 0
         self.last_unallocated_sats: int = 0
         self.last_job: Optional[Dict[str, Any]] = None
 
@@ -212,9 +213,11 @@ class StratumLocalTcpClient:
                     raise ValueError(f"Expected initial setTarget after accepted registerResponse, got {t_which}")
                 self.target = bytes(target_msg.setTarget.target)
                 self.target_int = int.from_bytes(self.target, "little")
+                self.target_id = int(target_msg.setTarget.targetId)
         else:
             self.target = b""
             self.target_int = 0
+            self.target_id = 0
 
         return {
             "status": status,
@@ -238,6 +241,7 @@ class StratumLocalTcpClient:
                 if which == "setTarget":
                     self.target = bytes(job_msg.setTarget.target)
                     self.target_int = int.from_bytes(self.target, "little")
+                    self.target_id = int(job_msg.setTarget.targetId)
                     continue
                 if which != "miningJob":
                     raise ValueError(f"Expected miningJob, got {which}")
@@ -294,6 +298,7 @@ class StratumLocalTcpClient:
         miner_vouts: Optional[bytes] = None,
         miner_vout_count: Optional[int] = None,
         coinbase_weight_need: Optional[int] = None,
+        target_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         if miner_vouts is None:
             if payout_outputs is not None:
@@ -332,6 +337,7 @@ class StratumLocalTcpClient:
         sub = msg.init("submitShare")
         sub.shareId = share_id
         sub.jobId = job_id
+        sub.targetId = self.target_id if target_id is None else target_id
         sub.coinbaseWeightNeed = coinbase_weight_need
         sub.nonce = nonce
         sub.ntime = ntime
@@ -353,6 +359,7 @@ class StratumLocalTcpClient:
                 if which == "setTarget":
                     self.target = bytes(resp_msg.setTarget.target)
                     self.target_int = int.from_bytes(self.target, "little")
+                    self.target_id = int(resp_msg.setTarget.targetId)
                     set_target_received = self.target
                     continue
                 elif which == "miningJob":

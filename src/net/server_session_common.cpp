@@ -43,14 +43,20 @@ RegistrationOutcome evaluate_session_registration(
 
     session.registered = true;
 
+    const bool send_initial_target =
+        (session.nominal_hash_rate > 0 || policy.initial_target_for_zero_nominal);
+
     if (policy.vardiff) {
         session.vardiff_state = policy.vardiff->initSession(
             session.session_id, session.nominal_hash_rate, policy.network_target);
+        if (send_initial_target) {
+            VardiffEngine::promoteInitialTarget(session.vardiff_state);
+        }
         session.target = session.vardiff_state.current_target;
+    } else if (send_initial_target) {
+        VardiffEngine::promoteInitialTarget(session.vardiff_state);
     }
 
-    const bool send_initial_target =
-        (session.nominal_hash_rate > 0 || policy.initial_target_for_zero_nominal);
     return {RegistrationOutcome::Action::ACCEPTED, {}, send_initial_target};
 }
 
@@ -79,11 +85,13 @@ void build_register_response_message(
 
 void build_set_target_message(
     capnp::MessageBuilder& msg,
-    const std::array<uint8_t, 32>& target) {
+    const std::array<uint8_t, 32>& target,
+    uint8_t target_id) {
 
     auto root = msg.initRoot<stratum::capnp::StratumMessage>();
     auto set_target = root.initSetTarget();
     set_target.setTarget(capnp::Data::Reader(target.data(), target.size()));
+    set_target.setTargetId(target_id);
 }
 
 void build_share_response_message(
@@ -139,27 +147,18 @@ std::optional<std::array<uint8_t, 32>> apply_session_vardiff_on_share(
     return std::nullopt;
 }
 
-void update_session_target_with_grace(
+uint8_t update_session_target(
     SessionProtocolState& session,
     double new_diff,
     const std::array<uint8_t, 32>& new_target,
-    double retarget_interval_s,
     std::chrono::steady_clock::time_point now) {
 
     auto& state = session.vardiff_state;
-    const bool keep_previous = state.previous_target_expiry > now &&
-        difficulty_from_target(state.previous_target) < state.current_difficulty;
-    if (!keep_previous) {
-        state.previous_target = state.current_target;
-    }
-    state.previous_target_expiry = now +
-        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-            std::chrono::duration<double>(std::max(retarget_interval_s, 60.0)));
-    state.current_difficulty = new_diff;
-    state.current_target = new_target;
+    const uint8_t target_id = VardiffEngine::pushTarget(state, new_diff, new_target, now);
     state.window_shares = 0;
     state.window_start = now;
     session.target = new_target;
+    return target_id;
 }
 
 bool clamp_session_target_ceiling(
@@ -175,8 +174,7 @@ bool clamp_session_target_ceiling(
     if (session.vardiff_state.current_difficulty <= threshold) {
         return false;
     }
-    session.vardiff_state.current_difficulty = max_diff;
-    session.vardiff_state.current_target = min_target;
+    VardiffEngine::pushTarget(session.vardiff_state, max_diff, min_target, now);
     session.vardiff_state.window_shares = 0;
     session.vardiff_state.window_start = now;
     session.target = min_target;

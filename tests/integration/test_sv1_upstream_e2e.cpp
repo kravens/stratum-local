@@ -455,6 +455,7 @@ void test_sv1_upstream_bridge_e2e() {
         std::cout << "  [PASS] Bridge suggested pool difficulty: " << suggest_line << std::endl;
     }
 
+    uint8_t active_target_id = 1;
     // D3. A lowered pool difficulty clamps harder sessions down immediately
     //     (one-way D_up ceiling, BIP §6.1).
     {
@@ -463,6 +464,8 @@ void test_sv1_upstream_bridge_e2e() {
         capnp::FlatArrayMessageReader reader(words);
         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
         assert(msg.isSetTarget());
+        active_target_id = msg.getSetTarget().getTargetId();
+        assert(active_target_id == 2);
         auto target = msg.getSetTarget().getTarget();
         assert(target.size() == 32);
         std::array<uint8_t, 32> target_arr{};
@@ -483,6 +486,7 @@ void test_sv1_upstream_bridge_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(77);
         sub.setJobId(received_job_id);
+        sub.setTargetId(active_target_id);
         sub.setCoinbaseWeightNeed(2000);
         sub.setMinerExtranonce(capnp::Data::Reader(en2.data(), en2.size()));
         sub.setNonce(0xdeadbeef);
@@ -527,6 +531,7 @@ void test_sv1_upstream_bridge_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(78);
         sub.setJobId(received_job_id);
+        sub.setTargetId(active_target_id);
         sub.setCoinbaseWeightNeed(2000);
         sub.setMinerExtranonce(capnp::Data::Reader(en2.data(), en2.size()));
         sub.setNonce(0x11223344);
@@ -568,6 +573,7 @@ void test_sv1_upstream_bridge_e2e() {
         auto sub = root.initSubmitShare();
         sub.setShareId(79);
         sub.setJobId(received_job_id);
+        sub.setTargetId(active_target_id);
         sub.setCoinbaseWeightNeed(2000);
         uint8_t en2[4] = {0x12, 0x34, 0x56, 0x78};
         sub.setMinerExtranonce(capnp::Data::Reader(en2, 4));
@@ -1889,6 +1895,7 @@ void test_sv1_upstream_mixed_fleet_absorption_e2e() {
         auto sub = sub_msg.initRoot<stratum::capnp::StratumMessage>().initSubmitShare();
         sub.setShareId(1);
         sub.setJobId(job2_id);
+        sub.setTargetId(1);
         sub.setCoinbaseWeightNeed(2000);
         sub.setMinerExtranonce(capnp::Data::Reader(full_en.data(), full_en.size()));
         sub.setNonce(0x00000001);
@@ -1912,6 +1919,7 @@ void test_sv1_upstream_mixed_fleet_absorption_e2e() {
         auto sub = sub_msg.initRoot<stratum::capnp::StratumMessage>().initSubmitShare();
         sub.setShareId(2);
         sub.setJobId(job2_id);
+        sub.setTargetId(1);
         sub.setCoinbaseWeightNeed(2000);
         sub.setMinerExtranonce(capnp::Data::Reader(full_en.data(), full_en.size()));
         sub.setNonce(0x00000002);

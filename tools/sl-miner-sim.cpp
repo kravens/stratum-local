@@ -51,6 +51,7 @@ struct SessionState {
     std::vector<uint8_t> miner_vouts;
     uint16_t miner_vout_count{0};
     std::array<uint8_t, 32> target{};
+    uint8_t target_id{0};
     JobState job;
 };
 
@@ -62,6 +63,7 @@ bool set_target(SessionState& state, const stratum::capnp::SetTarget::Reader& st
         return false;
     }
     std::memcpy(state.target.data(), vst.target.data(), state.target.size());
+    state.target_id = vst.target_id;
     state.job.target_difficulty = stratum_local::difficulty_from_target(state.target);
     return true;
 }
@@ -512,6 +514,7 @@ int main(int argc, char* argv[]) {
             auto submit = root.initSubmitShare();
             submit.setShareId(share_id);
             submit.setJobId(state.job.job_id);
+            submit.setTargetId(state.target_id);
             submit.setNonce(chosen);
             submit.setNtime(state.job.ntime);
             submit.setVersion(state.job.version);
