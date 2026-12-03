@@ -108,8 +108,9 @@ Direct Framed TCP (`stratum-local://` on port `3332`, or TLS-encapsulated `strat
 The Cap'n Proto schema is the normative wire contract. Implementations MUST preserve all existing field ordinals, types, and union tags. Future revisions MAY add fields only by appending new ordinals with zero defaults; readers that do not know a new field MUST ignore its data word or pointer and continue processing the message. The following rules apply:
 
 * **Unknown data words and pointers:** A reader MUST ignore extra data words beyond the fields it knows and MUST ignore unknown pointers in a struct pointer section. It MUST NOT reinterpret them as known fields.
-* **Unknown union tags:** A `StratumMessage` discriminant outside the defined range MUST be ignored by clients (inbound server messages) and rejected by servers with a protocol error, because the server cannot know whether the client understood the message.
-* **Required extensions:** A revision that cannot be expressed as additive fields MUST use a new URI scheme (for example, `stratum-local2://`) and a new schema ID. There is no in-band version negotiation in this revision; `userAgent`/`serverAgent` are descriptive banners, not capability negotiation.
+* **Unknown union tags:** A `StratumMessage` discriminant outside the defined range MUST be ignored by clients (inbound server messages) and rejected by servers by closing the connection, because the client cannot know whether the server processed the message.
+* **Optional extensions (capability flags):** Future revisions introducing optional client-to-server union tags MAY append zero-defaulted capability fields (such as `Bool` flags) to `RegisterRequest` and `RegisterResponse`. Older peers ignore unknown fields and omit them (so newer peers read them as `false` / `0`); clients MUST NOT send a new client-to-server union tag unless the server advertises support for it in `RegisterResponse`.
+* **Breaking extensions:** A revision that cannot be expressed as additive fields or capability-gated union tags MUST use a new URI scheme (for example, `stratum-local2://`) and a new schema ID. `userAgent`/`serverAgent` are descriptive banners, not capability negotiation.
 * **Schema identity:** The schema ID `@0xbf812c39e2a4a701` identifies this contract. Implementations SHOULD verify that a peer's encoded struct pointer does not exceed the 1 MiB frame bound before reading fields.
 
 #### 1.3 Wire Schema
@@ -137,7 +138,7 @@ struct StratumMessage {
     }
 }
 
-# 1. Registration (Worker Handshake & ScriptSig Partition Negotiation)
+# Registration (Section 2.1: Worker Handshake & ScriptSig Partition Negotiation)
 struct RegisterRequest {
     userIdentity      @0 :Text;     # Application-defined worker or account identifier (e.g. "axe01")
     userAgent         @1 :Text;     # Client, proxy, or server software/firmware/hardware identifier (BIP 14 format recommended,
@@ -160,13 +161,13 @@ enum RegisterStatus {
     rejected          @2;           # Generic or policy rejection (miner inspects rejectReason)
 }
 
-# 2. Candidate Job Distribution
+# Candidate Job Distribution (Section 2.2)
 struct MiningJob {
-    # --- 1. Job Control & Dispatch ---
+    # --- Job Control & Dispatch ---
     jobId                 @0 :UInt32;      # Monotonic job sequence ID
     versionRollingMask    @1 :UInt32;      # Allowed rollable version bits (BIP 323 extra nonce; supersedes BIP 320)
 
-    # --- 2. Candidate Coinbase Template ---
+    # --- Candidate Coinbase Template ---
     coinbaseVersion       @2 :UInt32;      # Coinbase transaction nVersion (LE; e.g. 2)
     coinbaseSequence      @3 :UInt32;      # Coinbase input nSequence (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
     coinbaseLockTime      @4 :UInt32;      # Coinbase transaction nLockTime (LE; e.g. 0)
@@ -181,18 +182,18 @@ struct MiningJob {
     templateVouts         @9 :Data;        # Mandatory consensus outputs serialized verbatim as contiguous TxOuts
                                            # (Contains SegWit commitment: OP_RETURN 0xaa21a9ed..., server-configured payouts)
 
-    # --- 3. Merkle Root Construction ---
+    # --- Merkle Root Construction ---
     merklePath            @10 :Data;       # Contiguous concatenation of 32-byte intermediate transaction hashes in internal SHA256d order
                                            # (Ordered from the sibling of the coinbase leaf upward toward the Merkle root;
                                            #  branch count is len(merklePath) / 32)
 
-    # --- 4. Block Header Consensus Fields (80-Byte Block Header) ---
+    # --- Block Header Consensus Fields (80-Byte Block Header) ---
     version               @11 :UInt32;     # Base block version (little-endian)
     prevHash              @12 :Data;       # 32-byte previous block hash in consensus wire order (LE)
     ntime                 @13 :UInt32;     # Base block header timestamp in seconds since Unix epoch (LE)
     nbits                 @14 :UInt32;     # Network difficulty target in compact format (LE)
 
-    # --- 5. Block Template Telemetry & Resource Budgets ---
+    # --- Block Template Telemetry & Resource Budgets ---
     height                @15 :UInt32;     # Block height being mined
     totalSats             @16 :UInt64;     # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
     unallocatedSats       @17 :UInt64;     # Remaining satoshis available for miner's minerVouts
@@ -205,7 +206,7 @@ struct MiningJob {
     scriptSigLen          @21 :UInt8;      # 0 = dynamic open mode (total length 2..100); 2..100 = exact closed mode
 }
 
-# 3. Share Submission
+# Share Submission (Section 2.3)
 struct SubmitShare {
     shareId           @0 :UInt8;       # Client sequence ID for ACK correlation
     jobId             @1 :UInt32;      # References MiningJob.jobId this solve was built upon
@@ -228,7 +229,7 @@ struct SubmitShare {
                                        # Restated on every submission; MUST be > 0.
 }
 
-# 4. Share Feedback & Telemetry
+# Share Feedback & Telemetry (Section 2.3)
 struct ShareResponse {
     shareId           @0 :UInt8;    # Echoes SubmitShare.shareId
     jobId             @1 :UInt32;   # Echoes SubmitShare.jobId
@@ -243,7 +244,7 @@ enum ShareStatus {
     rejected          @2;           # Share rejected (diagnostic details provided in reason string)
 }
 
-# 5. Difficulty Management (Vardiff)
+# Difficulty Management (Section 5: Vardiff)
 struct SetTarget {
     target            @0 :Data;     # 32-byte difficulty boundary (LE)
 }
@@ -301,7 +302,7 @@ Servers MUST retain every accepted `MiningJob` for at least `JOB_RETENTION` (REC
 ##### Timestamp Policy (ntime)
 Block header timestamps are measured in seconds since Unix epoch (1970-01-01T00:00:00Z UTC) and are governed by the following normative rules:
 * **Server Baseline:** Servers MUST set `MiningJob.ntime` to `max(MTP + 1 s, network-adjusted time)` in seconds when building the job - where Median Time Past (MTP) is the median timestamp of the preceding 11 blocks (BIP 113) and network-adjusted time is the node's peer-adjusted consensus clock - rather than raw `MTP + 1 s` when adjusted time is ahead. Note: Bitcoin consensus requires `block.nTime > MTP`; with discrete 1-second integer resolution, the consensus lower bound is strictly `MTP + 1 s` (not 1 hour / 3600 seconds).
-* **Client Handling:** Clients MUST set `SubmitShare.ntime >= job.ntime` (in seconds) and MUST NOT advance `ntime` faster than elapsed wall-clock time. Synthetic `ntime` rolling is forbidden; additional search space MUST use `minerExtranonce` and/or version bits under `versionRollingMask`. Clients without local clocks or NTP synchronization copy `job.ntime` directly into the candidate header without alteration.
+* **Client Handling:** Clients MUST set `SubmitShare.ntime >= job.ntime` (in seconds) and SHOULD NOT advance `ntime` faster than elapsed wall-clock time (synthetic `ntime` rolling is discouraged; additional search space SHOULD use `minerExtranonce` and/or version bits under `versionRollingMask`). Clients without local clocks or NTP synchronization copy `job.ntime` directly into the candidate header without alteration.
 * **Server Validation:** Servers MUST reject with `ShareStatus.rejected` (`reason = "time-too-old"` if `share.ntime < job.ntime`, or `reason = "time-too-new"` if `share.ntime > adjustedTime + 7200`, where 7,200 seconds (2 hours) matches Bitcoin consensus `MAX_FUTURE_BLOCK_TIME` clock drift limit).
 
 ##### Candidate Preparation (Pre-Hashing)
@@ -664,11 +665,11 @@ To enable native connectivity from browser applications (such as WebAssembly / W
 
 Mandatory consensus fields (`MiningJob.scriptSigHead`, `MiningJob.templateVouts`, `MiningJob.prevHash`, and `SetTarget.target`) MUST NOT be null or empty. `MiningJob.merklePath` MAY be null or empty only for coinbase-only blocks where `txCount == 1`.
 
-All lengths below are byte lengths, not character counts; `Text` fields MUST be valid UTF-8 and receivers MAY replace invalid sequences with U+FFFD. Senders MUST NOT exceed these bounds, and receivers MUST truncate human-readable metadata fields rather than allocate unbounded buffers:
+All lengths below are byte lengths, not character counts; `Text` fields MUST be valid UTF-8 and receivers MAY replace invalid sequences with U+FFFD. Senders MUST NOT exceed these bounds, and receivers MUST enforce the limits below (rejecting over-length `userIdentity` and truncating descriptive banner/diagnostic metadata) rather than allocate unbounded buffers:
 
 | Field | Bound | Receiver Behavior on Violation |
 | :--- | :--- | :--- |
-| `RegisterRequest.userIdentity` (`Text`) | 0..64 bytes | Truncate and retain the session. |
+| `RegisterRequest.userIdentity` (`Text`) | 0..64 bytes | Reject with `RegisterStatus.rejected` (`rejectReason = "invalid-identity"`) and close the connection. |
 | `RegisterRequest.userAgent` (`Text`) | 0..128 bytes | Truncate; do not reject solely for length. |
 | `RegisterResponse.serverIdentity` (`Text`) | 0..64 bytes | Truncate when displaying or storing. |
 | `RegisterResponse.serverAgent` (`Text`) | 0..128 bytes | Truncate when displaying or storing. |

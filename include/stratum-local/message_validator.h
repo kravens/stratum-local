@@ -62,7 +62,8 @@ class MessageValidator {
 public:
     /**
      * Validates and sanitizes a RegisterRequest.
-     * Enforces MAX_USER_IDENTITY_LEN (64) and MAX_USER_AGENT_LEN (128) truncation.
+     * Rejects userIdentity exceeding MAX_USER_IDENTITY_LEN (64 bytes) and
+     * truncates userAgent to MAX_USER_AGENT_LEN (128 bytes).
      */
     static bool validateRegisterRequest(
         const stratum::capnp::RegisterRequest::Reader& req,

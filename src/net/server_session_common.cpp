@@ -17,7 +17,9 @@ RegistrationOutcome evaluate_session_registration(
 
     ValidatedRegisterRequest vreq;
     std::string val_err;
-    MessageValidator::validateRegisterRequest(req, vreq, val_err);
+    if (!MessageValidator::validateRegisterRequest(req, vreq, val_err)) {
+        return {RegistrationOutcome::Action::REJECTED, "invalid-identity", false};
+    }
     session.user_identity = std::move(vreq.user_identity);
     session.nominal_hash_rate = vreq.nominal_hash_rate;
     session.user_agent = std::move(vreq.user_agent);

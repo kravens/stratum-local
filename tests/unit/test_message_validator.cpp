@@ -25,19 +25,33 @@ void test_validate_register_request() {
         assert(out.nominal_hash_rate == 500000000000ULL);
     }
 
-    // Truncation on oversized user identity and agent
+    // Oversized userIdentity (> 64 bytes) is rejected (BIP Appendix B.1)
     {
         ::capnp::MallocMessageBuilder msg;
         auto req = msg.initRoot<stratum::capnp::RegisterRequest>();
-        std::string long_id(100, 'u');
-        std::string long_agent(200, 'a');
+        std::string long_id(MAX_USER_IDENTITY_LEN + 1, 'u');
         req.setUserIdentity(long_id);
+        req.setUserAgent("Bitaxe/2.15.0");
+
+        ValidatedRegisterRequest out;
+        std::string err;
+        assert(!MessageValidator::validateRegisterRequest(req, out, err));
+        assert(err.find("userIdentity") != std::string::npos);
+    }
+
+    // Exact 64-byte userIdentity is accepted; oversized userAgent is truncated
+    {
+        ::capnp::MallocMessageBuilder msg;
+        auto req = msg.initRoot<stratum::capnp::RegisterRequest>();
+        std::string exact_id(MAX_USER_IDENTITY_LEN, 'u');
+        std::string long_agent(200, 'a');
+        req.setUserIdentity(exact_id);
         req.setUserAgent(long_agent);
 
         ValidatedRegisterRequest out;
         std::string err;
         assert(MessageValidator::validateRegisterRequest(req, out, err));
-        assert(out.user_identity.size() == MAX_USER_IDENTITY_LEN);
+        assert(out.user_identity == exact_id);
         assert(out.user_agent.size() == MAX_USER_AGENT_LEN);
     }
 

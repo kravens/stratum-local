@@ -8,13 +8,19 @@ bool MessageValidator::validateRegisterRequest(
     const stratum::capnp::RegisterRequest::Reader& req,
     ValidatedRegisterRequest& out,
     std::string& err) {
-    (void)err;
 
-    std::string user_id = req.hasUserIdentity() ? req.getUserIdentity().cStr() : "";
-    if (user_id.size() > MAX_USER_IDENTITY_LEN) {
-        user_id.resize(MAX_USER_IDENTITY_LEN);
+    if (req.hasUserIdentity()) {
+        auto raw_id = req.getUserIdentity();
+        if (raw_id.size() > MAX_USER_IDENTITY_LEN) {
+            err = "RegisterRequest userIdentity exceeds maximum "
+                + std::to_string(MAX_USER_IDENTITY_LEN) + " bytes (got "
+                + std::to_string(raw_id.size()) + ")";
+            return false;
+        }
+        out.user_identity.assign(raw_id.cStr(), raw_id.size());
+    } else {
+        out.user_identity.clear();
     }
-    out.user_identity = std::move(user_id);
 
     std::string agent = req.hasUserAgent() ? req.getUserAgent().cStr() : "";
     if (agent.size() > MAX_USER_AGENT_LEN) {
@@ -501,8 +507,18 @@ bool MessageValidator::validateMessage(
 
     switch (msg.which()) {
         case stratum::capnp::StratumMessage::REGISTER_REQUEST: {
-            ValidatedRegisterRequest out;
-            return validateRegisterRequest(msg.getRegisterRequest(), out, err);
+            // Note: oversized userIdentity (> MAX_USER_IDENTITY_LEN) is rejected at the
+            // registration handler layer with RegisterResponse(REJECTED, "invalid-identity")
+            // per BIP Appendix B.1, rather than closing at the frame layer.
+            // Still traverse text pointers here so malformed Cap'n Proto pointers fail closed.
+            auto req = msg.getRegisterRequest();
+            if (req.hasUserIdentity()) {
+                (void)req.getUserIdentity();
+            }
+            if (req.hasUserAgent()) {
+                (void)req.getUserAgent();
+            }
+            return true;
         }
         case stratum::capnp::StratumMessage::REGISTER_RESPONSE: {
             ValidatedRegisterResponse out;

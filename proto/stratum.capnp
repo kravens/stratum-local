@@ -22,7 +22,7 @@ struct StratumMessage {
 }
 
 # ==============================================================================
-# 1. Registration (Worker Handshake & ScriptSig Partition Negotiation)
+# Registration (Section 2.1: Worker Handshake & ScriptSig Partition Negotiation)
 # ==============================================================================
 
 struct RegisterRequest {
@@ -48,15 +48,15 @@ enum RegisterStatus {
 }
 
 # ==============================================================================
-# 2. Work Distribution (Candidate Block Template)
+# Work Distribution (Section 2.2: Candidate Block Template)
 # ==============================================================================
 
 struct MiningJob {
-    # --- 1. Job Control & Dispatch ---
+    # --- Job Control & Dispatch ---
     jobId                 @0 :UInt32;      # Monotonic job sequence ID
     versionRollingMask    @1 :UInt32;      # Allowed rollable version bits (BIP 323 extra nonce; supersedes BIP 320)
 
-    # --- 2. Candidate Coinbase Template ---
+    # --- Candidate Coinbase Template ---
     coinbaseVersion       @2 :UInt32;      # Coinbase transaction nVersion (LE; e.g. 2)
     coinbaseSequence      @3 :UInt32;      # Coinbase input nSequence (LE; e.g. 0xFFFFFFFF, or 0xFFFFFFFE for BIP 54)
     coinbaseLockTime      @4 :UInt32;      # Coinbase transaction nLockTime (LE; e.g. 0)
@@ -71,18 +71,18 @@ struct MiningJob {
     templateVouts         @9 :Data;        # Mandatory consensus outputs serialized verbatim as contiguous TxOuts
                                            # (Contains SegWit commitment: OP_RETURN 0xaa21a9ed..., server-configured payouts)
 
-    # --- 3. Merkle Root Construction ---
+    # --- Merkle Root Construction ---
     merklePath            @10 :Data;       # Contiguous concatenation of 32-byte intermediate transaction hashes in internal SHA256d order
                                            # (Ordered from the sibling of the coinbase leaf upward toward the Merkle root;
                                            #  branch count is len(merklePath) / 32)
 
-    # --- 4. Block Header Consensus Fields (80-Byte Block Header) ---
+    # --- Block Header Consensus Fields (80-Byte Block Header) ---
     version               @11 :UInt32;     # Base block version (little-endian)
     prevHash              @12 :Data;       # 32-byte previous block hash in consensus wire order (LE)
     ntime                 @13 :UInt32;     # Base block header timestamp in seconds since Unix epoch (LE)
     nbits                 @14 :UInt32;     # Network difficulty target in compact format (LE)
 
-    # --- 5. Block Template Telemetry & Resource Budgets ---
+    # --- Block Template Telemetry & Resource Budgets ---
     height                @15 :UInt32;     # Block height being mined
     totalSats             @16 :UInt64;     # Total candidate block reward in satoshis (subsidy + fees = coinbasevalue)
     unallocatedSats       @17 :UInt64;     # Remaining satoshis available for miner's minerVouts
@@ -96,7 +96,7 @@ struct MiningJob {
 }
 
 # ==============================================================================
-# 3. Share Submission (Proof-of-Work Verification)
+# Share Submission (Section 2.3: Proof-of-Work Verification)
 # ==============================================================================
 
 struct SubmitShare {
@@ -124,7 +124,7 @@ struct SubmitShare {
 }
 
 # ==============================================================================
-# 4. Share Feedback & Telemetry
+# Share Feedback & Telemetry (Section 2.3)
 # ==============================================================================
 
 struct ShareResponse {
@@ -142,7 +142,7 @@ enum ShareStatus {
 }
 
 # ==============================================================================
-# 5. Difficulty Management (Vardiff)
+# Difficulty Management (Section 5: Vardiff)
 # ==============================================================================
 
 struct SetTarget {
