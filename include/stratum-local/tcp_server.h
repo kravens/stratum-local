@@ -310,7 +310,7 @@ struct ServerInitOptions {
     kj::Timer* timer{nullptr};
     bool enable_mining_ticker{true};
     bool init_default_slicer{false};
-    std::string stats_file;
+    std::string stats_file{};
 };
 
 /**
