@@ -292,13 +292,20 @@ void test_bitcoin_core_style_config() {
         assert(config.payouts[0].address == "bcrt1qcqlva59wdfrywdr7t6n636uvt7cyxcl6sr9k4n");
     }
 
-    // 2. Load with --magic CLI flag override
+    // 2. Load with --magic CLI flag override (hex and named preset)
     {
         stratum_local::ServerConfig config;
         std::string err;
         const char* argv[] = {"sl-server", "-conf", test_conf.c_str(), "--magic=0x283F161C"};
         assert(stratum_local::load_server_config(4, const_cast<char**>(argv), config, err));
         assert(config.magic == 0x283F161C);
+    }
+    {
+        stratum_local::ServerConfig config;
+        std::string err;
+        const char* argv[] = {"sl-server", "-conf", test_conf.c_str(), "--magic=testnet5"};
+        assert(stratum_local::load_server_config(4, const_cast<char**>(argv), config, err));
+        assert(config.magic == 0x45564946);
     }
 
     // 3. Test bare boolean flags and negation (nomcast, allowunallocated)

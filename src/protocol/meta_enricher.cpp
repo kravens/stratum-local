@@ -423,6 +423,7 @@ std::string MetaEnricher::enrichRegisterResponseJson(const stratum::capnp::Regis
     const char* net_name = "unknown";
     if (magic == 0xD9B4BEF9) net_name = "mainnet";
     else if (magic == 0x283F161C) net_name = "testnet4";
+    else if (magic == 0x45564946) net_name = "testnet5";
     else if (magic == 0x40CF030A) net_name = "signet";
     else if (magic == 0xDAB5BFFA) net_name = "regtest";
 

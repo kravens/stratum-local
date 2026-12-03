@@ -87,7 +87,7 @@ To provide human-readable representations (byte-reversed block hashes, difficult
 | `MiningJob` | `unallocatedRewardBtc` | String (Decimal) | Decimal string of unallocated satoshis (`unallocatedSats`) formatted in BTC (e.g., `"3.62500000"`). |
 | `MiningJob` | `poolGraffiti` | String (ASCII) | Printable ASCII string extracted from `scriptSigHead` or `templateGraffiti` (omitted if empty or non-ASCII). |
 | `MiningJob` | `decodedOutputs` | List(Object) | Parsed array of `templateVouts`: `{ "type", "valueSats", "valueBtc", "address" (Bech32/Base58, if spendable), "commitment" (Hex, if OP_RETURN) }`. |
-| `RegisterResponse` | `networkName` | String | Human-readable network name derived from `networkMagic` (e.g., `"mainnet"`, `"testnet4"`, `"signet"`, `"regtest"`). |
+| `RegisterResponse` | `networkName` | String | Human-readable network name derived from `networkMagic` (e.g., `"mainnet"`, `"testnet4"`, `"testnet5"`, `"signet"`, `"regtest"`). |
 | `RegisterResponse` | `networkMagicHex` | String (Hex) | Hexadecimal representation of the 32-bit `networkMagic` value (e.g., `"0xd9b4bef9"`). |
 | `SetTarget` | `difficulty` | Float | Floating-point share difficulty relative to Diff-1 (`diff = target_1 / target`). |
 | `ShareResponse` | `statusDescription` | String | Human-readable diagnostic description of `status`. |

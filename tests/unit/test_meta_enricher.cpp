@@ -190,6 +190,13 @@ void test_enrich_register_response() {
     std::string enriched_msg = enricher.enrichMessage(root.asReader(), base_json.cStr());
     assert(enriched_msg == enriched);
 
+    // Testnet5 (BIP 95 "FIVE")
+    resp.setNetworkMagic(0x45564946);
+    kj::String t5_json = transcoder.encodeMessage(root.asReader());
+    std::string t5_enriched = enricher.enrichRegisterResponseJson(resp.asReader(), t5_json.cStr());
+    assert(t5_enriched.find("\"networkName\":\"testnet5\"") != std::string::npos);
+    assert(t5_enriched.find("\"networkMagicHex\":\"0x45564946\"") != std::string::npos);
+
     std::cout << "[PASS] test_enrich_register_response" << std::endl;
 }
 

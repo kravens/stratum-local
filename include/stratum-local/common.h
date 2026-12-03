@@ -554,7 +554,8 @@ std::string format_hashrate(double hashrate_h_s);
 bool parse_hashrate(std::string_view str, uint64_t& out_h_s, std::string& err_msg);
 
 /**
- * Parses 4-byte network magic from hex ("0xD9B4BEF9", "0xdab5bffa", "fabfb5da")
+ * Parses 4-byte network magic from a named preset ("mainnet", "testnet4",
+ * "testnet5", "signet", "regtest"), hex ("0xD9B4BEF9", "0xdab5bffa", "fabfb5da"),
  * or decimal string ("3652501241"). Defaults to 0xD9B4BEF9 (Mainnet).
  */
 inline bool parse_magic(const std::string& str, uint32_t& magic_out) {
@@ -562,6 +563,14 @@ inline bool parse_magic(const std::string& str, uint32_t& magic_out) {
     while (!s.empty() && isspace(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
     while (!s.empty() && isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
     if (s.empty()) return false;
+
+    std::string lower = s;
+    for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (lower == "mainnet" || lower == "main") { magic_out = 0xD9B4BEF9; return true; }
+    if (lower == "testnet4") { magic_out = 0x283F161C; return true; }
+    if (lower == "testnet5") { magic_out = 0x45564946; return true; }
+    if (lower == "signet")   { magic_out = 0x40CF030A; return true; }
+    if (lower == "regtest")  { magic_out = 0xDAB5BFFA; return true; }
 
     if (s.rfind("0x", 0) == 0 || s.rfind("0X", 0) == 0) {
         char* end = nullptr;
