@@ -375,8 +375,8 @@ void test_stratum_server_6_layer_validation() {
         assert(observed[0].first == 7);
         assert(observed[0].second == res.coinbase_weight);
 
-        // A coinbase above the published ceiling is rejected, and its measured
-        // weight still reaches the callback.
+        // A PoW-valid share whose coinbase is above the published ceiling is rejected,
+        // and its measured weight still reaches the callback.
         auto tight_job = job;
         tight_job.job_id = 503;
         tight_job.root_context.emplace().max_coinbase_weight = res.coinbase_weight - 1;
@@ -391,6 +391,32 @@ void test_stratum_server_6_layer_validation() {
         assert(observed[1].first == 7);
         assert(observed[1].second == over.coinbase_weight);
         assert(over.coinbase_weight == res.coinbase_weight);
+
+        // An invalid-PoW share (whether within or above the ceiling) must NOT
+        // trigger the observed coinbase weight callback.
+        std::array<uint8_t, 32> impossible_target{};
+        auto hard_job = job;
+        hard_job.job_id = 504;
+        hard_job.nbits = 0x1d00ffffU;
+        validator->upsertJob(hard_job);
+        auto bad_pow_msg = make_share(504, valid_miner_en, hard_job.version, hard_job.ntime, 0x44444444U);
+        auto bad_pow = validator->validateShare(
+            bad_pow_msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
+            session_extranonce, impossible_target, nullptr, nullptr, 0, &session);
+        assert(bad_pow.status == stratum::capnp::ShareStatus::REJECTED);
+        assert(observed.size() == 2);
+
+        auto hard_tight_job = hard_job;
+        hard_tight_job.job_id = 505;
+        hard_tight_job.root_context.emplace().max_coinbase_weight = res.coinbase_weight - 1;
+        validator->upsertJob(hard_tight_job);
+        auto bad_pow_over_msg = make_share(505, valid_miner_en, hard_tight_job.version, hard_tight_job.ntime, 0x45454545U);
+        auto bad_pow_over = validator->validateShare(
+            bad_pow_over_msg->getRoot<stratum::capnp::StratumMessage>().getSubmitShare(),
+            session_extranonce, impossible_target, nullptr, nullptr, 0, &session);
+        assert(bad_pow_over.status == stratum::capnp::ShareStatus::REJECTED);
+        assert(bad_pow_over.reason == "coinbase-weight-exceeded");
+        assert(observed.size() == 2);
 
         validator->setObservedCoinbaseWeightCallback(nullptr);
     }

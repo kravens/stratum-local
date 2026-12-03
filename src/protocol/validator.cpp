@@ -261,9 +261,6 @@ CoreShareValidationResult validate_share_core(
         : std::span<const uint8_t>{};
     const size_t cb_weight = compute_coinbase_weight(out.pow.legacy_coinbase.size(), witness_reserved);
     out.coinbase_weight = static_cast<uint32_t>(cb_weight);
-    if (session != nullptr && opts.observed_coinbase_weight_cb) {
-        opts.observed_coinbase_weight_cb(session->session_id, out.coinbase_weight);
-    }
 
     const size_t vout_varint_delta = vout_count_varint_delta_bytes(job.template_vout_count, miner_vout_count);
     const size_t miner_additions_bytes =
@@ -367,12 +364,44 @@ ValidatedShare StratumValidator::validateShare(
     core_opts.allow_unallocated = m_allow_unallocated;
     core_opts.allow_non_standard_payouts = m_allow_non_standard_payouts;
     core_opts.enforce_default_max_cb_weight = true;
-    core_opts.observed_coinbase_weight_cb = m_observed_coinbase_weight_cb;
 
     auto core = validate_share_core(share, job, session_extranonce, session, core_opts);
     out.payout_total_sats = core.payout_total_sats;
     out.coinbase_weight = core.coinbase_weight;
+
+    auto evaluate_pow_target = [&](const std::array<uint8_t, 32>& header_hash,
+                                   const std::array<uint8_t, 32>& net_target,
+                                   double& effective_target_diff) -> bool {
+        if (vardiff && vardiff_state) {
+            auto now = std::chrono::steady_clock::now();
+            if (check_target(header_hash, vardiff_state->current_target)) {
+                effective_target_diff = vardiff_state->current_difficulty;
+                return true;
+            }
+            if (now < vardiff_state->previous_target_expiry &&
+                check_target(header_hash, vardiff_state->previous_target)) {
+                effective_target_diff = difficulty_from_target(vardiff_state->previous_target);
+                return true;
+            }
+            if (check_target(header_hash, net_target)) {
+                effective_target_diff = difficulty_from_target(net_target);
+                return true;
+            }
+            effective_target_diff = vardiff_state->current_difficulty;
+            return false;
+        }
+        effective_target_diff = difficulty_from_target(session_target);
+        return check_target(header_hash, session_target) || check_target(header_hash, net_target);
+    };
+
     if (!core.valid) {
+        if (core.reason == "coinbase-weight-exceeded" &&
+            session != nullptr && m_observed_coinbase_weight_cb && core.coinbase_weight > 0) {
+            double ignored_diff = 1.0;
+            if (evaluate_pow_target(core.pow.header_hash, core.pow.net_target, ignored_diff)) {
+                m_observed_coinbase_weight_cb(session->session_id, core.coinbase_weight);
+            }
+        }
         return reject(stratum::capnp::ShareStatus::REJECTED, core.reason, core.detail);
     }
 
@@ -390,25 +419,8 @@ ValidatedShare StratumValidator::validateShare(
     out.header_hash = core.pow.header_hash;
     out.net_target = core.pow.net_target;
 
-    bool meets_worker = false;
     double effective_target_diff = 1.0;
-    if (vardiff && vardiff_state) {
-        auto now = std::chrono::steady_clock::now();
-        if (check_target(out.header_hash, vardiff_state->current_target)) {
-            meets_worker = true;
-            effective_target_diff = vardiff_state->current_difficulty;
-        } else if (now < vardiff_state->previous_target_expiry &&
-                   check_target(out.header_hash, vardiff_state->previous_target)) {
-            meets_worker = true;
-            effective_target_diff = difficulty_from_target(vardiff_state->previous_target);
-        } else if (check_target(out.header_hash, out.net_target)) {
-            meets_worker = true;
-            effective_target_diff = difficulty_from_target(out.net_target);
-        }
-    } else {
-        meets_worker = check_target(out.header_hash, session_target);
-        effective_target_diff = difficulty_from_target(session_target);
-    }
+    bool meets_worker = evaluate_pow_target(out.header_hash, out.net_target, effective_target_diff);
     out.meets_network = check_target(out.header_hash, out.net_target);
     out.share_diff = difficulty_from_target(out.header_hash);
     out.target_diff = effective_target_diff;
@@ -424,6 +436,10 @@ ValidatedShare StratumValidator::validateShare(
         }
         return reject(stratum::capnp::ShareStatus::REJECTED, "low-difficulty",
                       "share_diff=" + format_difficulty(out.share_diff) + " < target=" + format_difficulty(out.target_diff));
+    }
+
+    if (session != nullptr && m_observed_coinbase_weight_cb && out.coinbase_weight > 0) {
+        m_observed_coinbase_weight_cb(session->session_id, out.coinbase_weight);
     }
 
     uint64_t effective_max_hashrate = (max_hashrate_override > 0) ? max_hashrate_override : m_max_hashrate;
