@@ -1,4 +1,5 @@
 #include "stratum-local/ws_server.h"
+#include "stratum-local/framing.h"
 #include "stratum-local/message_validator.h"
 #include "web_dashboard_html.h"
 
@@ -432,10 +433,7 @@ kj::Promise<void> StratumWsServer::enqueueCapnpMessage(
             root_reader, std::string(base_json.cStr(), base_json.size()));
         out.text = std::make_shared<const std::string>(std::move(enriched_json));
     } else {
-        auto flat = capnp::messageToFlatArray(msg);
-        out.binary = makeJobBuffer(std::vector<uint8_t>(
-            reinterpret_cast<const uint8_t*>(flat.asBytes().begin()),
-            reinterpret_cast<const uint8_t*>(flat.asBytes().end())));
+        out.binary = serializeCapnpMessage(msg);
     }
     return enqueueMessage(session, std::move(out), want_promise);
 }

@@ -17,7 +17,7 @@
 
 namespace stratum_local {
 
-// 4-byte big-endian framing constants (BIP Section 1.1, Appendix A.1, & Security Considerations)
+// Single-segment Cap'n Proto framing constants (BIP Section 1.1, Appendix A.1, & Security Considerations)
 constexpr size_t MAX_FRAME_SIZE = 1024 * 1024; // 1 MiB maximum binary frame and message ceiling
 constexpr size_t MAX_WS_JSON_FRAME_SIZE = 4 * 1024 * 1024; // 4 MiB ceiling for hex-encoded JSON WebSocket frames
 

@@ -1,26 +1,12 @@
 #include "stratum-local/upstream_connection.h"
+#include "stratum-local/framing.h"
 
-#include <capnp/serialize.h>
-#include <arpa/inet.h>
 #include <cstring>
 #include <utility>
 
 namespace stratum_local {
 
 namespace {
-
-std::shared_ptr<const std::vector<uint8_t>> serializeFramedMessage(::capnp::MessageBuilder& msg) {
-    auto words = ::capnp::messageToFlatArray(msg);
-    auto bytes = words.asBytes();
-    uint32_t len_be = htonl(static_cast<uint32_t>(bytes.size()));
-
-    auto framed = std::make_shared<std::vector<uint8_t>>(4 + bytes.size());
-    std::memcpy(framed->data(), &len_be, 4);
-    if (bytes.size() > 0) {
-        std::memcpy(framed->data() + 4, bytes.begin(), bytes.size());
-    }
-    return framed;
-}
 
 std::shared_ptr<const std::vector<uint8_t>> toByteBuffer(std::string_view text) {
     auto buf = std::make_shared<std::vector<uint8_t>>(text.size());
@@ -258,7 +244,7 @@ bool UpstreamConnection::enqueueFrame(
         }
         return false;
     }
-    return enqueueBytes(serializeFramedMessage(msg), std::move(on_write_error));
+    return enqueueBytes(serializeCapnpMessage(msg), std::move(on_write_error));
 }
 
 kj::Promise<void> UpstreamConnection::writeBytes(std::shared_ptr<const std::vector<uint8_t>> data) {
@@ -299,7 +285,7 @@ kj::Promise<void> UpstreamConnection::writeFrame(::capnp::MessageBuilder& msg) {
     if (!isStreamOpen()) {
         return KJ_EXCEPTION(DISCONNECTED, "Upstream stream is not open");
     }
-    return writeBytes(serializeFramedMessage(msg));
+    return writeBytes(serializeCapnpMessage(msg));
 }
 
 } // namespace stratum_local

@@ -64,7 +64,8 @@ public:
 
     /**
      * Broadcasts an unpacked Cap'n Proto MiningJob message envelope.
-     * Note: Per BIP Section A.2, no 4-byte length prefix is prepended because
+     * Note: Per BIP Section A.1, each datagram carries the same unpacked
+     * single-segment Cap'n Proto stream as unicast TCP starting at Word 0.
      * UDP datagrams preserve message boundaries natively.
      *
      * @param unpacked_capnp_job Unpacked Cap'n Proto StratumMessage payload.

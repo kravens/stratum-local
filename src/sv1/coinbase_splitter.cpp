@@ -1,4 +1,5 @@
 #include "stratum-local/sv1/coinbase_splitter.h"
+#include "crypto/common.h"
 #include <cstring>
 
 namespace stratum_local {
@@ -93,10 +94,7 @@ bool CoinbaseSplitter::parse_coinb_to_job(
 
     size_t c1_ofs = 0;
     // 1. Version (4 bytes LE)
-    out_job.coinbase_version = static_cast<uint32_t>(coinb1[c1_ofs]) |
-                               (static_cast<uint32_t>(coinb1[c1_ofs + 1]) << 8) |
-                               (static_cast<uint32_t>(coinb1[c1_ofs + 2]) << 16) |
-                               (static_cast<uint32_t>(coinb1[c1_ofs + 3]) << 24);
+    out_job.coinbase_version = ReadLE32(coinb1.data() + c1_ofs);
     c1_ofs += 4;
 
     // 2. Vin count CompactSize (must be 1 for coinbase)
@@ -143,10 +141,7 @@ bool CoinbaseSplitter::parse_coinb_to_job(
 
     // 5. Sequence (4 bytes LE)
     if (c2_ofs + 4 > coinb2.size()) return false;
-    out_job.coinbase_sequence = static_cast<uint32_t>(coinb2[c2_ofs]) |
-                                (static_cast<uint32_t>(coinb2[c2_ofs + 1]) << 8) |
-                                (static_cast<uint32_t>(coinb2[c2_ofs + 2]) << 16) |
-                                (static_cast<uint32_t>(coinb2[c2_ofs + 3]) << 24);
+    out_job.coinbase_sequence = ReadLE32(coinb2.data() + c2_ofs);
     c2_ofs += 4;
 
     // 6. Vout count CompactSize
@@ -172,10 +167,7 @@ bool CoinbaseSplitter::parse_coinb_to_job(
         uint64_t total_sats = 0;
         for (uint64_t i = 0; i < vout_count; ++i) {
             if (o_ofs + 8 > outputs.size()) return false;
-            uint64_t value = 0;
-            for (int b = 0; b < 8; ++b) {
-                value |= static_cast<uint64_t>(outputs[o_ofs + static_cast<size_t>(b)]) << (8 * b);
-            }
+            uint64_t value = ReadLE64(outputs.data() + o_ofs);
             o_ofs += 8;
             uint64_t spk_len = 0;
             if (!read_compact_size(outputs.subspan(o_ofs), spk_len, consumed)) return false;
@@ -190,10 +182,7 @@ bool CoinbaseSplitter::parse_coinb_to_job(
     }
 
     // 7. Locktime (4 bytes LE)
-    out_job.coinbase_lock_time = static_cast<uint32_t>(coinb2[c2_ofs]) |
-                                 (static_cast<uint32_t>(coinb2[c2_ofs + 1]) << 8) |
-                                 (static_cast<uint32_t>(coinb2[c2_ofs + 2]) << 16) |
-                                 (static_cast<uint32_t>(coinb2[c2_ofs + 3]) << 24);
+    out_job.coinbase_lock_time = ReadLE32(coinb2.data() + c2_ofs);
 
     out_job.unallocated_sats = 0;
     out_job.graffiti_budget = 0;

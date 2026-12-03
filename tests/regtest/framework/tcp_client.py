@@ -159,9 +159,7 @@ class StratumLocalTcpClient:
             self.sock = None
 
     def send_frame(self, msg) -> None:
-        data = msg.to_bytes()
-        hdr = struct.pack(">I", len(data))
-        self.sock.sendall(hdr + data)
+        self.sock.sendall(msg.to_bytes())
 
     def recv_exact(self, n: int) -> bytes:
         buf = bytearray()
@@ -173,9 +171,11 @@ class StratumLocalTcpClient:
         return bytes(buf)
 
     def recv_frame(self):
-        len_bytes = self.recv_exact(4)
-        length = struct.unpack(">I", len_bytes)[0]
-        data = self.recv_exact(length)
+        hdr = self.recv_exact(8)
+        num_segs_minus_1, seg0_words = struct.unpack("<II", hdr)
+        if num_segs_minus_1 != 0 or seg0_words == 0:
+            raise ValueError(f"Invalid single-segment Cap'n Proto header: segs-1={num_segs_minus_1}, words={seg0_words}")
+        data = hdr + self.recv_exact(seg0_words * 8)
         return stratum_capnp.StratumMessage.from_bytes(data)
 
     def register(self, user_identity: str = "regtest_miner_01", nominal_hashrate: float = 1e12, user_agent: str = "Bitaxe Ultra", vendor: str = None) -> Dict[str, Any]:

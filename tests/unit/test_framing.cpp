@@ -48,9 +48,9 @@ void test_read_frame_invalid_length() {
 
     auto pipe = io.provider->newOneWayPipe();
 
-    // Oversized frame (> MAX_FRAME_SIZE = 1 MiB)
-    uint32_t bad_len = htonl(static_cast<uint32_t>(MAX_FRAME_SIZE + 8));
-    pipe.out->write(&bad_len, 4).wait(ws);
+    // Oversized frame (> MAX_FRAME_SIZE = 1 MiB) encoded in 8-byte Cap'n Proto stream header
+    uint32_t bad_hdr[2] = {0, static_cast<uint32_t>((MAX_FRAME_SIZE / sizeof(capnp::word)) + 1)};
+    pipe.out->write(bad_hdr, sizeof(bad_hdr)).wait(ws);
 
     bool threw = false;
     try {

@@ -54,13 +54,12 @@ When operating with server-managed payouts (`unallocatedSats == 0`, e.g. a home 
 On resource-constrained microcontrollers, an embedded client can decode unpacked `StratumMessage` frames using direct 64-bit word pointer arithmetic:
 
 ### 3.1 Frame Header, Stream Layout & Serialization Profile
-A Direct Framed TCP packet begins with a 4-byte big-endian length prefix, followed by the Cap'n Proto unpacked segment table:
+Every Stratum Local message across all transports (TCP, TLS, Unix domain sockets, UDP multicast, and WebSocket) begins directly with the 8-byte Cap'n Proto single-segment stream header (total message length `L = 8 + 8 * W` bytes):
 ```
-[4 bytes: Message Length L (Big-Endian UInt32)]
 [4 bytes: Segment Count - 1 (UInt32 LE, 0x00000000 = 1 segment)]
 [4 bytes: Segment 0 Word Count W (UInt32 LE)]
 ```
-For single-segment messages (count = 1, odd), Segment 0 starts immediately at byte offset 8 relative to the Cap'n Proto stream payload.
+For single-segment messages (count = 1), Segment 0 starts immediately at byte offset 8, keeping every 64-bit word naturally aligned from offset 0.
 
 * **Unpacked Flat Stream Format:** Messages are serialized as unpacked Cap'n Proto streams (single-segment stream format, e.g., `capnp::messageToFlatArray` in C++ or `msg.to_bytes()` in Python). Packed stream serialization (`capnp::writePackedMessage`) is prohibited on mining links ([BIP Section 1.1](../spec/bip-stratum-local.md#11-framing-byte-order--null-semantics)). Unpacked framing preserves 64-bit alignment and eliminates CPU-intensive bitmask compression passes.
 * **Single-Segment Constraint:** Every serialized message resides in a single contiguous segment (Segment 0). Senders do not emit multi-segment stream tables. Word 0 of every serialized payload is the 8-byte Cap'n Proto stream header specifying a single segment (`seg0_words = (total_bytes / 8) - 1`).

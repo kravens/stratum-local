@@ -4,14 +4,12 @@ This document provides canonical, normative wire test vectors, end-to-end consen
 
 ## Transport Framing Specification
 
-Each message on the wire is transmitted as:
-1. **Length Prefix (4 bytes)**: Big-endian unsigned 32-bit integer indicating the exact byte length of the subsequent unpacked Cap'n Proto stream payload.
-2. **Cap'n Proto Stream Serialization**: Unpacked single-segment message stream:
-   - **Word 0**: Stream Header `[num_segs - 1 (32-bit LE), seg0_words (32-bit LE)]`
-   - **Word 1**: Root Struct Pointer (points to `StratumMessage` struct: `data=1, ptr=1, offset=0`)
-   - **Word 2**: `StratumMessage` union discriminant (16-bit LE)
-   - **Word 3**: Struct Pointer pointing to the specific message payload
-   - **Word 4+**: Struct data words, pointers, and blob payloads
+Across all transports (Direct Framed TCP, TLS, Unix domain sockets, UDP multicast, and Binary WebSocket), each message on the wire is transmitted directly as an unpacked, single-segment Cap'n Proto message stream (total length `8 + 8 * seg0_words` bytes, with no outer length prefix):
+- **Word 0**: Stream Header `[num_segs - 1 = 0x00000000 (32-bit LE), seg0_words (32-bit LE)]`
+- **Word 1**: Root Struct Pointer (points to `StratumMessage` struct: `data=1, ptr=1, offset=0`)
+- **Word 2**: `StratumMessage` union discriminant (16-bit LE)
+- **Word 3**: Struct Pointer pointing to the specific message payload
+- **Word 4+**: Struct data words, pointers, and blob payloads
 
 ### Discriminant Mapping (`StratumMessage`)
 - `0`: `registerRequest`
@@ -25,23 +23,20 @@ Each message on the wire is transmitted as:
 
 ## 1. RegisterRequest
 
-- **Payload Size**: 80 bytes (10 words)
-- **4-Byte BE Length Prefix**: `0x00000050` (`00000050`)
-- **Total Framed Wire Size**: 84 bytes
+- **Wire Size**: 80 bytes (10 words; `seg0_words = 9`)
 
-### Full Framed Wire Hex
+### Full Wire Hex
 
 ```hex
-0000005000000000090000000000000001000100000000000000000000000000
-010002000088526a740000000500000032000000050000006a00000061786530
-3100000042697461786520556c74726100000000
+0000000009000000000000000100010000000000000000000000000001000200
+0088526a740000000500000032000000050000006a0000006178653031000000
+42697461786520556c74726100000000
 ```
 
 ### Deconstructed Word-by-Word Breakdown
 
 | Word | Bytes | 64-bit Hex (LE) | Byte Sequence | Annotation |
 |:---:|:---:|:---|:---|:---|
-| Prefix | -4..-1 | `0x00000050` | `00 00 00 50` | **Transport Frame Length Prefix** (Big-Endian `80` bytes) |
 | Word  0 |   0..  7 | `0x0000000900000000` | `00 00 00 00 09 00 00 00` | **Stream Header**: Single segment, `seg0_words = 9` (0x09) |
 | Word  1 |   8.. 15 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **Root Struct Pointer**: points to `StratumMessage` (data=1, ptr=1, offset=0) |
 | Word  2 |  16.. 23 | `0x0000000000000000` | `00 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `0` (`registerRequest`) |
@@ -56,24 +51,20 @@ Each message on the wire is transmitted as:
 ---
 ## 2. RegisterResponse
 
-- **Payload Size**: 96 bytes (12 words)
-- **4-Byte BE Length Prefix**: `0x00000060` (`00000060`)
-- **Total Framed Wire Size**: 100 bytes
+- **Wire Size**: 96 bytes (12 words; `seg0_words = 11`)
 
-### Full Framed Wire Hex
+### Full Wire Hex
 
 ```hex
-00000060000000000b0000000000000001000100010000000000000000000000
-0100040000000000f9beb4d90d0000003a0000000d000000320000000d000000
-220000000000000000000000706f6f6c30310000726561647900000001020304
-00000000
+000000000b000000000000000100010001000000000000000000000001000400
+00000000f9beb4d90d0000003a0000000d000000320000000d00000022000000
+0000000000000000706f6f6c3031000072656164790000000102030400000000
 ```
 
 ### Deconstructed Word-by-Word Breakdown
 
 | Word | Bytes | 64-bit Hex (LE) | Byte Sequence | Annotation |
 |:---:|:---:|:---|:---|:---|
-| Prefix | -4..-1 | `0x00000060` | `00 00 00 60` | **Transport Frame Length Prefix** (Big-Endian `96` bytes) |
 | Word  0 |   0..  7 | `0x0000000b00000000` | `00 00 00 00 0b 00 00 00` | **Stream Header**: Single segment, `seg0_words = 11` (0x0B) |
 | Word  1 |   8.. 15 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **Root Struct Pointer**: points to `StratumMessage` (data=1, ptr=1, offset=0) |
 | Word  2 |  16.. 23 | `0x0000000000000001` | `01 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `1` (`registerResponse`) |
@@ -90,33 +81,30 @@ Each message on the wire is transmitted as:
 ---
 ## 3. MiningJob
 
-- **Payload Size**: 296 bytes (37 words)
-- **4-Byte BE Length Prefix**: `0x00000128` (`00000128`)
-- **Total Framed Wire Size**: 300 bytes
+- **Wire Size**: 296 bytes (37 words; `seg0_words = 36`)
 
 > [!NOTE]
 > This vector exercises the `MiningJob` envelope and the Segment 0 blob ordering rule ([BIP Section 1.1](../bip-stratum-local.md#11-framing-byte-order--null-semantics)): `scriptSigHead` (Word 18) precedes `templateVouts` (Words 19..24), which in turn precedes `merklePath` (Words 25..32) and `prevHash` (Words 33..36). Its `nbits`, `ntime`, `prevHash`, and `merklePath` values are illustrative and do not describe a consensus-valid block.
 
-### Full Framed Wire Hex
+### Full Wire Hex
 
 ```hex
-0000012800000000240000000000000001000100020000000000000000000000
-0800060065000000e0ffff1f02000000ffffffff000000000100040000000020
-00f15365978a051740d10c00a04f9b1500000000a04f9b1500000000401f0000
-20000000150000003a000000000000000000000000000000000000000d000000
-7a01000021000000020200003d000000020100000320a107534cff0000000000
-00000000266a24aa21a9ed000000000000000000000000000000000000000000
-000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-aaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
-017201000000000000000000
+0000000024000000000000000100010002000000000000000000000008000600
+65000000e0ffff1f02000000ffffffff00000000010004000000002000f15365
+978a051740d10c00a04f9b1500000000a04f9b1500000000401f000020000000
+150000003a000000000000000000000000000000000000000d0000007a010000
+21000000020200003d000000020100000320a107534cff000000000000000000
+266a24aa21a9ed00000000000000000000000000000000000000000000000000
+0000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+bbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b01720100
+0000000000000000
 ```
 
 ### Deconstructed Word-by-Word Breakdown
 
 | Word | Bytes | 64-bit Hex (LE) | Byte Sequence | Annotation |
 |:---:|:---:|:---|:---|:---|
-| Prefix | -4..-1 | `0x00000128` | `00 00 01 28` | **Transport Frame Length Prefix** (Big-Endian `296` bytes) |
 | Word  0 |   0..  7 | `0x0000002400000000` | `00 00 00 00 24 00 00 00` | **Stream Header**: Single segment, `seg0_words = 36` (0x24) |
 | Word  1 |   8.. 15 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **Root Struct Pointer**: points to `StratumMessage` (data=1, ptr=1, offset=0) |
 | Word  2 |  16.. 23 | `0x0000000000000002` | `02 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `2` (`miningJob`) |
@@ -159,23 +147,20 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 
 ## 4. SubmitShare (Server-Managed Payouts - Empty minerVouts and graffiti)
 
-- **Payload Size**: 88 bytes (11 words)
-- **4-Byte BE Length Prefix**: `0x00000058` (`00000058`)
-- **Total Framed Wire Size**: 92 bytes
+- **Wire Size**: 88 bytes (11 words; `seg0_words = 10`)
 
-### Full Framed Wire Hex
+### Full Wire Hex
 
 ```hex
-00000058000000000a0000000000000001000100030000000000000000000000
-030003005301000065000000785634120af1536500200020e801000009000000
-42000000000000000000000000000000000000000102030400000201
+000000000a000000000000000100010003000000000000000000000003000300
+5301000065000000785634120af1536500200020e80100000900000042000000
+000000000000000000000000000000000102030400000201
 ```
 
 ### Deconstructed Word-by-Word Breakdown
 
 | Word | Bytes | 64-bit Hex (LE) | Byte Sequence | Annotation |
 |:---:|:---:|:---|:---|:---|
-| Prefix | -4..-1 | `0x00000058` | `00 00 00 58` | **Transport Frame Length Prefix** (Big-Endian `88` bytes) |
 | Word  0 |   0..  7 | `0x0000000a00000000` | `00 00 00 00 0a 00 00 00` | **Stream Header**: Single segment, `seg0_words = 10` (0x0a) |
 | Word  1 |   8.. 15 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **Root Struct Pointer**: points to `StratumMessage` (data=1, ptr=1, offset=0) |
 | Word  2 |  16.. 23 | `0x0000000000000003` | `03 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `3` (`submitShare`) |
@@ -191,25 +176,22 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 ---
 ## 5. SubmitShare (Miner-Managed Payouts - With minerVouts and graffiti)
 
-- **Payload Size**: 136 bytes (17 words)
-- **4-Byte BE Length Prefix**: `0x00000088` (`00000088`)
-- **Total Framed Wire Size**: 140 bytes
+- **Wire Size**: 136 bytes (17 words; `seg0_words = 16`)
 
-### Full Framed Wire Hex
+### Full Wire Hex
 
 ```hex
-0000008800000000100000000000000001000100030000000000000000000000
-030003005401010065000000795634120af15365002000208402000009000000
-42000000090000002a0000000900000012010000010203040000020161786530
-31000000a04f9b15000000001976a91411111111111111111111111111111111
-1111111188ac000000000000
+0000000010000000000000000100010003000000000000000000000003000300
+5401010065000000795634120af1536500200020840200000900000042000000
+090000002a000000090000001201000001020304000002016178653031000000
+a04f9b15000000001976a9141111111111111111111111111111111111111111
+88ac000000000000
 ```
 
 ### Deconstructed Word-by-Word Breakdown
 
 | Word | Bytes | 64-bit Hex (LE) | Byte Sequence | Annotation |
 |:---:|:---:|:---|:---|:---|
-| Prefix | -4..-1 | `0x00000088` | `00 00 00 88` | **Transport Frame Length Prefix** (Big-Endian `136` bytes) |
 | Word  0 |   0..  7 | `0x0000001000000000` | `00 00 00 00 10 00 00 00` | **Stream Header**: Single segment, `seg0_words = 16` (0x10) |
 | Word  1 |   8.. 15 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **Root Struct Pointer**: points to `StratumMessage` (data=1, ptr=1, offset=0) |
 | Word  2 |  16.. 23 | `0x0000000000000003` | `03 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `3` (`submitShare`) |
@@ -231,22 +213,19 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 ---
 ## 6. ShareResponse
 
-- **Payload Size**: 48 bytes (6 words)
-- **4-Byte BE Length Prefix**: `0x00000030` (`00000030`)
-- **Total Framed Wire Size**: 52 bytes
+- **Wire Size**: 48 bytes (6 words; `seg0_words = 5`)
 
-### Full Framed Wire Hex
+### Full Wire Hex
 
 ```hex
-0000003000000000050000000000000001000100040000000000000000000000
-0100010054000000650000000000000000000000
+0000000005000000000000000100010004000000000000000000000001000100
+54000000650000000000000000000000
 ```
 
 ### Deconstructed Word-by-Word Breakdown
 
 | Word | Bytes | 64-bit Hex (LE) | Byte Sequence | Annotation |
 |:---:|:---:|:---|:---|:---|
-| Prefix | -4..-1 | `0x00000030` | `00 00 00 30` | **Transport Frame Length Prefix** (Big-Endian `48` bytes) |
 | Word  0 |   0..  7 | `0x0000000500000000` | `00 00 00 00 05 00 00 00` | **Stream Header**: Single segment, `seg0_words = 5` (0x05) |
 | Word  1 |   8.. 15 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **Root Struct Pointer**: points to `StratumMessage` (data=1, ptr=1, offset=0) |
 | Word  2 |  16.. 23 | `0x0000000000000004` | `04 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `4` (`shareResponse`) |
@@ -257,23 +236,20 @@ bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b
 ---
 ## 7. SetTarget
 
-- **Payload Size**: 80 bytes (10 words)
-- **4-Byte BE Length Prefix**: `0x00000050` (`00000050`)
-- **Total Framed Wire Size**: 84 bytes
+- **Wire Size**: 80 bytes (10 words; `seg0_words = 9`)
 
-### Full Framed Wire Hex
+### Full Wire Hex
 
 ```hex
-0000005000000000090000000000000001000100050000000000000000000000
-0100010001000000000000000100000002010000000000000000000000000000
-0000000000000000000000000000000000000100
+0000000009000000000000000100010005000000000000000000000001000100
+0100000000000000010000000201000000000000000000000000000000000000
+00000000000000000000000000000100
 ```
 
 ### Deconstructed Word-by-Word Breakdown
 
 | Word | Bytes | 64-bit Hex (LE) | Byte Sequence | Annotation |
 |:---:|:---:|:---|:---|:---|
-| Prefix | -4..-1 | `0x00000050` | `00 00 00 50` | **Transport Frame Length Prefix** (Big-Endian `80` bytes) |
 | Word  0 |   0..  7 | `0x0000000900000000` | `00 00 00 00 09 00 00 00` | **Stream Header**: Single segment, `seg0_words = 9` (0x09) |
 | Word  1 |   8.. 15 | `0x0001000100000000` | `00 00 00 00 01 00 01 00` | **Root Struct Pointer**: points to `StratumMessage` (data=1, ptr=1, offset=0) |
 | Word  2 |  16.. 23 | `0x0000000000000005` | `05 00 00 00 00 00 00 00` | **StratumMessage Union Data**: discriminant = `5` (`setTarget`) |

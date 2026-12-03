@@ -1,4 +1,5 @@
 #include "stratum-local/message_validator.h"
+#include "crypto/common.h"
 #include <capnp/serialize.h>
 #include <cstring>
 
@@ -557,21 +558,13 @@ bool MessageValidator::validateSingleSegmentWords(
         return false;
     }
     const auto* raw = reinterpret_cast<const uint8_t*>(words.begin());
-    const uint32_t num_segs_minus_1 =
-        static_cast<uint32_t>(raw[0]) |
-        (static_cast<uint32_t>(raw[1]) << 8) |
-        (static_cast<uint32_t>(raw[2]) << 16) |
-        (static_cast<uint32_t>(raw[3]) << 24);
+    const uint32_t num_segs_minus_1 = ReadLE32(raw);
     if (num_segs_minus_1 != 0) {
         err = "Multi-segment Cap'n Proto frames are prohibited (segments="
             + std::to_string(static_cast<uint64_t>(num_segs_minus_1) + 1) + ")";
         return false;
     }
-    const uint32_t seg0_words =
-        static_cast<uint32_t>(raw[4]) |
-        (static_cast<uint32_t>(raw[5]) << 8) |
-        (static_cast<uint32_t>(raw[6]) << 16) |
-        (static_cast<uint32_t>(raw[7]) << 24);
+    const uint32_t seg0_words = ReadLE32(raw + 4);
     if (seg0_words == 0 || static_cast<size_t>(seg0_words) + 1 != words.size()) {
         err = "Invalid single-segment Cap'n Proto frame length (seg0_words="
             + std::to_string(seg0_words) + ", frame_words=" + std::to_string(words.size()) + ")";

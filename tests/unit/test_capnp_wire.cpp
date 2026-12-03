@@ -290,33 +290,30 @@ static std::vector<uint8_t> decode_hex(std::string_view hex) {
 void test_bip_canonical_wire_vectors() {
     std::cout << "[RUN] test_bip_canonical_wire_vectors (TV3, TV4 & TV5)..." << std::endl;
 
-    // Test Vector 3: MiningJob (300 bytes framed = 4B BE prefix + 296B / 37 words)
-    auto tv3_framed = decode_hex(
-        "0000012800000000240000000000000001000100020000000000000000000000"
-        "0800060065000000e0ffff1f02000000ffffffff000000000100040000000020"
-        "00f15365978a051740d10c00a04f9b1500000000a04f9b1500000000401f0000"
-        "20000000150000003a000000000000000000000000000000000000000d000000"
-        "7a01000021000000020200003d000000020100000320a107534cff0000000000"
-        "00000000266a24aa21a9ed000000000000000000000000000000000000000000"
-        "000000000000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-        "aaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-        "bbbbbbbbbbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b"
-        "017201000000000000000000"
+    // Test Vector 3: MiningJob (296 bytes / 37 words; seg0_words = 36)
+    auto tv3_raw = decode_hex(
+        "0000000024000000000000000100010002000000000000000000000008000600"
+        "65000000e0ffff1f02000000ffffffff00000000010004000000002000f15365"
+        "978a051740d10c00a04f9b1500000000a04f9b1500000000401f000020000000"
+        "150000003a000000000000000000000000000000000000000d0000007a010000"
+        "21000000020200003d000000020100000320a107534cff000000000000000000"
+        "266a24aa21a9ed00000000000000000000000000000000000000000000000000"
+        "0000000000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        "bbbbbbbbbbbbbbbbab948491071265ad552351d0ad625745668da54b01720100"
+        "0000000000000000"
     );
-    assert(tv3_framed.size() == 300);
-    uint32_t tv3_len = (static_cast<uint32_t>(tv3_framed[0]) << 24) |
-                       (static_cast<uint32_t>(tv3_framed[1]) << 16) |
-                       (static_cast<uint32_t>(tv3_framed[2]) << 8) |
-                       static_cast<uint32_t>(tv3_framed[3]);
-    assert(tv3_len == 296);
+    assert(tv3_raw.size() == 296);
 
-    std::vector<::capnp::word> tv3_words(tv3_len / sizeof(::capnp::word));
-    std::memcpy(tv3_words.data(), tv3_framed.data() + 4, tv3_len);
+    std::vector<::capnp::word> tv3_words(tv3_raw.size() / sizeof(::capnp::word));
+    std::memcpy(tv3_words.data(), tv3_raw.data(), tv3_raw.size());
+    std::string err;
+    assert(stratum_local::MessageValidator::validateSingleSegmentWords(
+        kj::ArrayPtr<const ::capnp::word>(tv3_words.data(), tv3_words.size()), err));
     ::capnp::FlatArrayMessageReader tv3_reader(
         kj::ArrayPtr<const ::capnp::word>(tv3_words.data(), tv3_words.size()));
 
     stratum::capnp::StratumMessage::Reader tv3_msg;
-    std::string err;
     assert(stratum_local::MessageValidator::validateReader(tv3_reader, tv3_msg, err));
     assert(tv3_msg.isMiningJob());
 
@@ -331,21 +328,18 @@ void test_bip_canonical_wire_vectors() {
 
     const std::vector<uint8_t> expected_extranonce = {0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x02, 0x01};
 
-    // Test Vector 4: SubmitShare (92 bytes framed = 4B BE prefix + 88B / 11 words)
-    auto tv4_framed = decode_hex(
-        "00000058000000000a0000000000000001000100030000000000000000000000"
-        "030003005301000065000000785634120af1536500200020e801000009000000"
-        "42000000000000000000000000000000000000000102030400000201"
+    // Test Vector 4: SubmitShare (88 bytes / 11 words; seg0_words = 10)
+    auto tv4_raw = decode_hex(
+        "000000000a000000000000000100010003000000000000000000000003000300"
+        "5301000065000000785634120af1536500200020e80100000900000042000000"
+        "000000000000000000000000000000000102030400000201"
     );
-    assert(tv4_framed.size() == 92);
-    uint32_t tv4_len = (static_cast<uint32_t>(tv4_framed[0]) << 24) |
-                       (static_cast<uint32_t>(tv4_framed[1]) << 16) |
-                       (static_cast<uint32_t>(tv4_framed[2]) << 8) |
-                       static_cast<uint32_t>(tv4_framed[3]);
-    assert(tv4_len == 88);
+    assert(tv4_raw.size() == 88);
 
-    std::vector<::capnp::word> tv4_words(tv4_len / sizeof(::capnp::word));
-    std::memcpy(tv4_words.data(), tv4_framed.data() + 4, tv4_len);
+    std::vector<::capnp::word> tv4_words(tv4_raw.size() / sizeof(::capnp::word));
+    std::memcpy(tv4_words.data(), tv4_raw.data(), tv4_raw.size());
+    assert(stratum_local::MessageValidator::validateSingleSegmentWords(
+        kj::ArrayPtr<const ::capnp::word>(tv4_words.data(), tv4_words.size()), err));
     ::capnp::FlatArrayMessageReader tv4_reader(
         kj::ArrayPtr<const ::capnp::word>(tv4_words.data(), tv4_words.size()));
 
@@ -364,23 +358,20 @@ void test_bip_canonical_wire_vectors() {
     assert(tv4_share.coinbase_weight_need == 488);
     assert(tv4_share.miner_extranonce == expected_extranonce);
 
-    // Test Vector 5: SubmitShare with minerVouts and minerGraffiti (140B framed = 4B + 136B / 17 words)
-    auto tv5_framed = decode_hex(
-        "0000008800000000100000000000000001000100030000000000000000000000"
-        "030003005401010065000000795634120af15365002000208402000009000000"
-        "42000000090000002a0000000900000012010000010203040000020161786530"
-        "31000000a04f9b15000000001976a91411111111111111111111111111111111"
-        "1111111188ac000000000000"
+    // Test Vector 5: SubmitShare with minerVouts and minerGraffiti (136 bytes / 17 words; seg0_words = 16)
+    auto tv5_raw = decode_hex(
+        "0000000010000000000000000100010003000000000000000000000003000300"
+        "5401010065000000795634120af1536500200020840200000900000042000000"
+        "090000002a000000090000001201000001020304000002016178653031000000"
+        "a04f9b15000000001976a9141111111111111111111111111111111111111111"
+        "88ac000000000000"
     );
-    assert(tv5_framed.size() == 140);
-    uint32_t tv5_len = (static_cast<uint32_t>(tv5_framed[0]) << 24) |
-                       (static_cast<uint32_t>(tv5_framed[1]) << 16) |
-                       (static_cast<uint32_t>(tv5_framed[2]) << 8) |
-                       static_cast<uint32_t>(tv5_framed[3]);
-    assert(tv5_len == 136);
+    assert(tv5_raw.size() == 136);
 
-    std::vector<::capnp::word> tv5_words(tv5_len / sizeof(::capnp::word));
-    std::memcpy(tv5_words.data(), tv5_framed.data() + 4, tv5_len);
+    std::vector<::capnp::word> tv5_words(tv5_raw.size() / sizeof(::capnp::word));
+    std::memcpy(tv5_words.data(), tv5_raw.data(), tv5_raw.size());
+    assert(stratum_local::MessageValidator::validateSingleSegmentWords(
+        kj::ArrayPtr<const ::capnp::word>(tv5_words.data(), tv5_words.size()), err));
     ::capnp::FlatArrayMessageReader tv5_reader(
         kj::ArrayPtr<const ::capnp::word>(tv5_words.data(), tv5_words.size()));
 
@@ -402,21 +393,18 @@ void test_bip_canonical_wire_vectors() {
     assert(tv5_share.miner_vout_count == 1);
     assert(tv5_share.miner_vouts.size() == 34);
 
-    // Test Vector 7: SetTarget (84 bytes framed = 4B BE prefix + 80B / 10 words)
-    auto tv7_framed = decode_hex(
-        "0000005000000000090000000000000001000100050000000000000000000000"
-        "0100010001000000000000000100000002010000000000000000000000000000"
-        "0000000000000000000000000000000000000100"
+    // Test Vector 7: SetTarget (80 bytes / 10 words; seg0_words = 9)
+    auto tv7_raw = decode_hex(
+        "0000000009000000000000000100010005000000000000000000000001000100"
+        "0100000000000000010000000201000000000000000000000000000000000000"
+        "00000000000000000000000000000100"
     );
-    assert(tv7_framed.size() == 84);
-    uint32_t tv7_len = (static_cast<uint32_t>(tv7_framed[0]) << 24) |
-                       (static_cast<uint32_t>(tv7_framed[1]) << 16) |
-                       (static_cast<uint32_t>(tv7_framed[2]) << 8) |
-                       static_cast<uint32_t>(tv7_framed[3]);
-    assert(tv7_len == 80);
+    assert(tv7_raw.size() == 80);
 
-    std::vector<::capnp::word> tv7_words(tv7_len / sizeof(::capnp::word));
-    std::memcpy(tv7_words.data(), tv7_framed.data() + 4, tv7_len);
+    std::vector<::capnp::word> tv7_words(tv7_raw.size() / sizeof(::capnp::word));
+    std::memcpy(tv7_words.data(), tv7_raw.data(), tv7_raw.size());
+    assert(stratum_local::MessageValidator::validateSingleSegmentWords(
+        kj::ArrayPtr<const ::capnp::word>(tv7_words.data(), tv7_words.size()), err));
     ::capnp::FlatArrayMessageReader tv7_reader(
         kj::ArrayPtr<const ::capnp::word>(tv7_words.data(), tv7_words.size()));
 

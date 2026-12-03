@@ -14,7 +14,7 @@
    * If the target has no explicit `listen =`, it listens only on `inproc://<id>` (no external port opened).
    * If the target also has an explicit `listen = tcp://...` (or `unix://...`), it serves both external clients and internal `inproc://` downstreams simultaneously.
 3. **Topological Startup & Reverse Shutdown:** `sld` validates the dependency graph (rejecting cycles, ambiguous short names, and non-Stratum-Local upstream targets such as `observer` or `sv1-listener`), starts upstreams before downstreams, and stops components in reverse order on `SIGINT`/`SIGTERM`.
-4. **Identical Wire Semantics:** `inproc://` carries the exact same 4-byte length-prefixed Cap'n Proto frames as TCP and Unix sockets, reusing every component class and INI option handler directly.
+4. **Identical Wire Semantics:** `inproc://` carries the exact same unpacked single-segment Cap'n Proto streams as TCP and Unix sockets, reusing every component class and INI option handler directly.
 
 ## Quickstart
 

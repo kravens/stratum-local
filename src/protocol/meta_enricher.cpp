@@ -1,6 +1,7 @@
 #include "stratum-local/meta_enricher.h"
 #include "stratum-local/json_codec.h"
 #include "stratum-local/common.h"
+#include "crypto/common.h"
 #include "stratum-local/vardiff.h"
 #include "stratum-local/compat/segwit_addr.h"
 #include "stratum-local/compat/libbase58.h"
@@ -246,16 +247,13 @@ DecodedOutputInfo MetaEnricher::parseTxOut(const uint8_t* data, size_t len) cons
                     payload_len = payload[1];
                     payload += 2;
                 } else if (op == 0x4d && payload_len >= 3) {
-                    size_t n = static_cast<size_t>(payload[1]) | (static_cast<size_t>(payload[2]) << 8);
+                    size_t n = ReadLE16(payload + 1);
                     if (payload_len == 3 + n) {
                         payload += 3;
                         payload_len = n;
                     }
                 } else if (op == 0x4e && payload_len >= 5) {
-                    size_t n = static_cast<size_t>(payload[1]) |
-                               (static_cast<size_t>(payload[2]) << 8) |
-                               (static_cast<size_t>(payload[3]) << 16) |
-                               (static_cast<size_t>(payload[4]) << 24);
+                    size_t n = ReadLE32(payload + 1);
                     if (payload_len == 5 + n) {
                         payload += 5;
                         payload_len = n;

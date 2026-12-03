@@ -6,6 +6,7 @@
 #include "stratum-local/tcp_server.h"
 #include "stratum-local/framing.h"
 #include "stratum-local/common.h"
+#include "crypto/common.h"
 #include "proto/stratum.capnp.h"
 
 #include <capnp/message.h>
@@ -245,10 +246,7 @@ void test_sv1_downstream_gateway_e2e() {
     // Byte 41 is scriptSig length; sequence number (0xFFFFFFFE) must immediately follow scriptSig
     size_t seq_offset = 42 + declared_scriptsig_len;
     assert(assembled_cb.size() > seq_offset + 4);
-    uint32_t seq = static_cast<uint32_t>(assembled_cb[seq_offset]) |
-                   (static_cast<uint32_t>(assembled_cb[seq_offset + 1]) << 8) |
-                   (static_cast<uint32_t>(assembled_cb[seq_offset + 2]) << 16) |
-                   (static_cast<uint32_t>(assembled_cb[seq_offset + 3]) << 24);
+    uint32_t seq = ReadLE32(assembled_cb.data() + seq_offset);
     assert(seq == 0xFFFFFFFE);
 
     // D. Set the upstream target at the downstream target so the share is

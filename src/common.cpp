@@ -1,4 +1,5 @@
 #include "stratum-local/common.h"
+#include "crypto/common.h"
 #include "crypto/sha256.h"
 
 #include <iomanip>
@@ -117,23 +118,17 @@ bool read_compact_size(std::span<const uint8_t> in, uint64_t& val, size_t& consu
         return true;
     } else if (first == 253) {
         if (in.size() < 3) return false;
-        val = static_cast<uint64_t>(in[1]) | (static_cast<uint64_t>(in[2]) << 8);
+        val = ReadLE16(in.data() + 1);
         consumed = 3;
         return true;
     } else if (first == 254) {
         if (in.size() < 5) return false;
-        val = static_cast<uint64_t>(in[1]) |
-              (static_cast<uint64_t>(in[2]) << 8) |
-              (static_cast<uint64_t>(in[3]) << 16) |
-              (static_cast<uint64_t>(in[4]) << 24);
+        val = ReadLE32(in.data() + 1);
         consumed = 5;
         return true;
     } else {
         if (in.size() < 9) return false;
-        val = 0;
-        for (size_t i = 0; i < 8; ++i) {
-            val |= static_cast<uint64_t>(in[1 + i]) << (8 * i);
-        }
+        val = ReadLE64(in.data() + 1);
         consumed = 9;
         return true;
     }
@@ -634,15 +629,11 @@ bool read_script_op(std::span<const uint8_t> script, size_t& pc, uint8_t& opcode
             n_size = script[pc++];
         } else if (opcode == 0x4d) { // OP_PUSHDATA2
             if (script.size() - pc < 2) return false;
-            n_size = static_cast<uint32_t>(script[pc]) |
-                     (static_cast<uint32_t>(script[pc + 1]) << 8);
+            n_size = ReadLE16(script.data() + pc);
             pc += 2;
         } else { // OP_PUSHDATA4 (0x4e)
             if (script.size() - pc < 4) return false;
-            n_size = static_cast<uint32_t>(script[pc]) |
-                     (static_cast<uint32_t>(script[pc + 1]) << 8) |
-                     (static_cast<uint32_t>(script[pc + 2]) << 16) |
-                     (static_cast<uint32_t>(script[pc + 3]) << 24);
+            n_size = ReadLE32(script.data() + pc);
             pc += 4;
         }
         if (script.size() - pc < static_cast<size_t>(n_size)) {

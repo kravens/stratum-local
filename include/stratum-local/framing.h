@@ -1,6 +1,7 @@
 #pragma once
 
 #include "stratum-local/common.h"
+#include "stratum-local/job_buffer.h"
 #include "stratum-local/message_validator.h"
 #include "proto/stratum.capnp.h"
 
@@ -13,7 +14,6 @@
 #include <functional>
 #include <type_traits>
 #include <memory>
-#include <arpa/inet.h>
 
 namespace stratum_local {
 
@@ -31,7 +31,14 @@ using StratumTcpServer = StratumServer;
 kj::Promise<void> readExact(kj::AsyncInputStream& stream, void* buffer, size_t bytes);
 
 /**
- * Writes a framed buffer (4-byte big-endian length prefix followed by raw payload) to `stream`.
+ * Serializes a Cap'n Proto MessageBuilder into a shared, immutable byte buffer
+ * suitable for zero-copy fan-out across TCP, TLS, Unix, UDP, and WebSocket transports.
+ */
+JobBuffer serializeCapnpMessage(::capnp::MessageBuilder& msg);
+
+/**
+ * Writes an unpacked single-segment Cap'n Proto message buffer directly to `stream`
+ * (no outer length prefix; the 8-byte Cap'n Proto stream header carries the length).
  */
 kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, const void* data, size_t size);
 
@@ -50,8 +57,18 @@ kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, kj::ArrayPtr<const :
 // ==============================================================================
 
 /**
- * Reads a single framed Cap'n Proto word array from `stream`.
- * Enforces `0 < length <= max_size` and word alignment `length % sizeof(capnp::word) == 0`.
+ * Validates an already-read 8-byte Cap'n Proto stream header (`num_segs - 1 == 0`,
+ * `seg0_words > 0`, `8 + 8 * seg0_words <= max_size`) and reads Segment 0 from `stream`.
+ */
+kj::Promise<kj::Array<::capnp::word>> readFrameBody(
+    kj::AsyncInputStream& stream,
+    const uint8_t hdr[8],
+    size_t max_size = MAX_FRAME_SIZE);
+
+/**
+ * Reads a single unpacked single-segment Cap'n Proto word array from `stream`.
+ * Reads the 8-byte Cap'n Proto stream header first and enforces `num_segs - 1 == 0`,
+ * `seg0_words > 0`, and `8 + 8 * seg0_words <= max_size` before allocating or reading Segment 0.
  */
 kj::Promise<kj::Array<::capnp::word>> readFrame(kj::AsyncInputStream& stream, size_t max_size = MAX_FRAME_SIZE);
 

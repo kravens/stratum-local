@@ -57,22 +57,10 @@ void test_tcp_server_lifecycle() {
         req.setNominalHashRate(500000000000ULL);
         req.setUserAgent("Bitaxe Ultra");
 
-        auto words = capnp::messageToFlatArray(reg_msg);
-        auto bytes = words.asBytes();
-        uint32_t len = static_cast<uint32_t>(bytes.size());
-        uint32_t len_be = htonl(len);
-
-        client_stream->write(&len_be, 4).wait(waitScope);
-        client_stream->write(bytes.begin(), bytes.size()).wait(waitScope);
+        stratum_local::writeFrame(*client_stream, reg_msg).wait(waitScope);
 
         // 2. Client receives framed RegisterResponse
-        uint8_t resp_len_buf[4];
-        readExact(*client_stream, resp_len_buf, 4).wait(waitScope);
-        uint32_t resp_len = ntohl(*reinterpret_cast<uint32_t*>(resp_len_buf));
-        assert(resp_len > 0);
-
-        auto resp_words = kj::heapArray<capnp::word>(resp_len / sizeof(capnp::word));
-        readExact(*client_stream, reinterpret_cast<uint8_t*>(resp_words.begin()), resp_len).wait(waitScope);
+        auto resp_words = stratum_local::readFrame(*client_stream).wait(waitScope);
 
         capnp::FlatArrayMessageReader reg_reader(resp_words);
         auto reg_msg_read = reg_reader.getRoot<stratum::capnp::StratumMessage>();
@@ -85,13 +73,7 @@ void test_tcp_server_lifecycle() {
         std::cout << "  [PASS] Received framed RegisterResponse: agent=" << reg_resp.getServerAgent().cStr() << std::endl;
 
         // 3. Client receives initial SetTarget immediately after RegisterResponse
-        uint8_t target_len_buf[4];
-        readExact(*client_stream, target_len_buf, 4).wait(waitScope);
-        uint32_t target_len = ntohl(*reinterpret_cast<uint32_t*>(target_len_buf));
-        assert(target_len > 0);
-
-        auto target_words = kj::heapArray<capnp::word>(target_len / sizeof(capnp::word));
-        readExact(*client_stream, reinterpret_cast<uint8_t*>(target_words.begin()), target_len).wait(waitScope);
+        auto target_words = stratum_local::readFrame(*client_stream).wait(waitScope);
 
         capnp::FlatArrayMessageReader target_reader(target_words);
         auto target_msg_read = target_reader.getRoot<stratum::capnp::StratumMessage>();
@@ -100,13 +82,7 @@ void test_tcp_server_lifecycle() {
         std::cout << "  [PASS] Received initial framed SetTarget (32 bytes)" << std::endl;
 
         // 4. Client receives cached MiningJob immediately after SetTarget
-        uint8_t job_len_buf[4];
-        readExact(*client_stream, job_len_buf, 4).wait(waitScope);
-        uint32_t job_len = ntohl(*reinterpret_cast<uint32_t*>(job_len_buf));
-        assert(job_len > 0);
-
-        auto job_words = kj::heapArray<capnp::word>(job_len / sizeof(capnp::word));
-        readExact(*client_stream, reinterpret_cast<uint8_t*>(job_words.begin()), job_len).wait(waitScope);
+        auto job_words = stratum_local::readFrame(*client_stream).wait(waitScope);
 
         capnp::FlatArrayMessageReader job_reader(job_words);
         auto job_msg_read = job_reader.getRoot<stratum::capnp::StratumMessage>();
@@ -127,22 +103,10 @@ void test_tcp_server_lifecycle() {
         submit.setNtime(1700000000);
         submit.setVersion(0x20000000);
 
-        auto share_words = capnp::messageToFlatArray(share_msg);
-        auto share_bytes = share_words.asBytes();
-        uint32_t share_len = static_cast<uint32_t>(share_bytes.size());
-        uint32_t share_len_be = htonl(share_len);
-
-        client_stream->write(&share_len_be, 4).wait(waitScope);
-        client_stream->write(share_bytes.begin(), share_bytes.size()).wait(waitScope);
+        stratum_local::writeFrame(*client_stream, share_msg).wait(waitScope);
 
         // 5. Client receives framed ShareResponse
-        uint8_t share_resp_len_buf[4];
-        readExact(*client_stream, share_resp_len_buf, 4).wait(waitScope);
-        uint32_t share_resp_len = ntohl(*reinterpret_cast<uint32_t*>(share_resp_len_buf));
-        assert(share_resp_len > 0);
-
-        auto share_resp_words = kj::heapArray<capnp::word>(share_resp_len / sizeof(capnp::word));
-        readExact(*client_stream, reinterpret_cast<uint8_t*>(share_resp_words.begin()), share_resp_len).wait(waitScope);
+        auto share_resp_words = stratum_local::readFrame(*client_stream).wait(waitScope);
 
         capnp::FlatArrayMessageReader share_resp_reader(share_resp_words);
         auto sresp_msg = share_resp_reader.getRoot<stratum::capnp::StratumMessage>();
@@ -182,21 +146,10 @@ void test_tcp_server_hashrate_cap() {
         req.setUserAgent("Antminer/S19");
         req.setNominalHashRate(5000000000000ULL);
 
-        auto words = capnp::messageToFlatArray(reg_msg);
-        auto bytes = words.asBytes();
-        uint32_t len = htonl(static_cast<uint32_t>(bytes.size()));
-
-        client_stream->write(&len, 4).wait(waitScope);
-        client_stream->write(bytes.begin(), bytes.size()).wait(waitScope);
+        stratum_local::writeFrame(*client_stream, reg_msg).wait(waitScope);
 
         // Read RegisterResponse
-        uint8_t resp_len_buf[4];
-        readExact(*client_stream, resp_len_buf, 4).wait(waitScope);
-        uint32_t resp_len = ntohl(*reinterpret_cast<uint32_t*>(resp_len_buf));
-        assert(resp_len > 0);
-
-        auto resp_words = kj::heapArray<capnp::word>(resp_len / sizeof(capnp::word));
-        readExact(*client_stream, reinterpret_cast<uint8_t*>(resp_words.begin()), resp_len).wait(waitScope);
+        auto resp_words = stratum_local::readFrame(*client_stream).wait(waitScope);
 
         capnp::FlatArrayMessageReader resp_reader(resp_words);
         auto msg = resp_reader.getRoot<stratum::capnp::StratumMessage>();
@@ -224,17 +177,9 @@ void test_tcp_server_hashrate_cap() {
         auto req = reg_msg.initRoot<stratum::capnp::StratumMessage>().initRegisterRequest();
         req.setUserIdentity("exhausted-miner");
         req.setNominalHashRate(0);
-        auto words = capnp::messageToFlatArray(reg_msg);
-        auto bytes = words.asBytes();
-        uint32_t len = htonl(static_cast<uint32_t>(bytes.size()));
-        client2->write(&len, 4).wait(waitScope);
-        client2->write(bytes.begin(), bytes.size()).wait(waitScope);
+        stratum_local::writeFrame(*client2, reg_msg).wait(waitScope);
 
-        uint8_t resp_len_buf[4];
-        readExact(*client2, resp_len_buf, 4).wait(waitScope);
-        uint32_t resp_len = ntohl(*reinterpret_cast<uint32_t*>(resp_len_buf));
-        auto resp_words = kj::heapArray<capnp::word>(resp_len / sizeof(capnp::word));
-        readExact(*client2, reinterpret_cast<uint8_t*>(resp_words.begin()), resp_len).wait(waitScope);
+        auto resp_words = stratum_local::readFrame(*client2).wait(waitScope);
 
         capnp::FlatArrayMessageReader resp_reader(resp_words);
         auto resp = resp_reader.getRoot<stratum::capnp::StratumMessage>().getRegisterResponse();
@@ -585,28 +530,15 @@ void test_tcp_server_zero_hashrate_inactivity_exemption() {
         req.setNominalHashRate(hashrate);
         req.setUserAgent("TestAgent");
 
-        auto words = capnp::messageToFlatArray(reg_msg);
-        auto bytes = words.asBytes();
-        uint32_t len = static_cast<uint32_t>(bytes.size());
-        uint32_t len_be = htonl(len);
-
-        client.write(&len_be, 4).wait(waitScope);
-        client.write(bytes.begin(), bytes.size()).wait(waitScope);
+        stratum_local::writeFrame(client, reg_msg).wait(waitScope);
 
         // Read RegisterResponse
-        uint8_t resp_len_buf[4];
-        readExact(client, resp_len_buf, 4).wait(waitScope);
-        uint32_t resp_len = ntohl(*reinterpret_cast<uint32_t*>(resp_len_buf));
-        auto resp_words = kj::heapArray<capnp::word>(resp_len / sizeof(capnp::word));
-        readExact(client, reinterpret_cast<uint8_t*>(resp_words.begin()), resp_len).wait(waitScope);
+        auto resp_words = stratum_local::readFrame(client).wait(waitScope);
+        (void)resp_words;
 
         // Read SetTarget ONLY if hashrate > 0 (non-mining clients do not receive SetTarget)
         if (hashrate > 0) {
-            uint8_t target_len_buf[4];
-            readExact(client, target_len_buf, 4).wait(waitScope);
-            uint32_t target_len = ntohl(*reinterpret_cast<uint32_t*>(target_len_buf));
-            auto target_words = kj::heapArray<capnp::word>(target_len / sizeof(capnp::word));
-            readExact(client, reinterpret_cast<uint8_t*>(target_words.begin()), target_len).wait(waitScope);
+            auto target_words = stratum_local::readFrame(client).wait(waitScope);
             capnp::FlatArrayMessageReader target_reader(target_words);
             auto target_msg = target_reader.getRoot<stratum::capnp::StratumMessage>();
             assert(target_msg.isSetTarget());
@@ -619,12 +551,7 @@ void test_tcp_server_zero_hashrate_inactivity_exemption() {
     assert(server.activeClientCount() == 2);
 
     // 1. Miner (pipeB) receives a Vardiff lifeline SetTarget frame after 1s of silence
-    uint8_t lifeline_len_buf[4];
-    readExact(*pipeB.ends[1], lifeline_len_buf, 4).wait(waitScope);
-    uint32_t lifeline_len = ntohl(*reinterpret_cast<uint32_t*>(lifeline_len_buf));
-    assert(lifeline_len > 0);
-    auto lifeline_words = kj::heapArray<capnp::word>(lifeline_len / sizeof(capnp::word));
-    readExact(*pipeB.ends[1], reinterpret_cast<uint8_t*>(lifeline_words.begin()), lifeline_len).wait(waitScope);
+    auto lifeline_words = stratum_local::readFrame(*pipeB.ends[1]).wait(waitScope);
     capnp::FlatArrayMessageReader lifeline_reader(lifeline_words);
     auto lifeline_msg = lifeline_reader.getRoot<stratum::capnp::StratumMessage>();
     assert(lifeline_msg.isSetTarget());
@@ -671,22 +598,12 @@ void test_unix_domain_socket_session() {
         req.setNominalHashRate(100e9f);
         req.setUserAgent("unix-test/0.1");
 
-        auto words = capnp::messageToFlatArray(reg_msg);
-        auto bytes = words.asBytes();
-        uint32_t len_be = htonl(static_cast<uint32_t>(bytes.size()));
-        auto buf = kj::heapArray<uint8_t>(4 + bytes.size());
-        std::memcpy(buf.begin(), &len_be, 4);
-        std::memcpy(buf.begin() + 4, bytes.begin(), bytes.size());
-        client_stream->write(buf.begin(), buf.size()).wait(waitScope);
+        stratum_local::writeFrame(*client_stream, reg_msg).wait(waitScope);
     }
 
     // Read RegisterResponse from server
     {
-        uint8_t len_buf[4];
-        readExact(*client_stream, len_buf, 4).wait(waitScope);
-        uint32_t len = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
-        auto words = kj::heapArray<capnp::word>(len / sizeof(capnp::word));
-        readExact(*client_stream, reinterpret_cast<uint8_t*>(words.begin()), len).wait(waitScope);
+        auto words = stratum_local::readFrame(*client_stream).wait(waitScope);
 
         capnp::FlatArrayMessageReader reader(words);
         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
@@ -696,11 +613,7 @@ void test_unix_domain_socket_session() {
 
     // Read SetTarget
     {
-        uint8_t len_buf[4];
-        readExact(*client_stream, len_buf, 4).wait(waitScope);
-        uint32_t len = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
-        auto words = kj::heapArray<capnp::word>(len / sizeof(capnp::word));
-        readExact(*client_stream, reinterpret_cast<uint8_t*>(words.begin()), len).wait(waitScope);
+        auto words = stratum_local::readFrame(*client_stream).wait(waitScope);
 
         capnp::FlatArrayMessageReader reader(words);
         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
@@ -749,20 +662,12 @@ void test_zero_hashrate_registration_skips_set_target() {
         req.setNominalHashRate(0);
         req.setUserAgent("DownstreamProxy/1.0");
 
-        auto words = capnp::messageToFlatArray(reg_msg);
-        auto bytes = words.asBytes();
-        uint32_t len_be = htonl(static_cast<uint32_t>(bytes.size()));
-        client.write(&len_be, 4).wait(waitScope);
-        client.write(bytes.begin(), bytes.size()).wait(waitScope);
+        stratum_local::writeFrame(client, reg_msg).wait(waitScope);
     }
 
     // Read RegisterResponse
     {
-        uint8_t len_buf[4];
-        readExact(client, len_buf, 4).wait(waitScope);
-        uint32_t len = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
-        auto words = kj::heapArray<capnp::word>(len / sizeof(capnp::word));
-        readExact(client, reinterpret_cast<uint8_t*>(words.begin()), len).wait(waitScope);
+        auto words = stratum_local::readFrame(client).wait(waitScope);
         capnp::FlatArrayMessageReader reader(words);
         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
         assert(msg.isRegisterResponse());
@@ -773,11 +678,7 @@ void test_zero_hashrate_registration_skips_set_target() {
     // Next message MUST be MiningJob directly (SetTarget is skipped for nominalHashRate = 0
     // until a real floor is known).
     {
-        uint8_t len_buf[4];
-        readExact(client, len_buf, 4).wait(waitScope);
-        uint32_t len = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
-        auto words = kj::heapArray<capnp::word>(len / sizeof(capnp::word));
-        readExact(client, reinterpret_cast<uint8_t*>(words.begin()), len).wait(waitScope);
+        auto words = stratum_local::readFrame(client).wait(waitScope);
         capnp::FlatArrayMessageReader reader(words);
         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
         assert(msg.isMiningJob());
@@ -821,17 +722,9 @@ void test_multi_worker_shared_prefix_slicer() {
         auto req = reg_msg.initRoot<stratum::capnp::StratumMessage>().initRegisterRequest();
         req.setUserIdentity(name);
         req.setNominalHashRate(0);
-        auto words = capnp::messageToFlatArray(reg_msg);
-        auto bytes = words.asBytes();
-        uint32_t len_be = htonl(static_cast<uint32_t>(bytes.size()));
-        stream.write(&len_be, 4).wait(waitScope);
-        stream.write(bytes.begin(), bytes.size()).wait(waitScope);
+        stratum_local::writeFrame(stream, reg_msg).wait(waitScope);
 
-        uint8_t len_buf[4];
-        readExact(stream, len_buf, 4).wait(waitScope);
-        uint32_t len = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
-        auto resp_words = kj::heapArray<capnp::word>(len / sizeof(capnp::word));
-        readExact(stream, reinterpret_cast<uint8_t*>(resp_words.begin()), len).wait(waitScope);
+        auto resp_words = stratum_local::readFrame(stream).wait(waitScope);
         capnp::FlatArrayMessageReader reader(resp_words);
         auto resp = reader.getRoot<stratum::capnp::StratumMessage>().getRegisterResponse();
         assert(resp.getStatus() == stratum::capnp::RegisterStatus::ACCEPTED);
@@ -868,17 +761,9 @@ void test_serialized_concurrent_writes() {
         auto req = reg_msg.initRoot<stratum::capnp::StratumMessage>().initRegisterRequest();
         req.setUserIdentity("burst_miner");
         req.setNominalHashRate(0);
-        auto words = capnp::messageToFlatArray(reg_msg);
-        auto bytes = words.asBytes();
-        uint32_t len_be = htonl(static_cast<uint32_t>(bytes.size()));
-        client->write(&len_be, 4).wait(waitScope);
-        client->write(bytes.begin(), bytes.size()).wait(waitScope);
+        stratum_local::writeFrame(*client, reg_msg).wait(waitScope);
 
-        uint8_t len_buf[4];
-        readExact(*client, len_buf, 4).wait(waitScope);
-        uint32_t len = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
-        auto resp_words = kj::heapArray<capnp::word>(len / sizeof(capnp::word));
-        readExact(*client, reinterpret_cast<uint8_t*>(resp_words.begin()), len).wait(waitScope);
+        auto resp_words = stratum_local::readFrame(*client).wait(waitScope);
         capnp::FlatArrayMessageReader reader(resp_words);
         assert(reader.getRoot<stratum::capnp::StratumMessage>().isRegisterResponse());
     }
@@ -886,7 +771,7 @@ void test_serialized_concurrent_writes() {
     // Queue a rapid burst of large jobs and SetTargets concurrently to force overlapping write pressure.
     constexpr uint32_t kBurstJobs = 20;
     for (uint32_t i = 1; i <= kBurstJobs; ++i) {
-        capnp::MallocMessageBuilder job_msg;
+        capnp::MallocMessageBuilder job_msg(8192); // Pre-size Segment 0 for 32 KiB single-segment job
         auto job = job_msg.initRoot<stratum::capnp::StratumMessage>().initMiningJob();
         job.setJobId(i);
         job.setHeight(840000 + i);
@@ -903,12 +788,8 @@ void test_serialized_concurrent_writes() {
 
     // Every single frame must arrive intact and in exact FIFO order without interleaving.
     for (uint32_t i = 1; i <= kBurstJobs; ++i) {
-        uint8_t len_buf[4];
-        readExact(*client, len_buf, 4).wait(waitScope);
-        uint32_t len = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
-        assert(len > 32768 && len % sizeof(capnp::word) == 0);
-        auto words = kj::heapArray<capnp::word>(len / sizeof(capnp::word));
-        readExact(*client, reinterpret_cast<uint8_t*>(words.begin()), len).wait(waitScope);
+        auto words = stratum_local::readFrame(*client).wait(waitScope);
+        assert(words.size() * sizeof(capnp::word) > 32768);
         capnp::FlatArrayMessageReader reader(words);
         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
         assert(msg.isMiningJob());
@@ -916,11 +797,7 @@ void test_serialized_concurrent_writes() {
     }
 
     {
-        uint8_t len_buf[4];
-        readExact(*client, len_buf, 4).wait(waitScope);
-        uint32_t len = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
-        auto words = kj::heapArray<capnp::word>(len / sizeof(capnp::word));
-        readExact(*client, reinterpret_cast<uint8_t*>(words.begin()), len).wait(waitScope);
+        auto words = stratum_local::readFrame(*client).wait(waitScope);
         capnp::FlatArrayMessageReader reader(words);
         assert(reader.getRoot<stratum::capnp::StratumMessage>().isSetTarget());
     }
@@ -982,17 +859,9 @@ void test_unregistered_session_guards() {
         sh.setCoinbaseWeightNeed(800);
         uint8_t en[2] = {0x00, 0x01};
         sh.setMinerExtranonce(capnp::Data::Reader(en, sizeof(en)));
-        auto words = capnp::messageToFlatArray(sub_msg);
-        auto bytes = words.asBytes();
-        uint32_t len_be = htonl(static_cast<uint32_t>(bytes.size()));
-        client->write(&len_be, 4).wait(waitScope);
-        client->write(bytes.begin(), bytes.size()).wait(waitScope);
+        stratum_local::writeFrame(*client, sub_msg).wait(waitScope);
 
-        uint8_t len_buf[4];
-        readExact(*client, len_buf, 4).wait(waitScope);
-        uint32_t len = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
-        auto resp_words = kj::heapArray<capnp::word>(len / sizeof(capnp::word));
-        readExact(*client, reinterpret_cast<uint8_t*>(resp_words.begin()), len).wait(waitScope);
+        auto resp_words = stratum_local::readFrame(*client).wait(waitScope);
         capnp::FlatArrayMessageReader reader(resp_words);
         auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
         assert(msg.isShareResponse());
@@ -1019,14 +888,18 @@ static void test_invalid_frames_close_connection() {
         auto server_promise = server.acceptSession(kj::mv(pipe.ends[0])).eagerlyEvaluate(nullptr);
         auto& client = pipe.ends[1];
 
-        uint32_t len_be = htonl(static_cast<uint32_t>(payload.size()));
-        client->write(&len_be, 4).wait(waitScope);
         client->write(payload.data(), payload.size()).wait(waitScope);
 
-        // Server must close the connection cleanly (EOF on read).
+        // Server must close the connection (EOF or RST if it failed closed on the 8-byte header).
         uint8_t probe = 0;
-        size_t n = client->tryRead(&probe, 1, 1).wait(waitScope);
-        assert(n == 0);
+        bool closed = false;
+        try {
+            size_t n = client->tryRead(&probe, 1, 1).wait(waitScope);
+            closed = (n == 0);
+        } catch (const kj::Exception& e) {
+            closed = (e.getType() == kj::Exception::Type::DISCONNECTED);
+        }
+        assert(closed);
         server_promise.wait(waitScope);
     };
 

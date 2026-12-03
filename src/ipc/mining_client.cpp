@@ -1,4 +1,5 @@
 #include "stratum-local/ipc/mining_client.h"
+#include "crypto/common.h"
 #include "stratum-local/common.h"
 
 #include <kj/debug.h>
@@ -59,13 +60,6 @@ bool isSocketReady(const std::string& socket_path, bool require_cookie) {
         return false;
     }
     return true;
-}
-
-uint32_t readU32LE(const uint8_t* p) {
-    return static_cast<uint32_t>(p[0]) |
-          (static_cast<uint32_t>(p[1]) << 8) |
-          (static_cast<uint32_t>(p[2]) << 16) |
-          (static_cast<uint32_t>(p[3]) << 24);
 }
 
 bool is_unimplemented_method(const kj::Exception& e) {
@@ -498,11 +492,11 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
 
         if (hdr_data.size() >= 80) {
             const uint8_t* p = reinterpret_cast<const uint8_t*>(hdr_data.begin());
-            job.version = readU32LE(p + 0);
+            job.version = ReadLE32(p + 0);
             std::memcpy(job.prev_hash.data(), p + 4, 32);
             // p + 36 is merkle root (computed downstream by miner)
-            job.ntime = readU32LE(p + 68);
-            job.nbits = readU32LE(p + 72);
+            job.ntime = ReadLE32(p + 68);
+            job.nbits = ReadLE32(p + 72);
         }
     }
 

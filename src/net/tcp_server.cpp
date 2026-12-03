@@ -1,7 +1,6 @@
 #include "stratum-local/tcp_server.h"
 #include "stratum-local/message_validator.h"
 
-#include <arpa/inet.h>
 #include <netinet/tcp.h>
 #include <netinet/in.h>
 #include <sys/types.h>
@@ -148,18 +147,6 @@ kj::Promise<void> StratumServer::writeFrame(kj::AsyncOutputStream& stream, capnp
 
 namespace {
 
-JobBuffer frameCapnpMessage(capnp::MessageBuilder& msg) {
-    auto words = capnp::messageToFlatArray(msg);
-    auto bytes = words.asBytes();
-    uint32_t len_be = htonl(static_cast<uint32_t>(bytes.size()));
-    std::vector<uint8_t> buf(4 + bytes.size());
-    std::memcpy(buf.data(), &len_be, 4);
-    if (bytes.size() > 0) {
-        std::memcpy(buf.data() + 4, bytes.begin(), bytes.size());
-    }
-    return makeJobBuffer(std::move(buf));
-}
-
 kj::Promise<void> drainSessionWrites(std::shared_ptr<ClientSession> session) {
     if (!session || session->stream == nullptr || session->outbound_queue.empty()) {
         if (session) {
@@ -216,7 +203,7 @@ void StratumServer::enqueueSessionFrame(std::shared_ptr<ClientSession> session, 
 }
 
 void StratumServer::enqueueSessionMessage(std::shared_ptr<ClientSession> session, capnp::MessageBuilder& msg) {
-    enqueueSessionFrame(std::move(session), frameCapnpMessage(msg));
+    enqueueSessionFrame(std::move(session), serializeCapnpMessage(msg));
 }
 
 kj::Promise<void> StratumServer::acceptSession(kj::Own<kj::AsyncIoStream> stream) {
@@ -295,10 +282,10 @@ kj::Promise<void> StratumServer::handleConnection(kj::Own<kj::AsyncIoStream> str
         uint32_t session_id;
         std::shared_ptr<ClientSession> session;
         StratumServer* server;
-        uint8_t len_buf[4];
+        uint8_t hdr_buf[8];
 
         kj::Promise<void> loop() {
-            // 1. Read 4-byte big-endian length prefix with inactivity / drought / handshake timeout.
+            // 1. Read 8-byte Cap'n Proto stream header with inactivity / drought / handshake timeout.
             // Before registration: 30s handshake timeout protects against Slowloris / unauthenticated hangs.
             // After registration:
             //   - Active miners (nominal_hash_rate > 0 || total_shares_accepted > 0) enforce Vardiff drought timeout.
@@ -334,22 +321,12 @@ kj::Promise<void> StratumServer::handleConnection(kj::Own<kj::AsyncIoStream> str
                 }
             }
 
-            auto readLenPromise = readExact(*stream, len_buf, 4);
-            auto waitPromise = (timer != nullptr && apply_timeout) ? timer->timeoutAfter(timeout, kj::mv(readLenPromise)) : kj::mv(readLenPromise);
+            auto readHdrPromise = readExact(*stream, hdr_buf, 8);
+            auto waitPromise = (timer != nullptr && apply_timeout) ? timer->timeoutAfter(timeout, kj::mv(readHdrPromise)) : kj::mv(readHdrPromise);
 
             return waitPromise.then([this]() mutable -> kj::Promise<void> {
                 session->vardiff_state.at_min_diff_drought = false;
-                uint32_t length = ntohl(*reinterpret_cast<uint32_t*>(len_buf));
-                if (length == 0 || length > MAX_FRAME_SIZE || length % sizeof(capnp::word) != 0) {
-                    return KJ_EXCEPTION(FAILED, "Invalid frame length");
-                }
-
-                // 2. Read unpacked Cap'n Proto message body
-                size_t word_count = length / sizeof(capnp::word);
-                auto words = kj::heapArray<capnp::word>(word_count);
-                auto byte_ptr = reinterpret_cast<uint8_t*>(words.begin());
-
-                return readExact(*stream, byte_ptr, length).then([this, words = kj::mv(words)]() mutable -> kj::Promise<void> {
+                return readFrameBody(*stream, hdr_buf, MAX_FRAME_SIZE).then([this](kj::Array<capnp::word> words) mutable -> kj::Promise<void> {
                     return server->dispatchMessage(*stream, session, words.asPtr()).then([this]() {
                         return loop();
                     });
@@ -558,30 +535,21 @@ kj::Promise<void> StratumServer::handleRegister(
     }
     const size_t current_job_size = current_job ? current_job->size() : 0;
 
-    size_t total_len = (4 + resp_bytes.size())
-                     + (target_bytes_vec.empty() ? 0 : (4 + target_bytes_vec.size()))
-                     + (current_job_size == 0 ? 0 : (4 + current_job_size));
+    size_t total_len = resp_bytes.size()
+                     + target_bytes_vec.size()
+                     + current_job_size;
     std::vector<uint8_t> buffer(total_len);
     uint8_t* ptr = buffer.data();
 
-    uint32_t resp_len_be = htonl(static_cast<uint32_t>(resp_bytes.size()));
-    std::memcpy(ptr, &resp_len_be, 4);
-    ptr += 4;
     std::memcpy(ptr, resp_bytes.begin(), resp_bytes.size());
     ptr += resp_bytes.size();
 
     if (!target_bytes_vec.empty()) {
-        uint32_t target_len_be = htonl(static_cast<uint32_t>(target_bytes_vec.size()));
-        std::memcpy(ptr, &target_len_be, 4);
-        ptr += 4;
         std::memcpy(ptr, target_bytes_vec.data(), target_bytes_vec.size());
         ptr += target_bytes_vec.size();
     }
 
     if (current_job_size > 0) {
-        uint32_t job_len_be = htonl(static_cast<uint32_t>(current_job_size));
-        std::memcpy(ptr, &job_len_be, 4);
-        ptr += 4;
         std::memcpy(ptr, current_job->data(), current_job_size);
     }
 
@@ -818,7 +786,7 @@ void StratumServer::setTargetForAll(
         const uint8_t target_id = update_session_target(*session, new_diff, new_target, now);
         ::capnp::MallocMessageBuilder msg;
         build_set_target_message(msg, new_target, target_id);
-        m_pending_frames.emplace_back(session, frameCapnpMessage(msg));
+        m_pending_frames.emplace_back(session, serializeCapnpMessage(msg));
     }
 }
 
@@ -840,7 +808,7 @@ void StratumServer::clampTargetCeilingForAll(
             if (session->stream != nullptr) {
                 ::capnp::MallocMessageBuilder msg;
                 build_set_target_message(msg, min_target, session->vardiff_state.current_target_id);
-                clamped_frames.emplace_back(session, frameCapnpMessage(msg));
+                clamped_frames.emplace_back(session, serializeCapnpMessage(msg));
             }
         }
     }
@@ -862,25 +830,18 @@ void StratumServer::processPendingBroadcasts() {
         pending_frames = std::move(m_pending_frames);
         m_pending_frames.clear();
 
-        sessions_snapshot.reserve(m_sessions.size());
-        for (const auto& [sid, session] : m_sessions) {
-            if (session->registered && session->stream != nullptr) {
-                sessions_snapshot.push_back(session);
+        if (!pending.empty()) {
+            sessions_snapshot.reserve(m_sessions.size());
+            for (const auto& [sid, session] : m_sessions) {
+                if (session->registered && session->stream != nullptr) {
+                    sessions_snapshot.push_back(session);
+                }
             }
         }
     }
 
-    for (const auto& job : pending) {
-        // 1. Pre-frame the job ONCE: [4-byte BE length] || [job payload]
-        // Eliminates N separate heap allocations and memcpys for N connected miners.
-        uint32_t len_be = htonl(static_cast<uint32_t>(job->size()));
-        std::vector<uint8_t> frame_buf(4 + job->size());
-        std::memcpy(frame_buf.data(), &len_be, 4);
-        std::memcpy(frame_buf.data() + 4, job->data(), job->size());
-        auto frame = makeJobBuffer(std::move(frame_buf));
-
-        // 2. Enqueue serialized unicast writes outside m_mutex.
-        // Each session's outbound queue holds a copy of the shared_ptr, keeping the single buffer alive.
+    for (const auto& frame : pending) {
+        // Enqueue serialized unicast writes outside m_mutex (zero-copy shared JobBuffer).
         for (const auto& session : sessions_snapshot) {
             enqueueSessionFrame(session, frame);
         }
@@ -1027,14 +988,8 @@ void StratumServer::broadcastToFilter(
 
     if (targets.empty()) return;
 
-    uint32_t len_be = htonl(static_cast<uint32_t>(job_bytes->size()));
-    std::vector<uint8_t> frame_buf(4 + job_bytes->size());
-    std::memcpy(frame_buf.data(), &len_be, 4);
-    std::memcpy(frame_buf.data() + 4, job_bytes->data(), job_bytes->size());
-    auto frame = makeJobBuffer(std::move(frame_buf));
-
     for (const auto& session : targets) {
-        enqueueSessionFrame(session, frame);
+        enqueueSessionFrame(session, job_bytes);
     }
 }
 
@@ -1042,7 +997,6 @@ void StratumServer::clearCurrentJob() {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_current_job.reset();
     m_pending_broadcasts.clear();
-    m_pending_frames.clear();
 }
 
 void StratumServer::disconnectAllSessions(bool disable_ticker) {

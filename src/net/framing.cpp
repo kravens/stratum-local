@@ -1,8 +1,8 @@
 #include "stratum-local/framing.h"
 #include "stratum-local/tcp_server.h"
+#include "crypto/common.h"
 
 #include <cstring>
-#include <arpa/inet.h>
 
 namespace stratum_local {
 
@@ -19,11 +19,21 @@ kj::Promise<void> readExact(kj::AsyncInputStream& stream, void* buffer, size_t r
     });
 }
 
+JobBuffer serializeCapnpMessage(::capnp::MessageBuilder& msg) {
+    auto words = ::capnp::messageToFlatArray(msg);
+    auto bytes = words.asBytes();
+    std::vector<uint8_t> buf(bytes.size());
+    if (bytes.size() > 0) {
+        std::memcpy(buf.data(), bytes.begin(), bytes.size());
+    }
+    return makeJobBuffer(std::move(buf));
+}
+
 kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, const void* data, size_t size) {
-    uint32_t len_be = htonl(static_cast<uint32_t>(size));
-    auto buffer = kj::heapArray<uint8_t>(4 + size);
-    std::memcpy(buffer.begin(), &len_be, 4);
-    std::memcpy(buffer.begin() + 4, data, size);
+    auto buffer = kj::heapArray<uint8_t>(size);
+    if (size > 0) {
+        std::memcpy(buffer.begin(), data, size);
+    }
 
     auto slice = buffer.asPtr();
     return stream.write(slice.begin(), slice.size()).attach(kj::mv(buffer));
@@ -32,7 +42,7 @@ kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, const void* data, si
 kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, ::capnp::MessageBuilder& msg) {
     auto words = ::capnp::messageToFlatArray(msg);
     auto bytes = words.asBytes();
-    return writeFrame(stream, bytes.begin(), bytes.size());
+    return stream.write(bytes.begin(), bytes.size()).attach(kj::mv(words));
 }
 
 kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, kj::ArrayPtr<const ::capnp::word> words) {
@@ -40,24 +50,37 @@ kj::Promise<void> writeFrame(kj::AsyncOutputStream& stream, kj::ArrayPtr<const :
     return writeFrame(stream, bytes.begin(), bytes.size());
 }
 
+kj::Promise<kj::Array<::capnp::word>> readFrameBody(
+    kj::AsyncInputStream& stream,
+    const uint8_t hdr[8],
+    size_t max_size) {
+    const uint32_t num_segs_minus_1 = ReadLE32(hdr);
+    if (num_segs_minus_1 != 0) {
+        return KJ_EXCEPTION(FAILED, "Multi-segment Cap'n Proto frames are prohibited");
+    }
+    const uint32_t seg0_words = ReadLE32(hdr + 4);
+    if (seg0_words == 0) {
+        return KJ_EXCEPTION(FAILED, "Invalid frame length (seg0_words=0)");
+    }
+    const uint64_t total_words = 1ULL + static_cast<uint64_t>(seg0_words);
+    const uint64_t total_bytes = total_words * sizeof(::capnp::word);
+    if (total_bytes > max_size) {
+        return KJ_EXCEPTION(FAILED, "Invalid frame length");
+    }
+    auto words = kj::heapArray<::capnp::word>(static_cast<size_t>(total_words));
+    auto* bytes_ptr = reinterpret_cast<uint8_t*>(words.begin());
+    std::memcpy(bytes_ptr, hdr, 8);
+    const size_t body_bytes = static_cast<size_t>(seg0_words) * sizeof(::capnp::word);
+    return readExact(stream, bytes_ptr + 8, body_bytes).then([words = kj::mv(words)]() mutable -> kj::Promise<kj::Array<::capnp::word>> {
+        return kj::mv(words);
+    });
+}
+
 kj::Promise<kj::Array<::capnp::word>> readFrame(kj::AsyncInputStream& stream, size_t max_size) {
-    auto len_buf = kj::heapArray<uint8_t>(4);
-    auto len_ptr = len_buf.begin();
-    return readExact(stream, len_ptr, 4).then([&stream, len_buf = kj::mv(len_buf), max_size]() mutable -> kj::Promise<kj::Array<::capnp::word>> {
-        uint32_t length = ntohl(*reinterpret_cast<const uint32_t*>(len_buf.begin()));
-        if (length == 0 || length > max_size || length % sizeof(::capnp::word) != 0) {
-            return KJ_EXCEPTION(FAILED, "Invalid frame length");
-        }
-        size_t word_count = length / sizeof(::capnp::word);
-        auto words = kj::heapArray<::capnp::word>(word_count);
-        auto bytes_ptr = reinterpret_cast<uint8_t*>(words.begin());
-        return readExact(stream, bytes_ptr, length).then([words = kj::mv(words)]() mutable -> kj::Promise<kj::Array<::capnp::word>> {
-            std::string seg_err;
-            if (!MessageValidator::validateSingleSegmentWords(words.asPtr(), seg_err)) {
-                return KJ_EXCEPTION(FAILED, seg_err.c_str());
-            }
-            return kj::mv(words);
-        });
+    auto hdr_buf = kj::heapArray<uint8_t>(8);
+    auto hdr_ptr = hdr_buf.begin();
+    return readExact(stream, hdr_ptr, 8).then([&stream, hdr_buf = kj::mv(hdr_buf), max_size]() mutable -> kj::Promise<kj::Array<::capnp::word>> {
+        return readFrameBody(stream, hdr_buf.begin(), max_size);
     });
 }
 
