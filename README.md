@@ -49,7 +49,7 @@ Building this repository (`cmake --build build`) produces the following componen
 
 ## Key Features
 
-* **Default Transport: Direct Framed TCP (`stratum-local://`):** Uses standard port `3332` with a 4-byte big-endian length prefix and unpacked Cap'n Proto serialization. Inbound server endpoints are cleanly decoupled from TLS, allowing edge termination on port `4332` (`stratum-local+tls://`) via standard reverse proxies (HAProxy, Caddy, nginx).
+* **Default Transport: Direct Framed TCP (`stratum-local://`):** Uses standard port `3332` with unpacked single-segment Cap'n Proto serialization starting directly at Word 0 (no extra outer length prefix). Inbound server endpoints are cleanly decoupled from TLS, allowing edge termination on port `4332` (`stratum-local+tls://`) via standard reverse proxies (HAProxy, Caddy, nginx).
 * **Native Outbound TLS Client Support (`kj-tls`, opt-in):** Build with `-DENABLE_TLS=ON` to let outbound client and proxy connections (`sl-router`, `sl-pool`, `sl-sv1-listener`, `sl-sv1-upstream`) use native embedded TLS encryption (`stratum-local+tls://` on port `4332`, `stratum-local+wss://` on port `443`) via Cap'n Proto's async stream wrapper (`kj-tls`). Connects directly to TLS upstreams and pools with system CA trust store verification and custom CA pinning (`?ca=/path/to/ca.crt`), eliminating the need for external port-forwarding utilities like `stunnel` or `socat`.
 * **Optional Multicast Job Distribution (`stratum-local+mcast://`):** UDP multicast job distribution fits an entire candidate block template into a single ~800–850 byte datagram, so one packet reaches every miner on the LAN.
 * **Modular Companion Proxies:** Optional companions (`sl-observer`, SV1 bridges, `sl-router`, `sl-pool`) keep dashboards, legacy-ASIC translation, failover, and pooling out of the core mining loop.
@@ -188,6 +188,13 @@ Thread multicast removes per-miner job transfers outright. BLE broadcast scales 
 * **Protocol Translation Reference:** [docs/translation-reference.md](docs/translation-reference.md)
 * **Web & Browser Bindings:** [docs/web-bindings.md](docs/web-bindings.md)
 * **Upstream Bitcoin Core IPC:** [interfaces::Mining](https://github.com/bitcoin/bitcoin/blob/master/src/ipc/capnp/mining.capnp)
+
+---
+
+## Acknowledgments
+
+* [Eric Voskuil](https://github.com/evoskuil) ([Libbitcoin](https://github.com/libbitcoin)) for detailed protocol specification review and design feedback.
+* [mweinberg](https://github.com/mweinberg), [skot9000](https://github.com/skot), [WantClue](https://github.com/WantClue), and [johnny9](https://github.com/johnny9) for early feedback and discussion.
 
 ---
 
