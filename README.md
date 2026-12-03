@@ -6,6 +6,9 @@
 
 It bridges Bitcoin Core v31.1 and v32.x multiprocess Cap'n Proto IPC (`interfaces::Mining` via `mining.capnp`) to autonomous local miners (such as the Bitaxe, ESP32 microcontrollers, and ASIC control boards) using a lightweight, zero-allocation binary wire protocol.
 
+> [!NOTE]
+> **Draft Protocol (Pre-1.0):** The Stratum Local specification ([`spec/bip-stratum-local.md`](spec/bip-stratum-local.md)) and wire schema ([`proto/stratum.capnp`](proto/stratum.capnp)) are still under active review and may include breaking wire changes before `v1.0.0`. For matched server and firmware builds, pin to a tagged release.
+
 ---
 
 ## Where to Start
