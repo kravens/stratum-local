@@ -53,8 +53,8 @@ struct ServerConfig {
     bool allow_non_standard_payouts = false;
     std::string graffiti;
     std::string identity{"sl-server"};
-    std::string server_agent{"sl-server/0.1.0"};
-    std::string user_agent{"sl-server/0.1.0"};
+    std::string server_agent{"sl-server/" STRATUM_LOCAL_VERSION};
+    std::string user_agent{"sl-server/" STRATUM_LOCAL_VERSION};
     std::vector<PayoutRule> payouts;
     std::string config_file_path;
     LogLevel log_level = LogLevel::INFO;
@@ -113,8 +113,8 @@ struct RouterConfig {
     bool reuse_port{false};
     RouterMode mode{RouterMode::PRIORITY};
     std::string identity{"sl-router"};
-    std::string server_agent{"sl-router/0.1.0"};
-    std::string user_agent{"sl-router/0.1.0"};
+    std::string server_agent{"sl-router/" STRATUM_LOCAL_VERSION};
+    std::string user_agent{"sl-router/" STRATUM_LOCAL_VERSION};
     VardiffConfig vardiff;
     uint32_t inactivity_timeout_seconds{180};
     uint32_t upstream_timeout_seconds{90}; // Read-silence watchdog for upstreams (0 = disabled)
@@ -137,8 +137,8 @@ struct PoolConfig {
     uint32_t inactivity_timeout_seconds{180};
     uint32_t upstream_timeout_seconds{90}; // Read-silence watchdog for upstream (0 = disabled)
     std::string identity{"sl-pool"};
-    std::string server_agent{"sl-pool/0.1.0"};
-    std::string user_agent{"sl-pool/0.1.0"};
+    std::string server_agent{"sl-pool/" STRATUM_LOCAL_VERSION};
+    std::string user_agent{"sl-pool/" STRATUM_LOCAL_VERSION};
     double vardiff_min_diff{1.0};
     uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet
     bool allow_non_standard_payouts{false};
@@ -166,8 +166,8 @@ struct TagConfig {
     uint32_t inactivity_timeout_seconds{180};
     uint32_t upstream_timeout_seconds{90}; // Read-silence watchdog for upstream (0 = disabled)
     std::string identity{"sl-tag"};
-    std::string server_agent{"sl-tag/0.1.0"};
-    std::string user_agent{"sl-tag/0.1.0"};
+    std::string server_agent{"sl-tag/" STRATUM_LOCAL_VERSION};
+    std::string user_agent{"sl-tag/" STRATUM_LOCAL_VERSION};
     uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet
     bool allow_non_standard_payouts{false};
     std::string graffiti;

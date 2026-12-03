@@ -311,7 +311,7 @@ kj::Promise<void> StratumWsServer::request(
             std::ostringstream json;
             json << "{\n"
                  << "  \"service\": \"sl-observer\",\n"
-                 << "  \"version\": \"0.1.0\",\n"
+                 << "  \"version\": \"" STRATUM_LOCAL_VERSION "\",\n"
                  << "  \"protocol\": \"stratum-local\",\n"
                  << "  \"json_protocol\": \"stratum-local-json\",\n"
                  << "  \"active_miners\": " << stats.active_miners << ",\n"

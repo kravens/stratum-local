@@ -166,7 +166,7 @@ kj::Promise<void> Sv1UpstreamBridge::onPoolConnect() {
     SL_LOG_INFO("[UPSTREAM] Connected: peer=" << m_config.effective_upstream_endpoint().to_string());
 
     // Send mining.subscribe
-    std::string sub_req = Sv1Protocol::format_subscribe_request(1, "sl-sv1-upstream/0.1.0");
+    std::string sub_req = Sv1Protocol::format_subscribe_request(1, "sl-sv1-upstream/" STRATUM_LOCAL_VERSION);
     return m_pool_conn->writeText(sub_req);
 }
 

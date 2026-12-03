@@ -1790,24 +1790,24 @@ void test_server_identity_and_agent_config() {
     {
         stratum_local::ServerConfig def_srv;
         assert(def_srv.identity == "sl-server");
-        assert(def_srv.server_agent == "sl-server/0.1.0");
+        assert(def_srv.server_agent == "sl-server/" STRATUM_LOCAL_VERSION);
 
         stratum_local::RouterConfig def_rt;
         assert(def_rt.identity == "sl-router");
-        assert(def_rt.server_agent == "sl-router/0.1.0");
-        assert(def_rt.user_agent == "sl-router/0.1.0");
+        assert(def_rt.server_agent == "sl-router/" STRATUM_LOCAL_VERSION);
+        assert(def_rt.user_agent == "sl-router/" STRATUM_LOCAL_VERSION);
 
         stratum_local::PoolConfig def_pl;
         assert(def_pl.identity == "sl-pool");
-        assert(def_pl.server_agent == "sl-pool/0.1.0");
+        assert(def_pl.server_agent == "sl-pool/" STRATUM_LOCAL_VERSION);
 
         stratum_local::Sv1DownstreamConfig def_gw;
         assert(def_gw.identity == "sl-sv1-listener");
-        assert(def_gw.user_agent == "sl-sv1-listener/0.1.0");
+        assert(def_gw.user_agent == "sl-sv1-listener/" STRATUM_LOCAL_VERSION);
 
         stratum_local::Sv1UpstreamConfig def_pp;
         assert(def_pp.identity == "sl-sv1-upstream");
-        assert(def_pp.server_agent == "sl-sv1-upstream/0.1.0");
+        assert(def_pp.server_agent == "sl-sv1-upstream/" STRATUM_LOCAL_VERSION);
 
         stratum_local::ObserverConfig def_obs;
         assert(def_obs.identity == "sl-observer");

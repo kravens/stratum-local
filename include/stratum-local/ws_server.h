@@ -215,7 +215,7 @@ private:
     std::atomic<bool> m_initial_target_for_zero_nominal{false};
     uint32_t m_network_magic{0xD9B4BEF9};
     std::string m_server_identity;
-    std::string m_server_agent{"sl-server/0.1.0"};
+    std::string m_server_agent{"sl-server/" STRATUM_LOCAL_VERSION};
 
     // Outbound message queue and serialization helper
     kj::Promise<void> enqueueMessage(

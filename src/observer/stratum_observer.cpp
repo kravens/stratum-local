@@ -81,7 +81,7 @@ kj::Promise<void> StratumObserver::onUpstreamConnect(kj::AsyncIoStream& stream) 
     UpstreamRegistrationConfig reg_cfg;
     reg_cfg.user_identity = !m_config.identity.empty() ? m_config.identity : "sl-observer";
     reg_cfg.nominal_hashrate = 0;
-    reg_cfg.user_agent = "sl-observer/0.1.0";
+    reg_cfg.user_agent = "sl-observer/" STRATUM_LOCAL_VERSION;
     reg_cfg.expected_magic = m_config.magic;
 
     return performUpstreamRegistration(stream, m_config.upstream_endpoint.to_string(), reg_cfg)

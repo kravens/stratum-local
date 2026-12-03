@@ -46,7 +46,7 @@ struct Sv1DownstreamConfig {
     uint32_t upstream_timeout_seconds{90}; // Read-silence watchdog for upstream (0 = disabled)
     uint32_t magic{0}; // 0 = unconstrained; if non-zero, expected upstream magic
     std::string identity{"sl-sv1-listener"};
-    std::string user_agent{"sl-sv1-listener/0.1.0"};
+    std::string user_agent{"sl-sv1-listener/" STRATUM_LOCAL_VERSION};
     std::string payout;
     std::string graffiti;
     std::string config_file_path;

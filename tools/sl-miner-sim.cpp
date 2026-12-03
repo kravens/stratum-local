@@ -385,7 +385,7 @@ int main(int argc, char* argv[]) {
                 {
                     .user_identity = identity,
                     .nominal_hashrate = nominal_hashrate,
-                    .user_agent = "sl-miner-sim/0.1.0",
+                    .user_agent = "sl-miner-sim/" STRATUM_LOCAL_VERSION,
                     .expected_magic = expected_magic
                 }
             ).wait(waitScope);
