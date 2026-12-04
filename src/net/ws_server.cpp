@@ -5,6 +5,7 @@
 
 #include <capnp/serialize.h>
 #include <kj/debug.h>
+#include <sys/resource.h>
 #include <sstream>
 #include <iostream>
 #include <algorithm>
@@ -21,7 +22,17 @@ StratumWsServer::StratumWsServer(uint16_t port, bool accept_shares, std::vector<
       m_hdr_access_control_allow_origin(m_header_table_builder.add("Access-Control-Allow-Origin")),
       m_hdr_access_control_allow_methods(m_header_table_builder.add("Access-Control-Allow-Methods")),
       m_hdr_access_control_allow_headers(m_header_table_builder.add("Access-Control-Allow-Headers")),
-      m_header_table(m_header_table_builder.build()) {}
+      m_header_table(m_header_table_builder.build()) {
+    struct rlimit rl{};
+    if (::getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) {
+        size_t safe_cap = (rl.rlim_cur > 192)
+            ? static_cast<size_t>(rl.rlim_cur - 128)
+            : 64;
+        m_max_connections.store(std::min<size_t>(safe_cap, 65536), std::memory_order_relaxed);
+    } else {
+        m_max_connections.store(65536, std::memory_order_relaxed);
+    }
+}
 
 StratumWsServer::~StratumWsServer() = default;
 
@@ -344,6 +355,17 @@ kj::Promise<void> StratumWsServer::request(
 }
 
 kj::Promise<void> StratumWsServer::acceptSession(kj::Own<kj::WebSocket> ws, SessionType type) {
+    const size_t max_conns = m_max_connections.load(std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (max_conns > 0 && m_sessions.size() >= max_conns) {
+            SL_LOG_WARN("[NET] WS connection cap reached (" << m_sessions.size()
+                        << "/" << max_conns << "), rejecting connection");
+            auto close_promise = ws->close(1013, "Server full");
+            return close_promise.attach(kj::mv(ws));
+        }
+    }
+
     uint64_t client_num = m_next_client_id.fetch_add(1);
     auto session = std::make_shared<WsClientSession>();
     session->session_id = static_cast<uint32_t>(client_num);
@@ -390,7 +412,17 @@ kj::Promise<void> StratumWsServer::enqueueMessage(
         return kj::READY_NOW;
     }
 
-    auto next_step = session->outbound_chain.then([this, session, msg = std::move(msg)]() mutable -> kj::Promise<void> {
+    constexpr size_t kMaxWsOutboundQueueDepth = 64;
+    if (session->pending_outbound >= kMaxWsOutboundQueueDepth) {
+        SL_LOG_WARN("[NET] WS conn=" << session->session_id
+                    << " outbound queue full (" << session->pending_outbound
+                    << " frames), closing stalled client");
+        session->is_closed = true;
+        return kj::READY_NOW;
+    }
+
+    ++session->pending_outbound;
+    auto next_step = session->outbound_chain.then([session, msg = std::move(msg)]() mutable -> kj::Promise<void> {
         if (session->ws == nullptr || session->is_closed) {
             return kj::READY_NOW;
         }
@@ -404,7 +436,14 @@ kj::Promise<void> StratumWsServer::enqueueMessage(
         }
 
         return kj::READY_NOW;
+    }).then([session]() {
+        if (session->pending_outbound > 0) {
+            --session->pending_outbound;
+        }
     }).catch_([session](kj::Exception&&) {
+        if (session->pending_outbound > 0) {
+            --session->pending_outbound;
+        }
         session->is_closed = true;
     });
 
@@ -457,7 +496,10 @@ kj::Promise<void> StratumWsServer::handleConnection(kj::Own<kj::WebSocket> ws, u
         StratumWsServer* server;
 
         kj::Promise<void> loop() {
-            return ws->receive(MAX_WS_JSON_FRAME_SIZE).then([this](kj::WebSocket::Message msg) mutable -> kj::Promise<void> {
+            const size_t max_rx = (session->type == SessionType::JSON)
+                ? MAX_WS_JSON_FRAME_SIZE
+                : MAX_FRAME_SIZE;
+            return ws->receive(max_rx).then([this](kj::WebSocket::Message msg) mutable -> kj::Promise<void> {
                 if (session->is_closed) return kj::READY_NOW;
                 if (msg.is<kj::Array<kj::byte>>()) {
                     if (session->type == SessionType::CAPNP) {
@@ -499,7 +541,11 @@ kj::Promise<void> StratumWsServer::handleConnection(kj::Own<kj::WebSocket> ws, u
         session->ws = nullptr;
         session->outbound_chain = kj::READY_NOW;
         if (session->prefix_alloc) {
-            m_slicer.release(*session->prefix_alloc);
+            const auto now = std::chrono::steady_clock::now();
+            const bool should_quarantine = (session->vardiff_state.total_shares_accepted > 0) ||
+                (session->registered_at != std::chrono::steady_clock::time_point{} &&
+                 (now - session->registered_at) >= std::chrono::seconds(2));
+            m_slicer.release(*session->prefix_alloc, now, should_quarantine);
             session->prefix_alloc.reset();
         }
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -508,7 +554,11 @@ kj::Promise<void> StratumWsServer::handleConnection(kj::Own<kj::WebSocket> ws, u
         session->ws = nullptr;
         session->outbound_chain = kj::READY_NOW;
         if (session->prefix_alloc) {
-            m_slicer.release(*session->prefix_alloc);
+            const auto now = std::chrono::steady_clock::now();
+            const bool should_quarantine = (session->vardiff_state.total_shares_accepted > 0) ||
+                (session->registered_at != std::chrono::steady_clock::time_point{} &&
+                 (now - session->registered_at) >= std::chrono::seconds(2));
+            m_slicer.release(*session->prefix_alloc, now, should_quarantine);
             session->prefix_alloc.reset();
         }
         std::lock_guard<std::mutex> lock(m_mutex);

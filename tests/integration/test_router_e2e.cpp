@@ -200,7 +200,8 @@ stratum::capnp::ShareStatus submit_share_status(
     kj::WaitScope& wait_scope, const uint8_t* extranonce = nullptr,
     size_t extranonce_size = 0, uint32_t nonce = 1,
     std::span<const uint8_t> graffiti = {},
-    uint32_t coinbase_weight_need = 2000) {
+    uint32_t coinbase_weight_need = 2000,
+    std::string* out_reason = nullptr) {
     static constexpr uint8_t kDefaultExtranonce[2] = {0x00, 0x01};
     const uint8_t* en_ptr = (extranonce != nullptr && extranonce_size > 0) ? extranonce : kDefaultExtranonce;
     const size_t en_len = (extranonce != nullptr && extranonce_size > 0) ? extranonce_size : sizeof(kDefaultExtranonce);
@@ -235,6 +236,9 @@ stratum::capnp::ShareStatus submit_share_status(
             continue;
         }
         assert(msg.isShareResponse());
+        if (out_reason != nullptr) {
+            *out_reason = msg.getShareResponse().getReason().cStr();
+        }
         return msg.getShareResponse().getStatus();
     }
 }
@@ -1318,6 +1322,56 @@ void test_router_self_loop_e2e() {
     router->stop();
 }
 
+void test_router_stale_prevhash_rejection_e2e() {
+    std::cout << "[RUN] test_router_stale_prevhash_rejection_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& wait_scope = io_context.waitScope;
+    auto& timer = io_context.provider->getTimer();
+
+    const uint16_t upstream_port = 29832;
+    const uint16_t router_port = 29833;
+
+    stratum_local::StratumTcpServer upstream_server(upstream_port);
+    upstream_server.setCurrentJob(makeJobBuffer(make_job_bytes(1, 312500000ULL, 0x11, 840001)));
+    auto up_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", upstream_port).wait(wait_scope);
+    auto up_rx = up_addr->listen();
+    runServerAcceptLoop(*up_rx, upstream_server).detach([](kj::Exception&&) {});
+
+    stratum_local::RouterConfig config;
+    config.upstreams = {upstream("tcp://127.0.0.1:" + std::to_string(upstream_port), 1.0)};
+    config.listen_endpoints = {stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(router_port))};
+    config.mode = stratum_local::RouterMode::WEIGHTED;
+
+    auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
+    router->start().detach([](kj::Exception&&) {});
+    timer.afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
+
+    auto client_addr = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", router_port).wait(wait_scope);
+    auto miner = client_addr->connect().wait(wait_scope);
+    auto job1 = register_miner(*miner, "stale_checker", 100000000000ULL, wait_scope);
+
+    // Advance upstream to a new prevhash/height.
+    upstream_server.queueBroadcast(makeJobBuffer(make_job_bytes(2, 312500000ULL, 0x22, 840002)));
+    upstream_server.processPendingBroadcasts();
+    auto [job2_id, job2_sats] = read_job(*miner, wait_scope);
+    (void)job2_sats;
+    assert(job2_id != job1.job_id);
+
+    // Submitting against job1 (previous tip) must be rejected as STALE / stale-prevhash.
+    const uint8_t en[3] = {0x00, 0x11, 0x22};
+    std::string reason;
+    auto st = submit_share_status(
+        *miner, 1, job1.job_id, wait_scope, en, sizeof(en), 0x10, {}, 2000, &reason);
+    assert(st == stratum::capnp::ShareStatus::STALE);
+    assert(reason == "stale-prevhash");
+    std::cout << "  [PASS] Router evicted prior-tip virtual jobs and returned STALE (stale-prevhash)" << std::endl;
+
+    router->stop();
+}
+
 int main() {
     test_router_priority_e2e();
     test_router_highest_reward_policy();
@@ -1332,6 +1386,7 @@ int main() {
     test_router_downstream_one_way_ceiling_e2e();
     test_router_silent_primary_watchdog_failover_e2e();
     test_router_self_loop_e2e();
+    test_router_stale_prevhash_rejection_e2e();
     std::cout << "\n>>> ALL ROUTER TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }

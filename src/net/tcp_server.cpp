@@ -418,7 +418,11 @@ kj::Promise<void> StratumServer::handleConnection(kj::Own<kj::AsyncIoStream> str
                 SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id << " released slot=" << session->prefix_alloc->slot_id
                             << " (" << err_desc << ")");
             }
-            m_slicer->release(*session->prefix_alloc);
+            const auto now = std::chrono::steady_clock::now();
+            const bool should_quarantine = (session->vardiff_state.total_shares_accepted > 0) ||
+                (session->registered_at != std::chrono::steady_clock::time_point{} &&
+                 (now - session->registered_at) >= std::chrono::seconds(2));
+            m_slicer->release(*session->prefix_alloc, now, should_quarantine);
             session->prefix_alloc.reset();
         } else if (err_desc.empty()) {
             SL_LOG_INFO("[CLIENT DISCONNECT] conn=" << session_id);
