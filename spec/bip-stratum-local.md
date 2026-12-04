@@ -679,6 +679,8 @@ Bitcoin Core ──(IPC)──> Mining Server ──(Stratum Local)──> Inter
   * The intermediary MUST preserve upstream `templateGraffiti` and pass `scriptSigTail` through unchanged. In Open Mode (`scriptSigLen == 0`), it MAY append its own tag `G_mid` within `len(G_mid) ≤ graffitiBudget_up`, setting `graffitiBudget_down ≤ graffitiBudget_up - len(G_mid)` and within [Section 4.1](#41-wire-invariants) `scriptSig` headroom.
   * The intermediary MAY prepend its own fee/payout `TxOut`s `V_mid` ahead of upstream outputs `V_up` (`templateVouts_down = V_mid || V_up`, keeping the BIP 141 witness commitment last).
   * The intermediary MUST update `templateVoutCount`, `unallocatedSats`, and `coinbaseWeightBudget` (deducting `4 × len(E_up)` WU, `4 × len(G_mid)` WU, `4 × len(V_mid)` WU, and any `vout` `compactSizeDelta` per [Section 4.3](#43-resource-budgets)).
+  * The intermediary MUST NOT forward a downstream `MiningJob` whose static `scriptSig` parts (`scriptSigHead`, `templateGraffiti`, `scriptSigTail`) exceed 100 bytes or leave insufficient room for a downstream `minerExtranonce` (at least 4 bytes in Open Mode, or at least 1 byte within `scriptSigLen` in Closed Mode).
+* **Topology loop detection (multi-upstream routers):** A multi-upstream intermediary SHOULD drop any incoming `MiningJob` that echoes a job it recently broadcast downstream (same `prevHash`, `merklePath`, `totalSats`, and `scriptSigTail`, with `incoming.scriptSigHead` starting with the broadcast job's `scriptSigHead`), breaking misconfigured loops on the first hop without flooding downstream miners.
 * **Upstream `SubmitShare` composition:**
   * On receipt, the intermediary MUST verify `minerExtranonce_down.starts_with(sessionExtranonce_down)`.
   * On forward, it MUST prepend `E_up` (`minerExtranonce_up = E_up || minerExtranonce_down`), prepend `G_mid` (`minerGraffiti_up = G_mid || minerGraffiti_down`), and fold its outputs (`minerVouts_up = minerVouts_down || V_mid`).
@@ -777,6 +779,14 @@ Normative wire test vectors for all protocol messages (including Cap'n Proto sin
 * Mining daemons SHOULD pre-validate novel candidate coinbases via Bitcoin Core's non-PoW validation interface (`checkBlock(checkPow = false)`) before submitting solutions to the network.
 
 > **Note:** When miner customization is permitted (`unallocatedSats > 0`, `graffitiBudget > 0`, or version rolling), malicious or misconfigured clients could submit PoW-valid shares that violate Bitcoin consensus (for example, exceeding `unallocatedSats` or `coinbaseWeightBudget`, injecting unpushed `OP_CHECKMULTISIG` bytes in `scriptSig`, or modifying reserved consensus version bits).
+
+### 4. Server Deployment Models & Client Policy-Invariance
+
+Stratum Local separates wire mechanism from server-local policy. Clients MUST NOT rely on unadvertised server policy (such as dynamic vs. static coinbase reservation, target grace-window retention, or account/cap enforcement); client behavior is fully determined by explicit per-job and per-message wire state (`MiningJob` budgets, `SetTarget`, `RegisterStatus`, and `ShareStatus`), which keeps clients and intermediaries invariant across single-hop, failover, and weighted multi-upstream topologies.
+
+Most server policies (access control, pool hashrate caps, and target grace-window retention) are strictly per-session. Dynamic `coinbaseWeightNeed` tracking is the primary cross-session policy, because one session's report can raise `blockReservedWeight` and trigger template rebuilds for all sessions on the same endpoint. Deployments therefore fall into two common trust models:
+* **Operator (trusted) deployments:** One operator controls the server and all authenticated sessions (local rigs, routers, bridges, or a micro-pool). Sessions are mutually trusted, so dynamic `coinbaseWeightNeed` tracking up to a configured ceiling is coherent, and differing payout structures (e.g., solo miners vs. a large PPLNS pool) SHOULD run on separate server instances.
+* **Public (mixed-trust) deployments:** Mutually untrusted clients share a server endpoint. Servers serving mutually untrusted clients SHOULD use a static coinbase reserve (or isolate differing trust classes onto separate endpoints) rather than allowing one session's `coinbaseWeightNeed` to raise a shared reserve or trigger template rebuilds for other sessions.
 
 ---
 
