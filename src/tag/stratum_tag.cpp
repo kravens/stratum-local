@@ -639,6 +639,8 @@ kj::Promise<StratumTcpServer::ShareResult> StratumTag::handleDownstreamShare(
             .allow_non_standard_payouts = m_config.allow_non_standard_payouts,
             .has_upstream_target = m_upstream.has_upstream_target,
             .upstream_target = m_upstream.upstream_target,
+            .duplicate_filter = &m_duplicate_shares,
+            .upstream_extranonce_len = m_upstream.session_extranonce.size(),
         });
 
     if (eval.decision == IntermediaryShareDecision::REJECT) {

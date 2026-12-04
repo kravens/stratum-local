@@ -122,6 +122,7 @@ private:
 
     // Bounded history of synthesized jobs for in-flight share correlation
     BoundedJobCache<std::shared_ptr<const CachedTagJob>> m_jobs;
+    DuplicateShareFilter m_duplicate_shares;
 
     // Downstream server
     std::unique_ptr<StratumTcpServer> m_downstream_server;

@@ -25,6 +25,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace stratum_local {
@@ -269,6 +270,12 @@ struct IntermediaryShareEvalOptions {
     bool allow_non_standard_payouts{false};
     bool has_upstream_target{false};
     std::array<uint8_t, 32> upstream_target{target_from_difficulty(1.0)};
+    // Optional per-tip duplicate share filter (checked after PoW passes, before absorb/forward).
+    DuplicateShareFilter* duplicate_filter{nullptr};
+    // Length of the upstream sessionExtranonce prefix that will be prepended on forward.
+    // Downstream minerExtranonce is capped at MAX_MINER_EXTRANONCE_LEN - upstream_extranonce_len
+    // so forwarded shares never exceed the 16-byte wire bound upstream.
+    size_t upstream_extranonce_len{0};
 };
 
 struct IntermediaryShareEvaluation {

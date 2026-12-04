@@ -1,4 +1,5 @@
 #include "stratum-local/common.h"
+#include "stratum-local/compat/utils.h"
 #include "crypto/common.h"
 #include "crypto/sha256.h"
 
@@ -957,12 +958,14 @@ bool check_target(const std::array<uint8_t, 32> &hash,
 // ==============================================================================
 
 std::string to_hex(std::span<const uint8_t> bytes) {
-    std::ostringstream oss;
-    oss << std::hex << std::setfill('0');
+    static constexpr char hex_digits[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(bytes.size() * 2);
     for (uint8_t b : bytes) {
-        oss << std::setw(2) << static_cast<int>(b);
+        out.push_back(hex_digits[(b >> 4) & 0x0F]);
+        out.push_back(hex_digits[b & 0x0F]);
     }
-    return oss.str();
+    return out;
 }
 
 std::string to_hex_u32(uint32_t val) {
@@ -977,9 +980,12 @@ std::vector<uint8_t> from_hex(std::string_view hex) {
     bytes.reserve(hex.length() / 2);
 
     for (size_t i = 0; i < hex.length(); i += 2) {
-        std::string byte_str(hex.substr(i, 2));
-        auto byte_val = static_cast<uint8_t>(std::stoul(byte_str, nullptr, 16));
-        bytes.push_back(byte_val);
+        int hi = hex_nibble(hex[i]);
+        int lo = hex_nibble(hex[i + 1]);
+        if (hi < 0 || lo < 0) {
+            return {};
+        }
+        bytes.push_back(static_cast<uint8_t>((hi << 4) | lo));
     }
     return bytes;
 }

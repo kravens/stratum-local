@@ -127,6 +127,7 @@ private:
     // Pending submits: req_id -> PendingSubmit
     std::mutex m_submits_mutex;
     std::unordered_map<uint64_t, PendingSubmit> m_pending_submits;
+    DuplicateShareFilter m_duplicate_shares;
 
     kj::Promise<void> onPoolConnect();
     kj::Promise<void> poolReadLoop(kj::AsyncIoStream& stream);

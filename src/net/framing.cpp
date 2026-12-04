@@ -144,15 +144,34 @@ kj::Promise<UpstreamSessionInfo> performUpstreamRegistration(
 }
 
 kj::Promise<void> runServerAcceptLoop(kj::ConnectionReceiver& receiver, StratumServer& server, kj::TaskSet* tasks) {
-    return receiver.accept().then([&receiver, &server, tasks](kj::Own<kj::AsyncIoStream> client_stream) mutable {
-        auto promise = server.acceptSession(kj::mv(client_stream));
-        if (tasks != nullptr) {
-            tasks->add(kj::mv(promise));
-        } else {
-            promise.detach([](kj::Exception&&) {});
-        }
-        return runServerAcceptLoop(receiver, server, tasks);
-    });
+    return receiver.accept().then(
+        [&receiver, &server, tasks](kj::Own<kj::AsyncIoStream> client_stream) mutable {
+            auto promise = server.acceptSession(kj::mv(client_stream));
+            if (tasks != nullptr) {
+                tasks->add(kj::mv(promise));
+            } else {
+                promise.detach([](kj::Exception&&) {});
+            }
+            return runServerAcceptLoop(receiver, server, tasks);
+        },
+        [&receiver, &server, tasks](kj::Exception&& e) mutable -> kj::Promise<void> {
+            std::string_view desc(e.getDescription().cStr());
+            if (e.getType() == kj::Exception::Type::DISCONNECTED ||
+                e.getType() == kj::Exception::Type::UNIMPLEMENTED ||
+                desc.find("accept:") == std::string_view::npos) {
+                return kj::READY_NOW;
+            }
+            SL_LOG_WARN("[NET] accept() failed (retrying): "
+                        << sanitize_log_field(desc, 256));
+            if (auto* timer = server.getTimer(); timer != nullptr) {
+                return timer->afterDelay(100 * kj::MILLISECONDS).then([&receiver, &server, tasks]() mutable {
+                    return runServerAcceptLoop(receiver, server, tasks);
+                });
+            }
+            return kj::evalLater([&receiver, &server, tasks]() mutable {
+                return runServerAcceptLoop(receiver, server, tasks);
+            });
+        });
 }
 
 } // namespace stratum_local

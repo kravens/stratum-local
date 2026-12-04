@@ -373,18 +373,17 @@ void test_router_priority_e2e() {
     assert(primary_received_extranonce[4] == 0x33);
     std::cout << "  [PASS] Primary upstream verified share with associative extranonce chaining" << std::endl;
 
-    // Retransmissions are forwarded again; the upstream is expected to flag the
-    // repeat, and the router keeps no filter for it.
-    submit_share(*client, 13, initial.job_id, wait_scope,
-                 en_112233, sizeof(en_112233), 0x02);
-    assert(primary_share_count == 2);
-    // The router restates the largest need seen on this job, including on shares
-    // that carry no report of their own.
-    assert(primary_received_need == 2400);
+    // Duplicate shares (same header hash on the same tip) are rejected locally
+    // by the router's per-tip duplicate filter without forwarding upstream.
+    assert(submit_share_status(*client, 13, initial.job_id, wait_scope,
+                               en_112233, sizeof(en_112233), 0x02) == stratum::capnp::ShareStatus::REJECTED);
+    assert(primary_share_count == 1);
+    // Distinct shares are forwarded and restate the largest need seen on this job.
     submit_share(*client, 14, initial.job_id, wait_scope,
-                 en_112233, sizeof(en_112233), 0x03);
-    assert(primary_share_count == 3);
-    std::cout << "  [PASS] Retransmitted shares reach the upstream" << std::endl;
+                 en_112233, sizeof(en_112233), 0x100);
+    assert(primary_share_count == 2);
+    assert(primary_received_need == 2400);
+    std::cout << "  [PASS] Duplicate shares rejected locally; distinct shares forwarded with need" << std::endl;
 
     primary_receiver = nullptr;
     primary_server.disconnectAllSessions();
@@ -835,8 +834,8 @@ void test_router_closed_job_scriptsig_length_e2e() {
     auto io_context = kj::setupAsyncIo();
     auto& wait_scope = io_context.waitScope;
 
-    const uint16_t upstream_port = 29820;
-    const uint16_t router_port = 29821;
+    const uint16_t upstream_port = 29840;
+    const uint16_t router_port = 29841;
 
     stratum_local::StratumTcpServer upstream_server(upstream_port);
     upstream_server.setCurrentJob(makeJobBuffer(make_job_bytes(1, 111000000ULL)));
@@ -1182,9 +1181,9 @@ void test_router_silent_primary_watchdog_failover_e2e() {
     auto& wait_scope = io_context.waitScope;
     auto& timer = io_context.provider->getTimer();
 
-    const uint16_t p1_port = 29821;
-    const uint16_t p2_port = 29822;
-    const uint16_t router_port = 29823;
+    const uint16_t p1_port = 29842;
+    const uint16_t p2_port = 29843;
+    const uint16_t router_port = 29844;
 
     stratum_local::StratumTcpServer p1_server(p1_port);
     p1_server.setCurrentJob(makeJobBuffer(make_job_bytes(1, 111000000ULL)));

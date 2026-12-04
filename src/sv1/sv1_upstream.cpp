@@ -565,6 +565,7 @@ kj::Promise<StratumTcpServer::ShareResult> Sv1UpstreamBridge::handleDownstreamSh
     eval_opts.allow_unallocated = false;
     eval_opts.has_upstream_target = m_has_upstream_target;
     eval_opts.upstream_target = m_upstream_target;
+    eval_opts.duplicate_filter = &m_duplicate_shares;
 
     auto eval = evaluate_intermediary_share(
         share, *downstream_job.job_data, session.get(), eval_opts);

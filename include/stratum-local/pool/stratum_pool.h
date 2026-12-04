@@ -83,6 +83,7 @@ private:
     bool m_has_active_tip{false};
     JobBuffer m_latest_broadcast_job;
     std::atomic<uint64_t> m_rejected_upstream_jobs{0};
+    DuplicateShareFilter m_duplicate_shares;
 
     // Downstream miner server
     std::unique_ptr<StratumTcpServer> m_downstream_server;

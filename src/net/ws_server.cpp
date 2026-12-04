@@ -532,12 +532,18 @@ kj::Promise<void> StratumWsServer::dispatchBinaryMessage(
 
     kj::ArrayPtr<const capnp::word> words(reinterpret_cast<const capnp::word*>(bytes.begin()), bytes.size() / sizeof(capnp::word));
 
+    auto closeWithReason = [&ws](uint16_t code, const std::string& reason) {
+        auto owned = kj::str(reason);
+        auto ptr = owned.asPtr();
+        return ws.close(code, ptr).attach(kj::mv(owned));
+    };
+
     std::string val_err;
     if (!MessageValidator::validateSingleSegmentWords(words, val_err)) {
         SL_LOG_WARN("[CLIENT DISPATCH] Closing WS conn=" << session->session_id
                     << " on invalid binary frame: " << val_err);
         session->is_closed = true;
-        return ws.close(1003, val_err.c_str());
+        return closeWithReason(1003, val_err);
     }
 
     capnp::FlatArrayMessageReader reader(words);
@@ -545,7 +551,7 @@ kj::Promise<void> StratumWsServer::dispatchBinaryMessage(
     if (!MessageValidator::validateReader(reader, stratum_msg, val_err)) {
         SL_LOG_WARN("[CLIENT DISPATCH] Invalid message from conn=" << session->session_id << ": " << val_err);
         session->is_closed = true;
-        return ws.close(1003, val_err.c_str());
+        return closeWithReason(1003, val_err);
     }
 
     switch (stratum_msg.which()) {
@@ -587,7 +593,9 @@ kj::Promise<void> StratumWsServer::dispatchJsonMessage(
         SL_LOG_WARN("[CLIENT DISPATCH] Closing WS conn=" << session->session_id
                     << " on invalid JSON message: " << val_err);
         session->is_closed = true;
-        return ws.close(1003, val_err.c_str());
+        auto owned = kj::str(val_err);
+        auto ptr = owned.asPtr();
+        return ws.close(1003, ptr).attach(kj::mv(owned));
     }
 
     switch (root.asReader().which()) {
@@ -642,7 +650,9 @@ kj::Promise<void> StratumWsServer::handleRegisterCommon(
         return enqueueCapnpMessage(session, msg, is_json, true).then(
             [&ws, session, reason = outcome.reject_reason]() {
                 session->is_closed = true;
-                return ws.close(1008, reason.c_str());
+                auto owned = kj::str(reason);
+                auto ptr = owned.asPtr();
+                return ws.close(1008, ptr).attach(kj::mv(owned));
             });
     }
 

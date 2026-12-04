@@ -5,6 +5,7 @@
 #include <netinet/in.h>
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <sys/resource.h>
 #include <fcntl.h>
 #include <netdb.h>
 #include <unistd.h>
@@ -18,7 +19,21 @@
 namespace stratum_local {
 
 StratumServer::StratumServer(uint16_t port)
-    : m_port(port), m_vardiff(std::make_shared<VardiffEngine>()) {}
+    : m_port(port), m_vardiff(std::make_shared<VardiffEngine>()) {
+    struct rlimit rl{};
+    if (::getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) {
+        size_t safe_cap = (rl.rlim_cur > 192)
+            ? static_cast<size_t>(rl.rlim_cur - 128)
+            : 64;
+        m_max_connections.store(std::min<size_t>(safe_cap, 65536), std::memory_order_relaxed);
+    } else {
+        m_max_connections.store(65536, std::memory_order_relaxed);
+    }
+}
+
+void StratumServer::setMaxConnections(size_t max_connections) {
+    m_max_connections.store(max_connections, std::memory_order_relaxed);
+}
 
 StratumServer::~StratumServer() = default;
 
@@ -207,6 +222,22 @@ void StratumServer::enqueueSessionMessage(std::shared_ptr<ClientSession> session
 }
 
 kj::Promise<void> StratumServer::acceptSession(kj::Own<kj::AsyncIoStream> stream) {
+    const size_t max_conns = m_max_connections.load(std::memory_order_relaxed);
+    if (max_conns > 0) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (m_sessions.size() >= max_conns) {
+            static std::atomic<int64_t> last_warn_sec{0};
+            auto now_sec = std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            int64_t prev = last_warn_sec.load(std::memory_order_relaxed);
+            if (now_sec - prev >= 5 && last_warn_sec.compare_exchange_strong(prev, now_sec)) {
+                SL_LOG_WARN("[NET] Connection cap reached (" << m_sessions.size()
+                            << "/" << max_conns << "), dropping incoming connection");
+            }
+            return kj::READY_NOW;
+        }
+    }
+
     int one = 1;
     try {
         stream->setsockopt(IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
