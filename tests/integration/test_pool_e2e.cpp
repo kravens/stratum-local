@@ -404,6 +404,21 @@ void test_pool_pplns_onchain_payouts_e2e() {
     assert(pool->rejectedUpstreamJobs() == 1);
     std::cout << "  [PASS] Pool rejected upstream template with unallocatedSats == 0!" << std::endl;
 
+    // 10. Upstream sends Job 4 with coinbaseWeightBudget == 0 and Job 5 with too little budget
+    //     for any pool payout -> Pool MUST fail closed and reject both!
+    auto job4_zero_budget = make_node_template_bytes(4, 312500000ULL, 0, 0x33, 0);
+    node_server.queueBroadcast(makeJobBuffer(job4_zero_budget));
+    node_server.processPendingBroadcasts();
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
+    assert(pool->rejectedUpstreamJobs() == 2);
+
+    auto job5_tiny_budget = make_node_template_bytes(5, 312500000ULL, 0, 0x33, 120);
+    node_server.queueBroadcast(makeJobBuffer(job5_tiny_budget));
+    node_server.processPendingBroadcasts();
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(waitScope);
+    assert(pool->rejectedUpstreamJobs() == 3);
+    std::cout << "  [PASS] Pool failed closed on upstream templates with insufficient coinbaseWeightBudget!" << std::endl;
+
     pool->stop();
     std::cout << "  [PASS] Micro-pool PPLNS end-to-end test passed successfully!" << std::endl;
 }

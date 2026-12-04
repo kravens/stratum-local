@@ -249,6 +249,13 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
     std::vector<uint8_t> pool_graffiti;
     append_open_mode_graffiti(job_data, m_config.graffiti, &pool_graffiti);
 
+    if (!has_valid_downstream_scriptsig(job_data)) {
+        m_rejected_upstream_jobs.fetch_add(1);
+        SL_LOG_ERROR("[JOB] Rejecting " << upstream_name() << " MiningJob ID=" << job_data.job_id
+                     << ": scriptSig static parts leave insufficient room for downstream extranonce");
+        return;
+    }
+
     const size_t base_vouts_size = job_data.template_vouts.size();
     const uint16_t base_vout_count = job_data.template_vout_count;
 
@@ -319,8 +326,32 @@ void StratumPool::synthesizeAndBroadcastJob(const stratum::capnp::MiningJob::Rea
 
     // Deduct weight consumed by pool-injected outputs (including CompactSize growth) from coinbaseWeightBudget
     const uint32_t consumed_wu = static_cast<uint32_t>(std::min<uint64_t>(consumed_wu_u64, UINT32_MAX));
-    job_data.coinbase_weight_budget = (job_data.coinbase_weight_budget > consumed_wu)
+    const uint32_t remaining_budget_wu = (job_data.coinbase_weight_budget > consumed_wu)
         ? (job_data.coinbase_weight_budget - consumed_wu) : 0;
+
+    // Fail closed when upstream coinbaseWeightBudget leaves no room for pool
+    // payouts or for downstream miners to build a valid share.
+    constexpr uint32_t kMinExtranonceBudgetWu = 16; // 4-byte extranonce floor
+    if (full_pool_vout_count > 0 && pool_vout_count == 0) {
+        m_rejected_upstream_jobs.fetch_add(1);
+        SL_LOG_ERROR("[JOB] Rejecting " << upstream_name() << " MiningJob ID=" << job_data.job_id
+                     << ": insufficient coinbaseWeightBudget=" << granted_budget_wu
+                     << " WU (0 of " << full_pool_vout_count << " pool payouts fit)");
+        return;
+    }
+    const uint32_t min_downstream_budget_wu = (downstream_unallocated_sats > 0)
+        ? kMinStandardMinerClaimWu
+        : kMinExtranonceBudgetWu;
+    if (remaining_budget_wu < min_downstream_budget_wu) {
+        m_rejected_upstream_jobs.fetch_add(1);
+        SL_LOG_ERROR("[JOB] Rejecting " << upstream_name() << " MiningJob ID=" << job_data.job_id
+                     << ": remaining coinbaseWeightBudget=" << remaining_budget_wu
+                     << " WU below minimum downstream requirement (" << min_downstream_budget_wu
+                     << " WU; downstreamUnallocatedSats=" << downstream_unallocated_sats << ")");
+        return;
+    }
+
+    job_data.coinbase_weight_budget = remaining_budget_wu;
 
     job_data.template_vouts = std::move(synthetic_vouts);
     job_data.template_vout_count = synthetic_vout_count;
