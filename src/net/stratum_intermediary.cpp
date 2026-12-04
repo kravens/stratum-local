@@ -169,7 +169,7 @@ IntermediaryShareEvaluation evaluate_intermediary_share(
     }
 
     if (opts.duplicate_filter != nullptr &&
-        !opts.duplicate_filter->checkAndInsert(downstream_job.prev_hash, out.pow.header_hash)) {
+        !opts.duplicate_filter->checkAndInsert(out.pow.header_hash)) {
         out.decision = IntermediaryShareDecision::REJECT;
         out.immediate_result.status = stratum::capnp::ShareStatus::REJECTED;
         out.immediate_result.reason = "duplicate";

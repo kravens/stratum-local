@@ -354,7 +354,12 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
 
         } else if (msg.method == Sv1Method::SET_EXTRANONCE) {
             if (msg.params.size() >= 2) {
-                m_extranonce1 = from_hex(msg.params[0]);
+                auto en1 = from_hex(msg.params[0]);
+                if (en1.empty() && !msg.params[0].empty()) {
+                    SL_LOG_WARN("[UPSTREAM] Ignoring mining.set_extranonce with non-hex extranonce1");
+                    return;
+                }
+                m_extranonce1 = std::move(en1);
                 if (auto en2_sz = parse_uint32(msg.params[1], true); en2_sz && *en2_sz > 0 && *en2_sz <= 255) {
                     m_extranonce2_size = static_cast<uint8_t>(*en2_sz);
                     if (m_tcp_server) {
@@ -390,7 +395,8 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
 
             auto ver = parse_uint32(notify.version_hex, false);            auto nbits = parse_uint32(notify.nbits_hex, false);
             auto ntime = parse_uint32(notify.ntime_hex, false);
-            if (!ver || !nbits || !ntime) {
+            auto ph_sv1 = from_hex(notify.prevhash_hex);
+            if (!ver || !nbits || !ntime || ph_sv1.size() != 32) {
                 SL_LOG_WARN("[JOB] Rejecting pool mining.notify with malformed header fields");
                 return;
             }
@@ -438,10 +444,7 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
             }
             job.job_id = downstream_job_id;
 
-            auto ph_sv1 = from_hex(notify.prevhash_hex);
-            if (ph_sv1.size() == 32) {
-                sv1_prevhash_to_wire(std::span<const uint8_t, 32>(ph_sv1.data(), 32), job.prev_hash);
-            }
+            sv1_prevhash_to_wire(std::span<const uint8_t, 32>(ph_sv1.data(), 32), job.prev_hash);
 
             job.version = *ver;
             job.nbits = *nbits;

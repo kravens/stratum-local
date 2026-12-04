@@ -460,7 +460,7 @@ ValidatedShare StratumValidator::validateShare(
             std::lock_guard<std::mutex> lock(m_mutex);
             on_active_tip = (job.prev_hash == m_active_tip_prev_hash);
         }
-        if (on_active_tip && !m_duplicate_shares.checkAndInsert(job.prev_hash, out.header_hash)) {
+        if (on_active_tip && !m_duplicate_shares.checkAndInsert(out.header_hash)) {
             return reject(stratum::capnp::ShareStatus::REJECTED, "duplicate", "duplicate header hash");
         }
     }

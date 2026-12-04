@@ -462,6 +462,9 @@ kj::Promise<void> StratumServerDaemon::start() {
         auto worker = std::make_unique<WorkerReactor>();
         worker->id = i;
         worker->server = make_configured_server();
+        // The fd limit is per process: split the cap across the workers.
+        worker->server->setMaxConnections(
+            std::max<size_t>(1, worker->server->getMaxConnections() / num_workers));
 
         worker->thread = std::thread([this, &startup_promises, w_ptr = worker.get(), idx = i, num_workers]() {
             try {

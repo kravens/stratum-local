@@ -5,7 +5,6 @@
 #include <netinet/in.h>
 #include <sys/types.h>
 #include <sys/socket.h>
-#include <sys/resource.h>
 #include <fcntl.h>
 #include <netdb.h>
 #include <unistd.h>
@@ -20,15 +19,7 @@ namespace stratum_local {
 
 StratumServer::StratumServer(uint16_t port)
     : m_port(port), m_vardiff(std::make_shared<VardiffEngine>()) {
-    struct rlimit rl{};
-    if (::getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) {
-        size_t safe_cap = (rl.rlim_cur > 192)
-            ? static_cast<size_t>(rl.rlim_cur - 128)
-            : 64;
-        m_max_connections.store(std::min<size_t>(safe_cap, 65536), std::memory_order_relaxed);
-    } else {
-        m_max_connections.store(65536, std::memory_order_relaxed);
-    }
+    m_max_connections.store(default_connection_cap(), std::memory_order_relaxed);
 }
 
 void StratumServer::setMaxConnections(size_t max_connections) {

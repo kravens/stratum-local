@@ -3,6 +3,8 @@
 #include "crypto/common.h"
 #include "crypto/sha256.h"
 
+#include <sys/resource.h>
+
 #include <iomanip>
 #include <sstream>
 #include <algorithm>
@@ -1191,5 +1193,13 @@ std::string format_mining_ticker(
     return oss.str();
 }
 
-} // namespace stratum_local
+size_t default_connection_cap() {
+    struct rlimit rl{};
+    if (::getrlimit(RLIMIT_NOFILE, &rl) != 0 || rl.rlim_cur == RLIM_INFINITY) {
+        return 65536;
+    }
+    const size_t safe_cap = (rl.rlim_cur > 192) ? static_cast<size_t>(rl.rlim_cur - 128) : 64;
+    return std::min<size_t>(safe_cap, 65536);
+}
 
+} // namespace stratum_local

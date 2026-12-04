@@ -144,7 +144,8 @@ kj::Promise<UpstreamSessionInfo> performUpstreamRegistration(
 }
 
 kj::Promise<void> runServerAcceptLoop(kj::ConnectionReceiver& receiver, StratumServer& server, kj::TaskSet* tasks) {
-    return receiver.accept().then(
+    // accept() can throw synchronously (EMFILE); evalNow routes that to the error handler too.
+    return kj::evalNow([&receiver]() { return receiver.accept(); }).then(
         [&receiver, &server, tasks](kj::Own<kj::AsyncIoStream> client_stream) mutable {
             auto promise = server.acceptSession(kj::mv(client_stream));
             if (tasks != nullptr) {

@@ -5,7 +5,6 @@
 
 #include <capnp/serialize.h>
 #include <kj/debug.h>
-#include <sys/resource.h>
 #include <sstream>
 #include <iostream>
 #include <algorithm>
@@ -23,15 +22,7 @@ StratumWsServer::StratumWsServer(uint16_t port, bool accept_shares, std::vector<
       m_hdr_access_control_allow_methods(m_header_table_builder.add("Access-Control-Allow-Methods")),
       m_hdr_access_control_allow_headers(m_header_table_builder.add("Access-Control-Allow-Headers")),
       m_header_table(m_header_table_builder.build()) {
-    struct rlimit rl{};
-    if (::getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) {
-        size_t safe_cap = (rl.rlim_cur > 192)
-            ? static_cast<size_t>(rl.rlim_cur - 128)
-            : 64;
-        m_max_connections.store(std::min<size_t>(safe_cap, 65536), std::memory_order_relaxed);
-    } else {
-        m_max_connections.store(65536, std::memory_order_relaxed);
-    }
+    m_max_connections.store(default_connection_cap(), std::memory_order_relaxed);
 }
 
 StratumWsServer::~StratumWsServer() = default;
@@ -359,8 +350,14 @@ kj::Promise<void> StratumWsServer::acceptSession(kj::Own<kj::WebSocket> ws, Sess
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (max_conns > 0 && m_sessions.size() >= max_conns) {
-            SL_LOG_WARN("[NET] WS connection cap reached (" << m_sessions.size()
-                        << "/" << max_conns << "), rejecting connection");
+            static std::atomic<int64_t> last_warn_sec{0};
+            auto now_sec = std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            int64_t prev = last_warn_sec.load(std::memory_order_relaxed);
+            if (now_sec - prev >= 5 && last_warn_sec.compare_exchange_strong(prev, now_sec)) {
+                SL_LOG_WARN("[NET] WS connection cap reached (" << m_sessions.size()
+                            << "/" << max_conns << "), rejecting connection");
+            }
             auto close_promise = ws->close(1013, "Server full");
             return close_promise.attach(kj::mv(ws));
         }

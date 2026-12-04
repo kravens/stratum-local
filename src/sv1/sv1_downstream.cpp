@@ -621,7 +621,8 @@ kj::Promise<void> Sv1DownstreamGateway::acceptLoop(kj::ConnectionReceiver& recei
     if (!m_running.load()) {
         return kj::READY_NOW;
     }
-    return receiver.accept().then(
+    // accept() can throw synchronously (EMFILE); evalNow routes that to the error handler too.
+    return kj::evalNow([&receiver]() { return receiver.accept(); }).then(
         [this, &receiver](kj::Own<kj::AsyncIoStream> client_stream) {
             m_tasks.add(handleClient(kj::mv(client_stream)));
             return acceptLoop(receiver);
@@ -643,6 +644,12 @@ kj::Promise<void> Sv1DownstreamGateway::acceptLoop(kj::ConnectionReceiver& recei
 }
 
 kj::Promise<void> Sv1DownstreamGateway::handleClient(kj::Own<kj::AsyncIoStream> stream) {
+    {
+        std::lock_guard<std::mutex> lock(m_sessions_mutex);
+        if (m_sessions.size() >= m_max_connections) {
+            return kj::READY_NOW; // dropping the stream closes the connection
+        }
+    }
     auto session = std::make_shared<Sv1Session>();
     session->stream = stream.get();
     session->extranonce2_size = m_config.extranonce2_size;
@@ -697,7 +704,11 @@ kj::Promise<void> Sv1DownstreamGateway::handleClient(kj::Own<kj::AsyncIoStream> 
             std::lock_guard<std::mutex> lock(m_sessions_mutex);
             m_sessions.erase(sid);
             if (session->has_prefix_alloc && m_slicer) {
-                m_slicer->release(session->prefix_alloc);
+                // A client that never subscribed was never told its prefix, so the
+                // slot can be reused at once. Otherwise idle connect/disconnect
+                // cycles park every slot in quarantine and lock miners out.
+                m_slicer->release(session->prefix_alloc, std::chrono::steady_clock::now(),
+                                  session->subscribed);
                 session->has_prefix_alloc = false;
             }
         }
@@ -1294,7 +1305,7 @@ void Sv1DownstreamGateway::processClientLine(const std::shared_ptr<Sv1Session>& 
                 std::lock_guard<std::mutex> lock(m_job_mutex);
                 tip_changed = (jd.prev_hash != m_active_prev_hash);
             }
-            bool duplicate = !tip_changed && !m_duplicate_shares.checkAndInsert(jd.prev_hash, pow.header_hash);
+            bool duplicate = !tip_changed && !m_duplicate_shares.checkAndInsert(pow.header_hash);
             if (tip_changed) {
                 reject_share(21, "Stale job");
                 return;

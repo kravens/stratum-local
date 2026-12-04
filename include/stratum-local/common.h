@@ -693,10 +693,15 @@ private:
     double m_last_difficulty_accepted{0.0};
 };
 
+// Connection cap that stays below the soft RLIMIT_NOFILE (rlim_cur - 128, at most 65536).
+size_t default_connection_cap();
+
 /**
- * Per-tip duplicate share detector keyed by 32-byte block header hash.
- * Uses a two-generation bounded set so memory stays capped without opening
- * a full-clear replay window when a single tip receives many shares.
+ * Duplicate share detector keyed by 32-byte block header hash. The header
+ * commits to the previous block, so entries never collide across tips and the
+ * filter needs no reset that a submitted share could trigger. Uses a
+ * two-generation bounded set so memory stays capped without a full-clear
+ * replay window.
  */
 class DuplicateShareFilter {
 public:
@@ -704,15 +709,8 @@ public:
         : m_max_entries_per_gen(max_entries_per_gen) {}
 
     // Returns true if inserted (new share), false if duplicate.
-    bool checkAndInsert(const std::array<uint8_t, 32>& prev_hash,
-                        const std::array<uint8_t, 32>& header_hash) {
+    bool checkAndInsert(const std::array<uint8_t, 32>& header_hash) {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (!m_has_tip || prev_hash != m_active_prev_hash) {
-            m_active_prev_hash = prev_hash;
-            m_has_tip = true;
-            m_current.clear();
-            m_previous.clear();
-        }
         std::string key(reinterpret_cast<const char*>(header_hash.data()), header_hash.size());
         if (m_current.contains(key) || m_previous.contains(key)) {
             return false;
@@ -727,7 +725,6 @@ public:
 
     void clear() {
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_has_tip = false;
         m_current.clear();
         m_previous.clear();
     }
@@ -735,8 +732,6 @@ public:
 private:
     size_t m_max_entries_per_gen;
     std::mutex m_mutex;
-    bool m_has_tip{false};
-    std::array<uint8_t, 32> m_active_prev_hash{};
     std::unordered_set<std::string> m_current;
     std::unordered_set<std::string> m_previous;
 };

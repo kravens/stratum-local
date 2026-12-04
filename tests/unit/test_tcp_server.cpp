@@ -1122,6 +1122,20 @@ void test_connection_cap_and_from_hex() {
     auto ok = stratum_local::from_hex("0a1B");
     assert(ok.size() == 2 && ok[0] == 0x0a && ok[1] == 0x1b);
 
+    // 1b. Duplicate filter: a share on another tip must not reopen a replay window,
+    // and one generation rollover must not forget recent shares.
+    {
+        stratum_local::DuplicateShareFilter filter(2);
+        std::array<uint8_t, 32> a{}, b{}, c{};
+        a[0] = 1; b[0] = 2; c[0] = 3;
+        assert(filter.checkAndInsert(a));
+        assert(filter.checkAndInsert(b));
+        assert(filter.checkAndInsert(c)); // rolls the generation
+        assert(!filter.checkAndInsert(a));
+        assert(!filter.checkAndInsert(b));
+        assert(!filter.checkAndInsert(c));
+    }
+
     // 2. Hard connection cap drops excess idle connections without killing the listener
     auto io_context = kj::setupAsyncIo();
     auto& wait_scope = io_context.waitScope;
