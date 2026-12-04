@@ -238,6 +238,26 @@ inline void append_upstream_extranonce_to_job(
     }
 }
 
+// Minimum downstream minerExtranonce headroom in Open Mode (4-byte rolling counter floor).
+inline constexpr size_t kMinDownstreamExtranonceBytes = 4;
+
+/**
+ * Returns true if the downstream MiningJobData's static scriptSig parts fit
+ * within Bitcoin's 100-byte consensus limit while preserving room for a
+ * downstream minerExtranonce (at least 4 bytes in Open Mode, at least 1 byte
+ * within scriptSigLen in Closed Mode).
+ */
+inline bool has_valid_downstream_scriptsig(const MiningJobData& job) {
+    const size_t static_len = job.script_sig_head.size()
+                            + job.template_graffiti.size()
+                            + job.script_sig_tail.size();
+    if (job.script_sig_len != 0) {
+        return job.script_sig_len <= MAX_SCRIPTSIG_LEN &&
+               static_len < job.script_sig_len;
+    }
+    return static_len + kMinDownstreamExtranonceBytes <= MAX_SCRIPTSIG_LEN;
+}
+
 enum class IntermediaryShareDecision {
     REJECT,
     ABSORB_LOCALLY,

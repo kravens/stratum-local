@@ -1239,6 +1239,86 @@ void test_router_silent_primary_watchdog_failover_e2e() {
     router->stop();
 }
 
+void test_router_self_loop_e2e() {
+    std::cout << "[RUN] test_router_self_loop_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& wait_scope = io_context.waitScope;
+    auto& timer = io_context.provider->getTimer();
+
+    const uint16_t p1_port = 29830;
+    const uint16_t router_port = 29831;
+
+    stratum_local::StratumTcpServer p1_server(p1_port);
+    p1_server.setCurrentJob(makeJobBuffer(make_job_bytes(1, 312500000ULL)));
+    auto p1_addr = io_context.provider->getNetwork().parseAddress("127.0.0.1", p1_port).wait(wait_scope);
+    auto p1_receiver = p1_addr->listen();
+    runServerAcceptLoop(*p1_receiver, p1_server).detach([](kj::Exception&&) {});
+
+    // Misconfigured router: upstream 0 is a real server, upstream 1 points to the router's own downstream port!
+    stratum_local::RouterConfig config;
+    config.upstreams = {
+        upstream("tcp://127.0.0.1:" + std::to_string(p1_port), 1.0),
+        upstream("tcp://127.0.0.1:" + std::to_string(router_port), 1.0),
+    };
+    config.listen_endpoints = {stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(router_port))};
+    config.mode = stratum_local::RouterMode::WEIGHTED;
+
+    auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
+    router->start().detach([](kj::Exception&&) {});
+    timer.afterDelay(2300 * kj::MILLISECONDS).wait(wait_scope);
+
+    auto client_addr = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", router_port).wait(wait_scope);
+    auto miner = client_addr->connect().wait(wait_scope);
+    auto init_job = register_miner(*miner, "loop_observer", 100000000000ULL, wait_scope);
+    std::cout << "  Initial job id=" << init_job.job_id << " sats=" << init_job.total_sats
+              << " active_upstream=" << router->activeUpstreamIndex() << std::endl;
+
+    // Trigger rotation to upstream 1 (the self-loop!)
+    router->recordWeightedWork(1.0, 0);
+    std::cout << "  After recordWeightedWork: active_upstream=" << router->activeUpstreamIndex() << std::endl;
+
+    // Let the event loop run for 400ms and read whatever jobs arrive on the miner
+    size_t jobs_seen = 0;
+    size_t max_scriptsig_head = 0;
+    uint32_t min_budget = UINT32_MAX;
+    bool timed_out = false;
+    while (!timed_out && jobs_seen < 200) {
+        auto frame_or_timeout = readFrame(*miner).exclusiveJoin(
+            timer.afterDelay(300 * kj::MILLISECONDS).then([]() -> kj::Array<capnp::word> { return nullptr; })
+        ).wait(wait_scope);
+        if (frame_or_timeout.size() == 0) {
+            timed_out = true;
+            break;
+        }
+        capnp::FlatArrayMessageReader reader(frame_or_timeout.asPtr());
+        auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
+        if (msg.isMiningJob()) {
+            auto j = msg.getMiningJob();
+            ++jobs_seen;
+            max_scriptsig_head = std::max(max_scriptsig_head, j.getScriptSigHead().size());
+            min_budget = std::min(min_budget, j.getCoinbaseWeightBudget());
+        }
+    }
+    std::cout << "  Loop observation: jobs_seen=" << jobs_seen
+              << " looped_rejected=" << router->loopedJobsRejected()
+              << " max_scriptsig_head=" << max_scriptsig_head
+              << " min_budget=" << min_budget
+              << " active_upstream=" << router->activeUpstreamIndex() << std::endl;
+
+    // Hop-1 loop detection drops the echoed job on Upstream[1] before it can
+    // ever be cached or broadcast downstream, keeping miners on Upstream[0].
+    assert(router->loopedJobsRejected() >= 1);
+    assert(jobs_seen == 0);
+    assert(router->activeUpstreamIndex() == 0);
+    std::cout << "  [PASS] Router detected self-loop on hop 1 and kept downstream miners clean"
+              << std::endl;
+
+    router->stop();
+}
+
 int main() {
     test_router_priority_e2e();
     test_router_highest_reward_policy();
@@ -1252,6 +1332,7 @@ int main() {
     test_router_downstream_floor_from_upstream_target();
     test_router_downstream_one_way_ceiling_e2e();
     test_router_silent_primary_watchdog_failover_e2e();
+    test_router_self_loop_e2e();
     std::cout << "\n>>> ALL ROUTER TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }

@@ -20,6 +20,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -79,6 +80,9 @@ public:
     // How far an upstream is behind its configured share of delivered work.
     // Positive means it is owed work.
     double upstreamDeficit(size_t idx) const;
+
+    // Number of incoming upstream jobs dropped due to topology loop detection.
+    uint64_t loopedJobsRejected() const { return m_looped_jobs_rejected.load(); }
 
     struct UpstreamState : IntermediaryUpstreamPeer {
         size_t index{0};
@@ -145,6 +149,17 @@ private:
     // Virtual job mapping: virtual_job_id -> (issuing upstream, real job, downstream template snapshot)
     BoundedJobCache<VirtualJobMapping> m_virtual_jobs;
 
+    struct BroadcastFingerprint {
+        std::array<uint8_t, 32> prev_hash{};
+        std::vector<std::array<uint8_t, 32>> merkle_path;
+        uint64_t total_sats{0};
+        std::vector<uint8_t> script_sig_tail;
+        std::vector<uint8_t> script_sig_head;
+    };
+    static constexpr size_t kMaxBroadcastFingerprints = 64;
+    std::deque<BroadcastFingerprint> m_recent_broadcasts;
+    std::atomic<uint64_t> m_looped_jobs_rejected{0};
+
     // Session routes and per-upstream allocation counters
     mutable std::mutex m_routes_mutex;
     std::unordered_map<uint32_t, SessionRoute> m_session_routes;
@@ -198,7 +213,9 @@ private:
     void reassignOrphans(size_t publishing_idx);
 
     // Job caching and publication
-    void cacheJob(size_t idx, const stratum::capnp::MiningJob::Reader& job);
+    bool isLoopedJob(const MiningJobData& incoming) const;
+    void recordBroadcastFingerprint(const MiningJobData& job);
+    void cacheJob(size_t idx, MiningJobData job);
     bool evaluateSwitchOnJob(size_t idx);
     void publishJob(size_t idx);
     void broadcastToUpstreamSessions(size_t idx, JobBuffer payload);

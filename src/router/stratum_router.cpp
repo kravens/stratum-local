@@ -174,7 +174,16 @@ kj::Promise<void> StratumRouter::upstreamReadLoop(size_t idx, kj::AsyncIoStream&
 
 void StratumRouter::handleUpstreamMessage(size_t idx, const stratum::capnp::StratumMessage::Reader& msg) {
     if (msg.isMiningJob()) {
-        cacheJob(idx, msg.getMiningJob());
+        MiningJobData incoming;
+        unpack_mining_job(msg.getMiningJob(), incoming);
+        if (isLoopedJob(incoming)) {
+            m_looped_jobs_rejected.fetch_add(1);
+            SL_LOG_ERROR("[ROUTE] Topology loop detected on " << m_upstreams[idx]->name()
+                         << " (" << m_upstreams[idx]->config.endpoint.to_string()
+                         << "): incoming MiningJob echoes a job broadcast by this router; dropping job");
+            return;
+        }
+        cacheJob(idx, std::move(incoming));
         applyVardiffForFleet();
         if (m_config.mode == RouterMode::WEIGHTED) {
             // All sessions share one job. The active upstream's jobs publish
@@ -655,9 +664,37 @@ void StratumRouter::reassignOrphans(size_t publishing_idx) {
     }
 }
 
-void StratumRouter::cacheJob(size_t idx, const stratum::capnp::MiningJob::Reader& job) {
+bool StratumRouter::isLoopedJob(const MiningJobData& incoming) const {
+    for (const auto& b : m_recent_broadcasts) {
+        if (b.prev_hash == incoming.prev_hash &&
+            b.total_sats == incoming.total_sats &&
+            b.script_sig_tail == incoming.script_sig_tail &&
+            b.merkle_path == incoming.merkle_path &&
+            incoming.script_sig_head.size() >= b.script_sig_head.size() &&
+            std::equal(b.script_sig_head.begin(), b.script_sig_head.end(),
+                       incoming.script_sig_head.begin())) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void StratumRouter::recordBroadcastFingerprint(const MiningJobData& job) {
+    if (m_recent_broadcasts.size() >= kMaxBroadcastFingerprints) {
+        m_recent_broadcasts.pop_front();
+    }
+    m_recent_broadcasts.push_back(BroadcastFingerprint{
+        .prev_hash = job.prev_hash,
+        .merkle_path = job.merkle_path,
+        .total_sats = job.total_sats,
+        .script_sig_tail = job.script_sig_tail,
+        .script_sig_head = job.script_sig_head,
+    });
+}
+
+void StratumRouter::cacheJob(size_t idx, MiningJobData job) {
     auto& upstream = *m_upstreams[idx];
-    unpack_mining_job(job, upstream.cached_job);
+    upstream.cached_job = std::move(job);
     upstream.has_job = true;
     upstream.job_fresh = true;
     upstream.last_prev_hash = upstream.cached_job.prev_hash;
@@ -742,12 +779,20 @@ void StratumRouter::publishJob(size_t idx) {
     std::vector<uint8_t> router_graffiti;
     append_open_mode_graffiti(downstream_job, m_config.graffiti, &router_graffiti);
 
+    if (!has_valid_downstream_scriptsig(downstream_job)) {
+        SL_LOG_ERROR("[JOB] Refusing to broadcast MiningJob from " << upstream.name()
+                     << ": scriptSig static parts leave insufficient room for downstream extranonce");
+        return;
+    }
+
     JobBuffer payload = makeJobBuffer(serialize_mining_job(downstream_job));
     if (payload->size() > MAX_FRAME_SIZE) {
         SL_LOG_ERROR("[JOB] Refusing to broadcast MiningJob: payload exceeds 1 MiB ceiling ("
                      << payload->size() << " bytes)");
         return;
     }
+
+    recordBroadcastFingerprint(downstream_job);
 
     auto snapshot = std::make_shared<const MiningJobData>(std::move(downstream_job));
     m_virtual_jobs.insert(

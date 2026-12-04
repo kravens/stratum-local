@@ -457,6 +457,12 @@ void StratumTag::synthesizeAndBroadcastJob(const MiningJobData& upstream_job) {
     std::vector<uint8_t> tag_graffiti;
     append_open_mode_graffiti(job_data, m_config.graffiti, &tag_graffiti);
 
+    if (!has_valid_downstream_scriptsig(job_data)) {
+        SL_LOG_ERROR("[TAG] Rejecting " << upstream_name() << " MiningJob ID=" << upstream_job_id
+                     << ": scriptSig static parts leave insufficient room for downstream extranonce");
+        return;
+    }
+
     std::vector<uint8_t> desired_vouts;
     uint16_t desired_vout_count = 0;
     {
