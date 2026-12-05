@@ -84,7 +84,11 @@ Building this repository (`cmake --build build`) produces the following componen
 
 ```
 stratum-local/
+├── spec/                      # Protocol specification (bip-stratum-local.md & diagrams)
 ├── proto/                     # Canonical wire schemas (stratum.capnp, Bitcoin IPC, MP)
+├── docs/                      # Configuration, topologies, embedded profile, web bindings, release notes
+├── config/                    # Unified sld topology template & sl-server systemd unit
+├── web/                       # Embedded dashboard UI compiled into sl-observer
 ├── include/stratum-local/     # Public C++ headers
 ├── src/
 │   ├── server/                # sl-server (core companion mining daemon)
@@ -101,8 +105,7 @@ stratum-local/
 │   ├── compat/                # Bitcoin address codecs (Base58, SegWit, script builder)
 │   ├── config.cpp             # Core server config & Bitcoin payout policy engine
 │   └── config_parser.cpp      # Unified INI / CLI loader for companion daemons
-├── tools/
-│   └── sl-miner-sim.cpp       # Headless hardware miner simulator
+├── tools/                     # Miner simulator (sl-miner-sim), GBT helper, release packaging
 └── tests/
     ├── unit/                  # Unit tests (varint, Cap'n Proto wire, TCP, codecs, vardiff)
     ├── integration/           # Asynchronous end-to-end multi-socket integration tests
