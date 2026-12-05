@@ -134,6 +134,10 @@ Sv1DownstreamGateway::Sv1DownstreamGateway(
       m_config(std::move(config)),
       m_tasks(m_task_error_handler) {
 
+    m_max_connections.store(
+        m_config.max_connections > 0 ? m_config.max_connections : default_connection_cap(),
+        std::memory_order_relaxed);
+
     if (!m_config.graffiti.empty()) {
         SL_LOG_STARTUP("  graffiti: \"" << m_config.graffiti << "\" (active on open block templates)");
     }
@@ -644,9 +648,15 @@ kj::Promise<void> Sv1DownstreamGateway::acceptLoop(kj::ConnectionReceiver& recei
 }
 
 kj::Promise<void> Sv1DownstreamGateway::handleClient(kj::Own<kj::AsyncIoStream> stream) {
-    {
+    const size_t max_conns = m_max_connections.load(std::memory_order_relaxed);
+    if (max_conns > 0) {
         std::lock_guard<std::mutex> lock(m_sessions_mutex);
-        if (m_sessions.size() >= m_max_connections) {
+        if (m_sessions.size() >= max_conns) {
+            static std::atomic<int64_t> last_warn_sec{-1};
+            if (should_log_rate_limited(last_warn_sec)) {
+                SL_LOG_WARN("[SV1] Connection cap reached (" << m_sessions.size()
+                            << "/" << max_conns << "), dropping incoming connection");
+            }
             return kj::READY_NOW; // dropping the stream closes the connection
         }
     }

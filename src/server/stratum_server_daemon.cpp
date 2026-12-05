@@ -397,6 +397,7 @@ kj::Promise<void> StratumServerDaemon::start() {
             .slicer = m_slicer,
             .max_hashrate = m_config.max_hashrate,
             .enable_mining_ticker = false,
+            .max_connections = m_config.max_connections,
         });
         srv->setValidatedShareCallback(
             [this](const stratum::capnp::SubmitShare::Reader& share,

@@ -350,11 +350,8 @@ kj::Promise<void> StratumWsServer::acceptSession(kj::Own<kj::WebSocket> ws, Sess
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         if (max_conns > 0 && m_sessions.size() >= max_conns) {
-            static std::atomic<int64_t> last_warn_sec{0};
-            auto now_sec = std::chrono::duration_cast<std::chrono::seconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count();
-            int64_t prev = last_warn_sec.load(std::memory_order_relaxed);
-            if (now_sec - prev >= 5 && last_warn_sec.compare_exchange_strong(prev, now_sec)) {
+            static std::atomic<int64_t> last_warn_sec{-1};
+            if (should_log_rate_limited(last_warn_sec)) {
                 SL_LOG_WARN("[NET] WS connection cap reached (" << m_sessions.size()
                             << "/" << max_conns << "), rejecting connection");
             }

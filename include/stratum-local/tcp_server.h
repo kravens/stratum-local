@@ -314,6 +314,7 @@ struct ServerInitOptions {
     bool enable_mining_ticker{true};
     bool init_default_slicer{false};
     std::string stats_file{};
+    size_t max_connections{0}; // Internal: 0 = default_connection_cap()
 };
 
 /**

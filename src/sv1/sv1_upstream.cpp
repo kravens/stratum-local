@@ -114,6 +114,7 @@ kj::Promise<void> Sv1UpstreamBridge::start() {
         .timer = &m_context.provider->getTimer(),
         .enable_mining_ticker = true,
         .init_default_slicer = true,
+        .max_connections = m_config.max_connections,
     });
 
     m_tcp_server->setAsyncShareCallback(
@@ -401,6 +402,19 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                 return;
             }
 
+            std::vector<std::array<uint8_t, 32>> merkle_path;
+            merkle_path.reserve(notify.merkle_branches_hex.size());
+            for (const auto& branch_hex : notify.merkle_branches_hex) {
+                auto b_bytes = from_hex(branch_hex);
+                if (b_bytes.size() != 32) {
+                    SL_LOG_WARN("[JOB] Rejecting pool mining.notify with malformed merkle branch");
+                    return;
+                }
+                std::array<uint8_t, 32> b_arr{};
+                std::memcpy(b_arr.data(), b_bytes.data(), 32);
+                merkle_path.push_back(b_arr);
+            }
+
             uint32_t downstream_job_id = 0;
             SL_LOG_DEBUG("[JOB] notify pool_id=" << notify.job_id << " coinb1=" << notify.coinb1_hex
                                                  << " coinb2=" << notify.coinb2_hex
@@ -454,15 +468,7 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                 m_tcp_server->setNetworkTarget(target_from_nbits(job.nbits));
             }
 
-            job.merkle_path.clear();
-            for (const auto& branch_hex : notify.merkle_branches_hex) {
-                auto b_bytes = from_hex(branch_hex);
-                if (b_bytes.size() == 32) {
-                    std::array<uint8_t, 32> b_arr{};
-                    std::memcpy(b_arr.data(), b_bytes.data(), 32);
-                    job.merkle_path.push_back(b_arr);
-                }
-            }
+            job.merkle_path = std::move(merkle_path);
 
             // Build canonical single-segment Cap'n Proto MiningJob frame
             job.version_rolling_mask = m_version_rolling_negotiated ? m_version_rolling_mask : 0;

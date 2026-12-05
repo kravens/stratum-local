@@ -1136,6 +1136,13 @@ void test_connection_cap_and_from_hex() {
         assert(!filter.checkAndInsert(c));
     }
 
+    // 1c. Rate-limited logger helper fires immediately once, then suppresses within the window.
+    {
+        std::atomic<int64_t> last_warn{-1};
+        assert(stratum_local::should_log_rate_limited(last_warn, 60));
+        assert(!stratum_local::should_log_rate_limited(last_warn, 60));
+    }
+
     // 2. Hard connection cap drops excess idle connections without killing the listener
     auto io_context = kj::setupAsyncIo();
     auto& wait_scope = io_context.waitScope;

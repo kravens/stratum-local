@@ -203,6 +203,7 @@ StratumTag::StratumTag(kj::AsyncIoContext& context, TagConfig config)
             .enable_mining_ticker = true,
             .init_default_slicer = true,
             .stats_file = m_config.stats_file,
+            .max_connections = m_config.max_connections,
         },
         IntermediaryDownstreamCallbacks{
             .on_register = [this](std::shared_ptr<ClientSession> session,

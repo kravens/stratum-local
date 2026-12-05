@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <cstddef>
 #include <span>
@@ -695,6 +696,15 @@ private:
 
 // Connection cap that stays below the soft RLIMIT_NOFILE (rlim_cur - 128, at most 65536).
 size_t default_connection_cap();
+
+// Returns true at most once per `interval_sec` seconds (always true on first call when initialized to -1).
+inline bool should_log_rate_limited(std::atomic<int64_t>& last_warn_sec, int64_t interval_sec = 5) {
+    auto now_sec = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    int64_t prev = last_warn_sec.load(std::memory_order_relaxed);
+    return (prev < 0 || now_sec - prev >= interval_sec) &&
+           last_warn_sec.compare_exchange_strong(prev, now_sec);
+}
 
 /**
  * Duplicate share detector keyed by 32-byte block header hash. The header
