@@ -43,7 +43,7 @@ Configuration files use **Bitcoin Core INI-style syntax**:
 * Directives are expressed as `key=value` (whitespace surrounding `=` is ignored).
 * Directives placed before any section header belong to the default `[server]` section.
 * **Boolean values** accept: `1` / `0`, `true` / `false`, `yes` / `no`, `y` / `n`, `on` / `off`, or bare key (`allowunallocated`) vs. negation (`noallowunallocated`).
-* **Section headers** demarcate component configurations: `[server]`, `[common]`, `[observer]`, `[sv1-listener]`, `[sv1-upstream]`, `[router]`, and `[pool]`.
+* **Section headers** demarcate component configurations: `[server]`, `[common]`, `[observer]`, `[sv1-listener]`, `[sv1-upstream]`, `[router]`, `[pool]`, and `[tag]`.
 
 ### Search Hierarchy
 When launched without an explicit path, each daemon searches for its dedicated configuration file across all locations before falling back to the unified `sl.conf` (first match wins):
@@ -53,7 +53,7 @@ When launched without an explicit path, each daemon searches for its dedicated c
 4. **Unified Config**: `./sl.conf`, `~/.sl/sl.conf`, `/etc/sl/sl.conf`, then `/etc/sl.conf`.
 
 ### Unified vs. Dedicated Configuration Files
-* **Unified Mode**: You can manage all daemons inside a single master configuration file (see [config/sl.conf.example](../config/sl.conf.example)). Each daemon parses options under its matching section header and inherits options defined in `[common]`.
+* **Unified Mode**: You can manage all daemons inside a single master configuration file (see [docs/topologies.md](topologies.md) for complete examples). Each daemon parses options under its matching section header and inherits options defined in `[common]`.
 * **Dedicated Mode**: Alternatively, each service can use its own isolated configuration file (e.g. `sl-observer.conf`). In dedicated files, options can be placed at the top level without a section header.
 
 ---
@@ -71,11 +71,11 @@ Options specified under `[common]` apply as defaults across all companion servic
 | `min_diff` | `--min-diff <diff>` | Float | `1.0` | Minimum allowed share difficulty floor and valid PoW cutoff. |
 | `max_diff` | `--max-diff <diff>` | Float | `1e12` (or `1e15`) | Maximum allowed share difficulty ceiling. |
 | `initial_diff` | `--initial-diff <diff>` | Float | `1.0` | Initial difficulty assigned to new workers without declared nominal hashrate. |
-| `dampening` | *(INI only)* | Float | `0.15` | Vardiff adjustment dampening factor (limits sharp difficulty oscillations). |
+| `dampening` | *(INI only)* | Float | `0.50` | Vardiff adjustment dampening factor (limits sharp difficulty oscillations). |
 | `timeout` | `--timeout <sec>` | Uint32 | `180` | Downstream client/miner inactivity timeout in seconds. |
 | `upstream_timeout` | `--upstream-timeout <sec>` | Uint32 | `90` | Upstream read-silence watchdog timeout in seconds for upstream-connecting components (`0` disables). |
 | `identity` | `--identity <str>` | String | *(service default)* | Logical node, pool, or proxy name (populates downstream `serverIdentity` and upstream `userIdentity`; e.g. `sl-server`, `home-node`). Aliases: `server_identity`, `--server-identity`. |
-| `server_agent` | `--server-agent <str>` | String | *(service banner)* | Custom server software banner string (e.g. `sl-server/0.1.0`). |
+| `server_agent` | `--server-agent <str>` | String | *(service banner)* | Custom server software banner string (e.g. `sl-server/0.2.0`). |
 | `user_agent` | `--user-agent <str>` | String | *(service banner)* | Custom upstream client User-Agent string. |
 | `graffiti` | `--graffiti <text>` | String | *(none)* | Custom coinbase graffiti tag for open templates (`scriptSigLen == 0`, max `98` bytes). |
 | `loglevel` | `--loglevel <level>` | String | `info` | Logging verbosity (`trace`, `debug`, `info`, `warn`, `error`, `off`). |
@@ -130,7 +130,7 @@ or `nominal=dynamic`. The SV1 listener reports the same core fields from
 Upstream registration reports both the configured peer and the identity returned by it:
 
 ```text
-[UPSTREAM] Registered: peer=tcp://127.0.0.1:3332 identity=sl-server agent=sl-server/0.1.0 magic=0xd9b4bef9 extranonce=01
+[UPSTREAM] Registered: peer=tcp://127.0.0.1:3332 identity=sl-server agent=sl-server/0.2.0 magic=0xd9b4bef9 extranonce=01
 ```
 
 ---

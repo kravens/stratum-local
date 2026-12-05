@@ -154,7 +154,6 @@ All components share a unified Bitcoin Core INI-style configuration file format 
 
 * **Comprehensive Configuration Guide:** [docs/configuration.md](docs/configuration.md)
 * **Deployment Topologies & Architectures:** [docs/topologies.md](docs/topologies.md)
-* **Master Configuration Template:** [config/sl.conf.example](config/sl.conf.example)
 * **Unified Single-Process Topology Template (`sld`):** [config/sld.conf.example](config/sld.conf.example) (validate with `./build/sld --check --config config/sld.conf.example`)
 
 ---

@@ -13,7 +13,7 @@ RuntimeDirectoryMode=0755
 # Keep /run/sl across stops: the router, listener and observer sockets live here too.
 RuntimeDirectoryPreserve=yes
 
-ExecStart=/usr/local/bin/sl-server --config=/etc/sl/sl.conf
+ExecStart=/usr/local/bin/sl-server
 Restart=always
 RestartSec=5s
 LimitNOFILE=65536
