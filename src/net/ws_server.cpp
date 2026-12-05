@@ -412,6 +412,7 @@ kj::Promise<void> StratumWsServer::enqueueMessage(
                     << " outbound queue full (" << session->pending_outbound
                     << " frames), closing stalled client");
         session->is_closed = true;
+        session->ws->abort();
         return kj::READY_NOW;
     }
 

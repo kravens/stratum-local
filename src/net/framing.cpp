@@ -162,16 +162,16 @@ kj::Promise<void> runServerAcceptLoop(kj::ConnectionReceiver& receiver, StratumS
                 desc.find("accept:") == std::string_view::npos) {
                 return kj::READY_NOW;
             }
-            SL_LOG_WARN("[NET] accept() failed (retrying): "
-                        << sanitize_log_field(desc, 256));
             if (auto* timer = server.getTimer(); timer != nullptr) {
+                SL_LOG_WARN("[NET] accept() failed (retrying): "
+                            << sanitize_log_field(desc, 256));
                 return timer->afterDelay(100 * kj::MILLISECONDS).then([&receiver, &server, tasks]() mutable {
                     return runServerAcceptLoop(receiver, server, tasks);
                 });
             }
-            return kj::evalLater([&receiver, &server, tasks]() mutable {
-                return runServerAcceptLoop(receiver, server, tasks);
-            });
+            SL_LOG_WARN("[NET] accept() failed with no timer configured for backoff; stopping accept loop: "
+                        << sanitize_log_field(desc, 256));
+            return kj::READY_NOW;
         });
 }
 

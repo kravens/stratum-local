@@ -640,7 +640,7 @@ kj::Promise<StratumTcpServer::ShareResult> StratumTag::handleDownstreamShare(
     if (static_cast<uint32_t>(share.getMinerVoutCount()) + cached.tag_vout_count > UINT16_MAX) {
         StratumTcpServer::ShareResult res;
         res.status = stratum::capnp::ShareStatus::REJECTED;
-        res.reason = "coinbase-weight-exceeded";
+        res.reason = "bad-vout-count";
         return kj::Promise<StratumTcpServer::ShareResult>(res);
     }
 

@@ -715,6 +715,8 @@ inline bool should_log_rate_limited(std::atomic<int64_t>& last_warn_sec, int64_t
  */
 class DuplicateShareFilter {
 public:
+    // 65,536 entries per generation covers the 120s job-retention window up to
+    // ~546 shares/s (~5,000 miners at 10s vardiff) while bounding memory.
     explicit DuplicateShareFilter(size_t max_entries_per_gen = 65536)
         : m_max_entries_per_gen(max_entries_per_gen) {}
 

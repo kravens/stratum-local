@@ -686,6 +686,9 @@ MiningJobData MiningClient::extractJobData(ipc::capnp::messages::BlockTemplate::
                     if (parse_ok && offset + 4 <= raw_size) {
                         offset += 4; // locktime
                         root_ctx.vtx1_offset = offset;
+                    } else {
+                        SL_LOG_ERROR("[IPC] Failed to parse raw template block coinbase bounds (size="
+                                     << raw_size << ", tx_count=" << tx_count << ")");
                     }
                 }
             }
