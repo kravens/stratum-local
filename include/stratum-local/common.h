@@ -723,15 +723,14 @@ public:
     // Returns true if inserted (new share), false if duplicate.
     bool checkAndInsert(const std::array<uint8_t, 32>& header_hash) {
         std::lock_guard<std::mutex> lock(m_mutex);
-        std::string key(reinterpret_cast<const char*>(header_hash.data()), header_hash.size());
-        if (m_current.contains(key) || m_previous.contains(key)) {
+        if (m_current.contains(header_hash) || m_previous.contains(header_hash)) {
             return false;
         }
         if (m_current.size() >= m_max_entries_per_gen) {
             m_previous = std::move(m_current);
             m_current.clear();
         }
-        m_current.insert(std::move(key));
+        m_current.insert(header_hash);
         return true;
     }
 
@@ -742,10 +741,17 @@ public:
     }
 
 private:
+    struct HeaderHashHasher {
+        size_t operator()(const std::array<uint8_t, 32>& hash) const noexcept {
+            return std::hash<std::string_view>{}(
+                std::string_view(reinterpret_cast<const char*>(hash.data()), hash.size()));
+        }
+    };
+
     size_t m_max_entries_per_gen;
     std::mutex m_mutex;
-    std::unordered_set<std::string> m_current;
-    std::unordered_set<std::string> m_previous;
+    std::unordered_set<std::array<uint8_t, 32>, HeaderHashHasher> m_current;
+    std::unordered_set<std::array<uint8_t, 32>, HeaderHashHasher> m_previous;
 };
 
 } // namespace stratum_local
