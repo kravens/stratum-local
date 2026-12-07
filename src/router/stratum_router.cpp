@@ -40,6 +40,12 @@ StratumRouter::StratumRouter(kj::AsyncIoContext& context, RouterConfig config)
     if (!m_config.graffiti.empty()) {
         SL_LOG_STARTUP("  graffiti: \"" << m_config.graffiti << "\" (active on open block templates)");
     }
+    if (m_config.min_network_difficulty > 0.0) {
+        SL_LOG_STARTUP("  min-network-diff: " << format_difficulty(m_config.min_network_difficulty));
+    }
+    if (!m_config.chain_guard) {
+        SL_LOG_STARTUP("  chain-guard: disabled");
+    }
 
     const uint16_t primary_port = m_config.listen_endpoints.empty()
         ? 3332
@@ -157,6 +163,7 @@ kj::Promise<void> StratumRouter::onUpstreamConnect(size_t idx, kj::AsyncIoStream
             upstream.applyRegistration(std::move(info));
             upstream.has_job = false;
             upstream.job_fresh = false;
+            upstream.last_network_diff = 0.0;
             upstream.downstream_job.reset();
         });
 }
@@ -184,7 +191,15 @@ void StratumRouter::handleUpstreamMessage(size_t idx, const stratum::capnp::Stra
                          << "): incoming MiningJob echoes a job broadcast by this router; dropping job");
             return;
         }
+        double job_net_diff = 0.0;
+        std::string off_chain_reason;
+        if (isOffChainJob(incoming, job_net_diff, off_chain_reason)) {
+            rejectOffChainUpstream(idx, off_chain_reason);
+            return;
+        }
         cacheJob(idx, std::move(incoming));
+        m_upstreams[idx]->last_network_diff = job_net_diff;
+        updateReferenceNetworkDiff(idx, job_net_diff);
         applyVardiffForFleet();
         if (m_config.mode == RouterMode::WEIGHTED) {
             // All sessions share one job. The active upstream's jobs publish
@@ -225,6 +240,7 @@ void StratumRouter::onUpstreamDisconnect(size_t idx, bool was_connected) {
     auto& upstream = *m_upstreams[idx];
     upstream.has_job = false;
     upstream.job_fresh = false;
+    upstream.last_network_diff = 0.0;
     upstream.downstream_job.reset();
     upstream.resetOnDisconnect();
 
@@ -404,6 +420,15 @@ size_t StratumRouter::selectUpstreamLocked() {
     }
 
     size_t active = m_active_upstream_idx.load();
+    if (active < m_upstreams.size() && m_upstreams[active]->isConnected() &&
+        m_upstreams[active]->has_job) {
+        return active;
+    }
+    for (size_t i = 0; i < m_upstreams.size(); ++i) {
+        if (m_upstreams[i]->isConnected() && m_upstreams[i]->has_job) {
+            return i;
+        }
+    }
     if (active < m_upstreams.size() && m_upstreams[active]->isConnected()) {
         return active;
     }
@@ -418,16 +443,22 @@ size_t StratumRouter::selectUpstreamLocked() {
 size_t StratumRouter::selectFleetFailover() {
     size_t best = kNoUpstream;
     if (m_config.mode == RouterMode::HIGHEST_REWARD) {
-        for (size_t i = 0; i < m_upstreams.size(); ++i) {
-            const auto& upstream = *m_upstreams[i];
-            if (!upstream.isConnected()) {
-                continue;
-            }
-            if (best == kNoUpstream ||
-                upstream.last_height > m_upstreams[best]->last_height ||
-                (upstream.last_height == m_upstreams[best]->last_height &&
-                 upstream.last_reward_sats > m_upstreams[best]->last_reward_sats)) {
-                best = i;
+        for (int pass = 0; pass < 2 && best == kNoUpstream; ++pass) {
+            bool require_job = (pass == 0);
+            for (size_t i = 0; i < m_upstreams.size(); ++i) {
+                const auto& upstream = *m_upstreams[i];
+                if (!upstream.isConnected()) {
+                    continue;
+                }
+                if (require_job && !upstream.has_job) {
+                    continue;
+                }
+                if (best == kNoUpstream ||
+                    upstream.last_height > m_upstreams[best]->last_height ||
+                    (upstream.last_height == m_upstreams[best]->last_height &&
+                     upstream.last_reward_sats > m_upstreams[best]->last_reward_sats)) {
+                    best = i;
+                }
             }
         }
         return best;
@@ -463,6 +494,11 @@ size_t StratumRouter::selectFleetFailover() {
         }
     }
 
+    for (size_t i = 0; i < m_upstreams.size(); ++i) {
+        if (m_upstreams[i]->isConnected() && m_upstreams[i]->has_job) {
+            return i;
+        }
+    }
     for (size_t i = 0; i < m_upstreams.size(); ++i) {
         if (m_upstreams[i]->isConnected()) {
             return i;
@@ -666,6 +702,127 @@ void StratumRouter::reassignOrphans(size_t publishing_idx) {
     }
 }
 
+bool StratumRouter::relativeChainGuardEnabled() const {
+    if (!m_config.chain_guard) {
+        return false;
+    }
+    // Testnet4 (0x283F161C) and Testnet5 (0x45564946) permit legitimate
+    // 20-minute minimum-difficulty blocks (BIP 94), so skip the 4x relative
+    // drop heuristic there. Explicit min_network_difficulty still applies.
+    constexpr uint32_t kTestnet4Magic = 0x283F161C;
+    constexpr uint32_t kTestnet5Magic = 0x45564946;
+    return m_config.magic != kTestnet4Magic && m_config.magic != kTestnet5Magic;
+}
+
+bool StratumRouter::isOffChainJob(const MiningJobData& incoming, double& out_job_diff,
+                                  std::string& out_reason) const {
+    out_job_diff = (incoming.nbits != 0)
+        ? difficulty_from_target(target_from_nbits(incoming.nbits))
+        : 0.0;
+
+    if (m_config.min_network_difficulty > 0.0 &&
+        out_job_diff < m_config.min_network_difficulty) {
+        out_reason = "network difficulty " + format_difficulty(out_job_diff) +
+                     " is below configured floor " +
+                     format_difficulty(m_config.min_network_difficulty);
+        return true;
+    }
+
+    // Bitcoin consensus caps any single-epoch difficulty drop at 4x (0.25x).
+    // Use 0.249 to tolerate floating-point rounding in compact target conversion.
+    constexpr double kMaxConsensusDropRatio = 0.249;
+    if (relativeChainGuardEnabled() && m_reference_network_diff > 0.0 &&
+        out_job_diff < m_reference_network_diff * kMaxConsensusDropRatio) {
+        out_reason = "network difficulty " + format_difficulty(out_job_diff) +
+                     " dropped >4x below reference " +
+                     format_difficulty(m_reference_network_diff);
+        return true;
+    }
+
+    return false;
+}
+
+void StratumRouter::updateReferenceNetworkDiff(size_t idx, double job_diff) {
+    if (job_diff <= 0.0) {
+        return;
+    }
+
+    constexpr double kMaxConsensusDropRatio = 0.249;
+    if (job_diff > m_reference_network_diff) {
+        m_reference_network_diff = job_diff;
+
+        // If another upstream cold-started on a lower-difficulty off-chain job
+        // before the real chain's difficulty was observed, evict that cached job
+        // so the router switches away immediately.
+        if (relativeChainGuardEnabled()) {
+            for (size_t j = 0; j < m_upstreams.size(); ++j) {
+                if (j == idx) {
+                    continue;
+                }
+                auto& other = *m_upstreams[j];
+                if (other.has_job &&
+                    other.last_network_diff < m_reference_network_diff * kMaxConsensusDropRatio) {
+                    m_off_chain_jobs_rejected.fetch_add(1);
+                    SL_LOG_WARN("[ROUTE] Evicting cached off-chain job on " << other.name()
+                                << " (" << other.config.endpoint.to_string()
+                                << "): network difficulty " << format_difficulty(other.last_network_diff)
+                                << " is >4x below new reference "
+                                << format_difficulty(m_reference_network_diff));
+                    other.has_job = false;
+                    other.job_fresh = false;
+                    other.last_network_diff = 0.0;
+                    other.downstream_job.reset();
+                }
+            }
+        }
+        return;
+    }
+
+    // Track legitimate downward Bitcoin retargets (within the 4x band) once
+    // every connected upstream holding a job reflects the lower difficulty.
+    if (job_diff < m_reference_network_diff) {
+        double max_live_diff = 0.0;
+        for (const auto& upstream : m_upstreams) {
+            if (upstream->isConnected() && upstream->has_job &&
+                upstream->last_network_diff > max_live_diff) {
+                max_live_diff = upstream->last_network_diff;
+            }
+        }
+        if (max_live_diff > 0.0 && max_live_diff < m_reference_network_diff) {
+            m_reference_network_diff = max_live_diff;
+        }
+    }
+}
+
+void StratumRouter::rejectOffChainUpstream(size_t idx, const std::string& reason) {
+    if (idx >= m_upstreams.size()) {
+        return;
+    }
+
+    auto& upstream = *m_upstreams[idx];
+    m_off_chain_jobs_rejected.fetch_add(1);
+    SL_LOG_WARN("[ROUTE] Rejecting off-chain job from " << upstream.name()
+                << " (" << upstream.config.endpoint.to_string() << "): " << reason);
+
+    upstream.has_job = false;
+    upstream.job_fresh = false;
+    upstream.last_network_diff = 0.0;
+    upstream.downstream_job.reset();
+    applyVardiffForFleet();
+
+    size_t active = m_active_upstream_idx.load();
+    if (idx == active) {
+        size_t next = selectFleetFailover();
+        if (next != kNoUpstream && next != idx && m_upstreams[next]->has_job) {
+            SL_LOG_INFO("[ROUTE] Failing over active upstream to " << m_upstreams[next]->name()
+                        << " (" << m_upstreams[next]->config.endpoint.to_string()
+                        << ") after off-chain job");
+            setActiveUpstream(next);
+            publishJob(next);
+        }
+    }
+}
+
 bool StratumRouter::isLoopedJob(const MiningJobData& incoming) const {
     for (const auto& b : m_recent_broadcasts) {
         if (b.prev_hash == incoming.prev_hash &&
@@ -729,7 +886,7 @@ bool StratumRouter::evaluateSwitchOnJob(size_t idx) {
                         << upstream.last_height);
             return true;
         }
-        if (!m_upstreams[active]->isConnected()) {
+        if (!m_upstreams[active]->isConnected() || !m_upstreams[active]->has_job) {
             return true;
         }
         if (upstream.last_height == m_active_height &&
@@ -742,9 +899,9 @@ bool StratumRouter::evaluateSwitchOnJob(size_t idx) {
         return false;
     }
 
-    if (!m_upstreams[active]->isConnected()) {
+    if (!m_upstreams[active]->isConnected() || !m_upstreams[active]->has_job) {
         for (size_t i = 0; i < idx; ++i) {
-            if (m_upstreams[i]->isConnected()) {
+            if (m_upstreams[i]->isConnected() && m_upstreams[i]->has_job) {
                 return false;
             }
         }

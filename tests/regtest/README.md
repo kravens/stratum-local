@@ -27,6 +27,7 @@ tests/regtest/
 ├── 07_pool_regtest.py                          # Test 7: PPLNS pool template synthesis and payout
 ├── 08_tag_regtest.py                           # Test 8: sl-tag static & watched-file OP_RETURN coinbase injection
 ├── 09_sld_regtest.py                           # Test 9: sld unified single-process topology over inproc:// KJ pipes
+├── 10_router_offchain_guard_regtest.py         # Test 10: sl-router off-chain job guard (SV1 FPPS failover/recovery + regtest non-interference)
 └── run_all_regtest.py                          # Master test runner
 ```
 

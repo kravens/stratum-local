@@ -84,6 +84,10 @@ public:
     // Number of incoming upstream jobs dropped due to topology loop detection.
     uint64_t loopedJobsRejected() const { return m_looped_jobs_rejected.load(); }
 
+    // Number of incoming upstream jobs rejected as off-chain (below difficulty
+    // floor or >4x below reference network difficulty).
+    uint64_t offChainJobsRejected() const { return m_off_chain_jobs_rejected.load(); }
+
     struct UpstreamState : IntermediaryUpstreamPeer {
         size_t index{0};
         RouterUpstreamConfig config;
@@ -103,6 +107,7 @@ public:
         std::array<uint8_t, 32> last_prev_hash{};
         uint32_t last_height{0};
         uint64_t last_reward_sats{0};
+        double last_network_diff{0.0};
 
         bool has_job{false};
         // True until the cached job has been published downstream. Only fresh
@@ -160,6 +165,8 @@ private:
     static constexpr size_t kMaxBroadcastFingerprints = 64;
     std::deque<BroadcastFingerprint> m_recent_broadcasts;
     std::atomic<uint64_t> m_looped_jobs_rejected{0};
+    double m_reference_network_diff{0.0};
+    std::atomic<uint64_t> m_off_chain_jobs_rejected{0};
 
     // Session routes and per-upstream allocation counters
     mutable std::mutex m_routes_mutex;
@@ -214,6 +221,11 @@ private:
     void reassignOrphans(size_t publishing_idx);
 
     // Job caching and publication
+    bool relativeChainGuardEnabled() const;
+    bool isOffChainJob(const MiningJobData& incoming, double& out_job_diff,
+                       std::string& out_reason) const;
+    void updateReferenceNetworkDiff(size_t idx, double job_diff);
+    void rejectOffChainUpstream(size_t idx, const std::string& reason);
     bool isLoopedJob(const MiningJobData& incoming) const;
     void recordBroadcastFingerprint(const MiningJobData& job);
     void cacheJob(size_t idx, MiningJobData job);

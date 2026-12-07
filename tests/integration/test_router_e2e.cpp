@@ -1373,6 +1373,203 @@ void test_router_stale_prevhash_rejection_e2e() {
     router->stop();
 }
 
+void test_router_off_chain_job_failover_and_recovery_e2e() {
+    std::cout << "[RUN] test_router_off_chain_job_failover_and_recovery_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& wait_scope = io_context.waitScope;
+    auto& timer = io_context.provider->getTimer();
+
+    const uint16_t up0_port = 29834;
+    const uint16_t up1_port = 29835;
+    const uint16_t router_port = 29836;
+
+    // Mainnet-scale nBits (~100T) vs altcoin fork nBits (~16k) vs legitimate 2x retarget (~50T)
+    constexpr uint32_t kBtcNbits = 0x17034219;
+    constexpr uint32_t kBtcHalfDiffNbits = 0x17068432;
+    constexpr uint32_t kAltcoinNbits = 0x1b0404cb;
+
+    stratum_local::StratumTcpServer up0_server(up0_port);
+    up0_server.setCurrentJob(makeJobBuffer(
+        make_job_bytes(1, 315000000ULL, 0x11, 890000, {}, 0, 0, kBtcNbits)));
+    auto up0_rx = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", up0_port).wait(wait_scope)->listen();
+    runServerAcceptLoop(*up0_rx, up0_server).detach([](kj::Exception&&) {});
+
+    stratum_local::StratumTcpServer up1_server(up1_port);
+    up1_server.setCurrentJob(makeJobBuffer(
+        make_job_bytes(10, 313000000ULL, 0x11, 890000, {}, 0, 0, kBtcNbits)));
+    auto up1_rx = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", up1_port).wait(wait_scope)->listen();
+    runServerAcceptLoop(*up1_rx, up1_server).detach([](kj::Exception&&) {});
+
+    stratum_local::RouterConfig config;
+    config.upstreams = {
+        upstream("tcp://127.0.0.1:" + std::to_string(up0_port), 1.0),
+        upstream("tcp://127.0.0.1:" + std::to_string(up1_port), 1.0),
+    };
+    config.listen_endpoints = {stratum_local::Endpoint::parse(
+        "tcp://127.0.0.1:" + std::to_string(router_port))};
+    config.mode = stratum_local::RouterMode::PRIORITY;
+
+    auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
+    router->start().detach([](kj::Exception&&) {});
+    timer.afterDelay(120 * kj::MILLISECONDS).wait(wait_scope);
+
+    auto miner = io_context.provider->getNetwork()
+        .parseAddress("127.0.0.1", router_port).wait(wait_scope)->connect().wait(wait_scope);
+    auto init_job = register_miner(*miner, "guard_miner", 100000000000ULL, wait_scope);
+    assert(router->activeUpstreamIndex() == 0);
+    assert(init_job.total_sats == 315000000ULL);
+    assert(router->offChainJobsRejected() == 0);
+
+    // Primary FPPS pool suddenly mixes in an altcoin job with much lower nBits.
+    up0_server.queueBroadcast(makeJobBuffer(
+        make_job_bytes(2, 312500000ULL, 0xaa, 940000, {}, 0, 0, kAltcoinNbits)));
+    up0_server.processPendingBroadcasts();
+
+    // Miner should immediately fail over to backup upstream1's Bitcoin job and never see 312500000.
+    auto [failover_id, failover_sats] = read_job(*miner, wait_scope);
+    (void)failover_id;
+    assert(failover_sats == 313000000ULL);
+    assert(router->activeUpstreamIndex() == 1);
+    assert(router->isUpstreamConnected(0)); // connection kept open for auto-recovery
+    assert(router->offChainJobsRejected() == 1);
+
+    // Primary switches back to Bitcoin: router automatically returns to upstream0.
+    up0_server.queueBroadcast(makeJobBuffer(
+        make_job_bytes(3, 316000000ULL, 0x22, 890001, {}, 0, 0, kBtcNbits)));
+    up0_server.processPendingBroadcasts();
+
+    auto [recovered_id, recovered_sats] = read_job(*miner, wait_scope);
+    (void)recovered_id;
+    assert(recovered_sats == 316000000ULL);
+    assert(router->activeUpstreamIndex() == 0);
+    assert(router->offChainJobsRejected() == 1);
+
+    // Legitimate 2x downward Bitcoin retarget (within 4x consensus bound) must be accepted.
+    up0_server.queueBroadcast(makeJobBuffer(
+        make_job_bytes(4, 317000000ULL, 0x33, 890002, {}, 0, 0, kBtcHalfDiffNbits)));
+    up0_server.processPendingBroadcasts();
+
+    auto [retarget_id, retarget_sats] = read_job(*miner, wait_scope);
+    (void)retarget_id;
+    assert(retarget_sats == 317000000ULL);
+    assert(router->activeUpstreamIndex() == 0);
+    assert(router->offChainJobsRejected() == 1);
+
+    std::cout << "  [PASS] Off-chain job rejected with immediate failover and automatic recovery" << std::endl;
+    router->stop();
+}
+
+void test_router_off_chain_cold_start_and_min_diff_floor_e2e() {
+    std::cout << "[RUN] test_router_off_chain_cold_start_and_min_diff_floor_e2e..." << std::endl;
+
+    auto io_context = kj::setupAsyncIo();
+    auto& wait_scope = io_context.waitScope;
+    auto& timer = io_context.provider->getTimer();
+
+    constexpr uint32_t kBtcNbits = 0x17034219;
+    constexpr uint32_t kAltcoinNbits = 0x1b0404cb;
+
+    // Part A: Explicit min_network_difficulty floor blocks cold-start altcoin jobs.
+    {
+        const uint16_t up0_port = 29837;
+        const uint16_t up1_port = 29838;
+        const uint16_t router_port = 29839;
+
+        stratum_local::StratumTcpServer up0_server(up0_port);
+        up0_server.setCurrentJob(makeJobBuffer(
+            make_job_bytes(1, 312500000ULL, 0xaa, 940000, {}, 0, 0, kAltcoinNbits)));
+        auto up0_rx = io_context.provider->getNetwork()
+            .parseAddress("127.0.0.1", up0_port).wait(wait_scope)->listen();
+        runServerAcceptLoop(*up0_rx, up0_server).detach([](kj::Exception&&) {});
+
+        stratum_local::StratumTcpServer up1_server(up1_port);
+        up1_server.setCurrentJob(makeJobBuffer(
+            make_job_bytes(10, 314000000ULL, 0x11, 890000, {}, 0, 0, kBtcNbits)));
+        auto up1_rx = io_context.provider->getNetwork()
+            .parseAddress("127.0.0.1", up1_port).wait(wait_scope)->listen();
+        runServerAcceptLoop(*up1_rx, up1_server).detach([](kj::Exception&&) {});
+
+        stratum_local::RouterConfig config;
+        config.upstreams = {
+            upstream("tcp://127.0.0.1:" + std::to_string(up0_port), 1.0),
+            upstream("tcp://127.0.0.1:" + std::to_string(up1_port), 1.0),
+        };
+        config.listen_endpoints = {stratum_local::Endpoint::parse(
+            "tcp://127.0.0.1:" + std::to_string(router_port))};
+        config.mode = stratum_local::RouterMode::PRIORITY;
+        config.min_network_difficulty = 1e9;
+
+        auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
+        router->start().detach([](kj::Exception&&) {});
+        timer.afterDelay(120 * kj::MILLISECONDS).wait(wait_scope);
+
+        auto miner = io_context.provider->getNetwork()
+            .parseAddress("127.0.0.1", router_port).wait(wait_scope)->connect().wait(wait_scope);
+        auto init_job = register_miner(*miner, "floor_miner", 100000000000ULL, wait_scope);
+        assert(router->offChainJobsRejected() >= 1);
+        assert(router->activeUpstreamIndex() == 1);
+        assert(init_job.total_sats == 314000000ULL);
+        router->stop();
+    }
+
+    // Part B: Without an explicit floor, if primary cold-starts on an altcoin job and
+    // backup later delivers a Bitcoin job, the higher difficulty evicts primary's cached job.
+    {
+        const uint16_t up0_port = 29840;
+        const uint16_t up1_port = 29841;
+        const uint16_t router_port = 29842;
+
+        stratum_local::StratumTcpServer up0_server(up0_port);
+        up0_server.setCurrentJob(makeJobBuffer(
+            make_job_bytes(1, 312500000ULL, 0xaa, 940000, {}, 0, 0, kAltcoinNbits)));
+        auto up0_rx = io_context.provider->getNetwork()
+            .parseAddress("127.0.0.1", up0_port).wait(wait_scope)->listen();
+        runServerAcceptLoop(*up0_rx, up0_server).detach([](kj::Exception&&) {});
+
+        // Start up1 with no initial job so up0 cold-starts first.
+        stratum_local::StratumTcpServer up1_server(up1_port);
+        auto up1_rx = io_context.provider->getNetwork()
+            .parseAddress("127.0.0.1", up1_port).wait(wait_scope)->listen();
+        runServerAcceptLoop(*up1_rx, up1_server).detach([](kj::Exception&&) {});
+
+        stratum_local::RouterConfig config;
+        config.upstreams = {
+            upstream("tcp://127.0.0.1:" + std::to_string(up0_port), 1.0),
+            upstream("tcp://127.0.0.1:" + std::to_string(up1_port), 1.0),
+        };
+        config.listen_endpoints = {stratum_local::Endpoint::parse(
+            "tcp://127.0.0.1:" + std::to_string(router_port))};
+        config.mode = stratum_local::RouterMode::PRIORITY;
+
+        auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
+        router->start().detach([](kj::Exception&&) {});
+        timer.afterDelay(120 * kj::MILLISECONDS).wait(wait_scope);
+
+        auto miner = io_context.provider->getNetwork()
+            .parseAddress("127.0.0.1", router_port).wait(wait_scope)->connect().wait(wait_scope);
+        auto cold_job = register_miner(*miner, "selfheal_miner", 100000000000ULL, wait_scope);
+        assert(cold_job.total_sats == 312500000ULL);
+        assert(router->activeUpstreamIndex() == 0);
+
+        // Now backup delivers a real Bitcoin job: router evicts up0's cold-start altcoin job and switches.
+        up1_server.queueBroadcast(makeJobBuffer(
+            make_job_bytes(10, 314500000ULL, 0x11, 890000, {}, 0, 0, kBtcNbits)));
+        up1_server.processPendingBroadcasts();
+
+        auto [healed_id, healed_sats] = read_job(*miner, wait_scope);
+        (void)healed_id;
+        assert(healed_sats == 314500000ULL);
+        assert(router->activeUpstreamIndex() == 1);
+        assert(router->offChainJobsRejected() == 1);
+        router->stop();
+    }
+
+    std::cout << "  [PASS] Explicit min-network-diff floor and cold-start self-healing verified" << std::endl;
+}
+
 int main() {
     test_router_priority_e2e();
     test_router_highest_reward_policy();
@@ -1388,6 +1585,8 @@ int main() {
     test_router_silent_primary_watchdog_failover_e2e();
     test_router_self_loop_e2e();
     test_router_stale_prevhash_rejection_e2e();
+    test_router_off_chain_job_failover_and_recovery_e2e();
+    test_router_off_chain_cold_start_and_min_diff_floor_e2e();
     std::cout << "\n>>> ALL ROUTER TESTS PASSED! <<<\n" << std::endl;
     return 0;
 }

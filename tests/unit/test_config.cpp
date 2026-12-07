@@ -2002,6 +2002,72 @@ void test_version_mask_config() {
     std::cout << "  [✓] Version rolling mask defaults, overrides, and bounds verified" << std::endl;
 }
 
+void test_router_chain_guard_config() {
+    std::cout << "[TEST] Running test_router_chain_guard_config..." << std::endl;
+
+    std::string err;
+
+    // Defaults: chain_guard enabled, min_network_difficulty = 0.0
+    {
+        stratum_local::RouterConfig cfg;
+        const char* argv[] = {"sl-router", "-l", "tcp://127.0.0.1:3332", "-u", "tcp://127.0.0.1:3333"};
+        assert(stratum_local::load_router_config(5, const_cast<char**>(argv), cfg, err));
+        assert(cfg.chain_guard == true);
+        assert(cfg.min_network_difficulty == 0.0);
+    }
+
+    // CLI flags: --min-network-diff and --no-chain-guard
+    {
+        stratum_local::RouterConfig cfg;
+        const char* argv[] = {
+            "sl-router", "-l", "tcp://127.0.0.1:3332", "-u", "tcp://127.0.0.1:3333",
+            "--min-network-diff", "1e12", "--no-chain-guard"
+        };
+        assert(stratum_local::load_router_config(8, const_cast<char**>(argv), cfg, err));
+        assert(cfg.chain_guard == false);
+        assert(cfg.min_network_difficulty == 1e12);
+    }
+
+    // INI keys in [router]
+    {
+        std::string conf_file = "test_router_chain_guard.conf";
+        {
+            std::ofstream f(conf_file);
+            f << "[router]\n"
+              << "listen = tcp://127.0.0.1:3332\n"
+              << "upstream = tcp://127.0.0.1:3333\n"
+              << "min-network-diff = 500000\n"
+              << "chain-guard = false\n";
+        }
+        stratum_local::RouterConfig cfg;
+        const char* argv[] = {"sl-router", "-c", conf_file.c_str()};
+        assert(stratum_local::load_router_config(3, const_cast<char**>(argv), cfg, err));
+        assert(cfg.chain_guard == false);
+        assert(cfg.min_network_difficulty == 500000.0);
+        std::filesystem::remove(conf_file);
+    }
+
+    // Invalid values rejected
+    {
+        stratum_local::RouterConfig cfg;
+        const char* argv[] = {
+            "sl-router", "-l", "tcp://127.0.0.1:3332", "-u", "tcp://127.0.0.1:3333",
+            "--min-network-diff", "-5"
+        };
+        assert(!stratum_local::load_router_config(7, const_cast<char**>(argv), cfg, err));
+    }
+    {
+        stratum_local::RouterConfig cfg;
+        const char* argv[] = {
+            "sl-router", "-l", "tcp://127.0.0.1:3332", "-u", "tcp://127.0.0.1:3333",
+            "--min-network-diff", "notanumber"
+        };
+        assert(!stratum_local::load_router_config(7, const_cast<char**>(argv), cfg, err));
+    }
+
+    std::cout << "  [✓] Router chain-guard and min-network-diff config verified" << std::endl;
+}
+
 int main() {
     // Isolate unit tests from host user's ~/.sl configuration files
     ::setenv("HOME", "/tmp/stratum_local_test_nonexistent_home", 1);
@@ -2032,6 +2098,7 @@ int main() {
     test_unix_socket_config();
     test_template_interval_config();
     test_server_identity_and_agent_config();
+    test_router_chain_guard_config();
 
     std::cout << "========================================" << std::endl;
     std::cout << " All Config Unit Tests PASSED!          " << std::endl;

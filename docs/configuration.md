@@ -191,6 +191,8 @@ Section header: `[router]`. *Audience: Home miners adding backup-node or pool fa
 | `upstream` | `-u, --upstream <spec>` | *(required, repeatable)* | Upstream endpoint in priority order, optionally followed by `weight=<n>` (`tcp://`, `unix://`, or `stratum-local+tls://`). |
 | *(inline on `upstream`)* | `--weight <n>` | `1.0` | Weight for the preceding CLI `--upstream` (must be `> 0`). In INI files, attach inline as `upstream=<uri> weight=<n>` (standalone `weight=` is rejected). |
 | `select` | `-s, --select <mode>` | `priority` | Selection mode: `priority` or `reward`. |
+| `min-network-diff` | `--min-network-diff <d>` | `0` *(disabled)* | Minimum job network difficulty floor (from `nbits`). Jobs below this floor are treated as off-chain and skipped, failing over to the next healthy upstream. Useful against mixed-chain FPPS pools on cold start. |
+| `chain-guard` | `--chain-guard`, `--no-chain-guard` | `true` | Automatically reject jobs whose network difficulty drops more than 4x below the observed reference difficulty (Bitcoin's single-retarget consensus limit) and fail over to the next healthy upstream while keeping the connection open for automatic recovery. Exempts Testnet4 and Testnet5 (20-minute min-diff blocks). |
 | `graffiti` | `--graffiti <text>` | *(none)* | Router-level tag appended to template graffiti on open templates (`scriptSigLen == 0`). |
 | `loglevel` | `--loglevel <level>` | `info` | Log verbosity. |
 

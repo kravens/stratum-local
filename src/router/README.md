@@ -38,6 +38,10 @@ All sessions share the active upstream's job. When that upstream disconnects, th
 
 Each session's target difficulty is owned by the router's downstream vardiff. When the miners move between upstreams, the router does not forward the upstream target; vardiff adjusts each miner from its current difficulty.
 
+### Off-Chain Job Guard (Mixed-Chain Pool Protection)
+
+Some FPPS SV1 pools periodically mix lower-difficulty SHA-256d altcoin jobs into a Bitcoin session, which can cause miners to show false "block found" alerts. By default (`chain-guard=true`), `sl-router` tracks the chain's reference network difficulty from `nbits` and rejects any incoming job whose difficulty drops more than 4x below the reference (Bitcoin's single-retarget consensus bound). When the active upstream sends an off-chain job, the router drops it, keeps the upstream connection open, fails the fleet over to the next healthy upstream, and automatically returns once the upstream resumes sending Bitcoin jobs. You can also set `--min-network-diff <d>` for cold-start protection before any Bitcoin job has been seen, or pass `--no-chain-guard` to disable the relative drop guard. Testnet4 and Testnet5 are automatically exempt from the 4x relative drop rule due to BIP 94 minimum-difficulty blocks.
+
 ---
 
 ## Share Handling

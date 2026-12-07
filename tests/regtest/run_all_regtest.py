@@ -21,6 +21,7 @@ TESTS = [
     "07_pool_regtest.py",
     "08_tag_regtest.py",
     "09_sld_regtest.py",
+    "10_router_offchain_guard_regtest.py",
 ]
 
 def main():

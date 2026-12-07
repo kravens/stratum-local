@@ -792,6 +792,25 @@ bool handle_router_param(
         parse_bool_val(val, config.allow_non_standard_payouts);
     } else if (key == "reuseport") {
         parse_bool_val(val, config.reuse_port);
+    } else if (key == "chainguard") {
+        if (!parse_bool_val(val, config.chain_guard)) {
+            err_msg = "invalid chain-guard value: " + val + " (expected boolean)";
+            return false;
+        }
+    } else if (key == "minnetworkdiff" || key == "minnetworkdifficulty") {
+        size_t consumed = 0;
+        double diff = 0.0;
+        try {
+            diff = std::stod(val, &consumed);
+        } catch (...) {
+            err_msg = "invalid min-network-diff: " + val;
+            return false;
+        }
+        if (consumed != val.size() || !std::isfinite(diff) || diff < 0.0) {
+            err_msg = "invalid min-network-diff: " + val + " (must be >= 0)";
+            return false;
+        }
+        config.min_network_difficulty = diff;
     }
     return true;
 }
@@ -1231,6 +1250,8 @@ static constexpr const char* ROUTER_HELP_TEXT =
     "  --weight <n>                 Weight for the preceding CLI --upstream (must be > 0)\n"
     "  --select <mode>              Selection: priority (default) or reward (highest reward)\n"
     "  --magic <hex|dec>            4-byte Bitcoin network magic (default: 0xD9B4BEF9)\n"
+    "  --min-network-diff <d>       Minimum job network difficulty floor; lower-difficulty off-chain jobs are skipped (default: 0=disabled)\n"
+    "  --no-chain-guard             Disable automatic >4x network difficulty drop guard for mixed-chain pools (default: enabled)\n"
     "  --identity, --server-identity <name> Router logical identity for registration and logging\n"
     "  --server-agent <string>      Server software banner string (default: sl-router/" STRATUM_LOCAL_VERSION ")\n"
     "  --user-agent <string>        Upstream client user agent\n"

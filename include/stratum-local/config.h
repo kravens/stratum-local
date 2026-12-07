@@ -120,6 +120,8 @@ struct RouterConfig {
     uint32_t inactivity_timeout_seconds{180};
     uint32_t upstream_timeout_seconds{90}; // Read-silence watchdog for upstreams (0 = disabled)
     uint32_t magic = 0xD9B4BEF9; // defaults to Bitcoin Mainnet
+    bool chain_guard{true};      // Reject off-chain jobs (e.g. mixed-chain FPPS pools)
+    double min_network_difficulty{0.0}; // Explicit minimum job network difficulty floor (0 = disabled)
     bool allow_non_standard_payouts{false};
     std::string graffiti;
     std::string stats_file;
