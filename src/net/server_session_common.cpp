@@ -124,7 +124,8 @@ std::optional<std::array<uint8_t, 32>> apply_session_vardiff_on_share(
     uint64_t prev_rejected,
     bool has_callback_new_target,
     double& out_old_diff,
-    std::chrono::steady_clock::time_point now) {
+    std::chrono::steady_clock::time_point now,
+    double actual_hash_diff) {
 
     out_old_diff = session.vardiff_state.current_difficulty;
     if (!vardiff) {
@@ -134,7 +135,8 @@ std::optional<std::array<uint8_t, 32>> apply_session_vardiff_on_share(
     if (status == stratum::capnp::ShareStatus::ACCEPTED) {
         double share_diff = validated_diff > 0.0 ? validated_diff : session.vardiff_state.current_difficulty;
         if (session.vardiff_state.total_shares_accepted == prev_accepted && !has_callback_new_target) {
-            auto new_target = vardiff->recordShare(session.vardiff_state, net_target, now, share_diff);
+            auto new_target = vardiff->recordShare(
+                session.vardiff_state, net_target, now, share_diff, actual_hash_diff);
             if (new_target.has_value()) {
                 session.target = *new_target;
                 return new_target;

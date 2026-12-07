@@ -97,7 +97,8 @@ std::optional<std::array<uint8_t, 32>> apply_session_vardiff_on_share(
     uint64_t prev_rejected,
     bool has_callback_new_target,
     double& out_old_diff,
-    std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+    std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now(),
+    double actual_hash_diff = 0.0);
 
 // Updates session target, pushing a new session-scoped targetId onto the
 // session's active target history, and returns the newly assigned targetId.

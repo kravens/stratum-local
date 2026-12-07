@@ -253,13 +253,19 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
     VardiffSessionState& state,
     const std::array<uint8_t, 32>& max_target,
     std::chrono::steady_clock::time_point now,
-    double share_diff) {
+    double share_diff,
+    double actual_hash_diff) {
 
     double credited_diff = (share_diff > 0.0) ? share_diff : state.current_difficulty;
     state.total_shares_accepted++;
     state.total_difficulty_accepted += credited_diff;
     state.window_shares++;
     state.shares_since_diff_change++;
+    if (actual_hash_diff > 0.0 && std::isfinite(actual_hash_diff)) {
+        if (state.window_min_hash_diff <= 0.0 || actual_hash_diff < state.window_min_hash_diff) {
+            state.window_min_hash_diff = actual_hash_diff;
+        }
+    }
 
     double dt = std::chrono::duration<double>(now - state.last_share_time).count();
     if (dt <= 0.0) dt = 0.001;
@@ -314,7 +320,22 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
     bool step_up = (avg_interval < target_interval * m_config.low_threshold_factor);
     bool step_down = (avg_interval > target_interval * m_config.high_threshold_factor);
 
-    if (!is_flood && !step_up && !step_down) {
+    // Detect downstream filtering on intermediary sessions (nominal_hashrate == 0,
+    // e.g., sl-router running D_down >> D_up): for N shares mined at D_down,
+    // E[min(H_i)] = D_down * N / (N - 1), so ((N - 1) / N) * min(H_i) is an
+    // unbiased estimate of D_down. Gating on nominal_hashrate == 0 prevents
+    // lucky hash streaks from causing false-positive jumps on direct miners.
+    double observed_floor_diff = 0.0;
+    if (state.nominal_hashrate == 0 &&
+        state.window_min_hash_diff > 0.0 &&
+        state.window_shares >= m_config.min_shares_for_retarget &&
+        state.window_shares > 1) {
+        double n = static_cast<double>(state.window_shares);
+        observed_floor_diff = state.window_min_hash_diff * ((n - 1.0) / n);
+    }
+    bool observed_floor_jump = (observed_floor_diff >= state.current_difficulty * 2.5);
+
+    if (!is_flood && !step_up && !step_down && !observed_floor_jump) {
         // Inside deadband -> stable! Keep window open to accumulate Poisson sample size.
         return std::nullopt;
     }
@@ -332,6 +353,9 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
     }
 
     double new_diff = state.current_difficulty * factor;
+    if (observed_floor_jump && observed_floor_diff > new_diff) {
+        new_diff = observed_floor_diff;
+    }
     if (new_diff < effective_min_diff) new_diff = effective_min_diff;
     if (new_diff > m_config.max_difficulty) new_diff = m_config.max_difficulty;
 
@@ -366,6 +390,7 @@ std::optional<std::array<uint8_t, 32>> VardiffEngine::recordShare(
 
     state.window_shares = 0;
     state.shares_since_diff_change = 0;
+    state.window_min_hash_diff = 0.0;
     state.window_start = now;
     state.last_retarget_time = now;
     return state.current_target;
@@ -464,6 +489,7 @@ RetargetResult VardiffEngine::evaluateDrought(
 
     state.window_shares = 0;
     state.shares_since_diff_change = 0;
+    state.window_min_hash_diff = 0.0;
     state.window_start = now;
     state.last_retarget_time = now;
 

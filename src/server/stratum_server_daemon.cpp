@@ -297,7 +297,7 @@ StratumServer::ShareResult StratumServerDaemon::handleValidatedShare(
     if (m_vardiff) {
         double old_diff = session->vardiff_state.current_difficulty;
         new_target_opt = m_vardiff->recordShare(
-            session->vardiff_state, val.net_target, std::chrono::steady_clock::now(), val.target_diff);
+            session->vardiff_state, val.net_target, std::chrono::steady_clock::now(), val.target_diff, val.share_diff);
         if (new_target_opt.has_value()) {
             session->target = *new_target_opt;
             SL_LOG_INFO("[VARDIFF] conn=" << session->session_id

@@ -457,7 +457,7 @@ void test_sv1_upstream_bridge_e2e() {
 
     uint8_t active_target_id = 1;
     // D3. A lowered pool difficulty clamps harder sessions down immediately
-    //     (one-way D_up ceiling, BIP §6.1).
+    //     (local one-way D_up ceiling for legacy SV1 pools).
     {
         writeLine(*pool_stream, R"({"id": null, "method": "mining.set_difficulty", "params": [1e-12]})").wait(waitScope);
         auto words = readFrame(*local_client).wait(waitScope);

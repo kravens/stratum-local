@@ -184,6 +184,7 @@ IntermediaryShareEvaluation evaluate_intermediary_share(
         out.immediate_result.reason = "";
         out.immediate_result.block_found = false;
         out.immediate_result.validated_diff = effective_target_diff;
+        out.immediate_result.actual_hash_diff = out.pow.share_diff;
         return out;
     }
 
@@ -328,11 +329,15 @@ kj::Promise<StratumServer::ShareResult> forward_intermediary_share_upstream(
         });
 
     double effective_target_diff = eval.effective_target_diff;
+    double actual_hash_diff = eval.pow.share_diff;
     bool local_block_found = eval.pow.block_found;
-    return kj::mv(tracked->promise).then([effective_target_diff, local_block_found](StratumServer::ShareResult res) {
+    return kj::mv(tracked->promise).then([effective_target_diff, actual_hash_diff, local_block_found](StratumServer::ShareResult res) {
         if (res.status == stratum::capnp::ShareStatus::ACCEPTED) {
             if (res.validated_diff == 0.0) {
                 res.validated_diff = effective_target_diff;
+            }
+            if (res.actual_hash_diff == 0.0) {
+                res.actual_hash_diff = actual_hash_diff;
             }
             if (local_block_found) {
                 res.block_found = true;

@@ -183,10 +183,6 @@ private:
 
     UpstreamShareTracker m_share_tracker;
 
-    // Easiest currently announced upstream difficulty; 0 until one is known.
-    // Applied as a one-way downstream vardiff ceiling (D_down <= D_up).
-    double m_downstream_ceiling_diff = 0.0;
-
     std::unique_ptr<StratumTcpServer> m_downstream_server;
     std::vector<kj::Own<kj::ConnectionReceiver>> m_downstream_receivers;
 
@@ -213,10 +209,6 @@ private:
     // Scale the share interval to the smallest upstream's share of the split so
     // every upstream keeps receiving a steady supply of locally accepted shares.
     void applyVardiffForFleet();
-    // Enforce the easiest connected upstream difficulty as a one-way ceiling
-    // (D_down <= D_up, BIP §6.1), clamping harder sessions down without
-    // forcing easier sessions upward.
-    void refreshDownstreamCeiling();
     void moveRouteLocked(SessionRoute& route, size_t new_idx);
     void reassignOrphans(size_t publishing_idx);
 

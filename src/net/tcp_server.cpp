@@ -635,7 +635,9 @@ kj::Promise<void> StratumServer::handleSubmitShare(
             prev_accepted,
             prev_rejected,
             result.new_target.has_value(),
-            old_diff);
+            old_diff,
+            std::chrono::steady_clock::now(),
+            result.actual_hash_diff);
         if (retarget.has_value()) {
             result.new_target = retarget;
             SL_LOG_INFO("[VARDIFF] conn=" << session->session_id
@@ -702,8 +704,11 @@ kj::Promise<void> StratumServer::handleSubmitShare(
                     if (result.validated_diff == 0.0) {
                         result.validated_diff = val.target_diff;
                     }
+                    if (result.actual_hash_diff == 0.0) {
+                        result.actual_hash_diff = val.share_diff;
+                    }
                 } else {
-                    result = {val.status, val.reason, val.meets_network, std::nullopt, val.target_diff};
+                    result = {val.status, val.reason, val.meets_network, std::nullopt, val.target_diff, val.share_diff};
                 }
 
                 if (result.status != stratum::capnp::ShareStatus::ACCEPTED) {

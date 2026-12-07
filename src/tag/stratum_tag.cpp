@@ -438,19 +438,6 @@ void StratumTag::handleUpstreamMessage(const stratum::capnp::StratumMessage::Rea
         synthesizeAndBroadcastJob(job_data);
     } else if (msg.isSetTarget()) {
         m_upstream.applySetTarget(msg.getSetTarget(), upstream_name());
-        if (m_downstream_server && m_upstream.has_upstream_target) {
-            double up_diff = difficulty_from_target(m_upstream.upstream_target);
-            if (up_diff > 0.0) {
-                if (auto engine = m_downstream_server->getVardiffEngine()) {
-                    auto cfg = engine->getConfig();
-                    cfg.max_difficulty = std::min(m_config.vardiff.max_difficulty, up_diff);
-                    cfg.min_difficulty = std::min(m_config.vardiff.min_difficulty, cfg.max_difficulty);
-                    cfg.initial_difficulty = std::min(m_config.vardiff.initial_difficulty, cfg.max_difficulty);
-                    engine->setConfig(cfg);
-                }
-                m_downstream_server->clampTargetCeilingForAll(up_diff, m_upstream.upstream_target);
-            }
-        }
     } else if (msg.isShareResponse()) {
         m_share_tracker.handleShareResponse(0, msg.getShareResponse());
     }

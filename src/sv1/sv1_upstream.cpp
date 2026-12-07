@@ -318,11 +318,8 @@ void Sv1UpstreamBridge::processPoolLine(std::string line) {
                 m_upstream_target = target;
                 m_has_upstream_target = true;
 
-                // Enforce the SV1 pool difficulty as a one-way downstream ceiling
-                // (D_down <= D_up, BIP §6.1). Sessions harder than D_up are clamped
-                // down so valid upstream shares are never suppressed; easier sessions
-                // keep their own per-miner vardiff and have shares between D_down and
-                // D_up absorbed locally.
+                // Legacy SV1 pools credit shares at D_up and retarget purely on
+                // share rate, so keep a local one-way downstream ceiling here.
                 if (auto engine = m_tcp_server->getVardiffEngine()) {
                     auto cfg = engine->getConfig();
                     cfg.max_difficulty = std::min(m_config.vardiff.max_difficulty, diff);

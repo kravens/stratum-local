@@ -226,7 +226,6 @@ void StratumRouter::handleUpstreamMessage(size_t idx, const stratum::capnp::Stra
     } else if (msg.isSetTarget()) {
         auto& upstream = *m_upstreams[idx];
         upstream.applySetTarget(msg.getSetTarget(), upstream.name());
-        refreshDownstreamCeiling();
     } else if (msg.isShareResponse()) {
         m_share_tracker.handleShareResponse(idx, msg.getShareResponse());
     }
@@ -247,7 +246,6 @@ void StratumRouter::onUpstreamDisconnect(size_t idx, bool was_connected) {
     m_share_tracker.cancelUpstreamShares(idx);
     m_virtual_jobs.clearGroup(idx);
     applyVardiffForFleet();
-    refreshDownstreamCeiling();
 
     if (!m_running.load() || !was_connected) {
         return;
@@ -595,70 +593,7 @@ void StratumRouter::applyVardiffForFleet() {
         cfg.target_share_interval_s = std::max(scaled, floor_s);
     }
 
-    // Upstream difficulty is a one-way ceiling (BIP §6.1): downstream sessions
-    // never exceed D_up, while easier sessions continue operating locally and
-    // forward any share that also meets D_up.
-    if (m_downstream_ceiling_diff > 0.0) {
-        cfg.max_difficulty = std::min(cfg.max_difficulty, m_downstream_ceiling_diff);
-        cfg.min_difficulty = std::min(cfg.min_difficulty, cfg.max_difficulty);
-        cfg.initial_difficulty = std::min(cfg.initial_difficulty, cfg.max_difficulty);
-    }
     engine->setConfig(cfg);
-}
-
-void StratumRouter::refreshDownstreamCeiling() {
-    if (!m_downstream_server) {
-        return;
-    }
-
-    // Enforce T_block <= T_up <= T_down (D_down <= D_up, BIP §6.1) across all
-    // connected upstreams using the easiest announced upstream difficulty as a
-    // one-way ceiling. Sessions harder than D_up are clamped down to D_up so
-    // valid upstream shares are never suppressed; easier sessions are untouched
-    // because the router absorbs shares between D_down and D_up locally.
-    double ceiling_diff = 0.0;
-    std::array<uint8_t, 32> ceiling_target{};
-    for (const auto& upstream : m_upstreams) {
-        if (!upstream->isConnected() || !upstream->has_upstream_target) {
-            continue;
-        }
-        double diff = difficulty_from_target(upstream->upstream_target);
-        if (diff <= 0.0) {
-            continue;
-        }
-        if (ceiling_diff == 0.0 || diff < ceiling_diff) {
-            ceiling_diff = diff;
-            ceiling_target = upstream->upstream_target;
-        }
-    }
-    if (ceiling_diff == 0.0) {
-        if (m_downstream_ceiling_diff != 0.0) {
-            m_downstream_ceiling_diff = 0.0;
-            if (auto engine = m_downstream_server->getVardiffEngine()) {
-                auto cfg = engine->getConfig();
-                cfg.max_difficulty = m_config.vardiff.max_difficulty;
-                cfg.min_difficulty = m_config.vardiff.min_difficulty;
-                cfg.initial_difficulty = m_config.vardiff.initial_difficulty;
-                engine->setConfig(cfg);
-            }
-        }
-        return;
-    }
-    if (ceiling_diff == m_downstream_ceiling_diff) {
-        return;
-    }
-
-    m_downstream_ceiling_diff = ceiling_diff;
-    if (auto engine = m_downstream_server->getVardiffEngine()) {
-        auto cfg = engine->getConfig();
-        cfg.max_difficulty = std::min(m_config.vardiff.max_difficulty, ceiling_diff);
-        cfg.min_difficulty = std::min(m_config.vardiff.min_difficulty, cfg.max_difficulty);
-        cfg.initial_difficulty = std::min(m_config.vardiff.initial_difficulty, cfg.max_difficulty);
-        engine->setConfig(cfg);
-    }
-    m_downstream_server->setInitialTargetForZeroNominal(true);
-    m_downstream_server->clampTargetCeilingForAll(ceiling_diff, ceiling_target);
-    SL_LOG_INFO("[TARGET] Downstream ceiling: diff=" << format_difficulty(ceiling_diff));
 }
 
 void StratumRouter::reassignOrphans(size_t publishing_idx) {

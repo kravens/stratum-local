@@ -999,97 +999,8 @@ void test_router_weighted_mid_session_failover_e2e() {
     router->stop();
 }
 
-double read_target_diff(kj::AsyncIoStream& stream, kj::WaitScope& wait_scope) {
-    auto words = readFrame(stream).wait(wait_scope);
-    capnp::FlatArrayMessageReader reader(words);
-    auto msg = reader.getRoot<stratum::capnp::StratumMessage>();
-    assert(msg.isSetTarget());
-    auto target_reader = msg.getSetTarget().getTarget();
-    assert(target_reader.size() == 32);
-    std::array<uint8_t, 32> target{};
-    std::memcpy(target.data(), target_reader.begin(), 32);
-    return stratum_local::difficulty_from_target(target);
-}
-
-double register_zero_nominal(kj::AsyncIoStream& stream, const std::string& identity,
-                             kj::WaitScope& wait_scope) {
-    ::capnp::MallocMessageBuilder reg_builder;
-    auto root = reg_builder.initRoot<stratum::capnp::StratumMessage>();
-    auto req = root.initRegisterRequest();
-    req.setUserIdentity(identity);
-    req.setNominalHashRate(0);
-    writeFrame(stream, reg_builder).wait(wait_scope);
-
-    auto reg_words = readFrame(stream).wait(wait_scope);
-    capnp::FlatArrayMessageReader reg_reader(reg_words);
-    assert(reg_reader.getRoot<stratum::capnp::StratumMessage>().isRegisterResponse());
-
-    double diff = read_target_diff(stream, wait_scope);
-    auto job_words = readFrame(stream).wait(wait_scope);
-    capnp::FlatArrayMessageReader job_reader(job_words);
-    assert(job_reader.getRoot<stratum::capnp::StratumMessage>().isMiningJob());
-    return diff;
-}
-
-void test_router_downstream_floor_from_upstream_target() {
-    std::cout << "[RUN] test_router_downstream_floor_from_upstream_target..." << std::endl;
-
-    auto io_context = kj::setupAsyncIo();
-    auto& wait_scope = io_context.waitScope;
-
-    const uint16_t upstream_port = 29790;
-    const uint16_t downstream_port = 29791;
-
-    stratum_local::StratumTcpServer upstream_server(upstream_port);
-    upstream_server.setCurrentJob(makeJobBuffer(make_job_bytes(301, 312500000ULL, 0x11, 840001, {}, 0, 0, 0x1d00ffff)));
-    upstream_server.setVardiffEngine(make_easy_vardiff());
-
-    auto upstream_addr = io_context.provider->getNetwork()
-        .parseAddress("127.0.0.1", upstream_port).wait(wait_scope);
-    auto upstream_receiver = upstream_addr->listen();
-    runServerAcceptLoop(*upstream_receiver, upstream_server).detach([](kj::Exception&&) {});
-
-    stratum_local::RouterConfig config;
-    config.upstreams = {upstream("tcp://127.0.0.1:" + std::to_string(upstream_port))};
-    config.listen_endpoints = {stratum_local::Endpoint::parse(
-        "tcp://127.0.0.1:" + std::to_string(downstream_port))};
-    config.mode = stratum_local::RouterMode::PRIORITY;
-
-    auto router = std::make_unique<stratum_local::StratumRouter>(io_context, config);
-    router->start().detach([](kj::Exception&& e) {
-        std::cerr << "Router start error: " << e.getDescription().cStr() << std::endl;
-    });
-
-    io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
-    assert(router->isUpstreamConnected(0));
-
-    const double floor_diff = 1e-9;
-    upstream_server.setTargetForAll(
-        floor_diff, stratum_local::target_from_difficulty(floor_diff));
-    upstream_server.processPendingBroadcasts();
-    io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
-
-    auto client_addr = io_context.provider->getNetwork()
-        .parseAddress("127.0.0.1", downstream_port).wait(wait_scope);
-
-    // A pool registers with zero nominal; without the upstream floor it would be
-    // sent the default diff 1 and every forwarded share would be rejected.
-    auto pool = client_addr->connect().wait(wait_scope);
-    double first_diff = register_zero_nominal(*pool, "pool_01", wait_scope);
-    assert(std::fabs(first_diff - floor_diff) / floor_diff < 0.01);
-
-    // Later zero-nominal sessions must receive the floor at registration too.
-    auto pool2 = client_addr->connect().wait(wait_scope);
-    double second_diff = register_zero_nominal(*pool2, "pool_02", wait_scope);
-    assert(std::fabs(second_diff - floor_diff) / floor_diff < 0.01);
-
-    std::cout << "  [PASS] Downstream sessions received the upstream target floor"
-              << std::endl;
-    router->stop();
-}
-
-void test_router_downstream_one_way_ceiling_e2e() {
-    std::cout << "[RUN] test_router_downstream_one_way_ceiling_e2e..." << std::endl;
+void test_router_downstream_decoupled_from_upstream_target_e2e() {
+    std::cout << "[RUN] test_router_downstream_decoupled_from_upstream_target_e2e..." << std::endl;
 
     auto io_context = kj::setupAsyncIo();
     auto& wait_scope = io_context.waitScope;
@@ -1121,38 +1032,57 @@ void test_router_downstream_one_way_ceiling_e2e() {
     io_context.provider->getTimer().afterDelay(100 * kj::MILLISECONDS).wait(wait_scope);
     assert(router->isUpstreamConnected(0));
 
+    // Upstream announces a very low target (e.g., 1e-6) before miners connect.
+    upstream_server.setTargetForAll(1e-6, stratum_local::target_from_difficulty(1e-6));
+    upstream_server.processPendingBroadcasts();
+    io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(wait_scope);
+
     auto client_addr = io_context.provider->getNetwork()
         .parseAddress("127.0.0.1", downstream_port).wait(wait_scope);
 
+    // Zero-nominal downstream (e.g., a pool) gets RegisterResponse + MiningJob directly
+    // without being forced to D_up = 1e-6.
+    auto zero_nom = client_addr->connect().wait(wait_scope);
+    {
+        ::capnp::MallocMessageBuilder reg_builder;
+        auto root = reg_builder.initRoot<stratum::capnp::StratumMessage>();
+        auto req = root.initRegisterRequest();
+        req.setUserIdentity("pool_01");
+        req.setNominalHashRate(0);
+        writeFrame(*zero_nom, reg_builder).wait(wait_scope);
+        auto reg_words = readFrame(*zero_nom).wait(wait_scope);
+        capnp::FlatArrayMessageReader reg_reader(reg_words);
+        assert(reg_reader.getRoot<stratum::capnp::StratumMessage>().isRegisterResponse());
+        auto [z_job_id, z_sats] = read_job(*zero_nom, wait_scope);
+        (void)z_job_id;
+        assert(z_sats == 312500000ULL);
+    }
+
     // Small miner (~10 GH/s -> initial diff ~23.3) and large miner (~1 TH/s -> initial diff ~2328)
+    // must receive their own nominalHashRate-derived targets, unaffected by D_up = 1e-6.
     auto small_miner = client_addr->connect().wait(wait_scope);
     register_miner(*small_miner, "small_rig", 10000000000ULL, wait_scope);
     auto large_miner = client_addr->connect().wait(wait_scope);
     register_miner(*large_miner, "large_rig", 1000000000000ULL, wait_scope);
 
-    // 1. Upstream sets D_up = 500: large miner (> 500) must be clamped down to 500,
-    //    while small miner (~23.3 <= 500) must NOT be forced upward.
+    // 1. Upstream changes D_up to 500: neither miner is clamped or forced upward.
     upstream_server.setTargetForAll(500.0, stratum_local::target_from_difficulty(500.0));
     upstream_server.processPendingBroadcasts();
     io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(wait_scope);
 
-    // Broadcast a job so we can observe that small_miner gets MiningJob directly (no SetTarget).
+    // Broadcast a job: both miners must receive MiningJob directly (no SetTarget clamp).
     upstream_server.queueBroadcast(makeJobBuffer(make_job_bytes(402, 312500000ULL, 0x22, 840002, {}, 0, 0, 0x1b0404cb)));
     upstream_server.processPendingBroadcasts();
 
-    double large_clamped = read_target_diff(*large_miner, wait_scope);
-    assert(std::fabs(large_clamped - 500.0) / 500.0 < 0.01);
     auto [large_job_id, large_sats] = read_job(*large_miner, wait_scope);
-    (void)large_job_id;
-    assert(large_sats == 312500000ULL);
-
-    // Small miner must receive the job immediately without an intervening SetTarget.
     auto [small_job_id, small_sats] = read_job(*small_miner, wait_scope);
+    (void)large_job_id;
     (void)small_job_id;
+    assert(large_sats == 312500000ULL);
     assert(small_sats == 312500000ULL);
 
-    // 2. Upstream raises D_up to 1000: neither miner is forced upward.
-    upstream_server.setTargetForAll(1000.0, stratum_local::target_from_difficulty(1000.0));
+    // 2. Upstream lowers D_up to 10: neither miner is clamped down.
+    upstream_server.setTargetForAll(10.0, stratum_local::target_from_difficulty(10.0));
     upstream_server.processPendingBroadcasts();
     io_context.provider->getTimer().afterDelay(50 * kj::MILLISECONDS).wait(wait_scope);
     upstream_server.queueBroadcast(makeJobBuffer(make_job_bytes(403, 312500000ULL, 0x33, 840003, {}, 0, 0, 0x1b0404cb)));
@@ -1165,16 +1095,7 @@ void test_router_downstream_one_way_ceiling_e2e() {
     assert(small_sats2 == 312500000ULL);
     assert(large_sats2 == 312500000ULL);
 
-    // 3. Upstream lowers D_up to 10: both miners (> 10) are clamped down to 10.
-    upstream_server.setTargetForAll(10.0, stratum_local::target_from_difficulty(10.0));
-    upstream_server.processPendingBroadcasts();
-
-    double small_clamped = read_target_diff(*small_miner, wait_scope);
-    double large_clamped2 = read_target_diff(*large_miner, wait_scope);
-    assert(std::fabs(small_clamped - 10.0) / 10.0 < 0.01);
-    assert(std::fabs(large_clamped2 - 10.0) / 10.0 < 0.01);
-
-    std::cout << "  [PASS] Downstream one-way D_up ceiling clamps harder sessions without raising easier ones"
+    std::cout << "  [PASS] Downstream vardiff stays decoupled from upstream D_up changes"
               << std::endl;
     router->stop();
 }
@@ -1580,8 +1501,7 @@ int main() {
     test_router_weighted_catch_up_cap_e2e();
     test_router_closed_job_scriptsig_length_e2e();
     test_router_weighted_mid_session_failover_e2e();
-    test_router_downstream_floor_from_upstream_target();
-    test_router_downstream_one_way_ceiling_e2e();
+    test_router_downstream_decoupled_from_upstream_target_e2e();
     test_router_silent_primary_watchdog_failover_e2e();
     test_router_self_loop_e2e();
     test_router_stale_prevhash_rejection_e2e();

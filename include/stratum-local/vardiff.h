@@ -107,6 +107,7 @@ struct VardiffSessionState {
     // Window share counter
     size_t window_shares{0};
     size_t shares_since_diff_change{0}; // ckpool ssdc: shares since last retarget
+    double window_min_hash_diff{0.0};   // Minimum actual share hash difficulty observed in current window
 
     // ckpool dsps: diff-shares per second (continuous EMA)
     double dsps{0.0};
@@ -161,7 +162,8 @@ public:
         VardiffSessionState& state,
         const std::array<uint8_t, 32>& max_target,
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now(),
-        double share_diff = 0.0);
+        double share_diff = 0.0,
+        double actual_hash_diff = 0.0);
 
     // Evaluate silence / drought on worker sessions and step down difficulty (or detect floor timeout)
     RetargetResult evaluateDrought(

@@ -766,6 +766,51 @@ void test_consecutive_step_ups_retain_earlier_targets() {
     std::cout << "  [✓] Consecutive flood step-ups retain earlier unpurged targetIds" << std::endl;
 }
 
+void test_observed_share_difficulty_ramp() {
+    std::cout << "[RUN] test_observed_share_difficulty_ramp..." << std::endl;
+
+    stratum_local::VardiffConfig cfg;
+    cfg.initial_difficulty = 1.0;
+    cfg.min_difficulty = 1e-6;
+    cfg.target_share_interval_s = 10.0;
+    cfg.min_shares_for_retarget = 4;
+    stratum_local::VardiffEngine engine(cfg);
+
+    auto net_target = stratum_local::target_from_difficulty(1e12);
+    auto sess = engine.initSession(99, 0, net_target);
+    assert(std::fabs(sess.current_difficulty - 1.0) < 0.01);
+
+    // Downstream intermediary filters at D_down = 400 and forwards 1 share every 10s
+    // (strictly inside the cadence deadband!). Actual share diffs are >= 400.
+    auto t0 = sess.window_start;
+    std::optional<std::array<uint8_t, 32>> retarget;
+    double actual_diffs[4] = {420.0, 810.0, 400.0, 1250.0};
+    for (int i = 0; i < 4; ++i) {
+        retarget = engine.recordShare(
+            sess, net_target, t0 + std::chrono::seconds((i + 1) * 10), 1.0, actual_diffs[i]);
+    }
+    assert(retarget.has_value());
+    // Unbiased Pareto floor estimate: ((4 - 1) / 4) * 400 = 300.0
+    assert(std::fabs(sess.current_difficulty - 300.0) / 300.0 < 0.01);
+    assert(sess.window_min_hash_diff == 0.0);
+
+    // Direct miners with declared nominal_hashrate > 0 must NOT trigger Pareto jumps
+    // on lucky hash streaks while inside the cadence deadband.
+    auto direct = engine.initSession(100, 10000000000ULL, net_target);
+    double direct_init_diff = direct.current_difficulty;
+    auto t1 = direct.window_start;
+    std::optional<std::array<uint8_t, 32>> direct_retarget;
+    for (int i = 0; i < 4; ++i) {
+        direct_retarget = engine.recordShare(
+            direct, net_target, t1 + std::chrono::seconds((i + 1) * 10),
+            direct_init_diff, direct_init_diff * 5.0);
+    }
+    assert(!direct_retarget.has_value());
+    assert(direct.current_difficulty == direct_init_diff);
+
+    std::cout << "  [✓] Observed share difficulty ramps D_up for intermediaries without false jumps on direct miners" << std::endl;
+}
+
 int main() {
     std::cout << "========================================" << std::endl;
     std::cout << " Running Stratum Local Vardiff Unit Tests" << std::endl;
@@ -791,6 +836,7 @@ int main() {
     test_mining_telemetry_ticker();
     test_network_target_clamp_and_difficulty_sync();
     test_consecutive_step_ups_retain_earlier_targets();
+    test_observed_share_difficulty_ramp();
 
     std::cout << "========================================" << std::endl;
     std::cout << " 🎉 ALL VARDIFF UNIT TESTS PASSED!" << std::endl;
