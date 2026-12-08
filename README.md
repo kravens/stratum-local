@@ -189,6 +189,7 @@ Thread multicast removes per-miner job transfers outright. BLE broadcast scales 
 * **Protocol Glossary:** [docs/glossary.md](docs/glossary.md)
 * **Protocol Translation Reference:** [docs/translation-reference.md](docs/translation-reference.md)
 * **Web & Browser Bindings:** [docs/web-bindings.md](docs/web-bindings.md)
+* **Rust Protocol Crate (`#![no_std]`):** [stratum-local-rs](https://git.mutatrum.com/mutatrum/stratum-local-rs) (zero-allocation wire codec, coinbase/prefix helpers, and optional `miner` / `proxy` / `server` / `tokio` / `embedded-io-async` modules)
 * **Upstream Bitcoin Core IPC:** [interfaces::Mining](https://github.com/bitcoin/bitcoin/blob/master/src/ipc/capnp/mining.capnp)
 
 ---
